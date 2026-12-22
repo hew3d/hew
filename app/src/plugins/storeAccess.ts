@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- command, event and channel names; nothing here is shown to a person. */
 /**
  * What the plugin host reads from the install store: the installed plugins
  * (the stored record and the stored manifest, never a folder's live one),
@@ -7,6 +6,8 @@
  * browser store and its channel.
  */
 
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import { isTauri } from '../io/fileHost'
 import { PluginError } from './pluginError'
 import { cleanText } from './pluginText'
@@ -78,7 +79,7 @@ export function storeGrantDecider(store: PluginStoreAccess): GrantDecider | unde
       const cancelled = (): boolean => signal?.aborted === true
       if (cancelled()) return 'declined'
       const row = (await store.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
-      if (row === undefined || row.kind !== 'installed') throw new PluginError('not_installed', 'The plugin is not installed.')
+      if (row === undefined || row.kind !== 'installed') throw new PluginError('not_installed', i18n._(msg`The plugin is not installed.`), { id })
       if (cancelled()) return 'declined'
       const optional = [...new Set([...row.installed.optional_granted, ...add])]
       const token = signal === undefined ? undefined : requestToken()
@@ -153,10 +154,11 @@ const REQUEST_ID = /^[0-9a-f]{32}$/
  *  back; only the id is. Null for a malformed payload, and for `null`. */
 export function devRequestNotice(payload: unknown): DevRequest | null {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null
-  const { id, path: raw } = payload as { id?: unknown; path?: unknown }
+  const { id, path: raw, expires_at_ms: expires } = payload as { id?: unknown; path?: unknown; expires_at_ms?: unknown }
   if (typeof id !== 'string' || !REQUEST_ID.test(id) || typeof raw !== 'string') return null
   const path = cleanText(raw.slice(0, 4 * MAX_REQUEST_PATH_CHARS), MAX_REQUEST_PATH_CHARS)
-  return path === '' ? null : { id, path }
+  if (path === '') return null
+  return typeof expires === 'number' && Number.isFinite(expires) ? { id, path, expires_at_ms: expires } : { id, path }
 }
 
 function listenShell(event: string, fn: (payload: unknown) => void): () => void {

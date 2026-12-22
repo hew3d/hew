@@ -171,13 +171,16 @@ const pluginHostControl = vi.hoisted(() => ({
   load: null as (() => Promise<(opts: unknown) => () => void>) | null,
   enabled: false,
   gateOff: false,
+  manager: null as null | { label: string; Manager: () => React.ReactNode },
 }))
 vi.mock('../preview/loaderRoots', () => ({
   get loadPluginHost() {
     return pluginHostControl.load
   },
   ProbeRoot: null,
-  shopPluginManager: null,
+  get shopPluginManager() {
+    return pluginHostControl.manager
+  },
 }))
 vi.mock('../preview', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../preview')>()
@@ -220,7 +223,7 @@ vi.mock('./arQuickLook', () => ({
 
 import { ShopApp, LONG_PRESS_MS, RECENT_THUMB_SIZE_PX } from './ShopApp'
 import Viewport from '../viewport/Viewport'
-import { makeFileHost } from '../io/fileHost'
+import { makeFileHost, UnsupportedFileError } from '../io/fileHost'
 import { listRecents, recordRecent } from '../io/recents'
 import { isArQuickLookCandidate, launchArQuickLook } from './arQuickLook'
 import { setLengthUnit } from '../settings/units'
@@ -231,7 +234,7 @@ import { loadKernel } from '../wasm/loader'
 import { REPORT } from '../health/healthCopy'
 import { pumpEvents } from '../api/eventPump'
 import { receiveSiteHandoffFile, siteHandoffRequested, stripSiteHandoffParam, type SiteHandoffFile } from '../io/siteHandoff'
-import { setBusy } from '../api/busyState'
+import { getBusyPulse, setBusy } from '../api/busyState'
 import { createContributionStore, type ContributionStore } from '../plugins/contributionStore'
 import { hostToast } from '../plugins/pluginToast'
 import { createPluginUi } from '../plugins/pluginUi'
@@ -2471,6 +2474,24 @@ describe('ShopApp — plugin menus', () => {
     expect(screen.queryByText('Wombat prefs')).toBeNull()
   })
 
+  it('shows the busy notice when the host answers that the document is busy', async () => {
+    await started()
+    const before = getBusyPulse()
+    runAction.mockResolvedValueOnce('busy' as never)
+    openDocumentMenu()
+    fireEvent.click(row('Wombat info'))
+    await waitFor(() => expect(getBusyPulse()).toBeGreaterThan(before))
+  })
+
+  it('puts up the notice with its generic text when the busy store has nothing to show', async () => {
+    await started()
+    expect(screen.queryByTestId('busy-notice')).toBeNull()
+    runAction.mockResolvedValueOnce('busy' as never)
+    openDocumentMenu()
+    fireEvent.click(row('Wombat info'))
+    expect(await screen.findByTestId('busy-notice')).toHaveTextContent('A plugin is working…')
+  })
+
   it('runs one with Shop’s own state, and closes the menu', async () => {
     await started()
     openDocumentMenu()
@@ -3213,5 +3234,59 @@ describe('ShopApp — .skp import notice on a later open', () => {
     await waitFor(() => expect(screen.getByText(second.name)).toBeInTheDocument())
     expect(document.querySelector('[data-import-split]')).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+// D26: a `.hewplugin` handed to Shop Mode is never staged or opened.
+describe('ShopApp — a plugin package', () => {
+  const NOTICE = 'Plugins are installed from the Library.'
+  const UNSUPPORTED = 'Hew cannot open this kind of file.'
+  const pkg = () => new File([new Uint8Array([0x50, 0x4b, 3, 4])], 'Tool.HewPlugin')
+  const drop = () => fireEvent.drop(screen.getByRole('button', { name: /^open a model…$/i }), { dataTransfer: { files: [pkg()], items: [], types: ['Files'] } })
+
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    pluginHostControl.enabled = true
+    pluginHostControl.load = () => Promise.resolve(() => () => {})
+    pluginHostControl.manager = { label: 'Plugins', Manager: () => <div data-testid="shop-plugin-manager-stub" /> }
+  })
+  afterEach(() => {
+    pluginHostControl.enabled = false
+    pluginHostControl.load = null
+    pluginHostControl.manager = null
+  })
+
+  it('shows the notice for a dropped one, and Open Plugins opens the plugin manager', async () => {
+    await renderAndLoad()
+    drop()
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+    expect(screen.queryByText(UNSUPPORTED)).toBeNull()
+    expect(mockScene.load).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Plugins' }))
+    expect(screen.getByTestId('shop-plugin-manager-stub')).toBeInTheDocument()
+  })
+
+  // A modal sheet is never covered or closed: the open waits for it.
+  it('with a sheet open, Open Plugins opens the plugin manager only once the sheet has closed', async () => {
+    await renderAndLoad()
+    fireEvent.click(screen.getByRole('button', { name: /^from your desktop…$/i }))
+    await screen.findByRole('dialog', { name: 'Scan from desktop' })
+    drop()
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Plugins' }))
+    expect(screen.queryByText(NOTICE)).toBeNull()
+    expect(screen.queryByTestId('shop-plugin-manager-stub')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Scan from desktop' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }))
+    expect(await screen.findByTestId('shop-plugin-manager-stub')).toBeInTheDocument()
+  })
+
+  it('shows the notice when the open picker hands one over', async () => {
+    vi.mocked(makeFileHost).mockReturnValue({ openAny: vi.fn(async () => Promise.reject(new UnsupportedFileError('tool.hewplugin'))) } as never)
+    await renderAndLoad()
+    fireEvent.click(screen.getByRole('button', { name: /^open a model…$/i }))
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open Plugins' })).toBeInTheDocument()
+    expect(screen.queryByText(UNSUPPORTED)).toBeNull()
   })
 })

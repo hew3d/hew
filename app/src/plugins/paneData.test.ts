@@ -152,6 +152,13 @@ describe('the desktop\'s data', () => {
     expect(got[0]).toEqual({ at: 9, level: 'info', text: '<b>hi</b>' })
   })
 
+  it('reads how many commands failed from the shell, which the hosts of other windows told (D27)', async () => {
+    const { data, invoke } = desktop(3)
+    expect(await data.failures!('com.example.one')).toBe(3)
+    expect(invoke).toHaveBeenCalledWith('plugin_failures_read', { id: 'com.example.one' })
+    expect(await desktop('many').data.failures!('com.example.one')).toBe(0)
+  })
+
   it('reads the activity as the shell wrote it and keeps reason words, never text', async () => {
     const { data, invoke } = desktop([
       { at: 3, window: 'main', state: 'crashed', reason: 'unresponsive' },
@@ -257,6 +264,21 @@ describe('the web\'s data', () => {
     expect(stops.state).toBe(0)
     off()
     expect(stops.state).toBe(1)
+  })
+
+  // D27: the failed replies the host in this page counted.
+  it('reads how many commands of a plugin failed, and none from a host that does not say', async () => {
+    const source: HostStateSource = {
+      hostStates: () => ({}),
+      subscribeHostStates: () => () => {},
+      consoleLines: () => [],
+      subscribeConsole: () => () => {},
+      failures: (id) => (id === 'a' ? 3 : 'many'),
+    }
+    const data = makeWebPaneData(async () => source)
+    expect(await data.failures!('a')).toBe(3)
+    expect(await data.failures!('b')).toBe(0)
+    expect(await makeWebPaneData(async () => null).failures!('a')).toBe(0)
   })
 
   it('shows nothing, and stays quiet, when the host\'s state module is not there', async () => {

@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates. */
 /**
  * The Plugins side of the Library window, reached through the `pluginsSide`
  * loader root: the sidebar, the installed plugins in a list or a grid, the
@@ -15,7 +14,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { i18n } from '@lingui/core'
+import { plural, t } from '@lingui/core/macro'
 import type { PluginsSideProps } from '../preview/pluginUiTypes'
+import { Refusal } from './cardParts'
 import { TurnOnSheet } from './confirmSheets'
 import { ConsentSheet } from './ConsentSheet'
 import { DevRequestNotice } from './DevRequestNotice'
@@ -41,7 +43,26 @@ import type { PluginInstaller } from './types'
 import { readViewForm, writeViewForm, type ViewForm } from './viewForm'
 
 const time = (at: number): string => new Date(at).toLocaleString()
-const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+
+// The key caps are key names, the same in every language.
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- key name
+const ESC = 'Esc'
+
+/** "Last checked" follows the list's count when the list has been read. */
+function ListFooter({ listed, installed, at }: { listed: number; installed: number; at: number | undefined }) {
+  if (at === undefined) return t`${listed} listed · ${installed} installed`
+  const when = time(at)
+  return (
+    t`${listed} listed · ${installed} installed · Last checked ${when}`
+  )
+}
+
+/** "N plugins · N on · N updates", the installed side's footer. */
+function installedFooter(all: number, on: number, updates: number): string {
+  const allText = plural(all, { one: '# plugin', other: '# plugins' })
+  const updateText = plural(updates, { one: '# update', other: '# updates' })
+  return t`${allText} · ${on} on · ${updateText}`
+}
 
 export function PluginsSide({
   installer,
@@ -66,6 +87,9 @@ export function PluginsSide({
   const [listChip, setListChip] = useState<ListChip>('all')
   const form = view === 'list' ? listForm : installedForm
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // A card opened from a refusal's link, shown even where the search would
+  // leave it out.
+  const [linkedId, setLinkedId] = useState<string | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [detailBusy, setDetailBusy] = useState(false)
@@ -95,7 +119,7 @@ export function PluginsSide({
   )
 
   const hosts = data.hostStates()
-  const all = (items ?? []).map((l) => sideItem(l, { view: list.view, devMode, problems, langs: rows.langs, hosts }))
+  const all = (items ?? []).map((l) => sideItem(l, { view: list.view, devMode, problems, langs: rows.langs, hosts, nameOf: rows.nameOf }))
   const facts = all.map((i) => i.facts)
   const counts = installedCounts(facts)
   const installedView = view === 'list' ? 'all' : view
@@ -120,6 +144,7 @@ export function PluginsSide({
   }, [onScreen, confirming, rollingBack, setConfirming, setRollingBack])
 
   const select = (id: string): void => {
+    setLinkedId(null)
     if (id !== selectedId) dropQuestions()
     setSelectedId(id)
   }
@@ -142,6 +167,12 @@ export function PluginsSide({
     setSelectedId(null)
     setDetailId(null)
     setMenuOpen(false)
+  }
+  const openCard = (id: string): void => {
+    choose('list')
+    setListChip('all')
+    setSelectedId(id)
+    setLinkedId(id)
   }
   useEffect(() => {
     if (detailId !== null || returnFocus.current === null) return
@@ -183,12 +214,14 @@ export function PluginsSide({
   const haveCopy = (id: string): boolean => installedOnList(index, id) || offerOf(index, id)?.kind === 'folder'
   const listedInstalled = listed.filter((p) => haveCopy(p.id)).length
   // The Hew plugin list view: the listed plugins the chip and search leave.
-  const entries: ListedEntry[] = filterListed(listed, haveCopy, listChip, query).map((plugin) => {
+  const entryOf = (plugin: (typeof listed)[number]): ListedEntry => {
     const offer = offerOf(index, plugin.id)
     const gone = rows.list.isGone(plugin.id, offer)
     return { plugin, offer, installed: installedOnList(index, plugin.id), gone, held: rows.working || gone }
-  })
-  const listedSelected = view === 'list' ? entries.find((e) => e.plugin.id === selectedId) : undefined
+  }
+  const entries: ListedEntry[] = filterListed(listed, haveCopy, listChip, query).map(entryOf)
+  const linked = linkedId === selectedId ? listed.find((p) => p.id === linkedId) : undefined
+  const listedSelected = view === 'list' ? (entries.find((e) => e.plugin.id === selectedId) ?? (linked === undefined ? undefined : entryOf(linked))) : undefined
   const paneEmpty = view === 'list' ? listedSelected === undefined : selected === undefined
 
   useSideKeys({
@@ -215,10 +248,10 @@ export function PluginsSide({
     if (inst.tier === 'web') fileInput.current?.click()
     else void stage(() => inst.pickAndStage('file'))
   }
-  const choices: InstallChoice[] = [{ label: 'From file…', run: installFile }]
-  if (inst.tier === 'desktop' && devMode === true) choices.push({ label: 'Developer folder…', run: () => void stage(() => inst.pickAndStage('dir')) })
+  const choices: InstallChoice[] = [{ label: t`From file…`, run: installFile }]
+  if (inst.tier === 'desktop' && devMode === true) choices.push({ label: t`Developer folder…`, run: () => void stage(() => inst.pickAndStage('dir')) })
   if (inst.tier === 'web' && inst.stageFolder !== undefined && hasFolderPicker()) {
-    choices.push({ label: 'From folder…', run: () => void pickAndStageFolder(inst, stage) })
+    choices.push({ label: t`From folder…`, run: () => void pickAndStageFolder(inst, stage) })
   }
 
   const setForm = (next: ViewForm): void => {
@@ -231,6 +264,7 @@ export function PluginsSide({
     }
   }
 
+  const staleWhen = stale && index?.fetchedAt !== undefined ? time(index.fetchedAt) : null
   const empty =
     items === null || (view === 'all' && items.length === 0) ? (
       <>
@@ -238,16 +272,16 @@ export function PluginsSide({
         {items !== null && listWarning && (
           <div className="hwplg-status">
             <div>
-              {stale && index?.fetchedAt !== undefined ? `Could not reach the plugin list. Showing the list from ${time(index.fetchedAt)}.` : list.error}
+              {staleWhen !== null ? t`Could not reach the plugin list. Showing the list from ${staleWhen}.` : list.error}
             </div>
             <button type="button" disabled={rows.working} style={buttonStyle(rows.working)} onClick={() => void list.refresh()}>
-              {index?.state === 'none' ? 'Retry' : 'Refresh'}
+              {index?.state === 'none' ? t`Retry` : t`Refresh`}
             </button>
           </div>
         )}
       </>
     ) : shown.length === 0 ? (
-      <div className="hwplg-empty">{query.trim() === '' ? 'No plugins here.' : `No plugins match “${query}”.`}</div>
+      <div className="hwplg-empty">{query.trim() === '' ? t`No plugins here.` : t`No plugins match “${query}”.`}</div>
     ) : null
 
   return (
@@ -273,33 +307,30 @@ export function PluginsSide({
             <div className="hwlib__hints">
               {detail !== undefined ? (
                 <>
-                  <kbd>Esc</kbd> Back
+                  <kbd>{ESC}</kbd> {t`Back`}
                 </>
               ) : (
                 <>
-                  <kbd>↵</kbd> {view === 'list' ? 'Install' : 'Details'} · <kbd>Esc</kbd> Close
+                  <kbd>↵</kbd> {view === 'list' ? t`Install` : t`Details`} · <kbd>{ESC}</kbd> {t`Close`}
                 </>
               )}
             </div>
             <div className="hwlib__footer-path">
               {view === 'list'
-                ? index !== null &&
-                  !off &&
-                  `${listed.length} listed · ${listedInstalled} installed${index.fetchedAt === undefined ? '' : ` · Last checked ${time(index.fetchedAt)}`}`
-                : items !== null &&
-                  `${count(counts.all, 'plugin')} · ${facts.filter((f) => f.enabled === true).length} on · ${count(counts.updates, 'update')}`}
+                ? index !== null && !off && <ListFooter listed={listed.length} installed={listedInstalled} at={index.fetchedAt} />
+                : items !== null && installedFooter(counts.all, facts.filter((f) => f.enabled === true).length, counts.updates)}
             </div>
           </>,
           footerSlot,
         )}
-      <span className="hwlib__col-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onPointerDown={onResizeSidebar} />
+      <span className="hwlib__col-resize" role="separator" aria-orientation="vertical" aria-label={t`Resize sidebar`} onPointerDown={onResizeSidebar} />
       <div className="hwplg-center" data-plugins-side="" data-sheet-host="">
         {inst.tier === 'web' && (
           <input
             ref={fileInput}
             type="file"
             accept=".hewplugin"
-            aria-label="Plugin package"
+            aria-label={t`Plugin package`}
             style={{ display: 'none' }}
             onChange={(e) => {
               const file = e.target.files?.[0]
@@ -311,7 +342,7 @@ export function PluginsSide({
         {inst.tier === 'desktop' && inst.devRequest !== undefined && <DevRequestNotice installer={inst} placement="pane" onBusyChange={setRequestBusy} />}
         {error !== null && (
           <div ref={errorBox} role="alert" style={{ color: 'var(--danger-base, #e0574f)' }}>
-            {error}
+            <Refusal rows={rows} onOpen={openCard} />
           </div>
         )}
         {notice !== null && <div role="status">{notice}</div>}
@@ -322,7 +353,7 @@ export function PluginsSide({
             item={detail}
             data={data}
             devMode={devMode}
-            backTitle={VIEW_TITLES[installedView]}
+            backTitle={i18n._(VIEW_TITLES[installedView])}
             onBack={closeDetails}
             onBusyChange={setDetailBusy}
           />
@@ -346,7 +377,7 @@ export function PluginsSide({
         ) : (
           <>
             <InstalledHeader
-              title={VIEW_TITLES[view]}
+              title={i18n._(VIEW_TITLES[view])}
               chip={chip}
               onChip={setChip}
               form={form}
@@ -359,10 +390,10 @@ export function PluginsSide({
       </div>
       {detail === undefined && (
         <>
-          <span className="hwlib__col-resize" role="separator" aria-orientation="vertical" aria-label="Resize detail pane" onPointerDown={onResizeDetail} />
+          <span className="hwlib__col-resize" role="separator" aria-orientation="vertical" aria-label={t`Resize detail pane`} onPointerDown={onResizeDetail} />
           <aside
             className={`hwlib__detail hwplg-pane${paneEmpty ? ' hwlib__detail--empty' : ''}`}
-            aria-label="Selected plugin"
+            aria-label={t`Selected plugin`}
             style={{ flex: `0 0 ${colWidths.detail}px`, width: colWidths.detail }}
           >
             {view === 'list' && listedSelected !== undefined ? (
@@ -374,7 +405,9 @@ export function PluginsSide({
                 onInstall={(id, version) => void rows.stageListed(id, version)}
               />
             ) : view === 'list' || selected === undefined ? (
-              <div>Select a plugin to see what it can do.</div>
+              <div>
+                {t`Select a plugin to see what it can do.`}
+              </div>
             ) : (
               <InstalledPane
                 key={selected.id}
@@ -405,7 +438,7 @@ export function PluginsSide({
           }}
         />
       )}
-      {pending !== null && <ConsentSheet consent={pending.consent} onInstall={() => void install()} onCancel={cancel} busy={sheetBusy} error={sheetError} />}
+      {pending !== null && <ConsentSheet consent={pending.consent} onInstall={() => void install()} onCancel={cancel} busy={sheetBusy} error={sheetError} lost={rows.lost} />}
     </>
   )
 }

@@ -83,8 +83,6 @@ test('installs from a file with consent, survives a reload, and uninstalls', asy
   const sheet = page.getByRole('dialog', { name: 'Install Manifest Only?' })
   await expect(sheet).toBeVisible()
   await expect(sheet.getByText('Read the model: every object, component, material, tag, and attribute')).toBeVisible()
-  await expect(sheet.getByText('Connect to api.example.com (checked by Hew)')).toBeVisible()
-  await expect(sheet.getByText('Can send what it reads from your model to api.example.com.')).toBeVisible()
   await expect(sheet.getByText('Unsigned. Hew cannot tell who made this.')).toBeVisible()
   await expect(sheet.getByText('From file')).toBeVisible()
   await expect(sheet.getByRole('button', { name: 'Cancel' })).toBeFocused()

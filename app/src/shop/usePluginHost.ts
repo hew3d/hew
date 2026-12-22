@@ -21,7 +21,7 @@ import type { LiveBridgeDeps } from '../api/liveBridge'
 import * as LogStore from '../log/LogStore'
 import { loaderEnabled } from '../preview'
 import { loadPluginHost } from '../preview/loaderRoots'
-import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown } from '../preview/loaderRoots'
+import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, WhenAppState } from '../preview/loaderRoots'
 import type { Scene } from '../wasm/loader'
 
 export interface ShopPluginHostOptions {
@@ -46,6 +46,8 @@ export interface ShopPluginHostOptions {
   onPluginSheets?: (store: PluginSheetStore | null) => void
   /** Whether a document is open. */
   hasDocument?: () => boolean
+  /** The window's state now, for a `when` clause read after a click. */
+  appState?: () => WhenAppState
 }
 
 export interface ShopPluginHost {
@@ -72,7 +74,7 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
       .then((start) => {
         if (cancelled) return
         const o = optsRef.current
-        stop = start({ bridge: o.bridge, toast: o.toast, platform: 'shop', harness: o.harness(), onPluginUi: o.onPluginUi, onPluginPrint: o.onPluginPrint, onPluginSheets: o.onPluginSheets, hasDocument: o.hasDocument })
+        stop = start({ bridge: o.bridge, toast: o.toast, platform: 'shop', harness: o.harness(), onPluginUi: o.onPluginUi, onPluginPrint: o.onPluginPrint, onPluginSheets: o.onPluginSheets, hasDocument: o.hasDocument, appState: o.appState === undefined ? undefined : () => optsRef.current.appState!() })
         running.current = true
       })
       .catch((err: unknown) => LogStore.log.error('plugins', `The plugin host did not start: ${String(err)}`))

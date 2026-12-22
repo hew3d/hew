@@ -48,7 +48,7 @@ export interface Installed {
    *  is waiting. While it waits nothing is read from the folder. */
   needs_consent?: unknown
   /** Why it waits: `permissions_changed`, `startup_added`,
-   *  `manifest_unreadable`, `id_changed`, `requirements_unmet`,
+   *  `manifest_unreadable`, `package_refused`, `id_changed`, `requirements_unmet`,
    *  `consent_text_changed`, `authority_changed` or `command_name_taken`. */
   needs_consent_reason?: unknown
   [unknown: string]: unknown
@@ -205,6 +205,8 @@ export interface UpdateDiff {
   removed?: PermissionLine[]
   removed_optional?: PermissionLine[]
   startup_newly: boolean
+  /** The installed version had no window and this one has one. */
+  windows_newly: boolean
   from_version: string
 }
 
@@ -233,7 +235,7 @@ export interface ConsentPayload {
   /** A review of a folder plugin whose manifest changed (desktop). */
   review?: boolean
   /** For a review: why, in Hew's words, set by the host that staged it. */
-  review_line?: string | null
+  review_line?: { code: string; args: Record<string, string> } | null
 }
 
 export interface PendingView {
@@ -247,6 +249,13 @@ export type Listed =
       installed: Installed
       manifest: PluginManifest
       previous_version: string | null
+      /** Why the switch cannot turn this turned-off plugin on, or null. */
+      enable_block?: EnableBlock | null
+      /** Why Roll back would fail, or null. */
+      rollback_block?: RollbackBlock | null
+      /** Desktop, a folder plugin waiting for review: `null` when its change
+       *  can be accepted. */
+      review_block?: ReviewBlock | null
       /** Desktop, folder plugins: the problem the watcher has with the
        *  folder now (`folder_missing`, `package_path_invalid`,
        *  `package_too_large`), or null. Absent elsewhere. */
@@ -264,11 +273,36 @@ export type Listed =
     }
   | { kind: 'unreadable'; id: string; reason: string }
 
+/** Required plugins' ids: `names` not installed or off, `wrong_version` on
+ *  at a version the range refuses. */
+export interface EnableBlock {
+  reason: 'needs_plugin'
+  names: string[]
+  wrong_version: string[]
+}
+
+export type RollbackBlock =
+  | { reason: 'needs_hew' }
+  | { reason: 'needs_plugin'; names: string[] }
+  | { reason: 'command_name_taken'; name: string }
+  | { reason: 'dependency_cycle' }
+  | { reason: 'blocked' }
+
+/** Why a folder plugin's waiting change cannot be accepted. */
+export type ReviewBlock =
+  | { reason: 'id_changed' }
+  | { reason: 'needs_hew' }
+  | { reason: 'needs_plugin'; names: string[] }
+  | { reason: 'command_name_taken'; name: string }
+  | { reason: 'refused'; refusal: string; detail: string }
+
 /** The live API's waiting request to load a folder: its id, and its path,
  *  cleaned, for display only. */
 export interface DevRequest {
   id: string
   path: string
+  /** When the shell drops it (epoch milliseconds). */
+  expires_at_ms?: number
 }
 
 /** `plugins-dev-changed`, checked: a folder plugin's folder changed. A hint
@@ -408,12 +442,17 @@ export interface PluginInstaller {
   /** Desktop: calls `fn` with each checked `plugins-dev-changed`. */
   onDevChanged?(fn: (change: DevChange) => void): () => void
   commit(token: string, accept: boolean): Promise<Installed | null>
+  /** The consent sheet for `token` is open. True when the install can still
+   *  be made: it is then held and does not expire. */
+  holdPending(token: string): Promise<boolean>
   /** Returns the ids of the other plugins that were also turned off. On the
    *  web, `shown` fingerprints the record the person was shown when turning
    *  a plugin on (`recordFingerprint`), and a different one is refused
    *  `plugin_changed`; the desktop shell compares what it showed itself. */
   setEnabled(id: string, enabled: boolean, shown?: string): Promise<string[]>
-  uninstall(id: string): Promise<void>
+  /** `shown`, on the web, is the dependents the person was told would be
+   *  turned off; one more than those is refused `plugin_changed`. */
+  uninstall(id: string, shown?: readonly string[]): Promise<void>
   /** `shown`, on the web, fingerprints the two records the person was shown
    *  (`rollbackFingerprint`); a different pair is refused `plugin_changed`. */
   rollback(id: string, shown?: string): Promise<Installed>

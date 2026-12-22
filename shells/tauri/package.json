@@ -11,7 +11,7 @@
     "e2e:build:probe": "cross-env-shell HEW_PREVIEW=1 VITE_HEW_TEST=1 \"node scripts/stage-cli-sidecar.mjs && node ../csp/tauri-overlay.mjs probe src-tauri/target/csp-probe.conf.json && tauri build --debug --no-bundle --config src-tauri/target/csp-probe.conf.json\"",
     "e2e:build:probe-unguarded": "cross-env-shell HEW_PREVIEW=1 VITE_HEW_TEST=1 HEW_PROBE_NO_FRAME_GUARD=1 \"node scripts/stage-cli-sidecar.mjs && node ../csp/tauri-overlay.mjs probe src-tauri/target/csp-probe.conf.json && tauri build --debug --no-bundle --config src-tauri/target/csp-probe.conf.json\"",
     "e2e": "wdio run e2e/wdio.conf.ts",
-    "e2e:probe": "wdio run e2e/wdio.conf.ts --spec e2e/probe/plugin-realm.e2e.ts",
+    "e2e:probe": "wdio run e2e/wdio.conf.ts --spec e2e/probe/plugin-realm.e2e.ts --spec e2e/probe/plugin-net.e2e.ts --spec e2e/probe/plugin-guard.e2e.ts",
     "e2e:typecheck": "tsc --noEmit -p e2e/tsconfig.json"
   },
   "devDependencies": {

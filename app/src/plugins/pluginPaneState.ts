@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy and protocol words; English only until the feature graduates. */
 /**
  * What the screens that manage plugins (Settings > Plugins and the Library's
  * Plugins side) keep beside `usePluginRows`: the developer mode the shell
@@ -6,12 +5,14 @@
  * and the rules that hang off them.
  */
 
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { devProblems, pageProblems, setPageProblems, watchDevProblems } from './devProblems'
 import { checkPluginPage } from './pageCheck'
 import { runView } from './paneData'
 import { errorText, logRefusal, toPluginError } from './pluginError'
-import { NOTICES, type usePluginRows } from './pluginRows'
+import { QUIET, type usePluginRows } from './pluginRows'
 import { blockOf, needsConsent, type Listed, type PluginInstaller } from './types'
 
 type Rows = ReturnType<typeof usePluginRows>
@@ -29,11 +30,12 @@ function pluginSig(items: Listed[] | null, problems: Record<string, string>, id:
 
 /** Why a plugin's optional-permission switches are locked, or null. */
 export function optionalLock(l: InstalledListed, devMode: boolean | null, host: Parameters<typeof runView>[1]): string | null {
-  if (l.installed.source.kind === 'dir' && devMode === false) return 'Turn on developer mode to change what this plugin may ask for.'
-  if (needsConsent(l.installed)) return "This plugin's folder changed. Review the change in the plugin list before changing what it may ask for."
-  if (blockOf(l.installed) !== null) return 'The Hew plugin list blocked this plugin, so what it may ask for cannot change.'
+  if (l.installed.source.kind === 'dir' && devMode === false) return i18n._(msg`Turn on developer mode to change what this plugin may ask for.`)
+  if (needsConsent(l.installed) && (l.review_block ?? null) !== null) return i18n._(msg`This plugin's folder changed, so what it may ask for cannot change.`)
+  if (needsConsent(l.installed)) return i18n._(msg`This plugin's folder changed. Review the change in the plugin list before changing what it may ask for.`)
+  if (blockOf(l.installed) !== null) return i18n._(msg`The Hew plugin list blocked this plugin, so what it may ask for cannot change.`)
   const run = runView(l, host)?.kind
-  if (run === 'held_back') return 'Hew is holding this plugin back, so what it may ask for cannot change right now.'
+  if (run === 'held_back') return i18n._(msg`Hew is holding this plugin back, so what it may ask for cannot change right now.`)
   return null
 }
 
@@ -139,8 +141,19 @@ export function useFolderReports(inst: PluginInstaller, items: Listed[] | null, 
   return { problems, pages }
 }
 
-/** A folder's review. Its refusals (nothing waiting, the folder names another
- *  plugin, a manifest that does not read) are told as notices, which end when
+/** A Review that lost a race says nothing: the row, read again, shows that
+ *  nothing waits or why the change cannot be accepted. */
+const REVIEW_RACES: ReadonlySet<string> = new Set([
+  ...QUIET,
+  'not_installed',
+  'no_review_pending',
+  'folder_id_changed',
+  'hew_version_unsupported',
+  'dependency_missing',
+  'command_name_taken',
+])
+
+/** A folder's review. Its other refusals (a manifest that does not read) are told as notices, which end when
  *  the plugin changes: the person can fix the folder and try again. */
 export function useReview(rows: Rows, problems: Record<string, string>): (id: string) => Promise<void> {
   const { installer: inst, items, refresh, setBusy, setError, setNotice, noticeScope, setPending, setSheetError } = rows
@@ -175,7 +188,9 @@ export function useReview(rows: Rows, problems: Record<string, string>): (id: st
       setPending(view)
     } catch (e) {
       logRefusal(e, id)
-      setNotice(NOTICES[toPluginError(e).refusal] ?? errorText(e), { id, sig: pluginSig(itemsRef.current, problemsRef.current, id) })
+      if (!REVIEW_RACES.has(toPluginError(e).refusal)) {
+        setNotice(errorText(e), { id, sig: pluginSig(itemsRef.current, problemsRef.current, id) })
+      }
       await refresh()
     } finally {
       setBusy(false)

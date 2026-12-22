@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy and identifiers; English only until the feature graduates. */
 /**
  * What a window draws of the plugins' contributions, from the contributions
  * store and the window's own state: pure, with no DOM and no host. The rules
@@ -9,6 +8,9 @@
  * only as a `data:` URL for an `<img>`.
  */
 
+import { i18n } from '@lingui/core'
+import type { MessageDescriptor } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import type { ContributionsView, ItemView, MenuNodeView, MenuRootName, PluginMenuView, ToolbarView, WhenAppState } from '../preview/pluginUiTypes'
 import type { ContributedPlugin, ContributionsSnapshot } from './contributionStore'
 import { cleanText, compareCodePoints, MAX_NAME_CHARS } from './pluginText'
@@ -23,9 +25,9 @@ const MAX_DESCRIPTION_CHARS = 200
  *  here because a folder plugin's file may change under it). */
 export const MAX_ICON_BYTES = 64 * 1024
 
-const TOOLS_TITLE = 'Available with plugin tools'
-const CRASHED_TITLE = 'This plugin stopped working'
-const BLOCKED_TITLE = 'This plugin is blocked and cannot run now'
+const TOOLS_TITLE: MessageDescriptor = msg`Available with plugin tools`
+const CRASHED_TITLE: MessageDescriptor = msg`This plugin stopped working`
+const BLOCKED_TITLE: MessageDescriptor = msg`This plugin is blocked and cannot run now`
 
 const ROOTS: readonly MenuRootName[] = ['file', 'edit', 'object', 'view', 'draw', 'tools', 'camera', 'window', 'help', 'shop.document', 'shop.settings']
 
@@ -69,6 +71,7 @@ const has = (o: object, key: string): boolean => Object.prototype.hasOwnProperty
 export function localText(text: LocalizableString | null | undefined, lang: PluginLang, fallback: string): string {
   if (typeof text === 'string') return text
   if (typeof text !== 'object' || text === null || Array.isArray(text)) return ''
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- manifest protocol key
   if (has(text, '$t')) {
     const key = (text as { $t?: unknown }).$t
     if (typeof key !== 'string' || key === '') return fallback
@@ -104,7 +107,8 @@ export function pluginBadge(snapshot: ContributionsSnapshot, connection: string)
   const id = connection.startsWith('plugin:') ? connection.slice('plugin:'.length) : ''
   if (id === '') return null
   const text = pluginName(id, snapshot.names.get(id), snapshot.langs?.get(id) ?? NO_LANG)
-  return { text, title: `Changed by the plugin ${text} (${cleanText(id, 128)})` }
+  const shownId = cleanText(id, 128)
+  return { text, title: i18n._(msg`Changed by the plugin ${text} (${shownId})`) }
 }
 
 const ITEM_ID = /^plugin:([^:]+):([^:]+)$/
@@ -121,6 +125,7 @@ export function iconDataUrl(bytes: ArrayBuffer): string | null {
   if (bytes.byteLength > MAX_ICON_BYTES) return null
   let binary = ''
   for (const b of new Uint8Array(bytes)) binary += String.fromCharCode(b)
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- data URL, not person text
   return `data:image/svg+xml;base64,${btoa(binary)}`
 }
 
@@ -207,7 +212,7 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
   const shop = env.when.platform === 'shop'
   const lang = p.lang ?? NO_LANG
   const name = pluginName(p.id, p.manifest.name, lang)
-  const stopped = p.state === 'crashed' ? CRASHED_TITLE : p.state === 'blocked' ? (p.blockedLine ?? BLOCKED_TITLE) : null
+  const stopped = p.state === 'crashed' ? i18n._(CRASHED_TITLE) : p.state === 'blocked' ? (p.blockedLine ?? i18n._(BLOCKED_TITLE)) : null
   const text = (value: LocalizableString | null | undefined, max: number, fallback = ''): string => cleanText(localText(value, lang, fallback), max)
   const base = { kind: 'item' as const, plugin: p.id, pluginName: name }
 
@@ -224,7 +229,7 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
       description: text(action.description, MAX_DESCRIPTION_CHARS),
       icon: path === undefined ? null : (p.icons.get(path) ?? null),
       enabled: stopped === null && !tool && whenHolds(action, env.when),
-      title: stopped ?? (tool ? TOOLS_TITLE : null),
+      title: stopped ?? (tool ? i18n._(TOOLS_TITLE) : null),
     }
   }
 
@@ -239,7 +244,7 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
         description: '',
         icon: null,
         enabled: false,
-        title: stopped ?? TOOLS_TITLE,
+        title: stopped ?? i18n._(TOOLS_TITLE),
       }
     }
     const action = findAction(p.manifest, ref)
@@ -309,7 +314,7 @@ export function viewContributions(snapshot: ContributionsSnapshot, env: ViewEnv)
     dockVerbs: [],
     toolbars: [],
     palette: [],
-    words: { toolbars: 'Toolbars', paletteGroup: 'Plugins' },
+    words: { toolbars: i18n._(msg`Toolbars`), paletteGroup: i18n._(msg`Plugins`) },
   }
   for (const p of snapshot.plugins) {
     const part = pluginPart(p, env)

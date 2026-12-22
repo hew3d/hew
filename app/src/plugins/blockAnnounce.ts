@@ -1,4 +1,4 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- a storage key; plugin copy is English only until the feature graduates. */
+/* oxlint-disable lingui/no-unlocalized-strings -- a storage key, written to localStorage; no person string here. */
 /**
  * Which blocks from the plugin list the person has been told of
  * (INDEX-PLAN I47), kept across restarts as `<id>@<version>` keys.

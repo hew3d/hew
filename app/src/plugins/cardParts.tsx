@@ -1,19 +1,21 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin install copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * The parts of an installed plugin's card, shared by Settings > Plugins and
  * the Shop Mode sheet. Everything a plugin wrote is cleaned before it is shown.
  */
 
-import type { CSSProperties, ReactNode } from 'react'
+import { Fragment, type CSSProperties, type ReactNode } from 'react'
+import { t } from '@lingui/core/macro'
+import { Trans } from '@lingui/react/macro'
 import { noteStyle, RemoveControls, RollbackConfirm } from './confirmSheets'
 import { GenericGlyph } from './GenericGlyph'
 import { BlockLink } from './GetPlugins'
-import { cardButton, cardLine, GONE_LINE, installedEntry, rollbackBlockedLine } from './indexList'
-import { permissionText } from './permissionCopy'
+import { cardButton, cardLine, goneLine, installedEntry, rollbackBlockedLine } from './indexList'
+import { permissionText, withoutNetwork } from './permissionCopy'
 import { blockedLine, cleanText } from './pluginText'
 import type { usePluginRows } from './pluginRows'
+import { enabledDependents } from './requires'
 import { buttonStyle } from './styles'
-import { blockOf, type IndexView, type Listed, type PluginInstaller, type PluginManifest } from './types'
+import { blockOf, type IndexView, type Listed, type PluginInstaller, type PluginManifest, type RollbackBlock } from './types'
 
 type Rows = ReturnType<typeof usePluginRows>
 type InstalledListed = Extract<Listed, { kind: 'installed' }>
@@ -39,6 +41,11 @@ export function cardState(view: IndexView | null, l: Listed) {
 }
 type CardState = ReturnType<typeof cardState>
 
+/** The Roll back button's words, with the version it goes back to. */
+function RollBackTo({ version }: { version: string }) {
+  return t`Roll back to ${version}`
+}
+
 /** The blocked line and the offer's line. `said` is set when the card already
  *  says why it is blocked. */
 export function OfferLines({ state, fromList, said = false }: { state: CardState; fromList: boolean; said?: boolean }) {
@@ -59,18 +66,26 @@ export function OfferLines({ state, fromList, said = false }: { state: CardState
 export function ManifestPermissions({ manifest }: { manifest: PluginManifest }) {
   return (
     <details style={{ marginTop: '6px' }}>
-      <summary style={{ cursor: 'pointer' }}>What it can do</summary>
+      <summary style={{ cursor: 'pointer' }}>
+        {t`What it can do`}
+      </summary>
       <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
-        {(manifest.permissions ?? []).map((p) => (
+        {withoutNetwork(manifest.permissions).map((p) => (
           <li key={p}>{permissionText(p)}</li>
         ))}
       </ul>
-      {(manifest.permissions ?? []).length === 0 && <div style={noteStyle}>It asks for no permissions.</div>}
-      {(manifest.optionalPermissions ?? []).length > 0 && (
+      {withoutNetwork(manifest.permissions).length === 0 && (
+        <div style={noteStyle}>
+          {t`It asks for no permissions.`}
+        </div>
+      )}
+      {withoutNetwork(manifest.optionalPermissions).length > 0 && (
         <>
-          <div style={{ ...noteStyle, marginTop: '4px' }}>May ask for later:</div>
+          <div style={{ ...noteStyle, marginTop: '4px' }}>
+            {t`May ask for later:`}
+          </div>
           <ul style={{ margin: 0, paddingInlineStart: '18px', lineHeight: 1.5 }}>
-            {(manifest.optionalPermissions ?? []).map((p) => (
+            {withoutNetwork(manifest.optionalPermissions).map((p) => (
               <li key={p}>{permissionText(p)}</li>
             ))}
           </ul>
@@ -80,12 +95,35 @@ export function ManifestPermissions({ manifest }: { manifest: PluginManifest }) 
   )
 }
 
+/** What is said beside a Roll back that would fail for a reason other than
+ *  the list's block. */
+function rollbackReason(block: Exclude<RollbackBlock, { reason: 'blocked' }>, nameOf: (id: string) => string): string {
+  switch (block.reason) {
+    case 'needs_hew':
+      return t`Cannot roll back: needs a newer Hew.`
+    case 'needs_plugin': {
+      const names = block.names.map(nameOf).join(', ')
+      return t`Cannot roll back: needs ${names}.`
+    }
+    case 'command_name_taken': {
+      const name = cleanText(block.name, 256)
+      return t`Cannot roll back: command name "${name}" is taken.`
+    }
+    case 'dependency_cycle':
+      return t`Cannot roll back: its earlier version and another plugin need each other.`
+  }
+}
+
 /** The card's way forward and back: the offer's button and Roll back, with
  *  the question Roll back asks. `children` sit between the two buttons. */
 export function CardChanges({ rows, row, state, children }: { rows: Rows; row: InstalledListed; state: CardState; children?: ReactNode }) {
-  const { rollingBack, setRollingBack, working, run, stageListed, askRollback, installer } = rows
+  const { rollingBack, setRollingBack, working, running, rollBack, stageListed, askRollback, nameOf } = rows
   const id = row.installed.id
-  const previousBlocked = state.entry?.previousBlocked === true
+  const block = row.rollback_block ?? null
+  const previousBlocked = state.entry?.previousBlocked === true || block?.reason === 'blocked'
+  // `blocked` is said by the list's own line above.
+  const reason = block === null || block.reason === 'blocked' || previousBlocked ? null : rollbackReason(block, nameOf)
+  const noRollback = previousBlocked || reason !== null || running
   const { action } = state
   const gone = rows.list.isGone(id, state.offer)
   const held = working || gone
@@ -101,14 +139,15 @@ export function CardChanges({ rows, row, state, children }: { rows: Rows; row: I
           onRollBack={() => {
             const { id: target, shown } = rollingBack
             setRollingBack(null)
-            void run(async () => void (await installer.rollback(target, shown)), target)
+            void rollBack(target, shown)
           }}
         />
       )}
       {previousBlocked && row.previous_version !== null && (
         <div style={{ ...noteStyle, marginTop: '4px' }}>{rollbackBlockedLine(row.previous_version)}</div>
       )}
-      {gone && <div style={{ marginTop: '4px', color: 'var(--text-primary, #eee)' }}>{GONE_LINE}</div>}
+      {reason !== null && row.previous_version !== null && <div style={{ ...noteStyle, marginTop: '4px', overflowWrap: 'anywhere' }}>{reason}</div>}
+      {gone && <div style={{ marginTop: '4px', color: 'var(--text-primary, #eee)' }}>{goneLine()}</div>}
       <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
         {action !== null && (
           <button type="button" disabled={held} style={buttonStyle(held, !held)} onClick={() => void stageListed(id, action.version)}>
@@ -117,8 +156,8 @@ export function CardChanges({ rows, row, state, children }: { rows: Rows; row: I
         )}
         {children}
         {row.previous_version !== null && (
-          <button type="button" disabled={previousBlocked} style={buttonStyle(previousBlocked)} onClick={() => void askRollback(row.installed)}>
-            Roll back to {row.previous_version}
+          <button type="button" data-rollback={id} disabled={noRollback} style={buttonStyle(noRollback)} onClick={() => void askRollback(row.installed)}>
+            <RollBackTo version={row.previous_version} />
           </button>
         )}
       </div>
@@ -126,22 +165,38 @@ export function CardChanges({ rows, row, state, children }: { rows: Rows; row: I
   )
 }
 
-/** The on/off switch. */
+/** The on/off switch, and what a plugin that cannot be turned on needs. */
 export function EnableSwitch({ rows, row, name, state }: { rows: Rows; row: InstalledListed; name: string; state: CardState }) {
-  const { askToggle } = rows
+  const { askToggle, nameOf } = rows
+  const on = row.installed.enabled
+  // A blocked plugin, or one without what it requires, turns off and not on.
+  const block = on ? null : (row.enable_block ?? null)
+  const needed = block?.names.map(nameOf).join(', ') ?? ''
+  const wrongVersion = block?.wrong_version.map(nameOf).join(', ') ?? ''
   return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label={`Turn ${name} on or off`}
-        checked={row.installed.enabled}
-        // A blocked plugin turns off and not on.
-        disabled={state.blocked && !row.installed.enabled}
-        onChange={(e) => void askToggle(row, e.target.checked)}
-      />
-      <span>{row.installed.enabled ? 'On' : 'Off'}</span>
-    </label>
+    <div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', cursor: 'pointer' }}>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label={t`Turn ${name} on or off`}
+          checked={on}
+          disabled={!on && (state.blocked || block !== null)}
+          onChange={(e) => void askToggle(row, e.target.checked)}
+        />
+        <span>{on ? t`On` : t`Off`}</span>
+      </label>
+      {block !== null && block.names.length > 0 && (
+        <div style={{ ...noteStyle, overflowWrap: 'anywhere' }}>
+          {t`Needs ${needed}`}
+        </div>
+      )}
+      {block !== null && block.wrong_version.length > 0 && (
+        <div style={{ ...noteStyle, overflowWrap: 'anywhere' }}>
+          {t`Needs a different version of ${wrongVersion}`}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -169,21 +224,60 @@ export function CardControls({
 
 /** "Uninstall": the web asks here, the desktop shell in its own dialog. */
 export function Uninstall({ rows, installer, id, label }: { rows: Rows; installer: PluginInstaller; id: string; label: string }) {
-  const { confirming, setConfirming, askRemove, remove } = rows
+  const { confirming, setConfirming, askRemove, remove, items, nameOf } = rows
+  const dependents = enabledDependents(items ?? [], id)
   return (
     <RemoveControls
       id={id}
       label={label}
+      dependents={dependents.map(nameOf)}
       confirming={confirming === id}
       onAsk={() => (installer.tier === 'web' ? askRemove(id) : void remove(id))}
       onKeep={() => setConfirming(null)}
-      onRemove={() => void remove(id)}
+      onRemove={() => void remove(id, dependents.length > 0 ? dependents : undefined)}
     />
   )
 }
 
+/** The refusal at the top of a screen. The plugins an install needs are
+ *  named, and with `onOpen`, one the plugin list has is a link to its card. */
+export function Refusal({ rows, onOpen }: { rows: Rows; onOpen?: (id: string) => void }) {
+  const { error, missing, list, nameOf } = rows
+  if (missing === undefined) return <>{error}</>
+  const listed = list.view === null || list.view.state === 'off' ? [] : list.view.plugins
+  const names = (
+    <>
+      {missing.map((id, i) => (
+        <Fragment key={id}>
+          {i > 0 && ', '}
+          {onOpen !== undefined && listed.some((p) => p.id === id) ? (
+            <a
+              href="#"
+              style={{ color: 'var(--accent-base, #5b8cff)', textDecoration: 'underline' }}
+              onClick={(e) => {
+                e.preventDefault()
+                onOpen(id)
+              }}
+            >
+              {nameOf(id)}
+            </a>
+          ) : (
+            nameOf(id)
+          )}
+        </Fragment>
+      ))}
+    </>
+  )
+  return (
+    <Trans>This needs other plugins first: {names}.</Trans>
+  )
+}
+
 /** What is said of an install Hew cannot read. */
-export const unreadableLine = (reason: string): string => `Hew cannot read this plugin (${cleanText(reason, 200)}). It is left as it is. You can remove it.`
+export function unreadableLine(reason: string): string {
+  const why = cleanText(reason, 200)
+  return t`Hew cannot read this plugin (${why}). It is left as it is. You can remove it.`
+}
 
 /** An install Hew cannot read, which can only be removed. */
 export function UnreadableCard({ rows, installer, id, reason }: { rows: Rows; installer: PluginInstaller; id: string; reason: string }) {

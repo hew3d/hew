@@ -15,5 +15,6 @@ export async function hostStateSource(): Promise<HostStateSource> {
     consoleLines: (id) => m.consoleLines(id),
     subscribeConsole: (id, fn) => m.subscribeConsole(id, fn),
     activity: (id) => m.activity(id),
+    failures: (id) => m.failures(id),
   }
 }

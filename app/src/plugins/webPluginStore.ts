@@ -1,4 +1,4 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- storage names, file names and plugin install copy; English only until the feature graduates. */
+/* oxlint-disable lingui/no-unlocalized-strings -- storage and file names, log lines, and the English detail of refusals: errorCopy.ts words a refusal for a person from its name and args, and an unreadable row's reason stays English inside a translated frame. */
 /**
  * The web build's plugin install store, in the origin-private file system.
  * It keeps the layout the desktop store keeps on disk, under `plugins/`:
@@ -60,6 +60,7 @@
  */
 
 import { appVersionString } from '../buildInfo'
+import { compareVersions } from '../io/followPolicy'
 import { readFileIn, subdir, writeFileIn } from '../io/opfs'
 import { sha256Hex } from '../library/itemFiles'
 import { RemoteFetchError, type RemoteFetcher } from '../library/remoteFetcher'
@@ -73,12 +74,15 @@ import {
   listedFileUrl,
   listSource,
   readCachedList,
+  type CachedList,
 } from './pluginIndex'
 import { catalogPath } from './pluginLangLoad'
+import { enabledDependents, missingRequirements } from './requires'
 import { isLocaleTag, MAX_CATALOG_BYTES, readCatalog, type Messages } from './pluginLocale'
+import { withoutNetwork } from './permissionCopy'
 import { cleanText, compareCodePoints } from './pluginText'
 import { storedZip, storedZipSize } from './storedZip'
-import { blockOf, isDeveloperFolder, type Blocked, ConsentPayload, InstallSource, Installed, Listed, PendingView, PermissionLine, PluginManifest } from './types'
+import { blockOf, isDeveloperFolder, type Blocked, type EnableBlock, type RollbackBlock, ConsentPayload, InstallSource, Installed, Listed, PendingView, PermissionLine, PluginManifest } from './types'
 
 /** The package's `en` and default catalogs for the consent sheet, as the
  *  JSON the kernel takes, or undefined when there are none. One that is
@@ -187,7 +191,13 @@ export interface WebPluginStore {
   /** `shown` is `recordFingerprint` of the record the person was shown when
    *  turning a plugin on; the call refuses `plugin_changed` if it differs. */
   setEnabled(id: string, enabled: boolean, shown?: string): Promise<string[]>
-  uninstall(id: string): Promise<void>
+  /** `shown` is the dependents the person was told would be turned off; the
+   *  call refuses `plugin_changed` if it would turn off any other. */
+  uninstall(id: string, shown?: readonly string[]): Promise<void>
+  /** The consent sheet for `token` is open. True when the install can still
+   *  be made: it is then held and does not expire. False when it is unknown,
+   *  replaced, expired before it was held, or what is installed changed. */
+  holdPending(token: string): Promise<boolean>
   /** `shown` is `rollbackFingerprint` of the two records the person was
    *  shown; the call refuses `plugin_changed` if either differs. */
   rollback(id: string, shown?: string): Promise<Installed>
@@ -340,7 +350,7 @@ function checkedRel(rel: string): string[] {
     /^[\x20-\x7e]+$/.test(rel) &&
     !/[\\:]/.test(rel) &&
     segments.every((s) => s !== '' && s !== '.' && s !== '..')
-  if (!ok) throw new PluginError('package_path_invalid', `The package holds "${rel}", which is not a file name Hew accepts.`)
+  if (!ok) throw new PluginError('package_path_invalid', `The package holds "${rel}", which is not a file name Hew accepts.`, { path: rel })
   return segments
 }
 
@@ -373,13 +383,14 @@ function sameJson(a: unknown, b: unknown): boolean {
 }
 
 function notInstalled(id: string): PluginError {
-  return new PluginError('not_installed', `"${id}" is not installed.`)
+  return new PluginError('not_installed', `"${id}" is not installed.`, { id })
 }
 
 function unreadableError(id: string, reason: string): PluginError {
   return new PluginError(
     'installed_unreadable',
     `Hew cannot read the record of "${id}" (${reason}). A newer Hew may have written it; it is left as it is.`,
+    { id, reason },
   )
 }
 
@@ -606,6 +617,13 @@ function recordBytes(record: Installed): Uint8Array {
 }
 
 /** Reads and checks a record. Throws `Unreadable` with a reason. */
+function dropNetwork(id: string, names: string[]): string[] {
+  const kept = withoutNetwork(names)
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- a log line.
+  if (kept.length !== names.length) console.warn(`plugin ${id}: dropped a stored network permission grant`)
+  return kept
+}
+
 function parseRecord(id: string, bytes: Uint8Array): Installed {
   let value: unknown
   try {
@@ -637,7 +655,9 @@ function parseRecord(id: string, bytes: Uint8Array): Installed {
   if (!strings(optional)) throw new Unreadable('optional_granted is not a list')
   return {
     ...(o as Installed),
-    optional_granted: optional,
+    // An earlier build granted `network:` permissions, which Hew does not have.
+    grant: dropNetwork(id, o.grant),
+    optional_granted: dropNetwork(id, optional),
     startup_allowed: o.startup_allowed === true,
     signer: typeof o.signer === 'string' ? o.signer : null,
   }
@@ -653,6 +673,8 @@ interface Pending {
   /** The installed record as it was at stage time, to notice a change. */
   previousJson: string | null
   createdAt: number
+  /** A consent sheet is open on it, so it does not expire. */
+  held?: boolean
   /** What the record says this version was installed from. */
   origin: { package_sha256?: string; index_commit?: string }
 }
@@ -714,8 +736,11 @@ function folderRefused(path: string): PluginError {
   )
 }
 
+/** What the too-large message names. */
+const PACKAGE_LIMITS = { files: MAX_PACKAGE_ENTRIES, file_mb: MAX_ENTRY_BYTES >> 20, total_mb: MAX_PACKAGE_BYTES >> 20 }
+
 function folderTooLarge(): PluginError {
-  return new PluginError('package_too_large', 'This folder is too large to install as a plugin: at most 4,096 files, 32 MB in one file and 64 MB in all.')
+  return new PluginError('package_too_large', 'This folder is too large to install as a plugin: at most 4,096 files, 32 MB in one file and 64 MB in all.', { what: 'folder', ...PACKAGE_LIMITS })
 }
 
 /**
@@ -762,7 +787,7 @@ export async function packFolder(dir: FileSystemDirectoryHandle): Promise<Uint8A
   let read = 0
   for (const f of files) {
     const changed = (): PluginError =>
-      new PluginError('package_unreadable', `"${cleanText(f.path, 200)}" changed while Hew was reading the folder. Try again.`)
+      new PluginError('package_unreadable', `"${cleanText(f.path, 200)}" changed while Hew was reading the folder. Try again.`, { why: 'changed', path: f.path })
     const file = await f.handle.getFile()
     // The size is checked before any byte is read: a file that grew since it
     // was measured is refused unread.
@@ -843,6 +868,7 @@ function checkCommandNames(manifest: PluginManifest, rows: readonly { installed:
     throw new PluginError(
       'command_name_taken',
       `Another installed plugin already has a command named "${cleanText(name, 256)}". Rename this plugin's command.`,
+      { command: cleanText(name, 256) },
     )
   }
 }
@@ -991,6 +1017,9 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       throw new Unreadable(toPluginError(e).message, false, installed)
     }
     if (manifest.id !== id) throw new Unreadable(`its manifest names "${manifest.id}"`)
+    // Read all the same, but without what is never offered or shown.
+    if (manifest.permissions !== undefined) manifest.permissions = withoutNetwork(manifest.permissions)
+    if (manifest.optionalPermissions !== undefined) manifest.optionalPermissions = withoutNetwork(manifest.optionalPermissions)
     return { installed, manifest }
   }
 
@@ -1022,7 +1051,8 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         const prev = await subdir(folder, PREVIOUS, false)
         if (prev !== null) {
           try {
-            previousVersion = (await readIn(prev, id)).installed.version
+            const kept = (await readIn(prev, id)).installed.version
+            if (compareVersions(kept, installed.version) < 0) previousVersion = kept
           } catch {
             previousVersion = null
           }
@@ -1055,11 +1085,117 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
     }
   }
 
-  async function dependentsOf(id: string): Promise<string[]> {
-    return (await readable())
-      .filter((p) => p.installed.enabled && (p.manifest.requires ?? []).some((r) => r.id === id))
-      .map((p) => p.installed.id)
-      .sort()
+  type Row = { installed: Installed; manifest: PluginManifest }
+
+  /** The kernel's refusal of `manifest` against `rows`, or null. */
+  async function refusalOf(manifest: PluginManifest, source: InstallSource, rows: readonly Row[]): Promise<PluginError | null> {
+    const wasm = await deps.wasm()
+    try {
+      wasm.plugin_install_check(JSON.stringify(manifest), JSON.stringify(source), hewVersion(), JSON.stringify(rows))
+      return null
+    } catch (e) {
+      return toPluginError(e)
+    }
+  }
+
+  /** The requirements of `manifest` that `rows` do not meet, as the kernel
+   *  judges each range: what `store::enable_block` answers. */
+  async function unmetRequirements(manifest: PluginManifest, source: InstallSource, rows: readonly Row[]) {
+    const names = missingRequirements(rows, manifest)
+    const wrongVersion: string[] = []
+    let error: PluginError | null = null
+    for (const required of manifest.requires ?? []) {
+      if (names.includes(required.id)) continue
+      const refused = await refusalOf({ ...manifest, requires: [required] }, source, rows.filter((r) => r.installed.id === required.id))
+      // Only the version range is asked about here; what else the check
+      // says of an install does not stop an installed plugin turning on.
+      if (refused?.refusal === 'dependency_missing') {
+        wrongVersion.push(required.id)
+        error = refused
+      }
+    }
+    return { names, wrongVersion, error }
+  }
+
+  /** Refuses `dependency_missing` unless each plugin `manifest` requires is
+   *  installed, on, and at a version its range admits. */
+  async function checkCanEnable(manifest: PluginManifest, source: InstallSource): Promise<void> {
+    if ((manifest.requires ?? []).length === 0) return
+    const { names, error } = await unmetRequirements(manifest, source, await readable())
+    if (names.length > 0) {
+      throw new PluginError('dependency_missing', `This needs other plugins first: ${names.join(', ')}.`, { names })
+    }
+    if (error !== null) throw error
+  }
+
+  /** Why Roll back to `before` would be refused: `rollback`'s checks, in its
+   *  order. */
+  async function rollbackBlock(id: string, before: Row, rows: readonly Row[], list: CachedList | null): Promise<RollbackBlock | null> {
+    const { installed, manifest } = before
+    if (list !== null && !isDeveloperFolder(installed.source) && blockFor(list, id, installed.version) !== null) return { reason: 'blocked' }
+    const refused = await refusalOf(manifest, installed.source, rows)
+    if (refused !== null) {
+      if (refused.refusal === 'hew_version_unsupported') return { reason: 'needs_hew' }
+      if (refused.refusal === 'dependency_cycle') return { reason: 'dependency_cycle' }
+      if (refused.refusal !== 'dependency_missing') return null
+      const names: string[] = []
+      for (const required of manifest.requires ?? []) {
+        const one = await refusalOf({ ...manifest, requires: [required] }, installed.source, rows)
+        if (one?.refusal === 'dependency_missing') names.push(required.id)
+      }
+      return { reason: 'needs_plugin', names }
+    }
+    const name = commandNameTaken(manifest, rows)
+    return name === null ? null : { reason: 'command_name_taken', name }
+  }
+
+  /** The listed rows, each installed one saying what would be refused of its
+   *  switch and Roll back. */
+  async function listWithBlocks(): Promise<Listed[]> {
+    const listed = await listNow()
+    const rows = listed.flatMap((l) => (l.kind === 'installed' ? [{ installed: l.installed, manifest: l.manifest }] : []))
+    const cached = await readCachedList(await opfsRoot())
+    const plugins = await pluginsDir(false)
+    const out: Listed[] = []
+    for (const l of listed) {
+      if (l.kind !== 'installed') {
+        out.push(l)
+        continue
+      }
+      const { installed, manifest } = l
+      let enable_block: EnableBlock | null = null
+      if (!installed.enabled && (manifest.requires ?? []).length > 0) {
+        const { names, wrongVersion } = await unmetRequirements(manifest, installed.source, rows)
+        if (names.length > 0 || wrongVersion.length > 0) enable_block = { reason: 'needs_plugin', names, wrong_version: wrongVersion }
+      }
+      let rollback_block: RollbackBlock | null = null
+      if (l.previous_version !== null && plugins !== null) {
+        const current = await subdir(plugins, installed.id, false)
+        const previous = current === null ? null : await subdir(current, PREVIOUS, false)
+        if (previous !== null) rollback_block = await rollbackBlock(installed.id, await readIn(previous, installed.id), rows, cached)
+      }
+      out.push({ ...l, enable_block, rollback_block })
+    }
+    return out
+  }
+
+  /** Turns off the turned-on plugins that require `id`, and answers their ids. */
+  async function turnOffDependents(id: string): Promise<string[]> {
+    const off = enabledDependents(await readable(), id)
+    for (const dependent of off) {
+      const { installed: record } = await installedNow(dependent)
+      record.enabled = false
+      await writeRecord(record)
+    }
+    return off
+  }
+
+  /** Writes an installed plugin's record. */
+  async function writeRecord(record: Installed): Promise<void> {
+    const plugins = await pluginsDir(false)
+    const folder = plugins === null ? null : await subdir(plugins, record.id, false)
+    if (folder === null) throw notInstalled(record.id)
+    await writeFileIn(folder, INSTALLED_FILE, recordBytes(record))
   }
 
   /** Removes the staged installs of `id`. A `.old` copy is not one: it is a
@@ -1227,7 +1363,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
     for (const f of parsed.files) {
       const end = f.offset + f.size
       if (!Number.isSafeInteger(f.offset) || !Number.isSafeInteger(f.size) || f.offset < 0 || f.size < 0 || end > bytes.length) {
-        throw new PluginError('package_unreadable', `This file is not a plugin package Hew can read (${f.path} is out of range).`)
+        throw new PluginError('package_unreadable', `This file is not a plugin package Hew can read (${f.path} is out of range).`, { why: 'unreadable' })
       }
       files.set(f.path, bytes.slice(f.offset, end))
     }
@@ -1242,7 +1378,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       throw toPluginError(e)
     }
     if (!sameJson(manifest, parsed.manifest)) {
-      throw new PluginError('package_unreadable', 'This file is not a plugin package Hew can read (its manifest is not the one it lists).')
+      throw new PluginError('package_unreadable', 'This file is not a plugin package Hew can read (its manifest is not the one it lists).', { why: 'unreadable' })
     }
     if (from.kind === 'index' && (manifest.id !== from.id || manifest.version !== from.version)) {
       throw entryMismatch()
@@ -1298,8 +1434,10 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
 
     const plugins = await pluginsDir(false)
     if (plugins !== null) await clearStaging(plugins, id)
-    // One waiting install per plugin: a newer one replaces the older.
-    for (const [t, other] of pendings) if (other.id === id) pendings.delete(t)
+    // One waiting install per plugin: a newer one replaces the older, and
+    // this tab's sheets hear of it.
+    let replaced = false
+    for (const [t, other] of pendings) if (other.id === id) replaced = pendings.delete(t)
     const token = newToken()
     pendings.set(token, {
       id,
@@ -1312,10 +1450,33 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       createdAt: now(),
       origin,
     })
+    if (replaced) listeners.forEach((l) => l())
     return { token, consent }
   }
 
+  const expired = (p: Pending, at: number): boolean => p.held !== true && at - p.createdAt > PENDING_TTL_MS
+
+  /** What is installed under a pending install's id, as `list` answers now. */
+  async function replacing(p: Pending) {
+    const all = await listNow()
+    const rows = all.flatMap((l) => (l.kind === 'installed' ? [{ installed: l.installed, manifest: l.manifest }] : []))
+    const row = all.find((l) => (l.kind === 'installed' ? l.installed.id : l.id) === p.id)
+    const unreadable = row?.kind === 'unreadable' && !incomplete.has(p.id) && !refusedManifest.has(p.id) ? row.reason : null
+    const record = row?.kind === 'installed' ? row.installed : refusedManifest.get(p.id)
+    const json = record === undefined ? null : comparable(record)
+    return { rows, unreadable, json }
+  }
+
   return {
+    holdPending: (token) =>
+      reading(async () => {
+        const p = pendings.get(token)
+        if (p === undefined || expired(p, now())) return false
+        const nowIs = await replacing(p)
+        p.held = nowIs.unreadable === null && nowIs.json === p.previousJson
+        return p.held
+      }),
+
     async stageIndex(id, version) {
       const list = listSource(deps)
       // What to fetch is decided under the lock; the download is not made
@@ -1326,7 +1487,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         if (cached === null) throw notOnList()
         const wasm = await deps.wasm()
         if (wasm.plugin_list_stage === undefined) {
-          throw new PluginError('unsupported', 'This build of Hew cannot read the plugin list.')
+          throw new PluginError('unsupported', 'This build of Hew cannot read the plugin list.', { what: 'list' })
         }
         const installed = JSON.stringify(installedStates(await listNow()))
         return JSON.parse(wasm.plugin_list_stage(cached.text, installed, hewVersion(), id, version)) as StageTarget
@@ -1389,7 +1550,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
 
     list: () =>
       reading(async (recovered) => {
-        const rows = await listNow()
+        const rows = await listWithBlocks()
         if (recovered) await sweep()
         return rows
       }),
@@ -1397,10 +1558,10 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
     stageFile: (file) =>
       serial(async () => {
         if (!file.name.toLowerCase().endsWith('.hewplugin')) {
-          throw new PluginError('package_unreadable', 'This file is not a plugin package. Plugin packages end in .hewplugin.')
+          throw new PluginError('package_unreadable', 'This file is not a plugin package. Plugin packages end in .hewplugin.', { why: 'not_hewplugin' })
         }
         if (file.size > MAX_PACKAGE_BYTES) {
-          throw new PluginError('package_too_large', 'This package is too large.')
+          throw new PluginError('package_too_large', 'This package is too large.', PACKAGE_LIMITS)
         }
         return stagePackage(new Uint8Array(await file.arrayBuffer()), { kind: 'file', name: file.name })
       }),
@@ -1420,22 +1581,16 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         pendings.delete(token)
         if (!accept) return null
         const at = now()
-        if (at - p.createdAt > PENDING_TTL_MS) {
+        if (expired(p, at)) {
           throw new PluginError('pending_expired', 'This install waited too long for an answer. Start it again.')
         }
         // What was installed may have changed since the sheet was shown: the
         // same checks run again, before anything is written.
         const wasm = await deps.wasm()
-        const all = await listNow()
-        const rows = all.flatMap((l) => (l.kind === 'installed' ? [{ installed: l.installed, manifest: l.manifest }] : []))
+        const { rows, unreadable, json: nowJson } = await replacing(p)
         wasm.plugin_install_check(JSON.stringify(p.manifest), JSON.stringify(p.source), hewVersion(), JSON.stringify(rows))
         checkCommandNames(p.manifest, rows)
-        const nowRow = all.find((l) => (l.kind === 'installed' ? l.installed.id : l.id) === p.id)
-        if (nowRow?.kind === 'unreadable' && !incomplete.has(p.id) && !refusedManifest.has(p.id)) {
-          throw unreadableError(p.id, nowRow.reason)
-        }
-        const nowRecord = nowRow?.kind === 'installed' ? nowRow.installed : refusedManifest.get(p.id)
-        const nowJson = nowRecord === undefined ? null : comparable(nowRecord)
+        if (unreadable !== null) throw unreadableError(p.id, unreadable)
         if (nowJson !== p.previousJson) {
           throw new PluginError('pending_stale', 'This plugin changed while the install was waiting. Start the install again.')
         }
@@ -1474,49 +1629,27 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
 
     setEnabled: (id, enabled, shown) =>
       serial(async () => {
-        const plugins = (await pluginsDir(false)) as FileSystemDirectoryHandle | null
-        const { installed } = await installedNow(id)
+        const { installed, manifest } = await installedNow(id)
         if (enabled && shown !== undefined && recordFingerprint(installed) !== shown) throw pluginChanged()
         const block = enabled ? blockOf(installed) : null
         if (block !== null) throw blockedError(block.reason)
-        const write = async (record: Installed): Promise<void> => {
-          const folder = await subdir(plugins as FileSystemDirectoryHandle, record.id, false)
-          if (folder === null) throw notInstalled(record.id)
-          await writeFileIn(folder, INSTALLED_FILE, recordBytes(record))
-        }
+        if (enabled && !installed.enabled) await checkCanEnable(manifest, installed.source)
         installed.enabled = enabled
         if (enabled) installed.startup_allowed = true
-        await write(installed)
-        const also: string[] = []
-        if (!enabled) {
-          const queue = [id]
-          while (queue.length > 0) {
-            const off = queue.pop() as string
-            for (const dependent of await dependentsOf(off)) {
-              const { installed: record } = await installedNow(dependent)
-              record.enabled = false
-              await write(record)
-              also.push(dependent)
-              queue.push(dependent)
-            }
-          }
-        }
+        await writeRecord(installed)
+        const also = enabled ? [] : await turnOffDependents(id)
         notify()
         return also
       }),
 
-    uninstall: (id) =>
+    uninstall: (id, shown) =>
       serial(async () => {
         checkedId(id)
         const plugins = await pluginsDir(false)
-        if (plugins === null || (await subdir(plugins, id, false)) === null) throw notInstalled(id)
-        const dependents = await dependentsOf(id)
-        if (dependents.length > 0) {
-          throw new PluginError(
-            'dependency_missing',
-            `This needs other plugins first, or other plugins still need it: ${dependents.join(', ')}.`,
-          )
-        }
+        // Gone already: there is nothing left to do.
+        if (plugins === null || (await subdir(plugins, id, false)) === null) return
+        if (shown !== undefined && enabledDependents(await readable(), id).some((d) => !shown.includes(d))) throw pluginChanged()
+        await turnOffDependents(id)
         await purge(id)
         notify()
       }),
@@ -1527,7 +1660,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         const plugins = (await pluginsDir(false)) as FileSystemDirectoryHandle
         const current = (await subdir(plugins, id, false)) as FileSystemDirectoryHandle
         const previous = await subdir(current, PREVIOUS, false)
-        if (previous === null) throw new PluginError('no_previous_version', `"${id}" has no earlier version to go back to.`)
+        if (previous === null) throw new PluginError('no_previous_version', `"${id}" has no earlier version to go back to.`, { id })
         try {
           return await readIn(previous, id)
         } catch (e) {
@@ -1542,7 +1675,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         const plugins = (await pluginsDir(false)) as FileSystemDirectoryHandle
         const current = (await subdir(plugins, id, false)) as FileSystemDirectoryHandle
         const previous = await subdir(current, PREVIOUS, false)
-        if (previous === null) throw new PluginError('no_previous_version', `"${id}" has no earlier version to go back to.`)
+        if (previous === null) throw new PluginError('no_previous_version', `"${id}" has no earlier version to go back to.`, { id })
         let before: Installed
         let beforeManifest: PluginManifest
         try {
@@ -1633,7 +1766,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         const { installed, manifest } = await installedNow(id)
         const wasm = await deps.wasm()
         if (typeof wasm.plugin_grant_lines !== 'function') {
-          throw new PluginError('unsupported', 'This build of Hew cannot say what a permission would allow.')
+          throw new PluginError('unsupported', 'This build of Hew cannot say what a permission would allow.', { what: 'permission' })
         }
         let parsed: unknown
         try {
@@ -1659,7 +1792,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         let at = (await subdir(plugins, id, false)) as FileSystemDirectoryHandle
         for (const s of [FILES, ...segments.slice(0, -1)]) {
           const next = await subdir(at, s, false)
-          if (next === null) throw new PluginError('package_path_invalid', `The package holds "${rel}", which is not a file name Hew accepts.`)
+          if (next === null) throw new PluginError('package_path_invalid', `The package holds "${rel}", which is not a file name Hew accepts.`, { path: rel })
           at = next
         }
         const name = segments[segments.length - 1]
@@ -1668,7 +1801,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
           if (maxBytes !== undefined) size = (await (await at.getFileHandle(name)).getFile()).size
           if (maxBytes === undefined || size <= maxBytes) return await readFileIn(at, name)
         } catch {
-          throw new PluginError('package_path_invalid', `The package holds "${rel}", which is not a file name Hew accepts.`)
+          throw new PluginError('package_path_invalid', `The package holds "${rel}", which is not a file name Hew accepts.`, { path: rel })
         }
         throw new PluginError('package_too_large', `"${rel}" is larger than ${maxBytes} bytes.`)
       }),
@@ -1733,11 +1866,12 @@ function makeStorage(ctx: StorageCtx): WebPluginStorage {
     new PluginError(
       'storage_quota',
       `This plugin's saved data would pass ${MAX_PLUGIN_DATA_BYTES >> 20} MB in all, the most a plugin may keep.`,
+      { limit_mb: MAX_PLUGIN_DATA_BYTES >> 20 },
     )
   const quota = (): PluginError =>
-    new PluginError('storage_quota', `This plugin's saved data would pass ${MAX_STORAGE_BYTES >> 20} MB, the most a plugin may keep.`)
+    new PluginError('storage_quota', `This plugin's saved data would pass ${MAX_STORAGE_BYTES >> 20} MB, the most a plugin may keep.`, { limit_mb: MAX_STORAGE_BYTES >> 20 })
   const ioFailed = (): PluginError =>
-    new PluginError('io', "Hew could not write this plugin's saved data. The disk or browser storage may be full or unavailable.")
+    new PluginError('io', "Hew could not write this plugin's saved data. The disk or browser storage may be full or unavailable.", { what: 'saved_data' })
   const unreadable = (): PluginError =>
     new PluginError('storage_unreadable', "Hew cannot read this plugin's saved data; it is left as it is.")
 

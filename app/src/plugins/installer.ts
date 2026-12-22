@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- command names, storage names and plugin install copy; English only until the feature graduates. */
 /**
  * The Plugins pane's only door to the install store. On the desktop it calls
  * the shell's `plugin_*` commands; in the browser it uses the OPFS store
@@ -43,6 +42,7 @@ const MIME: Record<string, string> = {
   jpeg: 'image/jpeg',
   gif: 'image/gif',
   webp: 'image/webp',
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- MIME type
   svg: 'image/svg+xml',
 }
 
@@ -92,6 +92,7 @@ export function makeDesktopInstaller(deps: DesktopDeps = {}): PluginInstaller & 
     },
     stageFile: () => Promise.reject(new Error('On the desktop, packages are chosen with the file picker.')),
     commit: (token, accept) => call<Installed | null>('plugin_commit', { token, accept }),
+    holdPending: (token) => call<boolean>('plugin_hold_pending', { token }),
     setEnabled: (id, enabled) => call<string[]>('plugin_set_enabled', { id, enabled }),
     async uninstall(id) {
       await call<void>('plugin_uninstall', { id })
@@ -188,9 +189,10 @@ export function makeWebInstaller(deps: WebPluginDeps): PluginInstaller & GrantCa
       ? { stageFolder: (dir: FileSystemDirectoryHandle) => store.stageFolder(dir) }
       : {}),
     commit: (token, accept) => store.commit(token, accept),
+    holdPending: (token) => store.holdPending(token),
     setEnabled: (id, enabled, shown) => store.setEnabled(id, enabled, shown),
-    async uninstall(id) {
-      await store.uninstall(id)
+    async uninstall(id, shown = []) {
+      await store.uninstall(id, shown)
       removePluginUiState(id)
     },
     rollback: (id, shown) => store.rollback(id, shown),

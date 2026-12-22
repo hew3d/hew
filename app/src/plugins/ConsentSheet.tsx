@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin install copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * ConsentSheet — what a plugin would be allowed to do, shown before it is
  * installed. A modal over whatever opened it (the Library's Plugins side, or
@@ -30,25 +29,18 @@
 
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { i18n, type MessageDescriptor } from '@lingui/core'
+import { msg, t } from '@lingui/core/macro'
 import { useCheckSources } from '../settings/checkSources'
-import { permissionText } from './permissionCopy'
+import { consentLine, permissionText } from './permissionCopy'
 import { PathText } from './pathText'
+import { longWindowWarning, useWindowWarning, WarningBox, WINDOW_CAN_SEND } from './windowWarningParts'
 import { cleanText, listedLine, MAX_NAME_CHARS } from './pluginText'
 import { buttonStyle } from './styles'
 import type { ConsentPayload, PermissionLine } from './types'
 import { useSheetZ } from '../panels/sheetZ'
 
-/** The fixed line for a package no one has signed. Kept in step with
- *  `UNSIGNED_LINE` in `crates/plugin-host`. */
-export const UNSIGNED_LINE = 'Unsigned. Hew cannot tell who made this.'
-
-/** The review's line in place of the replaces line. Kept in step with
- *  `REVIEW_LINE` in `crates/plugin-host`. */
-export const REVIEW_LINE = "This plugin's folder now asks for different permissions."
-
-/** The line for a manifest that declares a window. Kept in step with
- *  `WINDOWS_LINE` in `crates/plugin-host`. */
-export const WINDOWS_LINE = 'Shows its own windows and panels'
+export { REVIEW_LINE, UNSIGNED_LINE } from './permissionCopy'
 
 export interface ConsentSheetProps {
   consent: ConsentPayload
@@ -62,6 +54,8 @@ export interface ConsentSheetProps {
    *  the warnings its result triggers, as the kernel wrote them. Only
    *  `consent.name` and `consent.version` are used besides. */
   grant?: { added: PermissionLine[]; warnings: string[] }
+  /** The pending install is gone or stale: accepting is off. */
+  lost?: boolean
 }
 
 const sectionTitle: CSSProperties = {
@@ -80,6 +74,7 @@ export const MAX_LINES_SHOWN = 12
 function Lines({ lines, highlight }: { lines: PermissionLine[]; highlight?: boolean }) {
   const [all, setAll] = useState(false)
   const shown = all ? lines : lines.slice(0, MAX_LINES_SHOWN)
+  const total = lines.length
   return (
     <>
       <ul style={listStyle}>
@@ -89,20 +84,20 @@ function Lines({ lines, highlight }: { lines: PermissionLine[]; highlight?: bool
             data-permission={l.name}
             style={highlight ? { background: 'var(--accent-tint-15, rgba(91,140,255,0.15))', borderRadius: '3px' } : undefined}
           >
-            {permissionText(l.name, l.text)}
+            <bdi>{permissionText(l.name, l.text)}</bdi>
           </li>
         ))}
       </ul>
       {lines.length > shown.length && (
         <button type="button" onClick={() => setAll(true)} style={{ ...buttonStyle(), marginTop: '6px' }}>
-          Show all {lines.length}
+          {t`Show all ${total}`}
         </button>
       )}
     </>
   )
 }
 
-function Section({ heading, children }: { heading: string; children: ReactNode }) {
+function Section({ heading, children }: { heading: ReactNode; children: ReactNode }) {
   return (
     <>
       <h3 style={sectionTitle}>{heading}</h3>
@@ -111,7 +106,12 @@ function Section({ heading, children }: { heading: string; children: ReactNode }
   )
 }
 
-export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error = null, grant }: ConsentSheetProps) {
+/** Said when nothing can be installed from an open sheet any more. */
+export const CHANGED_LINE: MessageDescriptor = msg`This plugin changed while this was open. Choose it again.`
+
+export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error = null, grant, lost = false }: ConsentSheetProps) {
+  // A refusal the commit itself gave says more than the lost hold after it.
+  const problem = error ?? (lost && !busy ? i18n._(CHANGED_LINE) : null)
   const zIndex = useSheetZ()
   const checks = useCheckSources()
   const sheet = useRef<HTMLDivElement>(null)
@@ -173,6 +173,13 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
   }, [])
 
   const { source, update } = consent
+  const pluginName = consent.name
+  const pluginVersion = consent.version
+  const pluginId = consent.id
+  const replacedName = consent.replaces?.name ?? ''
+  const replacedVersion = consent.replaces?.version ?? ''
+  const kind = source.kind
+  const fromVersion = update?.from_version ?? ''
   const review = consent.review === true
   const updating = update !== null
   // The same version over itself: a reinstall, not an update.
@@ -187,45 +194,57 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
   const keptSections = (
     <>
       {(!reviewChanges || keptPermissions.length > 0) && (
-        <Section heading={reviewChanges ? 'It keeps' : 'It can'}>
+        <Section heading={reviewChanges ? t`It keeps` : t`It can`}>
           {keptPermissions.length > 0 ? (
             <Lines lines={keptPermissions} />
           ) : (
-            <div style={{ color: 'var(--text-faint, #888)' }}>It asks for no permissions.</div>
+            <div style={{ color: 'var(--text-faint, #888)' }}>
+              {t`It asks for no permissions.`}
+            </div>
           )}
         </Section>
       )}
       {keptOptional.length > 0 && (
-        <Section heading="May ask for later">
+        <Section heading={t`May ask for later`}>
           <Lines lines={keptOptional} />
         </Section>
       )}
     </>
   )
+  // The window warning is listed with what is new when the installed version
+  // had no window. A folder review says it then and at no other time.
+  const windowLine = longWindowWarning(useWindowWarning())
+  const sheetWarnings = (codes: readonly string[]): string[] =>
+    codes.flatMap((w) => (w !== WINDOW_CAN_SEND ? [w] : windowLine === null ? [] : [windowLine]))
+  const newWindow = update?.windows_newly === true
+  const others = consent.warnings.filter((w) => w !== WINDOW_CAN_SEND)
+  const newWarnings = newWindow ? sheetWarnings(consent.warnings.filter((w) => w === WINDOW_CAN_SEND)) : []
   const removed = update?.removed ?? []
   const removedOptional = update?.removed_optional ?? []
   // A folder copied in on the web is a file the store marks as a folder.
   const copied = source.kind === 'file' && source.origin === 'folder'
-  const sourceText = copied
-    ? 'Copied from a folder'
-    : source.kind === 'file'
-      ? 'From file'
-      : source.kind === 'dir'
-        ? 'Developer folder'
-        : source.kind === 'index'
-          ? listedLine(consent.listed ?? source.url)
-          : `From ${source.kind}`
+  const sourceText: ReactNode = copied ? (
+    t`Copied from a folder`
+  ) : source.kind === 'file' ? (
+    t`From file`
+  ) : source.kind === 'dir' ? (
+    t`Developer folder`
+  ) : source.kind === 'index' ? (
+    listedLine(consent.listed ?? source.url)
+  ) : (
+    t`From ${kind}`
+  )
   const granting = grant !== undefined
   const title = granting
-    ? 'Allow more for this plugin?'
+    ? t`Allow more for this plugin?`
     : review
-    ? "Allow this plugin's changes?"
+    ? t`Allow this plugin's changes?`
     : again
-      ? `Install ${consent.name} again?`
+      ? t`Install ${pluginName} again?`
       : updating
-        ? `Update ${consent.name}?`
-        : `Install ${consent.name}?`
-  const accept = review || granting ? 'Allow' : updating && !again ? 'Update' : 'Install'
+        ? t`Update ${pluginName}?`
+        : t`Install ${pluginName}?`
+  const accept = review || granting ? t`Allow` : updating && !again ? t`Update` : t`Install`
 
   return createPortal(
     <div
@@ -266,43 +285,27 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
             {title}
           </h2>
           <div style={{ color: 'var(--text-faint, #888)', marginTop: '2px', overflowWrap: 'anywhere' }}>
-            {review ? `${consent.name}, version ${consent.version}` : `Version ${consent.version}`}
+            {review ? t`${pluginName}, version ${pluginVersion}` : t`Version ${pluginVersion}`}
           </div>
           {/* Hew's own line, small: the id tells apart a plugin that calls itself by another's name. */}
           <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', marginTop: '2px', overflowWrap: 'anywhere' }}>
-            {`ID: ${consent.id}`}
+            {t`ID: ${pluginId}`}
           </div>
           {granting && (
             <>
               <div data-consent="grant-plugin" style={{ marginTop: '8px' }}>
-                <PathText label="Plugin" value={consent.name} max={MAX_NAME_CHARS} />
+                <PathText label={t`Plugin`} value={consent.name} max={MAX_NAME_CHARS} />
               </div>
-              <Section heading="It would also be able to">
+              <Section heading={t`It would also be able to`}>
                 {grant.added.length > 0 ? (
                   <Lines lines={grant.added} highlight />
                 ) : (
-                  <div style={{ color: 'var(--text-faint, #888)' }}>Nothing new.</div>
+                  <div style={{ color: 'var(--text-faint, #888)' }}>
+                    {t`Nothing new.`}
+                  </div>
                 )}
               </Section>
-              {grant.warnings.length > 0 && (
-                <div
-                  role="group"
-                  aria-label="Warnings from Hew"
-                  data-consent="warnings"
-                  style={{
-                    marginTop: '12px',
-                    padding: '8px 10px',
-                    border: '1px solid var(--status-warning, #e8c84a)',
-                    borderRadius: '6px',
-                    background: 'color-mix(in srgb, var(--status-warning, #e8c84a) 14%, transparent)',
-                    color: 'var(--text-primary, #eee)',
-                  }}
-                >
-                  {grant.warnings.map((w) => (
-                    <div key={w}>{w}</div>
-                  ))}
-                </div>
-              )}
+              <WarningBox lines={sheetWarnings(grant.warnings)} />
             </>
           )}
           {!granting && (<>
@@ -312,105 +315,103 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
             </div>
             {source.kind === 'index' && checks && (
               <div data-consent="start-check" style={{ color: 'var(--text-faint, #888)', fontSize: '12px' }}>
-                Hew checks the plugin list when it starts. You can turn that off in Settings &gt; Plugins.
+                {t`Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins.`}
               </div>
             )}
-            {copied && source.name !== '' && <PathText label="Folder name" value={source.name} />}
+            {copied && source.name !== '' && <PathText label={t`Folder name`} value={source.name} />}
             {source.kind === 'file' && !copied && source.name !== '' && (
               <div style={{ color: 'var(--text-faint, #888)', fontSize: '12px' }}>{cleanText(source.name, 128)}</div>
             )}
-            {source.kind === 'dir' && <PathText label="Folder" value={source.path} max={512} />}
+            {source.kind === 'dir' && <PathText label={t`Folder`} value={source.path} max={512} />}
             {source.kind === 'dir' && (
               <div style={{ color: 'var(--text-faint, #888)', fontSize: '12px' }}>
-                The files in this folder can change after you install.
+                {consentLine('folder_can_change')}
               </div>
             )}
             {consent.unsigned && (
               <div data-consent="unsigned" style={{ marginTop: '4px', color: 'var(--text-primary, #eee)' }}>
-                {UNSIGNED_LINE}
+                {consentLine('unsigned')}
               </div>
             )}
             {review && (
               <div data-consent="review" style={{ marginTop: '4px', color: 'var(--text-primary, #eee)', whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
                 {/* Its values (a command, another plugin's name) are on lines of their own. */}
-                {typeof consent.review_line === 'string' && consent.review_line !== '' ? consent.review_line : REVIEW_LINE}
+                {consentLine(consent.review_line?.code ?? 'review_permissions', consent.review_line?.args)}
               </div>
             )}
             {review && consent.replaces !== null && consent.replaces.name !== consent.name && (
               <div data-consent="was-named" style={{ marginTop: '4px' }}>
-                <PathText label="It was named" value={consent.replaces.name} max={MAX_NAME_CHARS} />
+                <PathText label={t`It was named`} value={consent.replaces.name} max={MAX_NAME_CHARS} />
               </div>
             )}
             {!review && consent.replaces !== null && (
               <div data-consent="replaces" style={{ marginTop: '4px', color: 'var(--text-primary, #eee)' }}>
                 {again
-                  ? `Replaces the installed ${consent.replaces.name} v${consent.replaces.version} with this copy.`
-                  : `Replaces ${consent.replaces.name} v${consent.replaces.version}. Hew cannot check it is the same author.`}
+                  ? t`Replaces the installed ${replacedName} v${replacedVersion} with this copy.`
+                  : t`Replaces ${replacedName} v${replacedVersion}. Hew cannot check it is the same author.`}
               </div>
             )}
           </div>
 
-          {consent.warnings.length > 0 && (
-            <div
-              role="group"
-              aria-label="Warnings from Hew"
-              data-consent="warnings"
-              style={{
-                marginTop: '12px',
-                padding: '8px 10px',
-                border: '1px solid var(--status-warning, #e8c84a)',
-                borderRadius: '6px',
-                background: 'color-mix(in srgb, var(--status-warning, #e8c84a) 14%, transparent)',
-                color: 'var(--text-primary, #eee)',
-              }}
-            >
-              {consent.warnings.map((w) => (
-                <div key={w}>{w}</div>
-              ))}
-            </div>
-          )}
+          <WarningBox lines={newWindow || review ? sheetWarnings(others) : sheetWarnings(consent.warnings)} />
 
           {!reviewChanges && keptSections}
 
           {consent.on_startup && (
             <div style={{ marginTop: '10px' }}>
-              <strong style={{ color: 'var(--text-primary, #eee)' }}>Starts with Hew</strong>
-              <span> It asks to run whenever Hew starts.</span>
+              <strong style={{ color: 'var(--text-primary, #eee)' }}>
+                {t`Starts with Hew`}
+              </strong>
+              <span>
+                {' '}
+                {t`It asks to run whenever Hew starts.`}
+              </span>
             </div>
           )}
 
           {consent.shows_windows === true && (
             <div data-consent="windows" style={{ marginTop: '10px' }}>
-              {WINDOWS_LINE}
+              {consentLine('shows_windows')}
             </div>
           )}
 
           {update !== null && (
-            <Section heading={review ? 'Now asks for' : `New since ${update.from_version}`}>
-              {update.added.length === 0 && update.new_optional.length === 0 && !update.startup_newly ? (
-                <div style={{ color: 'var(--text-faint, #888)' }}>It asks for nothing new.</div>
+            <Section heading={review ? t`Now asks for` : t`New since ${fromVersion}`}>
+              {update.added.length === 0 && update.new_optional.length === 0 && !update.startup_newly && newWarnings.length === 0 ? (
+                <div style={{ color: 'var(--text-faint, #888)' }}>
+                  {t`It asks for nothing new.`}
+                </div>
               ) : (
                 <>
                   {update.added.length > 0 && <Lines lines={update.added} highlight />}
                   {update.new_optional.length > 0 && (
                     <>
-                      <div style={{ marginTop: '4px', color: 'var(--text-faint, #888)' }}>May now ask for later:</div>
+                      <div style={{ marginTop: '4px', color: 'var(--text-faint, #888)' }}>
+                        {t`May now ask for later:`}
+                      </div>
                       <Lines lines={update.new_optional} highlight />
                     </>
                   )}
-                  {update.startup_newly && <div>It now asks to start whenever Hew starts.</div>}
+                  {update.startup_newly && (
+                    <div>
+                      {t`It now asks to start whenever Hew starts.`}
+                    </div>
+                  )}
+                  <WarningBox lines={newWarnings} />
                 </>
               )}
             </Section>
           )}
 
           {(removed.length > 0 || removedOptional.length > 0) && (
-            <Section heading="No longer asks for">
+            <Section heading={t`No longer asks for`}>
               <div data-consent="removed">
                 {removed.length > 0 && <Lines lines={removed} />}
                 {removedOptional.length > 0 && (
                   <>
-                    <div style={{ marginTop: '4px', color: 'var(--text-faint, #888)' }}>No longer may ask for later:</div>
+                    <div style={{ marginTop: '4px', color: 'var(--text-faint, #888)' }}>
+                      {t`No longer may ask for later:`}
+                    </div>
                     <Lines lines={removedOptional} />
                   </>
                 )}
@@ -435,7 +436,7 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
               }}
             >
               <h3 id="plugin-consent-says" style={{ margin: '0 0 4px', fontSize: '12px', color: 'var(--text-faint, #888)' }}>
-                The plugin says
+                {t`The plugin says`}
               </h3>
               {/* Plain text. Never markup. */}
               <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{consent.activation_reason}</div>
@@ -445,16 +446,16 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
         </div>
 
         <div style={{ padding: '10px 18px 14px', flexShrink: 0 }}>
-          {error !== null && (
+          {problem !== null && (
             <div role="alert" style={{ marginBottom: '8px', color: 'var(--danger-base, #e0574f)' }}>
-              {error}
+              {problem}
             </div>
           )}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
             <button ref={cancel} type="button" onClick={onCancel} disabled={busy} style={buttonStyle(busy)}>
-              Cancel
+              {t`Cancel`}
             </button>
-            <button type="button" onClick={onInstall} disabled={busy} style={buttonStyle(busy, true)}>
+            <button type="button" onClick={onInstall} disabled={busy || lost} style={buttonStyle(busy || lost, true)}>
               {accept}
             </button>
           </div>

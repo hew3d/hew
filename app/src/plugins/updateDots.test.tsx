@@ -57,6 +57,8 @@ describe('the Fluent Settings page', () => {
   it('has no dot on the Plugins section header while an update waits', async () => {
     store(true, 1)
     const { FluentSettingsPage } = await import('../settings/FluentSettingsPage')
+    // The section is a lazy chunk; its first evaluation is not part of the wait.
+    await import('./PluginsSettings')
     render(<FluentSettingsPage onBack={() => {}} />)
     await screen.findByRole('button', { name: 'Manage plugins…' })
     expect(document.querySelector(DOT)).toBeNull()

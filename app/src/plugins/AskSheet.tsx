@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin sheet copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * AskSheet: the form of `hew.ui.ask`, drawn by Hew under the plugin's name.
  * It answers one value per field, by field id, only by a press of its own
@@ -11,6 +10,7 @@
  */
 
 import { useId, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import { t } from '@lingui/core/macro'
 import { PluginSheet } from './PluginSheet'
 import { cleanText, MAX_NAME_CHARS } from './pluginText'
 import { buttonStyle } from './styles'
@@ -123,10 +123,10 @@ export function AskSheet({ pluginName, title, fields, buttons, lengths, onSubmit
       buttons={
         <>
           <button ref={cancelRef} type="button" style={buttonStyle()} onClick={cancel}>
-            {label(buttons?.[1], 'Cancel')}
+            {label(buttons?.[1], t`Cancel`)}
           </button>
           <button type="button" disabled={!ready} style={buttonStyle(!ready, true)} onClick={accept}>
-            {label(buttons?.[0], 'OK')}
+            {label(buttons?.[0], t`OK`)}
           </button>
         </>
       }

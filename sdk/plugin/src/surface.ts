@@ -38,16 +38,19 @@
  * every link click whoever made the event, and reports where focus is
  * (editable or not) whoever moved it. To see that focus inside every shadow
  * root, closed ones too, it puts a wrapper in `Element.prototype.attachShadow`
- * that records each root and listens in it. A closed root made by a parser
- * instead (a `<template shadowrootmode="closed">` given to `setHTMLUnsafe`,
- * `parseHTMLUnsafe`, `setHTML` or `parseHTML`) could not be seen at all, so
- * those calls refuse such markup with a `NotSupportedError`; an open one is
- * read through `shadowRoot` like any other. The window's own HTML file is
- * parsed by `DOMParser`, which makes no shadow roots.
+ * that records each root and listens in it. No root is made any other way: a
+ * parser makes none here (`domGuard.ts` takes `shadowrootmode` off a
+ * `<template>`), and a clone brings none along (the wrapper takes `clonable`
+ * off).
+ *
+ * At run time the page cannot bring into the document a link that is not a
+ * stylesheet, a frame, or a `<meta http-equiv>` (`domGuard.ts`). Should one
+ * get in all the same, the host is told (`forbidden`) and closes the window.
  *
  * Nothing here turns text into code but a `blob:` script element.
  */
 
+import { guardDom } from './domGuard'
 import type { FocusGate } from './focusGate'
 import { pressCount } from './pressCount'
 import { defineKit } from './kit'
@@ -81,6 +84,8 @@ const KEY_CHARS = 32
  *  confirms with. */
 const KEPT_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
 const RTL = ['ar', 'fa', 'he', 'ur']
+/** What a page may ask of a shadow root: `clonable` is left out. */
+const SHADOW_OPTIONS = ['mode', 'delegatesFocus', 'slotAssignment', 'serializable', 'customElementRegistry', 'referenceTarget']
 
 const IMAGE_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -184,15 +189,6 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   const attachShadow = method(Element.prototype, 'attachShadow')
   const rootsGet = method(WeakMap.prototype, 'get')
   const rootsSet = method(WeakMap.prototype, 'set')
-  const templateContent = getter(HTMLTemplateElement.prototype, 'content')
-  const setInnerHTML = (() => {
-    const d = O.getOwnPropertyDescriptor(Element.prototype, 'innerHTML')
-    if (d === undefined || d.set === undefined) throw new Error('no innerHTML')
-    return uncurry(d.set as Fn)
-  })()
-  const fragmentQuery = method(DocumentFragment.prototype, 'querySelectorAll')
-  const listLength = getter(NodeList.prototype, 'length')
-  const NotSupported = DOMException
   const Observer = MutationObserver
   const observe = method(MutationObserver.prototype, 'observe')
   const scrollTo = uncurry(W.scrollTo as Fn)
@@ -203,6 +199,10 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   const later = FP.bind.call(W.setTimeout, W) as (fn: () => void, ms: number) => number
   const decode = decodeURIComponent
   const parent = W.parent
+  // No link but a stylesheet, no frame and no `http-equiv` reaches the
+  // document at run time (domGuard.ts). After what is taken above, so none
+  // of it goes through the guard.
+  const guard = guardDom(W, (name) => send({ t: 'forbidden', name }))
 
   // ---------------------------------------------------------------- state
   let port: MessagePort | null = null
@@ -289,8 +289,8 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   }
 
   /** The element that has focus, inside shadow roots too: open ones, and
-   *  closed ones made through `attachShadow` (the only closed ones a page
-   *  here can make; see `closedMarkup`). */
+   *  closed ones made through `attachShadow` (the only way a page here can
+   *  make one). */
   const focused = (): Element | null => {
     let el = element(activeElement(D))
     for (let i = 0; el !== null && i < 32; i++) {
@@ -443,6 +443,7 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
 
   const capture = { capture: true }
   const watchRoot = (root: ShadowRoot): void => {
+    guard.watch(root)
     listen(root, 'focusin', refreshFocus, capture)
     listen(root, 'focusout', refreshFocus, capture)
     watch(root)
@@ -450,9 +451,21 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   // Every shadow root the kit or the page makes is known here, its focus
   // events heard inside it. The page can call only this, never the
   // original, through `Element.prototype`.
+  /** Fails where the stack is too short for what follows an `attachShadow`:
+   *  a root is never made and then left unwatched. */
+  const headroom = (n: number): number => (n === 0 ? 0 : 1 + headroom(n - 1))
   const shadowWrapper = {
     attachShadow(this: Element, init: ShadowRootInit): ShadowRoot {
-      const root = attachShadow(this, init) as ShadowRoot
+      headroom(200)
+      // A clone of a `clonable` root would be made past this wrapper.
+      const wanted: Record<string, unknown> = { __proto__: null, clonable: false }
+      if (init !== null && init !== undefined) {
+        for (let i = 0; i < SHADOW_OPTIONS.length; i++) {
+          const value = (init as unknown as Record<string, unknown>)[SHADOW_OPTIONS[i]]
+          if (value !== undefined) wanted[SHADOW_OPTIONS[i]] = value
+        }
+      }
+      const root = attachShadow(this, wanted) as ShadowRoot
       rootsSet(roots, this, root)
       watchRoot(root)
       return root
@@ -461,68 +474,8 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   try {
     O.defineProperty(Element.prototype, 'attachShadow', { value: shadowWrapper, writable: true, enumerable: true, configurable: true })
   } catch {
-    /* an engine that will not: open roots are still read through */
+    guard.failed.push('attachShadow')
   }
-
-  /**
-   * Whether `text`, parsed, holds a `<template shadowrootmode="closed">` at
-   * any depth: a closed root the parser would make out of sight of the
-   * wrapper above. Read by parsing it into an inert template, where the
-   * parser makes no shadow roots and runs nothing; only for text that names
-   * the attribute at all (attribute names are never escaped).
-   */
-  const closedMarkup = (text: string): boolean => {
-    if ((strIndexOf(strLower(text), 'shadowrootmode') as number) < 0) return false
-    const probe = createElement(D, 'template') as Element
-    setInnerHTML(probe, text)
-    return closedIn(templateContent(probe) as DocumentFragment, 0)
-  }
-  /** `closedMarkup`'s walk, into each template's own content: by recursion,
-   *  not an array, since the page may have put setters on its prototype.
-   *  Deeper than any parser nests counts as closed. */
-  const closedIn = (fragment: DocumentFragment, depth: number): boolean => {
-    if (depth > 512) return true
-    const found = fragmentQuery(fragment, 'template') as NodeListOf<Element>
-    const count = listLength(found) as number
-    for (let i = 0; i < count; i++) {
-      // The selector matches an SVG element named `template` too: it makes
-      // no root and has no content of its own.
-      if (namespaceURI(found[i]) !== HTML_NS) continue
-      const mode = getAttribute(found[i], 'shadowrootmode') as string | null
-      if (mode !== null && strLower(mode) === 'closed') return true
-      if (closedIn(templateContent(found[i]) as DocumentFragment, depth + 1)) return true
-    }
-    return false
-  }
-  /** Puts a check of `closedMarkup` in front of the parser call `name` of
-   *  `owner`, where the engine has it; the page reaches only the wrapper. */
-  const guardMarkup = (owner: object, name: string): void => {
-    const d = O.getOwnPropertyDescriptor(owner, name)
-    if (d === undefined || typeof d.value !== 'function') return
-    const original = uncurry(d.value as Fn)
-    const wrapper = {
-      [name](this: unknown, html: unknown, options?: unknown): unknown {
-        // Read once: a value whose text changes from one read to the next
-        // is checked as what is parsed.
-        const text = toText(html)
-        if (closedMarkup(text)) {
-          throw new NotSupported('a closed shadow root made from markup is not available in a Hew window; use attachShadow({ mode: "closed" })', 'NotSupportedError')
-        }
-        return original(this, text, options)
-      },
-    }[name]
-    try {
-      O.defineProperty(owner, name, { value: wrapper, writable: d.writable, enumerable: d.enumerable, configurable: d.configurable })
-    } catch {
-      /* an engine that will not */
-    }
-  }
-  guardMarkup(Element.prototype, 'setHTMLUnsafe')
-  guardMarkup(ShadowRoot.prototype, 'setHTMLUnsafe')
-  guardMarkup(Document, 'parseHTMLUnsafe')
-  guardMarkup(Element.prototype, 'setHTML')
-  guardMarkup(ShadowRoot.prototype, 'setHTML')
-  guardMarkup(Document, 'parseHTML')
   watch(D)
   // Each press counts once, whether it comes as a pointerdown, a mousedown
   // alone (WebKitGTK), or both (`pressCount.ts`).
@@ -757,6 +710,10 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
           fail(refused)
           return
         }
+        if (guard.failed.length > 0) {
+          fail(`the plugin frame could not be guarded (${guard.failed.join(', ')}), so the plugin did not start`)
+          return
+        }
         const text = (value: unknown): string => (typeof value === 'string' ? value : '')
         runtime = createSurfaceRuntime({
           plugin: { id: text(m.plugin), version: text(m.version) },
@@ -940,11 +897,13 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
       fail(`${pagePath} is not UTF-8 text`)
       return
     }
-    const page = new DOMParser().parseFromString(text, 'text/html')
+    // The parser as it was: the lines below choose what stays, a stylesheet
+    // link named among other rels too.
+    const page = guard.parsePage(text)
     const dir = dirOf(pagePath)
     const all = (selector: string): Element[] => Array.from(page.querySelectorAll(selector))
 
-    for (const el of all('meta, base, iframe, object, embed, frame, frameset')) el.remove()
+    for (const el of all('meta, base, iframe, object, embed, frame, frameset, fencedframe, portal')) el.remove()
 
     const required = new Set<string>()
     const optional = new Set<string>()
@@ -963,6 +922,9 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
       sheets.push({ style, path })
       required.add(path)
     }
+    // And whatever is left, in the content of templates too: a script may
+    // clone that in.
+    guard.scrub(page)
 
     const scripts: PageScript[] = []
     for (const el of all('script')) {

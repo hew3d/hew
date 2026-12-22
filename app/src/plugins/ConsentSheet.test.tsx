@@ -66,7 +66,7 @@ describe('ConsentSheet', () => {
       new_optional: [],
       removed: [],
       removed_optional: [],
-      startup_newly: false,
+      startup_newly: false, windows_newly: false,
     }
     open({ id, replaces: { name: 'Parts Lister', version: '1.0.0' }, update })
     idLine(id)
@@ -127,7 +127,7 @@ describe('ConsentSheet', () => {
         new_optional: [],
         removed: [],
         removed_optional: [],
-        startup_newly: false,
+        startup_newly: false, windows_newly: false,
       },
     })
     expect(within(dialog).getAllByText('Read and write the clipboard')).toHaveLength(1)
@@ -143,7 +143,7 @@ describe('ConsentSheet', () => {
   it('in review mode shows the line the host chose for the reason, and the old name when it changed', () => {
     const { dialog } = open({
       review: true,
-      review_line: 'This plugin now starts with Hew.',
+      review_line: { code: 'review_startup_added', args: {} },
       source: { kind: 'dir', path: '/home/me/plugin' },
       replaces: { name: 'Old Name', version: '1.0.0' },
     })
@@ -166,7 +166,7 @@ describe('ConsentSheet', () => {
         new_optional: [],
         removed: [{ name: 'files', text: '' }],
         removed_optional: [{ name: 'network:api.example.com', text: 'Connect to api.example.com (checked by Hew)' }],
-        startup_newly: false,
+        startup_newly: false, windows_newly: false,
       },
     })
     expect(within(dialog).getByRole('heading', { name: "Allow this plugin's changes?" })).toBeInTheDocument()
@@ -190,7 +190,7 @@ describe('ConsentSheet', () => {
     const { dialog } = open({
       review: true,
       source: { kind: 'dir', path: '/home/me/plugin' },
-      update: { from_version: '1.2.0', added: [], new_optional: [], removed: [{ name: 'files', text: '' }], removed_optional: [], startup_newly: false },
+      update: { from_version: '1.2.0', added: [], new_optional: [], removed: [{ name: 'files', text: '' }], removed_optional: [], startup_newly: false, windows_newly: false },
     })
     expect(within(dialog).getByText('It asks for nothing new.')).toBeInTheDocument()
     const removed = dialog.querySelector('[data-consent="removed"]') as HTMLElement
@@ -216,7 +216,7 @@ describe('ConsentSheet', () => {
         from_version: '1.0.0',
         added: [{ name: 'files', text: '' }],
         new_optional: [{ name: 'clipboard', text: '' }],
-        startup_newly: true,
+        startup_newly: true, windows_newly: false,
       },
     })
     expect(screen.getByText('Replaces Parts Lister v1.0.0. Hew cannot check it is the same author.')).toBeInTheDocument()
@@ -232,7 +232,7 @@ describe('ConsentSheet', () => {
     const { dialog } = open({
       version: '1.0.0',
       replaces: { name: 'Parts Lister', version: '1.0.0' },
-      update: { from_version: '1.0.0', added: [], new_optional: [], startup_newly: false },
+      update: { from_version: '1.0.0', added: [], new_optional: [], startup_newly: false, windows_newly: false },
     })
     expect(within(dialog).getByText('Install Parts Lister again?')).toBeInTheDocument()
     expect(within(dialog).getByText('Version 1.0.0')).toBeInTheDocument()
@@ -247,7 +247,7 @@ describe('ConsentSheet', () => {
       name: 'Parts Lister Pro',
       version: '1.0.0',
       replaces: { name: 'Parts Lister', version: '1.0.0' },
-      update: { from_version: '1.0.0', added: [], new_optional: [], startup_newly: false },
+      update: { from_version: '1.0.0', added: [], new_optional: [], startup_newly: false, windows_newly: false },
     })
     expect(within(dialog).getByRole('heading', { name: 'Install Parts Lister Pro again?' })).toBeInTheDocument()
     expect(within(dialog).getByText('Version 1.0.0')).toBeInTheDocument()
@@ -410,5 +410,20 @@ describe('ConsentSheet in grant mode', () => {
     const { dialog } = openGrant({}, { added: [], warnings: [] })
     expect(within(dialog).getByText('Nothing new.')).toBeInTheDocument()
     expect(within(dialog).queryByRole('group', { name: 'Warnings from Hew' })).toBeNull()
+  })
+})
+
+describe('the review line is worded from its code', () => {
+  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+
+  it('shows both names of a clash on their own lines', () => {
+    const { dialog } = open({
+      review: true,
+      review_line: { code: 'review_command_name_taken', args: { command: 'com.a.run', other: 'Other Tool' } },
+      source: { kind: 'dir', path: '/home/me/plugin' },
+    })
+    expect(dialog.textContent).toContain('A command in this plugin has the same name as one in another plugin.')
+    expect(dialog.textContent).toContain('com.a.run')
+    expect(dialog.textContent).toContain('Other Tool')
   })
 })

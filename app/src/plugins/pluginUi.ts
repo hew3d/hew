@@ -6,6 +6,7 @@
 
 import type { PluginUi } from '../preview/pluginUiTypes'
 import type { ContributionStore, ContributionsSnapshot } from './contributionStore'
+import { announceBusy } from '../api/busyState'
 import { parseItemId, pluginBadge, viewContributions, whenContextFrom } from './contributionView'
 import type { PluginHost } from './hostCore'
 import { pluginUiStateVersion, setToolbarShown, subscribePluginUiState, toolbarShown } from './pluginUiState'
@@ -66,7 +67,9 @@ export function createPluginUi({
     async run(itemId, app) {
       const target = parseItemId(itemId)
       if (target === null) return 'disabled'
-      return host.runAction(target.plugin, target.action, whenContextFrom(app))
+      const outcome = await host.runAction(target.plugin, target.action, whenContextFrom(app))
+      if (outcome === 'busy') announceBusy()
+      return outcome
     },
     setToolbarShown(key, shown) {
       setToolbarShown(...splitKey(key), shown)

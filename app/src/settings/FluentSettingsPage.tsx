@@ -42,7 +42,7 @@ import {
   type ThemeSetting,
 } from './theme'
 import { getDebugMode, setDebugMode, subscribe as subscribeDebug } from './debugMode'
-import { msg } from '@lingui/core/macro'
+import { msg, t } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { useLingui } from '@lingui/react/macro'
 import {
@@ -699,11 +699,10 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
           {previewBuild && paneAllowed('plugins') && PluginsSettings !== null && (
             <>
               <div style={sectionHeaderStyle}>
-                {/* oxlint-disable-next-line lingui/no-unlocalized-strings -- Preview copy, exempt from the catalogs */}
-                Plugins
+                {t`Plugins`}
               </div>
               <Suspense fallback={null}>
-                <PluginsSettings onManage={onManagePlugins} />
+                <PluginsSettings onManage={onManagePlugins} checkSwitch={false} />
               </Suspense>
             </>
           )}

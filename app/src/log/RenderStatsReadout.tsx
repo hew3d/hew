@@ -20,7 +20,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { t } from '@lingui/core/macro'
 import { useLingui } from '@lingui/react/macro'
-import { formatNumber } from '../i18n/format'
+import { compactCount, formatNumber } from '../i18n/format'
 import { getSnapshot, subscribe, type RenderStatsSnapshot } from '../viewport/renderStats'
 
 // Snapshots arrive at most every NOTIFY_INTERVAL_MS (250ms) while renders
@@ -48,19 +48,6 @@ const mutedStyle: React.CSSProperties = {
 const idleStyle: React.CSSProperties = {
   color: 'var(--text-faint)',
   fontStyle: 'italic',
-}
-
-/** Compact count: 1234 → "1234", 56789 → "56.8k", 1234567 → "1.23M". */
-function fmtCount(n: number): string {
-  if (n >= 1_000_000) {
-    const m = formatNumber(n / 1_000_000, { fractionDigits: 2 })
-    return t({ comment: 'Compact count in millions, e.g. 1.23M triangles', message: `${m}M` })
-  }
-  if (n >= 10_000) {
-    const k = formatNumber(n / 1_000, { fractionDigits: 1 })
-    return t({ comment: 'Compact count in thousands, e.g. 56.8k triangles', message: `${k}k` })
-  }
-  return formatNumber(n, { grouping: false })
 }
 
 export function RenderStatsReadout() {
@@ -95,7 +82,7 @@ export function RenderStatsReadout() {
 
   const streaming = !stale && snap.fps !== null
   const drawCalls = formatNumber(snap.drawCalls, { grouping: false })
-  const triangles = fmtCount(snap.triangles)
+  const triangles = compactCount(snap.triangles)
   const geometries = formatNumber(snap.geometries, { grouping: false })
   const textures = formatNumber(snap.textures, { grouping: false })
   const cpuMs = formatNumber(snap.cpuMs, { fractionDigits: 1 })

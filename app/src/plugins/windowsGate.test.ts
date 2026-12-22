@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as LogStore from '../log/LogStore'
 import {
   allowPluginWindowsForSession,
   checkLinuxPreconnect,
@@ -96,7 +97,10 @@ describe('plugin windows, per tier', () => {
 })
 
 describe('plugin windows on the Linux desktop, and link preconnect (R45, F5)', () => {
-  afterEach(() => resetPluginWindowsGate())
+  afterEach(() => {
+    resetPluginWindowsGate()
+    LogStore.clear()
+  })
 
   it('stay shut until the shell says link preconnect is off in this webview', async () => {
     const gate = windowGateFor('linux-desktop')
@@ -124,6 +128,7 @@ describe('plugin windows on the Linux desktop, and link preconnect (R45, F5)', (
       const gate = windowGateFor('linux-desktop')
       expect(gate.pluginWindows()).toBe(false)
       expect(gate.refusal).toBe(LINUX_PRECONNECT_REFUSAL)
+      expect(LogStore.getEntries().map((e) => e.message)).toContain('[linux_link_preconnect]')
     })
   }
 

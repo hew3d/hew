@@ -36,6 +36,18 @@ msgstr ""
 msgid "· red"
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "\"{id}\" has no change waiting for review."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "\"{id}\" has no earlier version to go back to."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "\"{id}\" is not installed."
+msgstr ""
+
 #: src/App.tsx
 msgid "\"{itemName}\" can't be edited in place because it has no Library identity. Use Open as document, then Save to Library."
 msgstr ""
@@ -133,6 +145,10 @@ msgstr ""
 msgid "“{name}” was not updated."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "\"{path}\" changed while Hew was reading the folder. Try again."
+msgstr ""
+
 #: src/tools/typedEntry.ts
 msgid "“{value}” needs a size greater than zero, so nothing was changed."
 msgstr ""
@@ -184,6 +200,11 @@ msgstr ""
 msgid "{0, plural, one {# part} other {# parts}}"
 msgstr ""
 
+#. placeholder {0}: items.length
+#: src/plugins/PluginsSettings.tsx
+msgid "{0, plural, one {# plugin installed} other {# plugins installed}}"
+msgstr ""
+
 #. placeholder {0}: item.summary.objects
 #: src/library/libraryModel.ts
 msgid "{0, plural, one {# solid} other {# solids}}"
@@ -224,8 +245,28 @@ msgstr ""
 msgid "{0, plural, one {paint on the faces of # copy was dropped} other {paint on the faces of # copies was dropped}}"
 msgstr ""
 
+#: src/plugins/updateMark.ts
+msgid "{a} and {b}"
+msgstr ""
+
+#: src/plugins/updateMark.ts
+msgid "{a}, {b} and {c}"
+msgstr ""
+
+#: src/plugins/updateMark.ts
+msgid "{a}, {b}, {c} and {rest, plural, one {# more} other {# more}}"
+msgstr ""
+
 #: src/panels/library/SourceBrowser.tsx
 msgid "{added} added, {failed} failed"
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+msgid "{all, plural, one {# plugin} other {# plugins}}"
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+msgid "{allText} · {on} on · {updateText}"
 msgstr ""
 
 #: src/library/sourceModel.ts
@@ -267,6 +308,10 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "{copies, plural, one {# copy} other {# copies}}"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "{count, plural, one {…and # more} other {…and # more}}"
 msgstr ""
 
 #: src/panels/changesModel.ts
@@ -541,7 +586,7 @@ msgid "{itemName} actions"
 msgstr ""
 
 #. Compact count in thousands, e.g. 56.8k triangles
-#: src/log/RenderStatsReadout.tsx
+#: src/i18n/format.ts
 msgid "{k}k"
 msgstr ""
 
@@ -599,8 +644,24 @@ msgstr ""
 msgid "{lines_added, plural, one {No objects were created. {lines_added} line of drawing came in.} other {No objects were created. {lines_added} lines of drawing came in.}}"
 msgstr ""
 
+#: src/plugins/updateMark.ts
+msgid "{list} {count, plural, one {is} other {are}} available. Update in Library > Plugins."
+msgstr ""
+
+#: src/plugins/updateMark.ts
+msgid "{list} {count, plural, one {is} other {are}} available. Update in Settings > Plugins."
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+msgid "{listed} listed · {installed} installed"
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+msgid "{listed} listed · {installed} installed · Last checked {when}"
+msgstr ""
+
 #. Compact count in millions, e.g. 1.23M triangles
-#: src/log/RenderStatsReadout.tsx
+#: src/i18n/format.ts
 msgid "{m}M"
 msgstr ""
 
@@ -720,6 +781,14 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "{n, plural, one {# zero-area face} other {# zero-area faces}}"
+msgstr ""
+
+#: src/plugins/printStore.ts
+msgid "{n, plural, one {1 page} other {# pages}}"
+msgstr ""
+
+#: src/plugins/sheetModel.ts
+msgid "{n, plural, one {1 row} other {# rows}}"
 msgstr ""
 
 #: src/i18n/historyLabels.ts
@@ -850,6 +919,22 @@ msgstr ""
 msgid "{name} ({copy})"
 msgstr ""
 
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} cannot open a window in Shop Mode."
+msgstr ""
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} cannot run right now. {why}"
+msgstr ""
+
+#: src/plugins/sheetStore.ts
+msgid "{name} could not make this list"
+msgstr ""
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} did not start, so this did not run. Try again."
+msgstr ""
+
 #: src/library/sourceModel.ts
 msgid "{name} has {fresh} new and {changed} changed items"
 msgstr ""
@@ -862,9 +947,49 @@ msgstr ""
 msgid "{name} is added"
 msgstr ""
 
+#: src/plugins/DevRequestNotice.tsx
+msgid "{name} is installed."
+msgstr ""
+
 #: src/panels/BusyNotice.tsx
 msgid "{name} is working…"
 msgstr "{name} が作業中です…"
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} stopped working. Reload the page to start it again."
+msgstr ""
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} stopped working. To start it again, turn it off and on in Library > Plugins."
+msgstr ""
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} was updated before this finished. Try it again."
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "{name} will run in a sandbox. It will be able to:"
+msgstr ""
+
+#: src/plugins/PluginSheet.tsx
+msgid "{name}: {heading}"
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "{name}: {text}"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "{name}: open a file"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "{name}: open files"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "{name}: save a file"
+msgstr ""
 
 #: src/tools/fillet/effectsText.ts
 msgid "{nc, plural, one {# fillet beside it becomes plain geometry} other {# fillets beside it become plain geometry}}"
@@ -1002,6 +1127,10 @@ msgstr ""
 msgid "{ok, plural, one {Rejoined # object.} other {Rejoined # objects.}}"
 msgstr ""
 
+#: src/plugins/PluginsSettings.tsx
+msgid "{on} turned on · {updateCount}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{openings, plural, one {# opening} other {# openings}}"
 msgstr ""
@@ -1090,6 +1219,14 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "{placements, plural, one {Merge nearby points, separate parts that touch at a single point, and fill small gaps in one step in all # copy} other {Merge nearby points, separate parts that touch at a single point, and fill small gaps in one step in all # copies}}"
+msgstr ""
+
+#: src/plugins/printStore.ts
+msgid "{plugin} could not make these pages"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "{pluginName}, version {pluginVersion}"
 msgstr ""
 
 #: src/App.tsx
@@ -1266,6 +1403,11 @@ msgstr ""
 msgid "{unitLabel} (default)"
 msgstr ""
 
+#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "{updates, plural, one {# update} other {# updates}}"
+msgstr ""
+
 #: src/i18n/historyLabels.ts
 msgid "{verb} instance"
 msgstr ""
@@ -1296,6 +1438,14 @@ msgstr ""
 
 #: src/i18n/historyLabels.ts
 msgid "{what} ×{n}"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "{windows, plural, one {Stopped in {stopped} of # window: {why}. Turn it off and on to start it again.} other {Stopped in {stopped} of # windows: {why}. Turn it off and on to start it again.}}"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "{windows, plural, one {Stopped in {stopped} of # window. Turn it off and on to start it again.} other {Stopped in {stopped} of # windows. Turn it off and on to start it again.}}"
 msgstr ""
 
 #: src/io/documentSession.ts
@@ -1426,6 +1576,25 @@ msgstr ""
 msgid "A circle needs at least 24 segments — below that it stops being a circle and becomes a polygon. Use the Polygon tool for a coarser shape."
 msgstr ""
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "A command in this plugin has the same name as one in another plugin."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "A command in this plugin has the same name as one in another plugin.\n"
+"Command:\n"
+"{command}\n"
+"Other plugin:\n"
+"{other}"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "A command in this plugin now needs different permission."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "A component can't be turned back into linked copies. Copy one of its parts to start a new set."
 msgstr ""
@@ -1460,6 +1629,10 @@ msgstr ""
 
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "A file is too large."
 msgstr ""
 
 #: src/kernelErrorCopy/blend.ts
@@ -1514,6 +1687,18 @@ msgstr ""
 msgid "A partial sweep can't cut open this shape — its profile touches the turning axis, so the pole only exists in the full revolution. Sweep the whole path, or move the profile off the axis."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "A PDF may be at most 64 MiB."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "A picked file could not be read."
+msgstr ""
+
+#: src/plugins/pluginToast.ts
+msgid "A plugin"
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "A plugin command's answer could not be delivered. If this keeps happening, use Report Bug."
 msgstr ""
@@ -1530,12 +1715,20 @@ msgstr ""
 #~ msgid "A plugin is working on the document. Editing is off until it finishes."
 #~ msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "A plugin is working on this document. Try again when it is done."
+msgstr ""
+
 #: src/panels/BusyNotice.tsx
 msgid "A plugin is working…"
 msgstr "プラグインが作業中です…"
 
 #: src/kernelErrors.ts
 msgid "A plugin's commands could not be added: its manifest declares a command Hew cannot accept. Update or reinstall the plugin."
+msgstr ""
+
+#: src/plugins/DevRequestNotice.tsx
+msgid "A program on this computer asked to load a plugin from this folder:"
 msgstr ""
 
 #: src/panels/WelcomeScreen.tsx
@@ -1578,6 +1771,10 @@ msgstr ""
 msgid "A tag with that name already exists. Choose a different name."
 msgstr ""
 
+#: src/plugins/folderParts.tsx
+msgid "A window's page points outside the plugin's package. Windows load nothing from there."
+msgstr ""
+
 #: src/panels/ReportBugDialog.tsx
 msgid "About {approxSize} to send, compressed."
 msgstr ""
@@ -1588,6 +1785,11 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Accept"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Act on every open document, not only the current one"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -1617,6 +1819,14 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "active cut"
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Activity"
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Activity, newest first"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -1706,6 +1916,11 @@ msgstr ""
 msgid "Add this source"
 msgstr ""
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Add to and change your Library"
+msgstr ""
+
 #: src/panels/library/LibraryMenu.tsx
 msgid "Add to collection"
 msgstr ""
@@ -1739,6 +1954,10 @@ msgstr ""
 msgid "Adding {done} of {total}…"
 msgstr ""
 
+#: src/plugins/folderParts.tsx
+msgid "Address"
+msgstr ""
+
 #: src/panels/library/AddSourceDialog.tsx
 msgid "Address of the source"
 msgstr ""
@@ -1763,6 +1982,9 @@ msgstr ""
 #: src/i18n/nativeMenu.ts
 #: src/panels/LibraryDialog.tsx
 #: src/panels/MenuBar.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSidebar.tsx
 msgid "All"
 msgstr ""
 
@@ -1790,6 +2012,25 @@ msgstr ""
 #: src/io/tauriFileHost.ts
 #: src/io/webFileHost.ts
 msgid "All supported files"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/ConsentSheet.tsx
+msgid "Allow"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/ConsentSheet.tsx
+msgid "Allow more for this plugin?"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/ConsentSheet.tsx
+msgid "Allow this plugin's changes?"
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Allow: {text}"
 msgstr ""
 
 #: src/clipboard/drawingClipboard.ts
@@ -1828,6 +2069,10 @@ msgstr ""
 msgid "An item with the same file name is already in your Library."
 msgstr ""
 
+#: src/plugins/folderParts.tsx
+msgid "And {more} more."
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "angle"
 msgstr ""
@@ -1856,6 +2101,10 @@ msgstr ""
 msgid "Another change is still running. Press Enter or click again when it finishes."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "Another confirmation is already open. Answer it first, then try again."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "Another drawing step is still in progress. Finish or cancel it first."
 msgstr ""
@@ -1864,8 +2113,16 @@ msgstr ""
 msgid "Another file is still opening; try again in a moment."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "Another installed plugin already has a command named \"{command}\". Rename this plugin's command."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "Another window is already working on this source."
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Anything this plugin saves stays on this device. It does not travel with a model file, and it is not part of Undo. Removing the plugin removes what it saved."
 msgstr ""
 
 #: src/panels/ChangesPanel.tsx
@@ -1970,6 +2227,11 @@ msgstr ""
 msgid "Ask again…"
 msgstr ""
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Ask you to pick files, and save files you choose"
+msgstr ""
+
 #: src/settings/ViewPane.tsx
 msgid "At the cursor"
 msgstr ""
@@ -2021,6 +2283,10 @@ msgstr ""
 msgid "Automatically download and install updates in the future"
 msgstr ""
 
+#: src/plugins/contributionView.ts
+msgid "Available with plugin tools"
+msgstr ""
+
 #: src/io/docFormat.ts
 #~ msgid "Avoid features older SketchUp versions cannot open"
 #~ msgstr ""
@@ -2039,6 +2305,8 @@ msgid "axis"
 msgstr ""
 
 #: src/health/healthCopy.ts
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/PluginsSide.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "Back"
 msgstr ""
@@ -2198,6 +2466,10 @@ msgstr ""
 msgid "Browse the catalog"
 msgstr ""
 
+#: src/plugins/InstalledView.tsx
+msgid "Browse the Hew plugin list"
+msgstr ""
+
 #: src/io/webLibraryStore.ts
 msgid "Browser storage"
 msgstr ""
@@ -2228,6 +2500,16 @@ msgstr ""
 
 #: src/panels/library/SourceBrowser.tsx
 msgid "by {author}"
+msgstr ""
+
+#: src/plugins/listedState.ts
+#: src/plugins/sideItems.ts
+msgid "By {author}"
+msgstr ""
+
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/listedState.ts
+msgid "By {author} · {license}"
 msgstr ""
 
 #: src/panels/WelcomeScreen.tsx
@@ -2262,6 +2544,7 @@ msgid "cancel"
 msgstr ""
 
 #: src/health/healthCopy.ts
+#: src/i18n/dialogText.ts
 #: src/panels/BusyNotice.tsx
 #: src/panels/ConfirmDialog.tsx
 #: src/panels/CutScopeStrip.tsx
@@ -2282,10 +2565,42 @@ msgstr ""
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/TextDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
+#: src/plugins/AskSheet.tsx
+#: src/plugins/confirmSheets.tsx
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/OpenUrlSheet.tsx
 #: src/settings/ControlsPane.tsx
 #: src/shop/ReceiveConfirmSheet.tsx
 #: src/shop/ScanSheet.tsx
 msgid "Cancel"
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Cannot accept the change: command name \"{name}\" is taken."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Cannot accept the change: needs {names}."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Cannot accept the change: needs a newer Hew."
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot roll back: command name \"{name}\" is taken."
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot roll back: its earlier version and another plugin need each other."
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot roll back: needs {names}."
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot roll back: needs a newer Hew."
 msgstr ""
 
 #: src/panels/ScenesPanel.tsx
@@ -2353,9 +2668,23 @@ msgstr ""
 msgid "Change tags"
 msgstr ""
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Change the model: draw, move, delete, and edit geometry"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Change the selection, hide and show parts, and move the camera"
+msgstr ""
+
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/FoldersPane.tsx
 msgid "Change…"
+msgstr ""
+
+#: src/plugins/contributionView.ts
+msgid "Changed by the plugin {text} ({shownId})"
 msgstr ""
 
 #: src/settings/ControlsPane.tsx
@@ -2369,6 +2698,10 @@ msgstr ""
 
 #: src/library/libraryUpdates.ts
 msgid "Changed here and in the Library"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Changed state"
 msgstr ""
 
 #: src/io/documentSession.ts
@@ -2396,6 +2729,7 @@ msgid "Check for Updates…"
 msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
+#: src/plugins/GetPlugins.tsx
 msgid "Check now"
 msgstr ""
 
@@ -2465,12 +2799,20 @@ msgstr ""
 msgid "Choose color…"
 msgstr ""
 
+#: src/plugins/DevRequestNotice.tsx
+msgid "Choose Folder…"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Choose for each item"
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
 msgid "Choose Library Folder"
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Choose the plugin again with the Install button."
 msgstr ""
 
 #: src/viewport/FilletOptions.tsx
@@ -2534,6 +2876,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "clear selection"
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Clear view"
 msgstr ""
 
 #: src/tools/MoveTool.ts
@@ -2857,6 +3203,7 @@ msgstr ""
 #: src/panels/PhoneShareDialog.tsx
 #: src/panels/ReportBugDialog.tsx
 #: src/panels/SentReportsDialog.tsx
+#: src/plugins/PluginsSide.tsx
 #: src/TitleBar.tsx
 #: src/updater/UpdateWindow.tsx
 msgid "Close"
@@ -2876,6 +3223,15 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "close openings"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Close or revert documents"
+msgstr ""
+
+#: src/plugins/ShopPluginManager.tsx
+msgid "Close plugins"
 msgstr ""
 
 #: src/App.tsx
@@ -3079,6 +3435,14 @@ msgstr ""
 msgid "cone"
 msgstr ""
 
+#: src/plugins/PluginDetail.tsx
+msgid "Console"
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Console lines, newest first"
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 msgid "Contextual Dock"
@@ -3106,6 +3470,12 @@ msgstr ""
 #: src/panels/ReportBugDialog.tsx
 #: src/updater/UpdateWindow.tsx
 msgid "Copied"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/sideItems.ts
+msgid "Copied from a folder"
 msgstr ""
 
 #: src/settings/EditingPane.tsx
@@ -3216,6 +3586,14 @@ msgstr ""
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Could not reach {where} (status {status})."
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+msgid "Could not reach the plugin list. Showing the list from {staleWhen}."
+msgstr ""
+
+#: src/plugins/GetPlugins.tsx
+msgid "Could not reach the plugin list. Showing the list from {when}."
 msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
@@ -3832,12 +4210,49 @@ msgstr ""
 msgid "Detached applies to the next line."
 msgstr ""
 
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "Details"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Details ({details})"
 msgstr ""
 
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "Details of {name}"
+msgstr ""
+
 #: src/App.tsx
 msgid "Detected width"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/sideItems.ts
+msgid "Developer folder"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Developer folder:\n"
+"{folder}"
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+msgid "Developer folder…"
+msgstr ""
+
+#: src/plugins/PluginsSidebar.tsx
+msgid "Developer folders"
+msgstr ""
+
+#: src/plugins/PluginsSettings.tsx
+msgid "Developer mode"
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Developer mode is off for now, but Hew could not save that, so it may be on again the next time Hew starts."
 msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
@@ -3932,6 +4347,7 @@ msgstr ""
 #: src/panels/NewerDataBar.tsx
 #: src/panels/OpenNoticeBar.tsx
 #: src/panels/SkpLossNotice.tsx
+#: src/plugins/DevRequestNotice.tsx
 #: src/viewport/Viewport.tsx
 msgid "Dismiss"
 msgstr ""
@@ -4406,6 +4822,10 @@ msgstr ""
 msgid "Esc, Enter, Tab and the arrow keys stay with the tools (cancel, commit, axis lock), and so does the Measurements box while you type a value."
 msgstr ""
 
+#: src/plugins/ShopPluginManager.tsx
+msgid "Every listed plugin is installed."
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Every object here is solid."
 msgstr ""
@@ -4581,6 +5001,10 @@ msgstr ""
 msgid "Factor"
 msgstr ""
 
+#: src/plugins/PluginDetail.tsx
+msgid "Failed commands: {failures}"
+msgstr ""
+
 #: src/panels/library/LibraryListRow.tsx
 #: src/panels/library/LibraryTile.tsx
 msgid "Failed to load"
@@ -4601,6 +5025,10 @@ msgstr ""
 
 #: src/viewport/MeasurementBox.tsx
 msgid "Field of View"
+msgstr ""
+
+#: src/plugins/fileRules.ts
+msgid "file"
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
@@ -4864,6 +5292,17 @@ msgstr ""
 msgid "flythrough"
 msgstr ""
 
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/DevRequestNotice.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "Folder"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "Folder name"
+msgstr ""
+
 #: src/settings/SettingsWindow.tsx
 msgid "Folders"
 msgstr ""
@@ -4968,6 +5407,12 @@ msgstr ""
 msgid "freeze"
 msgstr ""
 
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/sideItems.ts
+msgid "From {kind}"
+msgstr ""
+
 #: src/library/sourceModel.ts
 msgid "From {name} · {license}"
 msgstr ""
@@ -4992,6 +5437,25 @@ msgstr "新しいバージョンの Hew のデータです。このバージョ�
 msgid "From a source that is not in your list"
 msgstr ""
 
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/sideItems.ts
+msgid "From file"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "From file:\n"
+"{file}"
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+msgid "From file…"
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+msgid "From folder…"
+msgstr ""
+
 #: src/lock/lockModel.ts
 msgid "From Hew {label}"
 msgstr "Hew {label} から"
@@ -5002,6 +5466,15 @@ msgstr "Hew {label} のデータです。このバージョンでは読み取り
 
 #: src/viewport/InferenceTooltip.tsx
 msgid "From Point"
+msgstr ""
+
+#: src/plugins/pluginText.ts
+msgid "From the Hew plugin list. Published at {address}."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "From the Hew plugin list. Published at:"
 msgstr ""
 
 #: src/shop/ShopApp.tsx
@@ -5038,6 +5511,20 @@ msgstr ""
 
 #: src/shop/SettingsMenu.tsx
 msgid "GESTURES"
+msgstr ""
+
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSidebar.tsx
+msgid "Get plugins"
+msgstr ""
+
+#: src/plugins/sheetStore.ts
+msgid "Getting list…"
+msgstr ""
+
+#: src/plugins/printStore.ts
+msgid "Getting pages…"
 msgstr ""
 
 #: src/panels/ImportingOverlay.tsx
@@ -5088,8 +5575,20 @@ msgstr ""
 msgid "glTF model (.glb/.gltf)"
 msgstr ""
 
+#: src/plugins/confirmSheets.tsx
+msgid "Go back to {version}?"
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "Go back to {version}? It will be able to:"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Go step by step"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Goes back from v{from} to v{to}."
 msgstr ""
 
 #. Color of the Y axis in a status-bar hint, lowercase
@@ -5115,6 +5614,8 @@ msgstr ""
 
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
 msgid "Grid view"
 msgstr ""
 
@@ -5250,6 +5751,10 @@ msgstr ""
 msgid "Height ({unit})"
 msgstr ""
 
+#: src/plugins/paneData.ts
+msgid "Held back by Hew"
+msgstr ""
+
 #: src/panels/TagsPanel.tsx
 msgid "Held open while filtering"
 msgstr ""
@@ -5325,8 +5830,30 @@ msgstr ""
 msgid "Hew can't close these with flat faces. Most are open on purpose, like a pipe fitting or an electrical box, and work as they are. Click one to see its open edges and why."
 msgstr ""
 
+#: src/plugins/folderState.ts
+#: src/plugins/pluginText.ts
+msgid "Hew can't find this plugin's folder."
+msgstr ""
+
+#: src/plugins/folderState.ts
+#: src/plugins/pluginText.ts
+msgid "Hew can't find this plugin's main file."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "Hew can't read that picture. Save it as a PNG or JPEG and place it again."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Hew can't read this plugin's folder: a name in it isn't allowed, or it holds a link."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Hew can't read this plugin's hew-plugin.json. Fix the file and it starts again."
+msgstr ""
+
+#: src/plugins/PluginWindow.tsx
+msgid "Hew can't run this plugin right now."
 msgstr ""
 
 #: src/App.tsx
@@ -5341,9 +5868,49 @@ msgstr ""
 msgid "Hew can’t tell which one is newer. Updating would replace what is here."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "Hew can't use this folder because its name, or the name of a folder it is in, has characters Hew can't use. Rename it, then choose it again."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Hew can't watch this plugin's folder right now."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Hew cannot open the plugin's folder \"{path}\". It may have been moved or deleted."
+msgstr ""
+
 #: src/App.tsx
 #: src/shop/ShopApp.tsx
 msgid "Hew cannot open this kind of file."
+msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "Hew cannot read the installed copy. Remove it first."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Hew cannot read the record of \"{id}\" ({reason}). A newer Hew may have written it; it is left as it is."
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Hew cannot read this plugin ({why}). It is left as it is. You can remove it."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Hew cannot read this plugin's record. Removes the plugin and everything it saved."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Hew cannot read this plugin's saved data; it is left as it is."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+#~ msgid "Hew checks the plugin list when it starts. You can turn that off in Settings &gt; Plugins."
+#~ msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
 msgstr ""
 
 #: src/settings/checkSources.ts
@@ -5359,12 +5926,21 @@ msgstr ""
 msgid "Hew could not check whether this source is in the Hew catalog."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "Hew could not find a folder to keep plugins in."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "Hew could not find this item."
 msgstr ""
 
 #: src/library/sourceMessages.ts
 msgid "Hew could not reach {host}. Check your connection and try again."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "Hew could not reach the server."
 msgstr ""
 
 #: src/library/sourceMessages.ts
@@ -5379,12 +5955,29 @@ msgstr ""
 msgid "Hew could not read the catalog right now."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "Hew could not read the plugin list."
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Hew could not read this plugin's activity."
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Hew could not read this plugin's console."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "Hew could not read this site from the browser. The site may be down, or it may not allow web apps to read it. The desktop app can read it either way."
 msgstr ""
 
 #: src/library/sourceMessages.ts
 msgid "Hew could not save to your Library. Check that the folder is available and try again."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Hew could not write this plugin's saved data. The disk or browser storage may be full or unavailable."
 msgstr ""
 
 #: src/App.tsx
@@ -5397,6 +5990,10 @@ msgstr ""
 
 #: src/kernelErrors.ts
 msgid "Hew couldn't complete that ({code}: {rawMsg}). If this keeps happening, use Report Bug."
+msgstr ""
+
+#: src/plugins/DevRequestNotice.tsx
+msgid "Hew couldn't dismiss the request. Try again, or let it expire in a few minutes."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -5455,6 +6052,10 @@ msgstr ""
 msgid "Hew found nothing to mend in these."
 msgstr ""
 
+#: src/plugins/GetPlugins.tsx
+msgid "Hew has not checked the plugin list yet."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "Hew has not read this source yet. Press Refresh to check it."
 msgstr ""
@@ -5469,12 +6070,28 @@ msgstr ""
 msgid "Hew hit an error"
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "Hew installs plugins from .hewplugin files."
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 msgid "Hew is already checking for updates."
 msgstr ""
 
+#: src/plugins/pluginPaneState.ts
+msgid "Hew is holding this plugin back, so what it may ask for cannot change right now."
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Hew is not running this plugin right now."
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 msgid "Hew is running the latest version."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Hew is still checking this plugin's folder. It starts once the check is done. If this stays, the folder may be on a drive that isn't answering."
 msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
@@ -5493,6 +6110,16 @@ msgstr ""
 #: src/io/tauriFileHost.ts
 #: src/io/webFileHost.ts
 msgid "Hew model"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Hew plugin"
+msgstr ""
+
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSidebar.tsx
+#: src/plugins/sideItems.ts
+msgid "Hew plugin list"
 msgstr ""
 
 #: src/App.tsx
@@ -5531,12 +6158,28 @@ msgstr ""
 msgid "Hew tries to stand the profile up automatically, but couldn't square it to the path here. Move the profile closer to where the sweep should start — on a drawn circle, near the rim, in line with the circle's center."
 msgstr ""
 
+#: src/plugins/hostCoreCopy.ts
+msgid "Hew turned off {name}."
+msgstr ""
+
+#: src/plugins/hostCoreCopy.ts
+msgid "Hew turned off {name}. {reason}"
+msgstr ""
+
 #: src/updater/UpdateWindow.tsx
 msgid "Hew will close to finish installing."
 msgstr ""
 
+#: src/i18n/dialogText.ts
+msgid "Hew will run plugin code straight from a folder, where the files can change at any time. Turn this on only if you are writing a plugin."
+msgstr ""
+
 #: src/panels/MakeSolidSketches.tsx
 msgid "Hew will turn the closed shapes you selected into solids."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Hew won't accept hew-plugin.json as it is. Fix the file and it is checked again."
 msgstr ""
 
 #: src/panels/ImportReportDialog.tsx
@@ -5764,6 +6407,7 @@ msgid "Home view"
 msgstr ""
 
 #: src/panels/library/SourceBrowser.tsx
+#: src/plugins/ListedPane.tsx
 msgid "Homepage"
 msgstr ""
 
@@ -5793,6 +6437,15 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "icons only"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "ID: {id}"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "ID: {pluginId}"
 msgstr ""
 
 #: src/log/RenderStatsReadout.tsx
@@ -6015,9 +6668,32 @@ msgstr ""
 msgid "inspector"
 msgstr ""
 
-#: src/i18n/nativeMenu.ts
-#~ msgid "Install"
-#~ msgstr ""
+#: src/i18n/dialogText.ts
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/ListedPane.tsx
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "Install"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Install {pluginName} again?"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Install {pluginName}?"
+msgstr ""
+
+#: src/plugins/indexList.ts
+#: src/plugins/listedState.ts
+#: src/plugins/sideItems.ts
+msgid "Install {version}"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Install a Plugin"
+msgstr ""
 
 #: src/updater/UpdateReadyBar.tsx
 #: src/updater/UpdateWindow.tsx
@@ -6028,8 +6704,46 @@ msgstr ""
 msgid "Install cancelled. Hew {version} is downloaded and ready when you are."
 msgstr ""
 
+#: src/i18n/dialogText.ts
+msgid "Install from a Developer Folder"
+msgstr ""
+
+#: src/plugins/InstalledView.tsx
+#: src/plugins/PluginsSidebar.tsx
+msgid "Install from a file…"
+msgstr ""
+
+#: src/plugins/ShopPluginManager.tsx
+msgid "Install from file"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Install this plugin again?"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Install this plugin?"
+msgstr ""
+
 #: src/updater/UpdateWindow.tsx
 msgid "Install Update"
+msgstr ""
+
+#: src/plugins/InstalledView.tsx
+msgid "Install…"
+msgstr ""
+
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSidebar.tsx
+msgid "Installed"
+msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "Installed from a developer folder"
+msgstr ""
+
+#: src/plugins/PluginsSidebar.tsx
+msgid "Installed plugins"
 msgstr ""
 
 #: src/updater/UpdateWindow.tsx
@@ -6122,20 +6836,115 @@ msgstr ""
 msgid "Isolated · {label}"
 msgstr ""
 
+#: src/plugins/PluginWindow.tsx
+#~ msgid "It {notice}."
+#~ msgstr ""
+
+#: src/plugins/cardParts.tsx
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/ListedPane.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "It asks for no permissions."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It asks for nothing new."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It asks to run whenever Hew starts."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It can"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "It can:"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "it could not start"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "It is solid."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It keeps"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "It keeps:"
 msgstr ""
 
 #: src/library/sourceModel.ts
 msgid "It matches the source."
 msgstr ""
 
+#: src/plugins/PluginDetail.tsx
+msgid "It may ask for more"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/folderState.ts
+msgid "It now asks to start whenever Hew starts."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "It now needs a Hew version or other plugins that aren't here."
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "it ran into an error"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "it stopped answering"
+msgstr ""
+
+#: src/plugins/pluginText.ts
+msgid "It took the keyboard while you were typing."
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "it took too long to answer"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "it tried to do something it was not allowed to"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "It was left open."
 msgstr ""
 
+#: src/plugins/ConsentSheet.tsx
+msgid "It was named"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "It was named:\n"
+"{name}"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "It will also be able to:"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "It will be able to:"
+msgstr ""
+
 #: src/tools/FollowMeTool.ts
 msgid "It will land at the top level, not inside the group you’re editing."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It would also be able to"
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -6175,6 +6984,22 @@ msgstr ""
 msgid "Its faces don’t close up into a solid."
 msgstr ""
 
+#: src/plugins/folderState.ts
+msgid "Its hew-plugin.json now names a different plugin."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Its name, or the reason it gives for starting with Hew, changed."
+msgstr ""
+
+#: src/plugins/windowWarningParts.tsx
+msgid "Its window can send what it reads to the internet without asking you."
+msgstr ""
+
+#: src/plugins/windowWarningParts.tsx
+msgid "Its window may be able to send what it reads to the internet without asking you."
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "join"
 msgstr ""
@@ -6207,6 +7032,10 @@ msgstr ""
 msgid "Keep as is"
 msgstr ""
 
+#: src/plugins/confirmSheets.tsx
+msgid "Keep it"
+msgstr ""
+
 #: src/panels/library/SourceConfirm.tsx
 #: src/panels/SourceUpdateReview.tsx
 msgid "Keep mine"
@@ -6230,6 +7059,10 @@ msgstr ""
 
 #: src/palette/curveEntries.ts
 msgid "Keep the rounded surface of the selected smooth objects as real faces."
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "Keep this version"
 msgstr ""
 
 #: src/io/docFormat.ts
@@ -6272,6 +7105,10 @@ msgstr ""
 msgid "label"
 msgstr ""
 
+#: src/plugins/printStore.ts
+msgid "landscape"
+msgstr ""
+
 #: src/panels/PrintDialog.tsx
 msgid "Landscape"
 msgstr ""
@@ -6292,6 +7129,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "laser"
+msgstr ""
+
+#: src/plugins/GetPlugins.tsx
+msgid "Last checked <0>{when}</0>"
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -6562,6 +7403,8 @@ msgstr ""
 
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
 msgid "List view"
 msgstr ""
 
@@ -6581,9 +7424,17 @@ msgstr ""
 msgid "Loading system fonts…"
 msgstr ""
 
+#: src/plugins/GetPlugins.tsx
+msgid "Loading..."
+msgstr ""
+
 #: src/panels/library/CatalogView.tsx
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/PluginsSettings.tsx
+#: src/plugins/ShopPluginManager.tsx
 #: src/settings/FluentSettingsPage.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
@@ -6730,6 +7581,10 @@ msgstr ""
 msgid "Looking…"
 msgstr ""
 
+#: src/plugins/folderState.ts
+msgid "Main file"
+msgstr ""
+
 #: src/tools/MoveTool.ts
 #: src/tools/RotateTool.ts
 msgid "make a linked copy"
@@ -6830,6 +7685,14 @@ msgstr ""
 msgid "Make Unique"
 msgstr ""
 
+#: src/palette/librarySideEntries.ts
+msgid "Manage installed plugins and get new ones"
+msgstr ""
+
+#: src/plugins/PluginsSettings.tsx
+msgid "Manage plugins…"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "manual"
 msgstr ""
@@ -6873,6 +7736,22 @@ msgstr ""
 
 #: src/TitleBar.tsx
 msgid "Maximize"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "May ask for later"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/cardParts.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/ListedPane.tsx
+msgid "May ask for later:"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "May now ask for later:"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -7134,6 +8013,10 @@ msgstr ""
 msgid "More pages"
 msgstr ""
 
+#: src/i18n/nativeMenu.ts
+msgid "More plugin commands…"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "more room"
 msgstr ""
@@ -7339,12 +8222,40 @@ msgstr ""
 msgid "Nearest 1/{p}\""
 msgstr ""
 
+#: src/plugins/indexList.ts
+msgid "Needs {names}. Install that first."
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Needs {needed}"
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Needs a different version of {wrongVersion}"
+msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "Needs a newer Hew."
+msgstr ""
+
 #: src/palette/CommandPalette.tsx
 msgid "needs a selection"
 msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Needs at least {DESCRIPTION_MIN} characters ({trimmedLength} so far)"
+msgstr ""
+
+#: src/plugins/PluginsSidebar.tsx
+msgid "Needs attention"
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "Needs developer mode"
+msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "Needs Hew {needed}. This is Hew {running}."
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -7375,6 +8286,14 @@ msgstr ""
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "New keyword"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "New since {fromVersion}"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "New since v{version}:"
 msgstr ""
 
 #: src/panels/ObjectInfoPanel.tsx
@@ -7494,8 +8413,24 @@ msgstr ""
 msgid "No log entries"
 msgstr ""
 
+#: src/plugins/ConsentSheet.tsx
+msgid "No longer asks for"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "No longer asks for:"
+msgstr ""
+
 #: src/panels/SentReportsDialog.tsx
 msgid "No longer available"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "No longer may ask for later:"
+msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "No longer on the Hew plugin list."
 msgstr ""
 
 #: src/palette/CommandPalette.tsx
@@ -7529,6 +8464,32 @@ msgstr ""
 
 #: src/panels/ImportReportDialog.tsx
 msgid "No objects were created."
+msgstr ""
+
+#: src/plugins/printStore.ts
+msgid "No pages"
+msgstr ""
+
+#: src/plugins/InstalledView.tsx
+#: src/plugins/PluginsSettings.tsx
+#: src/plugins/ShopPluginManager.tsx
+msgid "No plugins are installed."
+msgstr ""
+
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/ListedView.tsx
+#: src/plugins/ShopPluginManager.tsx
+msgid "No plugins are listed yet."
+msgstr ""
+
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "No plugins here."
+msgstr ""
+
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "No plugins match “{query}”."
 msgstr ""
 
 #: src/panels/LibraryDialog.tsx
@@ -7622,6 +8583,18 @@ msgstr ""
 msgid "Not in your Library"
 msgstr ""
 
+#: src/plugins/ListedView.tsx
+msgid "Not installed"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Not running right now. It starts again when it is needed."
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Not running yet"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "note"
 msgstr ""
@@ -7632,6 +8605,10 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Nothing has been imported yet."
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Nothing has happened yet."
 msgstr ""
 
 #: src/viewport/Viewport.tsx
@@ -7652,6 +8629,14 @@ msgstr ""
 
 #: src/library/libraryUpdates.ts
 msgid "Nothing needed updating."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Nothing new."
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Nothing printed yet."
 msgstr ""
 
 #: src/App.tsx
@@ -7721,6 +8706,7 @@ msgstr ""
 msgid "Nothing to share yet — the document is empty."
 msgstr ""
 
+#: src/plugins/sheetModel.ts
 #: src/viewer/LibraryViewer.tsx
 msgid "Nothing to show"
 msgstr ""
@@ -7736,6 +8722,10 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Nothing was changed, so there is nothing to undo."
+msgstr ""
+
+#: src/plugins/pluginRows.ts
+msgid "Nothing was changed."
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -7758,6 +8748,11 @@ msgstr ""
 msgid "Nothing was given a thickness."
 msgstr ""
 
+#: src/plugins/DevRequestNotice.tsx
+#: src/plugins/pluginRows.ts
+msgid "Nothing was installed."
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Nothing was kept."
 msgstr ""
@@ -7778,8 +8773,20 @@ msgstr ""
 msgid "Nothing will change. Go back to make a choice, or close this window."
 msgstr ""
 
+#: src/plugins/confirmSheets.tsx
+msgid "Nothing. It asks for no permissions."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Now asks for"
+msgstr ""
+
 #: src/panels/SourceUpdateReview.tsx
 msgid "Now named “{localName}”. It will take the source’s name."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Now starts with Hew."
 msgstr ""
 
 #: src/shop/PrintSheet.tsx
@@ -7833,6 +8840,8 @@ msgstr ""
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/plugins/cardParts.tsx
+#: src/plugins/InstalledView.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "Off"
 msgstr ""
@@ -7890,6 +8899,7 @@ msgstr ""
 #: src/health/healthCopy.ts
 #: src/panels/LibraryWindow.tsx
 #: src/panels/TextDialog.tsx
+#: src/plugins/AskSheet.tsx
 msgid "OK"
 msgstr ""
 
@@ -7905,6 +8915,8 @@ msgstr ""
 #~ msgid "Older SketchUp versions (.skp)"
 #~ msgstr ""
 
+#: src/plugins/cardParts.tsx
+#: src/plugins/InstalledView.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "On"
 msgstr ""
@@ -7967,6 +8979,10 @@ msgstr ""
 
 #: src/kernelErrors.ts
 msgid "One object's placement is scaled down to nothing, so the operation can't run."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "One of its commands now has the same name as another plugin's command. Rename it in hew-plugin.json."
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -8069,6 +9085,7 @@ msgstr ""
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
+#: src/plugins/OpenUrlSheet.tsx
 #: src/shop/ReceiveConfirmSheet.tsx
 msgid "Open"
 msgstr ""
@@ -8180,6 +9197,11 @@ msgstr ""
 msgid "Open on Phone…"
 msgstr ""
 
+#: src/App.tsx
+#: src/shop/ShopApp.tsx
+msgid "Open Plugins"
+msgstr ""
+
 #: src/panels/ImportingOverlay.tsx
 msgid "Open progress"
 msgstr ""
@@ -8231,6 +9253,10 @@ msgstr "このファイルを開きますか？"
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."
+msgstr ""
+
+#: src/plugins/OpenUrlSheet.tsx
+msgid "Open this web page?"
 msgstr ""
 
 #: src/settings/serverForm.ts
@@ -8368,6 +9394,10 @@ msgstr ""
 
 #: src/viewport/Viewport.tsx
 msgid "Override (blank = computed)"
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Overview"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -8616,12 +9646,20 @@ msgstr ""
 msgid "pdf"
 msgstr ""
 
+#: src/plugins/filesWeb.ts
+msgid "PDF"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "pentagon"
 msgstr ""
 
 #: src/panels/TextDialog.tsx
 msgid "Permission was denied."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Permissions cannot be changed here."
 msgstr ""
 
 #: src/palette/registry.ts
@@ -8743,8 +9781,38 @@ msgstr ""
 msgid "plot"
 msgstr ""
 
+#: src/plugins/ConsentSheet.tsx
+msgid "Plugin"
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "Plugin details"
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+#: src/plugins/ShopPluginManager.tsx
+msgid "Plugin package"
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
+#: src/palette/librarySideEntries.ts
+#: src/plugins/contributionView.ts
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ShopPluginManager.tsx
+#: src/preview/loaderRoots.ts
+#: src/settings/FluentSettingsPage.tsx
+#: src/settings/SettingsWindow.tsx
 msgid "Plugins"
+msgstr ""
+
+#: src/plugins/InstalledView.tsx
+#: src/plugins/PluginsSettings.tsx
+msgid "Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it."
+msgstr ""
+
+#: src/App.tsx
+#: src/shop/ShopApp.tsx
+msgid "Plugins are installed from the Library."
 msgstr ""
 
 #: src/palette/registry.ts
@@ -8781,6 +9849,10 @@ msgstr "Polygon はすでに完了しています。もう一度始めるには�
 #: src/viewport/typedValueUnused.ts
 msgid "Polygon has no value to type right now."
 msgstr "Polygon には、今入力できる値がありません。"
+
+#: src/plugins/printStore.ts
+msgid "portrait"
+msgstr ""
 
 #: src/panels/PrintDialog.tsx
 msgid "Portrait"
@@ -8888,6 +9960,10 @@ msgstr ""
 #: src/shop/DocumentMenu.tsx
 #: src/shop/PrintSheet.tsx
 msgid "Print…"
+msgstr ""
+
+#: src/plugins/printStore.ts
+msgid "Prints in {word}, set by {by}"
 msgstr ""
 
 #: src/library/libraryModel.ts
@@ -9128,6 +10204,16 @@ msgstr ""
 msgid "Reachable: {reachableHost} — {reachableDetails}"
 msgstr ""
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Read and write the clipboard"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Read the model: every object, component, material, tag, and attribute"
+msgstr ""
+
 #: src/panels/ImportingOverlay.tsx
 msgid "Reading placements: {done} of {total}"
 msgstr ""
@@ -9264,6 +10350,8 @@ msgid "reference"
 msgstr ""
 
 #: src/panels/library/SourceBrowser.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/PluginsSide.tsx
 msgid "Refresh"
 msgstr ""
 
@@ -9342,11 +10430,18 @@ msgstr ""
 
 #: src/App.tsx
 #: src/ErrorBoundary.tsx
+#: src/plugins/hostCoreCopy.ts
+#: src/plugins/pluginToast.ts
+#: src/plugins/PluginWindow.tsx
 msgid "Reload"
 msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Reload Hew"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Reloaded"
 msgstr ""
 
 #: src/updater/UpdateWindow.tsx
@@ -9360,6 +10455,10 @@ msgstr ""
 
 #: src/settings/ControlsPane.tsx
 msgid "Remove"
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "Remove {label} and its settings?"
 msgstr ""
 
 #: src/settings/ControlsPane.tsx
@@ -9411,6 +10510,10 @@ msgstr ""
 
 #: src/panels/library/SourceConfirm.tsx
 msgid "Remove this source?"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Removes the plugin, its earlier version, and everything it saved."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -9522,6 +10625,26 @@ msgstr ""
 msgid "Replaced with the source’s version"
 msgstr ""
 
+#: src/plugins/ConsentSheet.tsx
+msgid "Replaces {replacedName} v{replacedVersion}. Hew cannot check it is the same author."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Replaces the installed {replacedName} v{replacedVersion} with this copy."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Replaces the installed copy of v{version}."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Replaces:\n"
+"{name} v{version}\n"
+"Hew cannot check it is the same author."
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "reply"
 msgstr ""
@@ -9564,6 +10687,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "Reposition the drawing axes: click an origin, then the red and green directions."
+msgstr ""
+
+#: src/plugins/DevRequestNotice.tsx
+msgid "Request to load a plugin"
 msgstr ""
 
 #: src/shop/ScanSheet.tsx
@@ -9620,6 +10747,7 @@ msgstr ""
 
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/PluginsSide.tsx
 msgid "Resize detail pane"
 msgstr ""
 
@@ -9632,6 +10760,7 @@ msgid "Resize panels"
 msgstr ""
 
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/PluginsSide.tsx
 msgid "Resize sidebar"
 msgstr ""
 
@@ -9673,6 +10802,8 @@ msgid "Restore"
 msgstr ""
 
 #: src/panels/library/SourceBrowser.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/PluginsSide.tsx
 msgid "Retry"
 msgstr ""
 
@@ -9712,6 +10843,10 @@ msgstr ""
 
 #: src/App.tsx
 msgid "Reverted to the saved file."
+msgstr ""
+
+#: src/plugins/folderParts.tsx
+msgid "Review"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -9756,6 +10891,19 @@ msgstr ""
 #: src/shop/ViewsSheet.tsx
 msgctxt "view"
 msgid "Right"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "Roll back"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Roll back this plugin?"
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Roll back to {version}"
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
@@ -9859,6 +11007,14 @@ msgstr ""
 
 #: src/tools/MoveTool.ts
 msgid "Rows cannot run along the move — pick another direction."
+msgstr ""
+
+#: src/plugins/PluginsSettings.tsx
+msgid "Run a plugin you are writing straight from its folder. Turn this on only if you write plugins."
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Running"
 msgstr ""
 
 #: src/viewport/Viewport.tsx
@@ -9998,6 +11154,11 @@ msgstr ""
 
 #: src/App.tsx
 msgid "Save was canceled because the document changed. Try saving again."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Save, export, and import files"
 msgstr ""
 
 #: src/panels/ChangesPanel.tsx
@@ -10199,6 +11360,10 @@ msgstr ""
 msgid "Search name or keyword…"
 msgstr ""
 
+#: src/preview/loaderRoots.ts
+msgid "Search plugins…"
+msgstr ""
+
 #: src/panels/LibraryDialog.tsx
 msgid "Search the library"
 msgstr ""
@@ -10297,6 +11462,10 @@ msgstr ""
 msgid "Select a material swatch to adjust its opacity"
 msgstr ""
 
+#: src/plugins/PluginsSide.tsx
+msgid "Select a plugin to see what it can do."
+msgstr ""
+
 #: src/tools/PositionTextureTool.ts
 msgid "Select a textured face to position its texture"
 msgstr ""
@@ -10384,6 +11553,11 @@ msgstr ""
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 msgid "Selected"
+msgstr ""
+
+#: src/plugins/PluginsSide.tsx
+#: src/plugins/pluginsSideKit.tsx
+msgid "Selected plugin"
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -10566,6 +11740,8 @@ msgid "Shop Mode can only open .hew and .skp files — use the full editor to im
 msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
 msgid "Show"
 msgstr ""
 
@@ -10586,6 +11762,10 @@ msgstr ""
 
 #: src/i18n/nativeMenu.ts
 msgid "Show All"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Show all {total}"
 msgstr ""
 
 #: src/panels/DocumentTree.tsx
@@ -10737,6 +11917,11 @@ msgstr ""
 #: src/panels/ObjectInfoPanel.tsx
 msgid "Shown approximately."
 msgstr "おおよその形で表示しています。"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Shows its own windows and panels"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "Shrink the tool rail to icons only, or bring the tool names back."
@@ -11100,8 +12285,20 @@ msgstr ""
 msgid "Start modeling"
 msgstr ""
 
+#: src/plugins/paneData.ts
+msgid "Starting"
+msgstr ""
+
 #: src/panels/PhoneShareDialog.tsx
 msgid "Starting…"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Starts with Hew"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Starts with Hew."
 msgstr ""
 
 #: src/tools/FollowMeTool.ts
@@ -11140,8 +12337,43 @@ msgstr ""
 msgid "STL model (.stl)"
 msgstr ""
 
+#: src/plugins/paneData.ts
+#: src/plugins/PluginWindow.tsx
+msgid "Stopped"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Stopped because the window was closed"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Stopped running"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Stopped: {why}"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Stopped: {why}. Turn it off and on to start it again."
+msgstr ""
+
 #: src/panels/library/SourceBrowser.tsx
 msgid "Stopped."
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Stopped. Turn it off and on to start it again."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Store data under the \"{namespace}\" namespace"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Store its own data on parts, materials, and the document"
 msgstr ""
 
 #. Example tag path shown as placeholder text
@@ -11650,6 +12882,10 @@ msgstr ""
 msgid "That radius doesn't fit here. Try a smaller one."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "That request is no longer waiting."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "That resize factor isn't valid. Pick two points that aren't on top of each other and type a positive distance."
 msgstr ""
@@ -11730,6 +12966,11 @@ msgstr ""
 msgid "That would stretch a picture or texture on the object so far it couldn't stay on its face, so it was refused. Try a smaller stretch."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The address is not https."
+msgstr ""
+
 #: src/ErrorBoundary.tsx
 msgid "The app stopped to avoid a blank window. Reload to recover — your most recent autosave will be offered."
 msgstr ""
@@ -11748,6 +12989,14 @@ msgstr ""
 
 #: src/library/sourceMessages.ts
 msgid "The catalog is not available."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The clipboard could not be used."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The clipboard text is over 1 MiB."
 msgstr ""
 
 #: src/tools/draftCommit.ts
@@ -11787,6 +13036,15 @@ msgstr ""
 msgid "The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "The download did not match the plugin list. Try again later."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The download is too large."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "The drawing tools got out of step. Press Escape and try again."
 msgstr ""
@@ -11803,8 +13061,17 @@ msgstr ""
 msgid "The edges around this opening branch off in more than one direction, so Hew can't tell where a face goes. Fix those edges by hand first."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "The file could not be saved."
+msgstr ""
+
 #: src/io/webFileHost.ts
 msgid "The file name must end in {ext}."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "The files in this folder can change after you install."
 msgstr ""
 
 #: src/tools/pushPullBlendErrors.ts
@@ -11817,6 +13084,10 @@ msgstr ""
 
 #: src/kernelErrorCopy/blend.ts
 msgid "The fillet would cut into other geometry."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The folder's hew-plugin.json now names \"{id}\", another plugin. Change it back, or remove this plugin and install the folder again."
 msgstr ""
 
 #: src/viewport/Viewport.tsx
@@ -11842,6 +13113,26 @@ msgstr ""
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/library/SourcesBlock.tsx
 msgid "The Hew catalog removed this source."
+msgstr ""
+
+#: src/plugins/pluginPaneState.ts
+msgid "The Hew plugin list blocked this plugin, so what it may ask for cannot change."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The Hew plugin list blocked this plugin: {reason}"
+msgstr ""
+
+#: src/plugins/pluginText.ts
+msgid "The Hew plugin list blocked this plugin: {why}"
+msgstr ""
+
+#: src/plugins/pluginText.ts
+msgid "The Hew plugin list blocked this plugin."
+msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "The Hew plugin list blocked version {version}."
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -11965,8 +13256,45 @@ msgstr ""
 msgid "The path turns tighter than the profile is wide, so the sweep would fold into itself. Use a smaller profile or gentler turns."
 msgstr ""
 
+#: src/plugins/hostCoreCopy.ts
+msgid "The PDF was saved, but no program could open it. It is at {path}"
+msgstr ""
+
 #: src/tools/PlaceImageTool.ts
 msgid "The picture would be {w} × {h} m, and each side must be at most {max} m. Drag it out smaller or type a smaller width."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin changed while Hew was asking. Try again."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin folder could not be changed."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin has no handler for this action. Its author needs to fix it."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin has too much data waiting to be handled. Try again when its earlier calls are done."
+msgstr ""
+
+#: src/plugins/storeAccess.ts
+msgid "The plugin is not installed."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin list has a mistake for this plugin. Try again later."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "The plugin says"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "The plugin says:\n"
+"{reason}"
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -12050,12 +13378,36 @@ msgstr ""
 msgid "The selection has nothing visible to transform — everything in it is hidden or empty. Unhide its contents, or select something visible."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The server answered {status}."
+msgstr ""
+
+#: src/plugins/pluginIndex.ts
+msgid "The server answered with an error."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The server is limiting requests. Try again later."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The server redirected too many times."
+msgstr ""
+
 #: src/panels/PhoneShareDialog.tsx
 msgid "The server rejected the upload key — check Settings ▸ Advanced."
 msgstr ""
 
 #: src/settings/serverForm.ts
 msgid "The server rejected the upload key."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The server took too long to answer."
 msgstr ""
 
 #: src/panels/PhoneShareDialog.tsx
@@ -12196,6 +13548,10 @@ msgstr ""
 msgid "The walls this would create run into the object's other geometry. Try a different distance, or reshape the surrounding faces first."
 msgstr ""
 
+#: src/plugins/OpenUrlSheet.tsx
+msgid "The whole address:"
+msgstr ""
+
 #: src/settings/SettingsWindow.tsx
 #: src/shop/SettingsMenu.tsx
 msgid "Theme"
@@ -12211,6 +13567,10 @@ msgstr ""
 
 #: src/App.tsx
 msgid "There is nothing to revert."
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "These are off until you allow them. Turning one on asks you first; turning one off does not."
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -12245,6 +13605,14 @@ msgstr ""
 msgid "These pieces can't be joined into one solid. An opening may keep the result open, there may be only one piece, the pieces may sit in different groups, they may not fit together into one solid, or they may be in a group inside a component, which Hew can't rejoin yet. Use Rejoin to close each piece instead."
 msgstr ""
 
+#: src/i18n/dialogText.ts
+msgid "These plugins need it and will be turned off:"
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "These plugins need it and will be turned off: {names}."
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "These shapes have open sides or gaps. Most are open on purpose, like a duct, a pipe, or a box without a lid. Closing one adds a flat face across each opening, which makes it solid."
 msgstr ""
@@ -12273,6 +13641,10 @@ msgstr ""
 msgid "Thickness"
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "This action did not finish. Its author needs to fix the plugin."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "This address does not have a Hew source."
 msgstr ""
@@ -12283,6 +13655,10 @@ msgstr ""
 
 #: src/kernelErrors.ts
 msgid "This attribute value is nested too deeply to store. Flatten it and try again."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This browser cannot keep two tabs from changing plugins at the same time, so plugins cannot be changed here."
 msgstr ""
 
 #: src/viewport/gpuCapability.ts
@@ -12299,6 +13675,19 @@ msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
 msgid "This build can’t send reports, so there is nothing to follow."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "This build of Hew cannot read the plugin list."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This build of Hew cannot say what a permission would allow."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This build of Hew was not given the policy plugins need, so plugins are turned off."
 msgstr ""
 
 #: src/panels/ImportingOverlay.tsx
@@ -12336,6 +13725,14 @@ msgstr ""
 
 #: src/updater/UpdateWindow.tsx
 msgid "This copy of Hew can’t update itself. Update it the same way you installed it, or get the new version from the Download page."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This copy of Hew cannot do what this plugin asked for."
+msgstr ""
+
+#: src/plugins/GetPlugins.tsx
+msgid "This copy of Hew does not reach the plugin list. Install from a file."
 msgstr ""
 
 #: src/updater/UpdateWindow.tsx
@@ -12414,6 +13811,14 @@ msgstr ""
 msgid "This file is missing some of its data and can't be opened."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "This file is not a plugin package Hew can read."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This file is not a plugin package. Plugin packages end in .hewplugin."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This file isn't a Hew document. Pick a .hew file saved by Hew."
 msgstr ""
@@ -12458,6 +13863,10 @@ msgstr ""
 msgid "This fillet is now plain geometry and can't be resized again. Undo brings it back."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "This folder is too large to install as a plugin: at most {files} files, {fileMb} MB in one file and {totalMb} MB in all."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This gap is too small or thin to fill."
 msgstr ""
@@ -12468,6 +13877,14 @@ msgstr ""
 
 #: src/kernelErrors.ts
 msgid "This Hew document looks incomplete or damaged. It may not have finished downloading or copying, so get a fresh copy and open that."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This install is no longer waiting for an answer. Start it again."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This install waited too long for an answer. Start it again."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -12603,6 +14020,14 @@ msgstr "変更するには Hew {label} 以降が必要です。Hew を更新し�
 msgid "This needs Hew {since} or later to change. Update Hew to edit it."
 msgstr "変更するには Hew {since} 以降が必要です。Hew を更新してから編集してください。"
 
+#: src/plugins/cardParts.tsx
+msgid "This needs other plugins first: {names}."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This needs other plugins first: {plugins}."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "This needs your answer first."
 msgstr ""
@@ -12631,6 +14056,10 @@ msgstr ""
 msgid "This object isn't solid, so it can't be pushed or pulled. To make it solid, select it and choose Object ▸ Make Solid…"
 msgstr ""
 
+#: src/plugins/PluginDetail.tsx
+msgid "This only clears what is shown here. Nothing is deleted."
+msgstr ""
+
 #: src/kernelErrors.ts
 #~ msgid "This opening isn't flat, so one face can't close it. Draw faces across it by hand."
 #~ msgstr ""
@@ -12646,6 +14075,10 @@ msgstr ""
 #: src/tools/LineTool.ts
 #~ msgid "This outline spans two planes, so it can't close into a single face — finish the shape on one plane instead."
 #~ msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This package is too large. A package may hold at most {files} files, {fileMb} MB per file and {totalMb} MB in all."
+msgstr ""
 
 #: src/library/libraryUpdates.ts
 msgid "This part"
@@ -12682,6 +14115,124 @@ msgstr ""
 
 #: src/tools/FollowMeTool.ts
 msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin can't be installed. Its package has a problem its author needs to fix."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin changed while the install was waiting. Start the install again."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "This plugin changed while this was open. Choose it again."
+msgstr ""
+
+#: src/plugins/contributionView.ts
+#: src/plugins/printStore.ts
+#: src/plugins/sheetStore.ts
+msgid "This plugin is blocked and cannot run now"
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin is not running. Start it or reload it, then try again."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin needs a newer Hew."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin needs Hew {required}, and this is Hew {running}."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin now needs a Hew version or other plugins that aren't here."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin now starts with Hew."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "This plugin opens a window. A plugin's window may be able to send what the plugin reads to the internet without asking you."
+msgstr ""
+
+#: src/plugins/windowWarningParts.tsx
+msgid "This plugin opens a window. A plugin's window may be able to send what the plugin reads to the internet without asking you. Go ahead only if you trust who made it."
+msgstr ""
+
+#: src/plugins/windowWarningParts.tsx
+msgid "This plugin opens a window. In this browser, a plugin's window can send what the plugin reads to the internet without asking you. Go ahead only if you trust who made it."
+msgstr ""
+
+#: src/plugins/pluginText.ts
+msgid "This plugin runs from a folder. To run it, turn on developer mode in Settings > Plugins."
+msgstr ""
+
+#: src/plugins/contributionView.ts
+#: src/plugins/printStore.ts
+#: src/plugins/sheetStore.ts
+msgid "This plugin stopped working"
+msgstr ""
+
+#: src/plugins/OpenUrlSheet.tsx
+msgid "This plugin wants to open a page on this site in your browser:"
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "This plugin's folder changed in a way you need to review."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin's folder changed in a way you need to review. Review the change in Library > Plugins."
+msgstr ""
+
+#: src/plugins/pluginPaneState.ts
+msgid "This plugin's folder changed, so what it may ask for cannot change."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "This plugin's folder changed."
+msgstr ""
+
+#: src/plugins/pluginText.ts
+msgid "This plugin's folder changed. Review the change in Library > Plugins."
+msgstr ""
+
+#: src/plugins/pluginPaneState.ts
+msgid "This plugin's folder changed. Review the change in the plugin list before changing what it may ask for."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "This plugin's folder holds too many files, or too much data, for a plugin."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin's folder now asks for different permissions."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin's folder now names a different plugin."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin's hew-plugin.json can't be read."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin's name or description changed."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin's saved data would pass {limit} MB, the most a plugin may keep."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -12742,6 +14293,10 @@ msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
 msgid "This report is too large to send."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "This save is no longer open. Start the save again."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -12835,6 +14390,11 @@ msgstr ""
 #: src/viewport/typedValueUnused.ts
 msgid "This tool has no value to type right now."
 msgstr "このツールには、今入力できる値がありません。"
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/indexList.ts
+msgid "This version is no longer available."
+msgstr ""
 
 #: src/App.tsx
 msgid "This window is editing a Library item. Switch to a model window to insert it."
@@ -12964,6 +14524,14 @@ msgstr ""
 msgid "Too large to send; still included in Save to file."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "Too many files were picked."
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Too many installs are waiting for an answer. Finish or cancel one first."
+msgstr ""
+
 #: src/panels/ReportBugDialog.tsx
 msgid "Too many reports sent recently — try again in a few minutes."
 msgstr ""
@@ -12990,6 +14558,11 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "toolbar"
+msgstr ""
+
+#: src/plugins/contributionView.ts
+#: src/plugins/nativeMenuPush.ts
+msgid "Toolbars"
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
@@ -13067,8 +14640,38 @@ msgstr ""
 msgid "turn"
 msgstr ""
 
+#: src/plugins/cardParts.tsx
+msgid "Turn {name} on or off"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "Turn objects that are the same shape into linked copies, so editing one changes them all."
+msgstr ""
+
+#: src/plugins/folderParts.tsx
+msgid "Turn Off"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "Turn On"
+msgstr ""
+
+#: src/plugins/errorCopy.ts
+msgid "Turn on developer mode in Settings > Plugins to run a plugin from a folder."
+msgstr ""
+
+#: src/plugins/pluginPaneState.ts
+msgid "Turn on developer mode to change what this plugin may ask for."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Turn on developer mode?"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "Turn on this plugin?"
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -13090,6 +14693,14 @@ msgstr ""
 #: src/settings/EditingPane.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "Turn this off to make copies independent; you can still choose a linked copy each time."
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Turned off"
+msgstr ""
+
+#: src/plugins/pluginRows.ts
+msgid "Turning off {name} also turned off {others}, because they need it."
 msgstr ""
 
 #: src/palette/registry.ts
@@ -13311,6 +14922,19 @@ msgstr ""
 msgid "Ungroup"
 msgstr ""
 
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "Uninstall"
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "Uninstall {label}?"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Uninstall this plugin?"
+msgstr ""
+
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
@@ -13416,6 +15040,11 @@ msgstr ""
 msgid "Unsaved changes"
 msgstr ""
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Unsigned. Hew cannot tell who made this."
+msgstr ""
+
 #: src/i18n/historyLabels.ts
 msgid "Untag"
 msgstr ""
@@ -13434,7 +15063,9 @@ msgctxt "arrow key"
 msgid "Up"
 msgstr ""
 
+#: src/i18n/dialogText.ts
 #: src/i18n/nativeMenu.ts
+#: src/plugins/ConsentSheet.tsx
 msgid "Update"
 msgstr ""
 
@@ -13445,6 +15076,15 @@ msgstr ""
 #: src/panels/LibraryUpdateReview.tsx
 #: src/panels/SourceUpdateReview.tsx
 msgid "Update {name}"
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Update {pluginName}?"
+msgstr ""
+
+#: src/plugins/listedState.ts
+#: src/plugins/sideItems.ts
+msgid "Update {version}"
 msgstr ""
 
 #: src/panels/SourceUpdateBar.tsx
@@ -13512,6 +15152,14 @@ msgstr ""
 msgid "Update Selected"
 msgstr ""
 
+#: src/i18n/dialogText.ts
+msgid "Update this plugin?"
+msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "Update to {version}"
+msgstr ""
+
 #: src/viewport/gpuCapability.ts
 msgid "Update your graphics drivers first — that fixes most cases. Then check that hardware acceleration is turned on in Firefox's Performance settings, and that webgl.disabled hasn't been switched on in about:config."
 msgstr ""
@@ -13524,6 +15172,7 @@ msgstr ""
 msgid "Updated \"{name}\" in the Library"
 msgstr ""
 
+#: src/plugins/PluginsSidebar.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "Updates"
 msgstr ""
@@ -13611,6 +15260,27 @@ msgstr ""
 msgid "Version"
 msgstr ""
 
+#. placeholder {0}: String(version)
+#: src/plugins/indexList.ts
+#~ msgid "Version {0} needs {names}."
+#~ msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "Version {newer} needs a newer Hew."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Version {pluginVersion}"
+msgstr ""
+
+#: src/plugins/InstalledPane.tsx
+msgid "Version {version} is on the Hew plugin list."
+msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "Version {version} needs {names}."
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "vertex"
 msgstr ""
@@ -13627,6 +15297,8 @@ msgstr ""
 #: src/panels/LibraryDialog.tsx
 #: src/panels/MenuBar.tsx
 #: src/panels/PrintDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
 #: src/settings/SettingsWindow.tsx
 msgid "View"
 msgstr ""
@@ -13690,6 +15362,10 @@ msgstr ""
 msgid "W:"
 msgstr ""
 
+#: src/plugins/printStore.ts
+msgid "Waiting for {label} from {plugin}"
+msgstr ""
+
 #: src/panels/busyReason.ts
 msgid "Waiting for {name} to finish"
 msgstr "{name} の完了を待っています"
@@ -13727,6 +15403,10 @@ msgstr ""
 msgid "Wall thickness"
 msgstr ""
 
+#: src/plugins/windowWarningParts.tsx
+msgid "Warnings from Hew"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "wasd"
 msgstr ""
@@ -13737,6 +15417,10 @@ msgstr ""
 
 #: src/panels/WelcomeScreen.tsx
 msgid "Welcome to Hew"
+msgstr ""
+
+#: src/plugins/paneData.ts
+msgid "Went to sleep after sitting idle"
 msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
@@ -13753,6 +15437,22 @@ msgstr ""
 
 #: src/kernelErrors.ts
 msgid "What is open for editing could not be shared with a connected program. If this keeps happening, use Report Bug."
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/ListedPane.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "What it can do"
+msgstr ""
+
+#: src/plugins/PluginDetail.tsx
+msgid "What it saves for one model is kept under that model's id. Two copies of the same file share it, and a SketchUp file has no place for the id, so what was saved for one is not found again when you reopen it."
+msgstr ""
+
+#: src/plugins/folderState.ts
+msgid "What its commands may do, or what it adds to Hew, changed."
 msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
@@ -13787,6 +15487,10 @@ msgstr ""
 #~ msgid "When you open the Library, Hew looks at the sources you added and says when they have new or changed items. It never changes anything until you choose to. Turn this off and Hew checks only when you press Refresh on a source."
 #~ msgstr ""
 
+#: src/plugins/PluginDetail.tsx
+msgid "Where its data is kept"
+msgstr ""
+
 #: src/settings/ViewPane.tsx
 msgid "Where the box that shows the number you are typing sits. The fly speed readout moves with it."
 msgstr ""
@@ -13817,6 +15521,10 @@ msgstr ""
 
 #: src/settings/units.ts
 msgid "Whole units"
+msgstr ""
+
+#: src/plugins/GetPlugins.tsx
+msgid "Why it was blocked"
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
@@ -13887,6 +15595,11 @@ msgstr ""
 msgid "You"
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "You are offline."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "You are offline. Your Library still works."
 msgstr ""
@@ -13946,6 +15659,11 @@ msgstr ""
 
 #: src/updater/UpdateWindow.tsx
 msgid "Your computer will ask for your password to install it."
+msgstr ""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Your folder and its files are left as they are."
 msgstr ""
 
 #: src/panels/library/SourceConfirm.tsx

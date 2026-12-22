@@ -15,7 +15,7 @@
  */
 
 import { Suspense, useState, type CSSProperties, type ReactElement } from 'react'
-import { msg } from '@lingui/core/macro'
+import { msg, t } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { useLingui } from '@lingui/react/macro'
 import { UnitsPane } from './UnitsPane'
@@ -181,9 +181,8 @@ const TABS: { id: Category; label: MessageDescriptor | string; icon: ReactElemen
   { id: 'theme', label: msg`Theme`, icon: <ThemeIcon /> },
   { id: 'language', label: msg`Language`, icon: <LanguageIcon /> },
   { id: 'folders', label: msg`Folders`, icon: <FoldersIcon /> },
-  // Only while the Plugins preview switch is on; English only.
-  // oxlint-disable-next-line lingui/no-unlocalized-strings -- Preview copy, exempt from the catalogs
-  ...(previewBuild && paneAllowed('plugins') ? [{ id: 'plugins' as const, label: 'Plugins', icon: <PluginsIcon /> }] : []),
+  // Only while the Plugins preview switch is on.
+  ...(previewBuild && paneAllowed('plugins') ? [{ id: 'plugins' as const, label: msg`Plugins`, icon: <PluginsIcon /> }] : []),
   { id: 'advanced', label: msg`Advanced`, icon: <AdvancedIcon /> },
   { id: 'debug', label: msg`Debug`, icon: <DebugIcon /> },
   // Preview builds only, and English only (src/preview).

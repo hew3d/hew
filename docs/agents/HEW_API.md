@@ -3662,7 +3662,7 @@ into the response. A forward completes once.
 | a result that does not match | `-32003` `plugin returned a result that does not match its declared schema`, data `{refusal: "plugin_bad_result", plugin, method, why, raw}` |
 | a refusal `{name, explanation, detail}` | `-32000` `refused`, the canonical five fields with the refusal named `<plugin-id>.<name>` |
 | no answer in time | `-32003` `the plugin did not answer in time`, data `{plugin, method, reason: "timeout"}` |
-| the plugin stopped | `-32003` `the plugin stopped while handling this command`, data `{plugin, method, reason: "crashed"}` |
+| the command failed, or the plugin stopped | `-32003` `the plugin could not finish this command`, data `{plugin, method, reason: "crashed"}` |
 | the user cancelled | `-32000` `refused`, `plugin_command_cancelled` |
 | the plugin is not running | `-32000` `refused`, `plugin_unavailable`, detail `{plugin}` |
 | the plugin registers no handler | `-32601` `the plugin registers no handler for this command`, data `{plugin, method}` |

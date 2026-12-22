@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin pane copy and protocol words; English only until the feature graduates. */
 /**
  * What Settings > Plugins knows about plugins that are running: whether each
  * one runs, why one stopped, the lines it printed, and the changes of state
@@ -16,6 +15,9 @@
  * against a fixed table and never shown itself.
  */
 
+import { i18n } from '@lingui/core'
+import type { MessageDescriptor } from '@lingui/core'
+import { msg, plural } from '@lingui/core/macro'
 import { blockedLine, cleanText } from './pluginText'
 import { blockOf, type Listed } from './types'
 
@@ -58,6 +60,8 @@ export interface HostStateSource {
   subscribeConsole(id: string, fn: () => void): () => void
   /** The host's own changes of state for one plugin, when it keeps them. */
   activity?(id: string): unknown
+  /** How many commands of one plugin failed, when it counts them. */
+  failures?(id: string): unknown
 }
 
 export interface PaneData {
@@ -73,7 +77,10 @@ export interface PaneData {
   onConsole(id: string, fn: () => void): () => void
   /** Newest first, at most `MAX_ACTIVITY`. */
   activity(id: string): Promise<ActivityEntry[]>
-  /** Calls `fn` when `id`'s activity may have a new entry. */
+  /** How many commands of `id` have failed: in this page on the web, in the
+   *  windows open now on the desktop. */
+  failures?(id: string): Promise<number>
+  /** Calls `fn` when `id`'s activity or failures may have changed. */
   onActivity(id: string, fn: () => void): () => void
 }
 
@@ -104,6 +111,8 @@ export function activityEntry(raw: unknown): ActivityEntry | null {
   if (state === null) return null
   return { at: typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : 0, state, reason: word(r.reason) }
 }
+
+const failureCount = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
 
 /** `list`, as lines newest first: the shell's order is kept, a host module's
  *  (oldest first, appended as they come) is reversed. */
@@ -144,22 +153,20 @@ function hostEntries(raw: unknown): Record<string, HostEntry> {
 
 /** Why a plugin stopped, in plain words. The key is the machine word the
  *  host reports; nothing the plugin wrote is ever a key's value. */
-const STOP_REASONS: Readonly<Record<string, string>> = {
-  unresponsive: 'it stopped answering',
-  timeout: 'it took too long to answer',
-  violation: 'it tried to do something it was not allowed to',
-  error: 'it ran into an error',
-  start: 'it could not start',
+const STOP_REASONS: Readonly<Record<string, MessageDescriptor>> = {
+  unresponsive: msg`it stopped answering`,
+  timeout: msg`it took too long to answer`,
+  violation: msg`it tried to do something it was not allowed to`,
+  error: msg`it ran into an error`,
+  start: msg`it could not start`,
 }
 
 /** The plain words for a stop reason, or null for a word this build does not
  *  know (including no reason at all). */
 export function stopReasonText(reason: string | null | undefined): string | null {
   if (typeof reason !== 'string') return null
-  return Object.prototype.hasOwnProperty.call(STOP_REASONS, reason) ? STOP_REASONS[reason] : null
+  return Object.prototype.hasOwnProperty.call(STOP_REASONS, reason) ? i18n._(STOP_REASONS[reason]) : null
 }
-
-export const RESTART_LINE = 'Turn it off and on to start it again.'
 
 export type RunView =
   | { kind: 'running' }
@@ -212,21 +219,41 @@ export function runView(l: Extract<Listed, { kind: 'installed' }>, host: HostEnt
 export function runLines(view: RunView): string[] {
   switch (view.kind) {
     case 'running':
-      return ['Running']
+      return [i18n._(msg`Running`)]
     case 'not_running_yet':
-      return ['Not running yet']
+      return [i18n._(msg`Not running yet`)]
     case 'asleep':
-      return ['Not running right now. It starts again when it is needed.']
+      return [i18n._(msg`Not running right now. It starts again when it is needed.`)]
     case 'held_back':
-      return ['Hew is not running this plugin right now.']
+      return [i18n._(msg`Hew is not running this plugin right now.`)]
     case 'blocked':
       return [view.line]
-    case 'stopped': {
-      const why = stopReasonText(view.reason)
-      const where = view.windows > view.stopped ? `Stopped in ${view.stopped} of ${view.windows} windows` : 'Stopped'
-      return [`${where}${why === null ? '' : `: ${why}`}. ${RESTART_LINE}`]
-    }
+    case 'stopped':
+      return [stoppedLine(view.stopped, view.windows, stopReasonText(view.reason))]
   }
+}
+
+/** The whole sentence for a stopped plugin; `why` is a `STOP_REASONS` clause
+ *  or null. */
+function stoppedLine(stopped: number, windows: number, why: string | null): string {
+  if (windows > stopped) {
+    return why === null
+      ? i18n._(
+          msg`${plural(windows, {
+            one: `Stopped in ${stopped} of # window. Turn it off and on to start it again.`,
+            other: `Stopped in ${stopped} of # windows. Turn it off and on to start it again.`,
+          })}`,
+        )
+      : i18n._(
+          msg`${plural(windows, {
+            one: `Stopped in ${stopped} of # window: ${why}. Turn it off and on to start it again.`,
+            other: `Stopped in ${stopped} of # windows: ${why}. Turn it off and on to start it again.`,
+          })}`,
+        )
+  }
+  return why === null
+    ? i18n._(msg`Stopped. Turn it off and on to start it again.`)
+    : i18n._(msg`Stopped: ${why}. Turn it off and on to start it again.`)
 }
 
 /**
@@ -244,29 +271,29 @@ export function activityText(entry: ActivityEntry): string {
   const why = stopReasonText(entry.reason)
   switch (entry.state) {
     case 'activating':
-      return 'Starting'
+      return i18n._(msg`Starting`)
     case 'activated':
-      return 'Running'
+      return i18n._(msg`Running`)
     case 'crashed':
-      return why === null ? 'Stopped' : `Stopped: ${why}`
+      return why === null ? i18n._(msg`Stopped`) : i18n._(msg`Stopped: ${why}`)
     case 'blocked':
-      return 'Held back by Hew'
+      return i18n._(msg`Held back by Hew`)
     case 'idle':
-      return 'Went to sleep after sitting idle'
+      return i18n._(msg`Went to sleep after sitting idle`)
     case 'unloaded':
       // The host says why it took the plugin down; the words say who did.
       switch (entry.reason) {
         case 'disable':
-          return 'Turned off'
+          return i18n._(msg`Turned off`)
         case 'reload':
-          return 'Reloaded'
+          return i18n._(msg`Reloaded`)
         case 'window_closed':
-          return 'Stopped because the window was closed'
+          return i18n._(msg`Stopped because the window was closed`)
         default:
-          return 'Stopped running'
+          return i18n._(msg`Stopped running`)
       }
     default:
-      return 'Changed state'
+      return i18n._(msg`Changed state`)
   }
 }
 
@@ -331,6 +358,9 @@ export function makeDesktopPaneData(deps: DesktopPaneDeps = {}): PaneData {
     onConsole: (id, fn) => listening(listen, 'plugins-console', (got) => (got === id ? fn() : undefined)),
     async activity(id) {
       return bounded(await invoke<unknown>('plugin_activity_read', { id }), activityEntry, MAX_ACTIVITY, true)
+    },
+    async failures(id) {
+      return failureCount(await invoke<unknown>('plugin_failures_read', { id }))
     },
     onActivity: (id, fn) => listening(listen, 'plugins-state', (got) => (got === id ? fn() : undefined)),
   }
@@ -432,6 +462,9 @@ export function makeWebPaneData(load: () => Promise<HostStateSource | null> = lo
         if (own.length > 0) return own
       }
       return [...(seen.get(id) ?? [])].reverse().slice(0, MAX_ACTIVITY)
+    },
+    async failures(id) {
+      return failureCount((await ready())?.failures?.(id))
     },
     onActivity: (_id, fn) => addStateListener(fn),
   }

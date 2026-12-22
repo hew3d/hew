@@ -217,8 +217,8 @@ describe('listed plugin rows (I49)', () => {
       expect(row).toHaveTextContent(text)
     }
     const details = within(row).getByText('What it can do').closest('details') as HTMLElement
-    expect(details).toHaveTextContent('Read the whole model')
-    expect(details).toHaveTextContent('Pick and save files')
+    expect(details).toHaveTextContent('Read the model: every object, component, material, tag, and attribute')
+    expect(details).toHaveTextContent('Ask you to pick files, and save files you choose')
     expect(details).toHaveTextContent('It can change your model.')
     expect(row.querySelector('svg')).not.toBeNull()
     expect(row.querySelector('img')).toBeNull()

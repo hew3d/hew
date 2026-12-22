@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin install copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * The web's questions about an installed plugin (turn on, go back, remove),
  * shared by Settings > Plugins and the Shop Mode sheet. On the desktop the
@@ -7,7 +6,9 @@
 
 import { useEffect, useRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { WINDOWS_LINE } from './ConsentSheet'
+import { t } from '@lingui/core/macro'
+import { consentLine } from './permissionCopy'
+import { longWindowWarning, useWindowWarning, WarningBox } from './windowWarningParts'
 import { useSheetZ } from '../panels/sheetZ'
 import { buttonStyle } from './styles'
 
@@ -86,21 +87,33 @@ export function RollbackConfirm({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const keep = useRef<HTMLButtonElement>(null)
-  useConfirmKeys(box, keep, onKeep)
+  // Roll back is disabled while this question is prepared, which takes its
+  // focus away before the question can record it.
+  useConfirmKeys(box, keep, onKeep, () => document.querySelector<HTMLElement>(`[data-rollback="${CSS.escape(id)}"]`))
+  const windowLine = longWindowWarning(useWindowWarning())
   return (
-    <div ref={box} role="group" aria-label={`Go back to ${version}?`} style={{ marginTop: '8px' }}>
-      <div>Go back to {version}? It will be able to:</div>
-      <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
-      {showsWindows && <div data-consent="windows">{WINDOWS_LINE}</div>}
+    <div ref={box} role="group" aria-label={t`Go back to ${version}?`} style={{ marginTop: '8px' }}>
+      <div>
+        {t`Go back to ${version}? It will be able to:`}
+      </div>
+      <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{t`ID: ${id}`}</div>
+      {showsWindows && <div data-consent="windows">{consentLine('shows_windows')}</div>}
+      <WarningBox lines={showsWindows && windowLine !== null ? [windowLine] : []} />
       <ul style={{ margin: '4px 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
-        {lines.length === 0 ? <li>Nothing. It asks for no permissions.</li> : lines.map((t) => <li key={t}>{t}</li>)}
+        {lines.length === 0 ? (
+          <li>
+            {t`Nothing. It asks for no permissions.`}
+          </li>
+        ) : (
+          lines.map((line) => <li key={line}>{line}</li>)
+        )}
       </ul>
       <div style={{ display: 'flex', gap: '6px' }}>
         <button ref={keep} type="button" style={buttonStyle()} onClick={onKeep}>
-          Keep this version
+          {t`Keep this version`}
         </button>
         <button type="button" style={buttonStyle(false, true)} onClick={onRollBack}>
-          Roll back
+          {t`Roll back`}
         </button>
       </div>
     </div>
@@ -128,6 +141,7 @@ export function TurnOnSheet({
   const cancelButton = useRef<HTMLButtonElement>(null)
   const zIndex = useSheetZ()
   useConfirmKeys(box, cancelButton, onCancel)
+  const windowLine = longWindowWarning(useWindowWarning())
 
   return createPortal(
     <div
@@ -160,26 +174,33 @@ export function TurnOnSheet({
         }}
       >
         <h2 id="plugin-turn-on-title" style={{ margin: 0, fontSize: '15px', color: 'var(--text-primary, #eee)' }}>
-          Turn on this plugin?
+          {t`Turn on this plugin?`}
         </h2>
         <div style={{ marginTop: '8px', overflowWrap: 'anywhere' }}>
-          {name} will run in a sandbox. It will be able to:
+          {t`${name} will run in a sandbox. It will be able to:`}
         </div>
-        <div data-consent="id" style={{ marginTop: '2px', fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
+        <div data-consent="id" style={{ marginTop: '2px', fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{t`ID: ${id}`}</div>
         {showsWindows && (
           <div data-consent="windows" style={{ marginTop: '4px' }}>
-            {WINDOWS_LINE}
+            {consentLine('shows_windows')}
           </div>
         )}
+        <WarningBox lines={showsWindows && windowLine !== null ? [windowLine] : []} />
         <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
-          {lines.length === 0 ? <li>Nothing. It asks for no permissions.</li> : lines.map((t) => <li key={t}>{t}</li>)}
+          {lines.length === 0 ? (
+            <li>
+              {t`Nothing. It asks for no permissions.`}
+            </li>
+          ) : (
+            lines.map((line) => <li key={line}>{line}</li>)
+          )}
         </ul>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
           <button ref={cancelButton} type="button" onClick={onCancel} style={buttonStyle()}>
-            Cancel
+            {t`Cancel`}
           </button>
           <button type="button" onClick={onAccept} style={buttonStyle(false, true)}>
-            Turn On
+            {t`Turn On`}
           </button>
         </div>
       </div>
@@ -192,6 +213,7 @@ export function TurnOnSheet({
 export function RemoveControls({
   id,
   label,
+  dependents,
   confirming,
   onAsk,
   onKeep,
@@ -199,6 +221,8 @@ export function RemoveControls({
 }: {
   id: string
   label: string
+  /** The names of the plugins removing this one turns off. */
+  dependents: string[]
   confirming: boolean
   onAsk: () => void
   onKeep: () => void
@@ -207,29 +231,37 @@ export function RemoveControls({
   if (!confirming) {
     return (
       <button type="button" data-uninstall={id} style={buttonStyle()} onClick={onAsk}>
-        Uninstall
+        {t`Uninstall`}
       </button>
     )
   }
-  return <RemoveConfirm id={id} label={label} onKeep={onKeep} onRemove={onRemove} />
+  return <RemoveConfirm id={id} label={label} dependents={dependents} onKeep={onKeep} onRemove={onRemove} />
 }
 
 /** The web's "Remove ...?": the same keys as the turn-on sheet; focus goes
  *  back to the Uninstall button, which comes back in this one's place. */
-function RemoveConfirm({ id, label, onKeep, onRemove }: { id: string; label: string; onKeep: () => void; onRemove: () => void }) {
+function RemoveConfirm({ id, label, dependents, onKeep, onRemove }: { id: string; label: string; dependents: string[]; onKeep: () => void; onRemove: () => void }) {
   const box = useRef<HTMLDivElement>(null)
+  const names = dependents.join(', ')
   const keep = useRef<HTMLButtonElement>(null)
   useConfirmKeys(box, keep, onKeep, () => document.querySelector<HTMLElement>(`[data-uninstall="${CSS.escape(id)}"]`))
   return (
-    <div ref={box} role="group" aria-label={`Uninstall ${label}?`} style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
-      <div style={noteStyle}>Remove {label} and its settings?</div>
-      <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
+    <div ref={box} role="group" aria-label={t`Uninstall ${label}?`} style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
+      <div style={noteStyle}>
+        {t`Remove ${label} and its settings?`}
+      </div>
+      {dependents.length > 0 && (
+        <div style={{ ...noteStyle, overflowWrap: 'anywhere' }}>
+          {t`These plugins need it and will be turned off: ${names}.`}
+        </div>
+      )}
+      <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{t`ID: ${id}`}</div>
       <div style={{ display: 'flex', gap: '6px' }}>
         <button ref={keep} type="button" style={buttonStyle()} onClick={onKeep}>
-          Keep it
+          {t`Keep it`}
         </button>
         <button type="button" data-uninstall-confirm={id} style={buttonStyle(false, true)} onClick={onRemove}>
-          Uninstall
+          {t`Uninstall`}
         </button>
       </div>
     </div>

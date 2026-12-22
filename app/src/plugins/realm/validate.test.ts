@@ -323,6 +323,7 @@ describe('checkSurfaceMessage (CB-SURFACE-CONTRACT.md 5.2)', () => {
     ['escape', { t: 'escape' }, 0],
     ['open_url at 2,048', { t: 'open_url', url: url(2_048) }, 2_048],
     ['pagehide', { t: 'pagehide' }, 0],
+    ['forbidden', { t: 'forbidden', name: 'link' }, 0],
     ['pong', { t: 'pong', n: 0 }, 0],
   ]
   for (const [name, message, size] of good) {
@@ -347,6 +348,8 @@ describe('checkSurfaceMessage (CB-SURFACE-CONTRACT.md 5.2)', () => {
     ['ready with a field', { t: 'ready', x: 1 }],
     ['escape with a field', { t: 'escape', x: 1 }],
     ['pagehide with a field', { t: 'pagehide', x: 1 }],
+    ['forbidden with a name of its own', { t: 'forbidden', name: 'div' }],
+    ['forbidden with no name', { t: 'forbidden' }],
     ['files with no paths', { t: 'files', id: 0, paths: [] }],
     ['files with 17 paths', { t: 'files', id: 0, paths: paths(17) }],
     ['files with a path of 1,025', { t: 'files', id: 0, paths: paths(1, 1_025) }],

@@ -14,8 +14,6 @@ export const MAX_OPEN_FILES = 16
 
 export interface SaveTargetRequest {
   plugin: string
-  /** The panel's title, which names the plugin. */
-  title: string
   /** Cleaned (`fileRules.sanitizeSuggestedName`). */
   suggestedName: string
   formats: { id: string; label: string; extension: string }[]
@@ -25,7 +23,6 @@ export type SaveTargetAnswer = { cancelled: true } | { cancelled: false; name: s
 
 export interface OpenFilesRequest {
   plugin: string
-  title: string
   formats: { id: string; label: string; extensions: string[] }[]
   multiple: boolean
 }
@@ -35,8 +32,6 @@ export type OpenFilesAnswer = { cancelled: true } | { cancelled: false; files: {
 /** A PDF a plugin made, for the person to see. */
 export interface ViewPdfRequest {
   plugin: string
-  /** The panel's title, which names the plugin. */
-  title: string
   /** Cleaned and ending in `.pdf` (`fileRules.withPdfExtension`). */
   name: string
   /** Checked by the host to start with `%PDF-` and to be at most 64 MiB. */

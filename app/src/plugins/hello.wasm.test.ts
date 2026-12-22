@@ -327,7 +327,7 @@ describe('the hello plugin, through the real kernel', () => {
       expect(await w.call()).toEqual({
         jsonrpc: '2.0',
         id: 3,
-        error: { code: -32003, message: 'the plugin stopped while handling this command', data: { plugin: w.id, method: w.method, reason: 'crashed' } },
+        error: { code: -32003, message: 'the plugin could not finish this command', data: { plugin: w.id, method: w.method, reason: 'crashed' } },
       })
       expect(w.scene.busy()).toBe(false)
     })
@@ -489,12 +489,12 @@ describe('the hello plugin, through the real kernel', () => {
       locks: { request: (_name, callback) => callback() },
       hewVersion: () => '1.5.0',
     })
-    const staged = await store.stageFile(pluginFile({ permissions: ['model.read'], optionalPermissions: ['network:api.example.com', 'view'] }))
+    const staged = await store.stageFile(pluginFile({ permissions: ['model.read'], optionalPermissions: ['clipboard', 'view'] }))
     expect(await store.commit(staged.token, true)).not.toBeNull()
-    const lines = await store.grantLines('com.example.one', ['model.read'], ['network:api.example.com'])
-    expect(lines.added.map((l) => l.name)).toEqual(['network:api.example.com'])
+    const lines = await store.grantLines('com.example.one', ['model.read'], ['clipboard'])
+    expect(lines.added.map((l) => l.name)).toEqual(['clipboard'])
     expect(lines.added[0].text.length).toBeGreaterThan(0)
-    expect(lines.warnings).toEqual(['Can send what it reads from your model to api.example.com.'])
+    expect(lines.warnings).toEqual([])
     await expect(store.grantLines('com.example.one', ['model.read'], ['files'])).rejects.toMatchObject({ refusal: 'unknown_permission' })
   })
 })

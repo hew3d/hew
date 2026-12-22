@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import init, { Scene, version } from '../wasm/pkg/wasm_api.js'
-import { getBusy } from '../api/busyState'
+import { getBusy, getBusyPulse } from '../api/busyState'
+import type { ActionOutcome } from '../preview/pluginUiTypes'
 import { setShowWelcome } from '../settings/welcomeScreen'
 import { requiresPreview } from '../test/requiresPreview'
 
@@ -19,7 +20,7 @@ const REASON = 'Waiting for Hold to finish'
 const runAction = vi.hoisted(() => {
   // The Plugins switch is read once, as the app's modules load.
   localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
-  return vi.fn(async () => 'ran' as const)
+  return vi.fn(async (): Promise<ActionOutcome> => 'ran')
 })
 
 vi.mock('../preview/loaderRoots', async (importOriginal) => {
@@ -171,5 +172,37 @@ describe('plugin items in App while the document is held (D15)', () => {
     const option = screen.getByRole('option')
     expect(option).toHaveAttribute('aria-disabled', 'true')
     expect(option).toHaveTextContent(REASON)
+  })
+
+  // D24: the host can find the document held where the window did not (a
+  // caller waiting for it, a file being read).
+  it('shows the busy notice when the host answers that the document is busy', async () => {
+    await mounted()
+    const before = getBusyPulse()
+    runAction.mockResolvedValueOnce('busy')
+    await act(async () => void fireEvent.click(railButton()))
+    expect(runAction).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(getBusyPulse()).toBeGreaterThan(before))
+  })
+
+  // A hold the busy store knows nothing of has no notice to pulse, and a
+  // click answered with nothing on screen is a silent no-op.
+  it('puts up the notice with its generic text when the busy store has nothing to show', async () => {
+    await mounted()
+    expect(getBusy()).toBeNull()
+    expect(screen.queryByTestId('busy-notice')).toBeNull()
+    runAction.mockResolvedValueOnce('busy')
+    await act(async () => void fireEvent.click(railButton()))
+    expect(await screen.findByTestId('busy-notice')).toHaveTextContent('A plugin is working…')
+  })
+
+  it('does not for an action that ran or waits for its plugin to start', async () => {
+    await mounted()
+    const before = getBusyPulse()
+    runAction.mockResolvedValueOnce('starting')
+    await act(async () => void fireEvent.click(railButton()))
+    await act(async () => void fireEvent.click(railButton()))
+    expect(runAction).toHaveBeenCalledTimes(2)
+    expect(getBusyPulse()).toBe(before)
   })
 })

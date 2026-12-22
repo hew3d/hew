@@ -220,6 +220,7 @@ import { childPopupOpen } from './settingsEscape'
 import { copiedToast, cutTargets, isCopyableDrawing, nothingToCopyToast, pastedDrawingRefs, withClipboardDrawing, type ClipboardDrawing } from './clipboard/drawingClipboard'
 import { prepareImageForPlacement, pictureName } from './tools/imageInfo'
 import { classifyDroppedFile, firstDroppableIndex, firstDroppablePath } from './io/dropRouting'
+import { createAfterModalSheets } from './io/whenNoModalSheet'
 import { receiveSiteHandoffFile, siteHandoffRequested, stripSiteHandoffParam, type SiteHandoffFile } from './io/siteHandoff'
 import { browserImageResizer } from './tools/imageResizer'
 import {
@@ -339,7 +340,19 @@ interface AppState {
   scene: Scene
 }
 
+/** Whether this window says where plugins are installed from when handed a
+ *  package: only with the Plugins switch on (Preview). Elsewhere a package is
+ *  a file Hew cannot use. */
+const noticesPackages = (): boolean => loaderEnabled('plugins') && pluginsSide !== null
+const refusedDrop = (name: string): boolean => {
+  const kind = classifyDroppedFile(name)
+  return kind === 'unsupported' || (kind === 'plugin-package' && !noticesPackages())
+}
+
 interface Toast {
+  /** Says nothing about the document and acts on none: it outlives a change
+   *  of document, and shows above a modal sheet so it can be answered. */
+  aboveDocument?: boolean
   id: number
   message: string
   code?: string
@@ -2968,6 +2981,7 @@ export default function App() {
   // The host's way to plugin menus and toolbars: null while none runs, or
   // while it is not given (the `plugin-contributions` behavior is off).
   const [pluginUi, setPluginUi] = useState<PluginUi | null>(null)
+  const pluginAppStateRef = useRef<(() => WhenAppState) | null>(null)
   const [pluginUiRevision, setPluginUiRevision] = useState(0)
   const stopPluginUiRef = useRef<(() => void) | null>(null)
   // Subscribed as it is handed over, not in a later effect, so that no
@@ -3014,6 +3028,7 @@ export default function App() {
           // Asked here, when the host starts, not once at import.
           onPluginUi: behaviorEnabled('plugin-contributions') ? takePluginUi : undefined,
           onPluginPrint: behaviorEnabled('plugin-contributions') ? setPluginPrint : undefined,
+          appState: () => pluginAppStateRef.current!(),
         })
       })
       .catch((err: unknown) => LogStore.log.error('plugins', `The plugin host did not start: ${String(err)}`))
@@ -3054,7 +3069,7 @@ export default function App() {
     pumpEvents(scene)
   }, [state?.scene, activeTool])
 
-  const handleToast = useCallback((message: string, code?: string, opts?: { persistent?: boolean; plugin?: PluginToastLook }) => {
+  const handleToast = useCallback((message: string, code?: string, opts?: { persistent?: boolean; plugin?: PluginToastLook; actions?: PluginToastLook['actions']; aboveDocument?: boolean }) => {
     // Severity lives beside the copy table in kernelErrors.ts (one source; a
     // new code gets its level where it gets its message).
     // A plugin's toast brings its own look; its words are the plugin's, so
@@ -3078,14 +3093,14 @@ export default function App() {
     const modelHealth = toastActionFor(code, (view) => openModelHealthRef.current(view))
     // A locked hint (or the kernel's own locked refusal) offers the way out.
     const actions =
-      plugin !== undefined ? plugin.actions : modelHealth !== undefined ? [modelHealth] : lockToastActionsRef.current(code)
+      opts?.actions ?? (plugin !== undefined ? plugin.actions : modelHealth !== undefined ? [modelHealth] : lockToastActionsRef.current(code))
     const persistent = opts?.persistent === true
     // Never two lock toasts: a new one replaces the old. Nor two identical
     // ordinary toasts (the same words and code) stacked from a repeated action.
     const isLockToast = isLockToastCode(code)
     setToasts((prev) => [
       ...prev.filter((x) => (isLockToast ? !isLockToastCode(x.code) : !(x.sticky !== true && x.message === message && x.code === code))),
-      { id, message, code, isError, emphasis, actions, persistent },
+      { id, message, code, isError, emphasis, actions, persistent, aboveDocument: opts?.aboveDocument },
     ])
     if (persistent) return
     const timer = setTimeout(() => {
@@ -3913,7 +3928,7 @@ export default function App() {
     // hint, a toast with actions that name its things) does not outlive it.
     // Runs before this load raises its own toasts, and leaves sticky
     // (pending) toasts such as Library saves alone.
-    setToasts((prev) => prev.filter((t) => t.sticky === true || !(t.code === EDIT_CONTEXT_HINT_CODE || isLockToastCode(t.code) || t.actions !== undefined)))
+    setToasts((prev) => prev.filter((t) => t.sticky === true || t.aboveDocument === true || !(t.code === EDIT_CONTEXT_HINT_CODE || isLockToastCode(t.code) || t.actions !== undefined)))
     if (file !== undefined) clearOpenAttempt()
     else forgetSettledFailure()
     // `Scene.load` cleared the `.skp` source, and this is a new document:
@@ -4545,8 +4560,9 @@ export default function App() {
         pick = await fileHostRef.current.openAny()
       } catch (err: unknown) {
         if (err instanceof UnsupportedFileError) {
+          if (noticesPackages() && classifyDroppedFile(err.fileName) === 'plugin-package') showPackageNoticeRef.current()
           // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
-          handleToast(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
+          else handleToast(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
           return
         }
         handleToast(t`Open failed: ${ph({ reason: friendlyErrorText(err) })}`, undefined, { persistent: true })
@@ -6278,6 +6294,19 @@ export default function App() {
     }
   }, [])
 
+  // A plugin package handed to this window is never read or staged: it says
+  // where plugins are installed from (D26). A modal sheet stays in front.
+  const [afterSheets] = useState(createAfterModalSheets)
+  useEffect(() => () => afterSheets.cancel(), [afterSheets])
+  const showPackageNotice = useCallback(() => {
+    handleToast(t`Plugins are installed from the Library.`, undefined, {
+      actions: [{ label: t`Open Plugins`, run: () => afterSheets.run(openPluginsEntry) }],
+      aboveDocument: true,
+    })
+  }, [handleToast, afterSheets, openPluginsEntry, t])
+  const showPackageNoticeRef = useRef(showPackageNotice)
+  showPackageNoticeRef.current = showPackageNotice
+
   const libraryPlacements = useMemo((): Record<string, number> => {
     const scene = state?.scene
     if (scene == null) return {}
@@ -6451,6 +6480,7 @@ export default function App() {
     activeTool,
     documentSaved: !docSession.dirty,
   })
+  pluginAppStateRef.current = pluginAppState
   const resolvedTheme = useSyncExternalStore(subscribeResolvedTheme, getResolvedTheme)
   // Set while a plugin command holds the document: plugin items are disabled.
   const busyReason = useBusyReason()
@@ -8819,6 +8849,18 @@ export default function App() {
     return () => { cancelled = true; unlisten?.() }
   }, []) // openPath accessed via openPathRef — no dep needed
 
+  // A package the shell was handed (a second launch, a macOS open) arrives
+  // with no path, only to be said. One from a cold start is polled below.
+  useEffect(() => {
+    if (!isTauri || !noticesPackages()) return
+    let unlisten: (() => void) | undefined
+    let cancelled = false
+    import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) => {
+      return getCurrentWebviewWindow().listen('plugin-package-opened', () => showPackageNoticeRef.current())
+    }).then((fn) => { if (cancelled) fn(); else unlisten = fn }).catch(() => { /* ignore if not in Tauri */ })
+    return () => { cancelled = true; unlisten?.() }
+  }, [])
+
   // ---------------------------------------------------------------- open-window list (Tauri only)
   // Feeds the in-app MenuBar's Window-menu tail (Windows/Linux — macOS's
   // native menu renders its own tail shell-side). `list_windows` seeds this
@@ -8953,6 +8995,9 @@ export default function App() {
             slot == null && windowOpen == null
               ? await invoke<string | null>('take_pending_open')
               : null
+          if (noticesPackages() && (await invoke<boolean>('take_pending_package_notice').catch(() => false)) === true) {
+            showPackageNoticeRef.current()
+          }
           invoke('frontend_ready').catch(() => { /* older shell — ignore */ })
           if (slot != null) {
             await recoverSlotRef.current(slot)
@@ -9110,7 +9155,7 @@ export default function App() {
           if (event.payload.type === 'enter') {
             setFileDragOver(true)
             const paths = event.payload.paths
-            setDropNotAllowed(paths.length > 0 && paths.every((p) => classifyDroppedFile(p) === 'unsupported'))
+            setDropNotAllowed(paths.length > 0 && paths.every(refusedDrop))
             return
           }
           if (event.payload.type === 'leave') {
@@ -9127,7 +9172,9 @@ export default function App() {
             // dispatches on extension); a picture arms Place Image at the
             // drop point (the shell approved the dropped path for reading).
             const first = firstDroppablePath(event.payload.paths)
-            if (event.payload.paths.length > 0 && (first === undefined || event.payload.paths.some((p) => classifyDroppedFile(p) === 'unsupported'))) {
+            const notice = noticesPackages() && event.payload.paths.some((p) => classifyDroppedFile(p) === 'plugin-package')
+            if (notice) showPackageNoticeRef.current()
+            if (event.payload.paths.length > 0 && (event.payload.paths.some(refusedDrop) || (first === undefined && !notice))) {
               // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
               handleToastRef.current(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
             }
@@ -9490,7 +9537,9 @@ export default function App() {
     const files = Array.from(ev.dataTransfer.files)
     const names = files.map((f) => f.name)
     const index = firstDroppableIndex(names)
-    if (names.length > 0 && (index === -1 || names.some((n) => classifyDroppedFile(n) === 'unsupported'))) {
+    const notice = noticesPackages() && names.some((n) => classifyDroppedFile(n) === 'plugin-package')
+    if (notice) showPackageNotice()
+    if (names.length > 0 && (names.some(refusedDrop) || (index === -1 && !notice))) {
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
       handleToast(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
     }
@@ -9572,7 +9621,7 @@ export default function App() {
     } finally {
       openInFlightRef.current = false
     }
-  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runOpenSkp, startImagePlacement, importDroppedModel, t])
+  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runOpenSkp, startImagePlacement, importDroppedModel, showPackageNotice, t])
 
   // ── Hide/Show + Tags (must be declared BEFORE the early returns below so the
   // hook count is stable across the loading and loaded renders — Rules of Hooks).
@@ -10975,7 +11024,9 @@ export default function App() {
               flexDirection: 'column',
               gap: '6px',
               pointerEvents: 'none',
-              zIndex: 100,
+              // Above the sheets while a notice that must be answerable over
+              // one is up.
+              zIndex: toasts.some((x) => x.aboveDocument === true) ? 3100 : 100,
             }}
           >
             {toasts.map((toast) => {

@@ -1,4 +1,4 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin identifiers; English only until the feature graduates. */
+/* oxlint-disable lingui/no-unlocalized-strings -- catalog problems are author-facing: they reach the plugin author through the "Catalog ... ignored" log line, never the page. */
 /**
  * What a plugin's catalogs are and which of them speak (M5 D31 to D33): pure
  * functions with no host and no DOM. How the host reads the files and tells

@@ -121,8 +121,9 @@ test('R47: a window starts no Worker of any kind', async ({ page }) => {
   expect(seen['SharedWorker']).toMatch(/^threw TypeError: blocked in a plugin frame/)
   expect(seen['serviceWorker']).toMatch(/^(absent|threw)/)
   expect(seen['Worker locked']).toBe('true')
-  // The frame's own policy refuses them too, whatever the names hold.
-  const policy = await frame.evaluate(() => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? '')
+  // The frame's own policy refuses them too, whatever the names hold. Its
+  // element is gone from the page, so it is read from the frame's markup.
+  const policy = (await page.locator(surfaceSelector(pkg)).getAttribute('srcdoc'))!.split('<meta name="hew-nonce"')[0]
   expect(policy).toContain("worker-src 'none'")
   expect(policy).toContain("webrtc 'block'")
   expect((await states(page))[pkg.id]).toBe('activated')

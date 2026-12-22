@@ -553,6 +553,12 @@ export function createRuntime(env: RuntimeEnv): Runtime {
   const unloadListeners: ((reason: UnloadReason) => unknown)[] = []
   const grantListeners: ((grant: unknown) => void)[] = []
 
+  /** Why one command failed, for the author. The command failed, not the
+   *  plugin, so the host is told of no error. */
+  const commandFailed = (why: string): void => {
+    mirror('error', [why])
+  }
+
   const replyForward = (id: number, reply: ForwardReplyJson): void => {
     const entry = openForwards.get(id)
     openForwards.delete(id)
@@ -561,12 +567,14 @@ export function createRuntime(env: RuntimeEnv): Runtime {
     let text: string
     try {
       text = JSON.stringify(reply)
+      // A function or a symbol is left out of the JSON without a word.
+      if ('ok' in reply && !text.startsWith('{"ok":')) throw new Error(`a ${typeof reply.ok} is not JSON`)
     } catch (e) {
-      reportError(`the result could not be sent: ${e instanceof Error ? e.message : String(e)}`)
+      commandFailed(`the result could not be sent: ${e instanceof Error ? e.message : String(e)}`)
       text = '{"failed":"crashed"}'
     }
     if (text.length > RUNTIME_LIMITS.frameChars) {
-      reportError('the result is too large to send')
+      commandFailed('the result is too large to send')
       text = '{"failed":"crashed"}'
     }
     send({ t: 'forward_reply', id, reply: text })
@@ -629,9 +637,9 @@ export function createRuntime(env: RuntimeEnv): Runtime {
       return
     }
     // A handler that fails with anything but a refusal is a plugin bug: the
-    // caller is told it crashed, and the host stops the plugin.
+    // caller is told the command crashed, and the plugin keeps running.
     replyForward(id, { failed: 'crashed' })
-    reportError(e instanceof Error ? `${e.name}: ${e.message}` : `a command handler failed: ${consoleText(e)}`, e instanceof Error ? e.stack : undefined)
+    commandFailed(e instanceof Error ? `${e.name}: ${e.message}` : `a command handler failed: ${consoleText(e)}`)
   }
 
   // ------------------------------------------------------------ receive

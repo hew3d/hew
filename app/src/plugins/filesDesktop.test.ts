@@ -16,8 +16,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const ID = 'com.example.cutlist'
 const SHELL_COMMANDS = ['plugin_pick_save', 'plugin_write_picked', 'plugin_pick_open', 'plugin_clipboard_read', 'plugin_clipboard_write', 'plugin_view_pdf']
 
-const SAVE = { plugin: ID, title: 'Cut list: save a file', suggestedName: 'parts.csv', formats: [{ id: 'csv', label: 'CSV', extension: 'csv' }] }
-const OPEN = { plugin: ID, title: 'Cut list: open a file', formats: [{ id: 'csv', label: 'CSV', extensions: ['csv'] }], multiple: false }
+const SAVE = { plugin: ID, suggestedName: 'parts.csv', formats: [{ id: 'csv', label: 'CSV', extension: 'csv' }] }
+const OPEN = { plugin: ID, formats: [{ id: 'csv', label: 'CSV', extensions: ['csv'] }], multiple: false }
 
 const signal = (): AbortSignal => new AbortController().signal
 
@@ -46,7 +46,7 @@ describe("a plugin's files on the desktop", () => {
     const got = await desktopPluginFiles(invoke).saveTarget(SAVE, signal())
     expect(invoke).toHaveBeenCalledWith('plugin_pick_save', {
       id: ID,
-      title: SAVE.title,
+      kind: 'save',
       suggestedName: 'parts.csv',
       formats: SAVE.formats,
     })
@@ -75,7 +75,7 @@ describe("a plugin's files on the desktop", () => {
       framed({ cancelled: false, files: [{ name: 'a.csv', len: 3 }, { name: 'ü.csv', len: 0 }, { name: 'c.csv', len: 2 }] }, ['one', '', 'tw']),
     )
     const got = (await desktopPluginFiles(invoke).open(OPEN, signal())) as { cancelled: false; files: { name: string; bytes: ArrayBuffer }[] }
-    expect(invoke).toHaveBeenCalledWith('plugin_pick_open', { id: ID, title: OPEN.title, formats: OPEN.formats, multiple: false })
+    expect(invoke).toHaveBeenCalledWith('plugin_pick_open', { id: ID, kind: 'open', formats: OPEN.formats })
     expect(got.files.map((f) => [f.name, new TextDecoder().decode(f.bytes)])).toEqual([
       ['a.csv', 'one'],
       ['ü.csv', ''],
@@ -84,6 +84,12 @@ describe("a plugin's files on the desktop", () => {
     // Each file has a buffer of its own: it is transferred on its own.
     expect(new Set(got.files.map((f) => f.bytes)).size).toBe(3)
     expect(got.files.map((f) => f.bytes.byteLength)).toEqual([3, 0, 2])
+  })
+
+  it('names the panel it wants by kind, never by words', async () => {
+    const invoke = vi.fn(async () => framed({ cancelled: true }))
+    await desktopPluginFiles(invoke).open({ ...OPEN, multiple: true }, signal())
+    expect(invoke).toHaveBeenCalledWith('plugin_pick_open', { id: ID, kind: 'open_many', formats: OPEN.formats })
   })
 
   it('reads a cancelled open reply, and refuses a reply that is cut short', async () => {
@@ -138,7 +144,7 @@ describe("a plugin's files on the desktop", () => {
 describe("a plugin's PDF on the desktop", () => {
   beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
-  const VIEW = { plugin: ID, title: 'Cut list: open a PDF', name: 'plan.pdf', bytes: new TextEncoder().encode('%PDF-1.7\nbody').buffer as ArrayBuffer }
+  const VIEW = { plugin: ID, name: 'plan.pdf', bytes: new TextEncoder().encode('%PDF-1.7\nbody').buffer as ArrayBuffer }
   type Viewer = { viewPdf(request: typeof VIEW, signal: AbortSignal): Promise<{ cancelled: boolean }> }
   const viewer = (invoke: Parameters<typeof desktopPluginFiles>[0]): Viewer => desktopPluginFiles(invoke) as unknown as Viewer
 

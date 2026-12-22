@@ -119,7 +119,8 @@ describe('PluginsSide', () => {
     expect(within(one).getByRole('switch', { name: 'Turn One on or off' })).toBeChecked()
     const onePane = await selectPlugin('One')
     expect(within(onePane).getByText('Read the model: every object, component, material, tag, and attribute')).toBeInTheDocument()
-    expect(within(onePane).getByText('Connect to api.example.com (checked by Hew)')).toBeInTheDocument()
+    // An earlier build's install may still declare one; the pane ignores it.
+    expect(within(onePane).queryByText(/api\.example\.com/)).toBeNull()
     expect(within(onePane).getByText('Ask you to pick files, and save files you choose')).toBeInTheDocument()
     expect(within(onePane).getByRole('button', { name: 'Uninstall' })).toBeInTheDocument()
     expect(within(center()).queryByText(/Roll back/)).toBeNull()
@@ -337,7 +338,7 @@ describe('PluginsSide', () => {
 
     it('keeps the sheet open with the refusal when the commit fails', async () => {
       const { inst } = fake([])
-      inst.commit.mockRejectedValueOnce(new PluginError('pending_expired', 'This install waited too long.'))
+      inst.commit.mockRejectedValueOnce(new PluginError('store_full', 'This install waited too long.'))
       const { container } = mountSide({ installer: inst })
       await screen.findByText('No plugins are installed.')
       fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, {
@@ -396,33 +397,15 @@ describe('PluginsSide', () => {
       await waitFor(() => expect(inst.rollback).toHaveBeenCalledWith('com.example.one', rollbackFingerprint(installed('com.example.one', { version: '2.0.0' }), installed('com.example.one', { version: '1.0.0' }))))
     })
 
-    it('a rollback refused as changed is a visible notice, on both tiers', async () => {
-      for (const tier of ['web', 'desktop'] as const) {
-        const f = fake([row('com.example.one', 'One', { version: '2.0.0' }, { previous_version: '1.0.0' })], tier)
-        f.inst.previous = vi.fn(async () => ({
-          installed: installed('com.example.one', { version: '1.0.0' }),
-          manifest: { id: 'com.example.one', name: 'One', version: '1.0.0', permissions: [] },
-        }))
-        f.inst.rollback.mockRejectedValue(new PluginError('plugin_changed', 'raw text'))
-        const { unmount } = mountSide({ installer: tier === 'web' ? f.inst : { ...f.inst, previous: undefined } })
-        await openDetails('One')
-        fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
-        if (tier === 'web') fireEvent.click(within(await screen.findByRole('group', { name: 'Go back to 1.0.0?' })).getByRole('button', { name: 'Roll back' }))
-        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('This plugin changed while you were deciding.'))
-        expect(screen.queryByRole('alert')).toBeNull()
-        unmount()
-      }
-    })
-
-    it('a rollback refused after Roll back writes one log line, with the plugin id', async () => {
+    it('a rollback refused and shown writes one log line, with the plugin id', async () => {
       const { inst } = withPrevious()
-      inst.rollback.mockRejectedValue(new PluginError('plugin_changed', 'raw text'))
+      inst.rollback.mockRejectedValue(new PluginError('installed_unreadable', 'raw text'))
       mountSide({ installer: inst })
       await openDetails('One')
       fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
       fireEvent.click(within(await screen.findByRole('group', { name: 'Go back to 1.0.0?' })).getByRole('button', { name: 'Roll back' }))
-      expect(await screen.findByRole('status')).toHaveTextContent('This plugin changed while you were deciding.')
-      expect(pluginLines()).toEqual(['[plugin_changed] com.example.one'])
+      expect(await screen.findByRole('alert')).toHaveTextContent('raw text')
+      expect(pluginLines()).toEqual(['[installed_unreadable] com.example.one'])
     })
 
     it('the web confirmation has the sheet keys: Keep has focus, Enter does nothing, Escape keeps the version, focus stays inside', async () => {
@@ -451,6 +434,26 @@ describe('PluginsSide', () => {
       expect(screen.getByRole('button', { name: 'Roll back to 1.0.0' })).toHaveFocus()
       // The question's Escape did not leave the Details page behind it.
       expect(screen.getByRole('region', { name: 'Details of One' })).toBeInTheDocument()
+    })
+
+    it('on the web focus returns to Roll back when the earlier version is slow to read', async () => {
+      const { inst } = withPrevious()
+      const read = inst.previous!
+      // Long enough for the disabled button to lose focus before the question opens.
+      inst.previous = vi.fn(async (id: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        return read(id)
+      })
+      mountSide({ installer: inst })
+      await openDetails('One')
+      const trigger = await screen.findByRole('button', { name: 'Roll back to 1.0.0' })
+      trigger.focus()
+      fireEvent.click(trigger)
+      const ask = await screen.findByRole('group', { name: 'Go back to 1.0.0?' })
+      await waitFor(() => expect(within(ask).getByRole('button', { name: 'Keep this version' })).toHaveFocus())
+      await waitFor(() => expect(trigger).toBeEnabled())
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
+      expect(trigger).toHaveFocus()
     })
 
     it('on the desktop a declined native confirmation is a quiet no-op', async () => {
@@ -508,19 +511,6 @@ describe('one question per change', () => {
     await waitFor(() => expect(inst.list.mock.calls.length).toBeGreaterThan(2))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByRole('status')).toBeNull()
-  })
-
-  it('shows confirmation_open and plugin_changed as plain notices, not errors', async () => {
-    const { inst } = off('desktop')
-    inst.setEnabled.mockRejectedValueOnce(new PluginError('confirmation_open', 'raw text'))
-    mountSide({ installer: inst })
-    fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Another confirmation is already open. Answer it first, then try again.')
-    expect(screen.queryByRole('alert')).toBeNull()
-    inst.setEnabled.mockRejectedValueOnce(new PluginError('plugin_changed', 'raw text'))
-    fireEvent.click(screen.getByRole('switch', { name: 'Turn One on or off' }))
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('This plugin changed while you were deciding. Check it, then try again.'))
-    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('on the web, turning a plugin on asks first; Cancel has focus and Escape cancels', async () => {
@@ -660,7 +650,7 @@ describe('PluginsSide on the desktop, developer mode and folder plugins', () => 
             new_optional: [],
             removed: [{ name: 'model.read', text: '' }],
             removed_optional: [],
-            startup_newly: false,
+            startup_newly: false, windows_newly: false,
             from_version: '1.0.0',
           },
         },
@@ -770,11 +760,7 @@ describe('PluginsSide on the desktop, developer mode and folder plugins', () => 
     const { inst } = devFake([folderRow({ needs_consent: true })])
     mountSide({ installer: inst })
     await selectPlugin('Dev')
-    for (const [name, text] of [
-      ['no_review_pending', '"com.example.dev" has no change waiting for review.'],
-      ['folder_id_changed', 'The folder\'s hew-plugin.json now names "com.example.other", another plugin.'],
-      ['manifest_malformed', 'The manifest is not valid JSON.'],
-    ]) {
+    for (const [name, text] of [['manifest_malformed', 'The manifest is not valid JSON.']]) {
       inst.review.mockRejectedValueOnce(new PluginError(name, text))
       fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
       expect(await screen.findByRole('status')).toHaveTextContent(text)
@@ -787,10 +773,10 @@ describe('PluginsSide on the desktop, developer mode and folder plugins', () => 
     const { inst } = devFake([folderRow({ needs_consent: true })])
     mountSide({ installer: inst })
     await selectPlugin('Dev')
-    inst.review.mockRejectedValueOnce(new PluginError('no_review_pending', '"com.example.dev" has no change waiting for review.'))
+    inst.review.mockRejectedValueOnce(new PluginError('manifest_malformed', 'The manifest is not valid JSON.'))
     fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('"com.example.dev" has no change waiting for review.')
-    expect(pluginLines()).toEqual(['[no_review_pending] com.example.dev'])
+    expect(await screen.findByRole('status')).toHaveTextContent('The manifest is not valid JSON.')
+    expect(pluginLines()).toEqual(['[manifest_malformed] com.example.dev'])
   })
 
   it("shows a folder's watch problem in plain words until a later notice clears it", async () => {
@@ -884,6 +870,27 @@ describe('PluginsSide on the desktop, developer mode and folder plugins', () => 
     expect(within(li).getByText("Hew can't read this plugin's hew-plugin.json. Fix the file and it starts again.")).toBeInTheDocument()
     expect(within(li).queryByRole('button', { name: 'Review' })).toBeNull()
     expect(within(li).queryByText(/review the change/)).toBeNull()
+  })
+
+  it('says a folder whose package was refused needs its hew-plugin.json fixed, with no Review button', async () => {
+    const { inst } = devFake([folderRow({ needs_consent: true, needs_consent_reason: 'package_refused' })])
+    mountSide({ installer: inst })
+    const li = await selectPlugin('Dev')
+    expect(within(li).queryByText(/asks for different permissions/)).toBeNull()
+    expect(within(li).getByText(/hew-plugin\.json/)).toBeInTheDocument()
+    expect(within(li).queryByRole('button', { name: 'Review' })).toBeNull()
+  })
+
+  it("says a refused change to an installed folder plugin is in its hew-plugin.json, not a package that cannot be installed", async () => {
+    const row = {
+      ...folderRow({ needs_consent: true, needs_consent_reason: 'package_refused' }),
+      review_block: { reason: 'refused', refusal: 'manifest_unknown_field', detail: 'hew-plugin.json has a field Hew does not know: contributes.presave.' },
+    } as Listed
+    const { inst } = devFake([row])
+    mountSide({ installer: inst })
+    const li = await selectPlugin('Dev')
+    expect(li.textContent).not.toMatch(/can't be installed|its package/i)
+    expect(li.textContent).toMatch(/hew-plugin\.json/)
   })
 
   it('says a plugin whose main file is gone, with the file named on its own line', async () => {
@@ -1221,16 +1228,6 @@ describe('PluginsSide: the detail page', () => {
       expect(screen.queryByRole('status')).toBeNull()
     })
 
-    it('says plainly that another confirmation is open', async () => {
-      const { inst } = await open(rows(), 'desktop')
-      ;(inst as unknown as { setGrant: unknown }).setGrant = vi.fn(async () => {
-        throw new PluginError('confirmation_open', 'x')
-      })
-      fireEvent.click(screen.getByRole('switch', { name: /^Allow: Ask you to pick files/ }))
-      expect(await screen.findByRole('status')).toHaveTextContent('Another confirmation is already open. Answer it first, then try again.')
-      expect(screen.queryByRole('alert')).toBeNull()
-    })
-
     it('takes one back without asking, and keeps the rest of the grant', async () => {
       const { inst } = await open([row('com.example.one', 'One', { grant: ['model.read'], optional_granted: ['files', 'view'] })], 'desktop')
       const setGrant = vi.fn(async (id: string) => installed(id))
@@ -1388,16 +1385,6 @@ describe('PluginsSide: the detail page', () => {
       await waitFor(() => expect(setGrant).toHaveBeenCalledWith('com.example.one', ['model.read'], []))
       expect(screen.queryByRole('dialog')).toBeNull()
     })
-
-    it('refuses when the plugin changed while the sheet was open, and writes nothing', async () => {
-      const { setGrant, set } = await openWeb()
-      fireEvent.click(screen.getByRole('switch', { name: /^Allow: Ask you to pick files/ }))
-      const allow = await screen.findByRole('button', { name: 'Allow' })
-      set([row('com.example.one', 'One', { version: '2.0.0', grant: ['model.read'], optional_granted: [] })])
-      fireEvent.click(allow)
-      expect(await screen.findByRole('status')).toHaveTextContent('This plugin changed while you were deciding.')
-      expect(setGrant).not.toHaveBeenCalled()
-    })
   })
 
   describe('the console and the activity', () => {
@@ -1525,6 +1512,29 @@ describe('PluginsSide: the detail page', () => {
       fd.data.console.mockRejectedValueOnce(new Error('boom'))
       fd.setLines([])
       expect(await screen.findByRole('alert')).toHaveTextContent("Hew could not read this plugin's console.")
+    })
+
+    it('shows how many commands failed in this window, and nothing when none did (D27)', async () => {
+      for (const n of [2, 0]) {
+        const fd = fakeData('web')
+        const data: PaneData = { ...fd.data, failures: async () => n }
+        const { unmount } = mountSide({ installer: fake([row('com.example.one', 'One')], 'web').inst, data })
+        await openDetails('One')
+        fireEvent.click(screen.getByRole('tab', { name: 'Activity' }))
+        await screen.findByText('Nothing has happened yet.')
+        if (n === 0) expect(document.querySelector('[data-plugin-failures]')).toBeNull()
+        else await vi.waitFor(() => expect(document.querySelector('[data-plugin-failures]')?.textContent).toMatch(/\b2\b/))
+        unmount()
+      }
+    })
+
+    it('shows a very large failure count in the compact form the other counts use', async () => {
+      const fd = fakeData('web')
+      const data: PaneData = { ...fd.data, failures: async () => 1234567 }
+      mountSide({ installer: fake([row('com.example.one', 'One')], 'web').inst, data })
+      await openDetails('One')
+      fireEvent.click(screen.getByRole('tab', { name: 'Activity' }))
+      await vi.waitFor(() => expect(document.querySelector('[data-plugin-failures]')?.textContent).toBe('Failed commands: 1.23M'))
     })
 
     it('shows the activity newest first in plain words, never a reason word itself', async () => {

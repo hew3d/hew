@@ -1,20 +1,21 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates. */
 /** The sidebar of the Library window's Plugins side. */
 
+import { i18n, type MessageDescriptor } from '@lingui/core'
+import { msg, t } from '@lingui/core/macro'
 import type { InstalledView } from './installedFilter'
 
-export const VIEW_TITLES: Record<InstalledView, string> = {
-  all: 'Installed plugins',
-  updates: 'Updates',
-  attention: 'Needs attention',
-  developer: 'Developer folders',
+export const VIEW_TITLES: Record<InstalledView, MessageDescriptor> = {
+  all: msg`Installed plugins`,
+  updates: msg`Updates`,
+  attention: msg`Needs attention`,
+  developer: msg`Developer folders`,
 }
 
-const ROWS: { view: InstalledView; label: string; warns: boolean }[] = [
-  { view: 'all', label: 'All', warns: false },
-  { view: 'updates', label: 'Updates', warns: true },
-  { view: 'attention', label: 'Needs attention', warns: true },
-  { view: 'developer', label: 'Developer folders', warns: false },
+const ROWS: { view: InstalledView; label: MessageDescriptor; warns: boolean }[] = [
+  { view: 'all', label: msg`All`, warns: false },
+  { view: 'updates', label: msg`Updates`, warns: true },
+  { view: 'attention', label: msg`Needs attention`, warns: true },
+  { view: 'developer', label: msg`Developer folders`, warns: false },
 ]
 
 function Row({ label, current, onSelect, children }: { label: string; current: boolean; onSelect: () => void; children?: React.ReactNode }) {
@@ -47,19 +48,23 @@ export function PluginsSidebar({
 }) {
   return (
     <>
-      <div className="hwlib__section-label">Installed</div>
+      <div className="hwlib__section-label">
+        {t`Installed`}
+      </div>
       <div className="hwlib__cat-list">
         {ROWS.filter((r) => r.view !== 'developer' || showDeveloper).map((r) => (
-          <Row key={r.view} label={r.label} current={view === r.view} onSelect={() => onSelect(r.view)}>
+          <Row key={r.view} label={i18n._(r.label)} current={view === r.view} onSelect={() => onSelect(r.view)}>
             <span className="hwlib__cat-count" data-tone={r.warns && counts[r.view] > 0 ? 'warning' : undefined}>
               {counts[r.view]}
             </span>
           </Row>
         ))}
       </div>
-      <div className="hwlib__section-label">Get plugins</div>
+      <div className="hwlib__section-label">
+        {t`Get plugins`}
+      </div>
       <div className="hwlib__cat-list">
-        <Row label="Hew plugin list" current={view === 'list'} onSelect={() => onSelect('list')}>
+        <Row label={t`Hew plugin list`} current={view === 'list'} onSelect={() => onSelect('list')}>
           {listWarning ? (
             <span className="hwlib__cat-count" data-tone="warning">
               ⚠
@@ -70,7 +75,7 @@ export function PluginsSidebar({
         </Row>
       </div>
       <button type="button" className="hwplg-link" disabled={installDisabled} onClick={onInstallFile}>
-        Install from a file…
+        {t`Install from a file…`}
       </button>
     </>
   )

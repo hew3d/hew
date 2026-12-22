@@ -33,7 +33,7 @@ describe('the sheet rows', () => {
   })
 
   it('has the preview-only words in the markers', () => {
-    expect(plugins()?.loader.markers).toEqual(expect.arrayContaining(['node_for_public_id', 'Getting list…']))
+    expect(plugins()?.loader.markers).toEqual(expect.arrayContaining(['node_for_public_id', 'hew-plugin-sheet-store']))
   })
 
   it('has the command in the generated client and in the registry source', () => {

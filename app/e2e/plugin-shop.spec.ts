@@ -103,10 +103,15 @@ test('the host starts in Shop, answers a read-only command, and refuses one that
   // The refusal does not stop the plugin that expected it.
   expect((await statesIn(shop, 'shop'))[w.writer.id]).toBe('activated')
 
-  // A plugin that did not expect it is stopped, as anywhere a handler fails with an error of its own.
+  // A plugin that did not expect it fails that command and keeps running, as anywhere a handler fails with an error of its own.
   const careless = await callIn(shop, 'shop', methodOf(w.careless, 'box'), { count: 1 })
   observe(info, 'shop-write-uncaught', { error: careless.error ?? null, log: (await logLines(shop)).filter((l) => l.source === 'plugins').map((l) => l.message) })
-  expect(careless.error).toBeDefined()
+  expect(careless.error).toMatchObject({ data: { reason: 'crashed' } })
+  // Asked again, it runs again and fails the same way: not `plugin_unavailable`.
+  const carelessAgain = await callIn(shop, 'shop', methodOf(w.careless, 'box'), { count: 1 })
+  expect(carelessAgain.error).toMatchObject({ data: { reason: 'crashed' } })
+  expect((await statesIn(shop, 'shop'))[w.careless.id]).toBe('activated')
+  expect((await logLines(shop)).filter((l) => l.message.startsWith(`Plugin ${w.careless.id} `) && l.message.includes(' stopped ('))).toEqual([])
   expect(await sceneOf(shop), 'and the model is still as it was').toBe(before)
   // Hew and the other plugins carry on.
   const again = await callIn(shop, 'shop', methodOf(w.hello, 'greet'), { name: 'again' })

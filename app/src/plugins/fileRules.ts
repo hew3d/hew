@@ -1,8 +1,10 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- extensions and device names, not copy. */
 /**
  * The rules a file name is held to before Hew offers or takes it (P3-4).
  * The desktop shell holds the same rules (`preview_only/plugin_files.rs`).
  */
+
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 
 /** Extensions no format may name and no chosen file may end in: the
  *  manifest parser's list (`crates/plugin-manifest/src/contributions.rs`). */
@@ -15,8 +17,9 @@ export const EXECUTABLE_EXTENSIONS: readonly string[] = [
 /** The longest file name Hew suggests, in UTF-8 bytes. */
 const MAX_NAME_BYTES = 255
 
-/** What stands in for a name that cleans away. */
-const FALLBACK_NAME = 'file'
+/** What stands in for a name that cleans away: the default name a save
+ *  dialog shows. */
+const fallbackName = (): string => i18n._(msg`file`)
 
 /** The names Windows opens as a device, whatever follows the first dot. */
 const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])$/i
@@ -61,7 +64,7 @@ export function sanitizeSuggestedName(given: string): string {
   name = name.replace(/^[A-Za-z]:/, '')
   name = name.replace(/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029<>:"|?*]/gu, '')
   name = trimEnd(name.replace(/^[. ]+/, ''))
-  if (name === '') return FALLBACK_NAME
+  if (name === '') return fallbackName()
   if (DEVICE.test(name.split('.')[0].trim())) name = `_${name}`
   if (bytes(name) > MAX_NAME_BYTES) {
     const dot = name.lastIndexOf('.')
@@ -81,7 +84,7 @@ export function withPdfExtension(given: string): string {
   const name = sanitizeSuggestedName(given)
   if (name.toLowerCase().endsWith('.pdf') && name.length > '.pdf'.length) return name
   const stem = trimEnd(cutBytes(name, MAX_NAME_BYTES - '.pdf'.length))
-  return `${stem === '' ? FALLBACK_NAME : stem}.pdf`
+  return `${stem === '' ? fallbackName() : stem}.pdf`
 }
 
 /** The first of `formats` that lists `name`'s extension, in any case; null

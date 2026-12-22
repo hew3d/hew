@@ -301,6 +301,9 @@ export const SURFACE_LIMITS = {
   urlChars: 2_048,
 } as const
 
+/** What the boot script's document guard can say it found. */
+const FORBIDDEN: readonly string[] = ['link', 'meta', 'iframe', 'frame', 'frameset', 'object', 'embed', 'fencedframe', 'portal', 'unknown']
+
 const SURFACE_KEYS: Record<SurfaceToHost['t'], readonly string[]> = {
   files: ['t', 'id', 'paths'],
   ready: ['t'],
@@ -312,6 +315,7 @@ const SURFACE_KEYS: Record<SurfaceToHost['t'], readonly string[]> = {
   escape: ['t'],
   open_url: ['t', 'url'],
   pagehide: ['t'],
+  forbidden: ['t', 'name'],
   pong: ['t', 'n'],
 }
 
@@ -380,6 +384,11 @@ function checkSurface(data: unknown): { msg: SurfaceToHost; size: number } {
     case 'open_url': {
       const url = text(m, 'url', SURFACE_LIMITS.urlChars, 1)
       return { msg: { t: 'open_url', url }, size: url.length }
+    }
+    case 'forbidden': {
+      const name = text(m, 'name', 16, 1)
+      if (!FORBIDDEN.includes(name)) bad('unknown element name')
+      return { msg: { t: 'forbidden', name }, size: 0 }
     }
     case 'pong':
       return { msg: { t: 'pong', n: id(m, 'n') }, size: 0 }

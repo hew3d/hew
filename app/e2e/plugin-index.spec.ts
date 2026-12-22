@@ -417,6 +417,8 @@ test('row 14: rolling back after an update runs the previous version; the card o
   await expect.poll(() => toastsWith(page, /Alpha 1\.0\.0/)).toHaveLength(1)
   await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toContainText('Update 1.2.0')
+  await expect((await openDetails(page, ALPHA)).getByRole('button', { name: /^Roll back/ })).toHaveCount(0)
+  await openInstalled(page)
   await shot(page, 'R14', installedRow(page, ALPHA))
 })
 

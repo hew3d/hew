@@ -6,9 +6,11 @@
  * every sheet Hew draws for a plugin stands above it.
  */
 
+import { i18n } from '@lingui/core'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requiresPreview } from '../test/requiresPreview'
+import { CHECK_SOURCES_HELP } from '../settings/checkSources'
 import { FluentSettingsPage } from '../settings/FluentSettingsPage'
 import { setBusy } from '../api/busyState'
 import { BusyNotice } from '../panels/BusyNotice'
@@ -132,17 +134,32 @@ describe('the Plugins section of the Fluent Settings page', () => {
     vi.resetModules()
     localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
     const { FluentSettingsPage: Page } = await import('../settings/FluentSettingsPage')
+    // The section is a lazy chunk; its first evaluation is not part of the wait.
+    await import('./PluginsSettings')
     render(<Page onBack={() => {}} />)
     await screen.findByRole('button', { name: 'Manage plugins…' })
     return { ...fake, page: screen.getByRole('dialog', { name: 'Settings' }) }
   }
 
-  it('has the intro, the summary, Manage plugins… and the check switch, and no cards', async () => {
+  it('has one check switch on the page, in the Library card, and a Plugins section of intro, summary and Manage plugins…', async () => {
     const p = await open({ rows: [listed('com.example.one'), listed('com.example.two', false)] })
     await waitFor(() => expect(p.page.textContent).toContain('2 plugins installed'))
-    expect(p.page.textContent).toMatch(/1 turned on · 0 updates/)
-    expect(within(p.page).getByText(INTRO)).toBeInTheDocument()
-    expect(within(p.page).getByRole('switch', { name: CHECK_LABEL })).toBeChecked()
+    const section = p.page.querySelector<HTMLElement>('[data-plugins-settings]')!
+    expect(within(section).getByText(INTRO)).toBeInTheDocument()
+    expect(section.textContent).toContain('2 plugins installed')
+    expect(section.textContent).toMatch(/1 turned on · 0 updates/)
+    expect(within(section).getByRole('button', { name: 'Manage plugins…' })).toBeInTheDocument()
+
+    const switches = within(p.page).getAllByRole('switch', { name: CHECK_LABEL })
+    expect(switches).toHaveLength(1)
+    expect(switches[0]).toBeChecked()
+    expect(section.contains(switches[0])).toBe(false)
+    expect(section.textContent).not.toContain(CHECK_LABEL)
+    // The card: its title and help beside the control.
+    const card = switches[0].parentElement!.parentElement!
+    expect(card.textContent).toContain(CHECK_LABEL)
+    expect(card.textContent).toContain(i18n._(CHECK_SOURCES_HELP))
+
     expect(within(p.page).queryByRole('switch', { name: 'Developer mode' })).toBeNull()
     expect(p.page.querySelector('[data-plugin-row]')).toBeNull()
     expect(within(p.page).queryByRole('button', { name: 'Install…' })).toBeNull()

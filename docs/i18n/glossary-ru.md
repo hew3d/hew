@@ -82,6 +82,25 @@ departs from SketchUp on purpose are listed under
 | Library item | элемент библиотеки |
 | Items (library contents) | Элементы |
 
+## Plugin terms
+
+| English | Russian |
+| --- | --- |
+| Plugin | плагин |
+| Hew plugin list | список плагинов Hew |
+| Permission (a plugin's) | разрешение |
+| Sandbox | песочница |
+| Developer mode / developer folder | режим разработчика / папка разработчика |
+| Install / Uninstall (a plugin) | Установить / Удалить |
+| Update / Roll back | Обновить / Откатить |
+| Turn on / Turn off | включить / выключить |
+| Blocked (by the plugin list) | заблокирован |
+| Held back by Hew | приостановлен Hew |
+| Activity (a plugin's) | История |
+| Console | Консоль |
+| Command (a plugin's) | команда |
+| Package (.hewplugin) | пакет плагина |
+
 ## Deliberate departures from SketchUp
 
 Each line names a term this catalog renders differently from SketchUp's

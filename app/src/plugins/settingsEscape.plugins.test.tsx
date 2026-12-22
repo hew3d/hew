@@ -104,6 +104,10 @@ describe('Escape in the Fluent Settings page on the Plugins section', () => {
     vi.resetModules()
     localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
     const { FluentSettingsPage: Page } = await import('../settings/FluentSettingsPage')
+    // The section is a lazy chunk. Load it before the page renders, so the
+    // wait below covers the section's mount and not the first evaluation of
+    // its modules, which takes seconds on a busy machine.
+    await import('./PluginsSettings')
     const onBack = vi.fn()
     render(<Page onBack={onBack} />)
     await screen.findByRole('button', { name: 'Manage plugins…' })

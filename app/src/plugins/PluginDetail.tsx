@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin pane copy; English only until the feature graduates, and stays out of the catalogs. */
 /**
  * PluginDetail — one plugin's page in Settings > Plugins, opened from its
  * row, with three tabs:
@@ -21,24 +20,26 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { i18n, type MessageDescriptor } from '@lingui/core'
+import { msg, t } from '@lingui/core/macro'
+import { compactCount } from '../i18n/format'
 import { grantCapable } from './installer'
 import { requestGrant } from './grantSheet'
 import { PathText } from './pathText'
 import { activityText, visibleActivity, runLines, type ActivityEntry, type ConsoleLine, type PaneData, type RunView } from './paneData'
 import { errorText, PluginError, toPluginError } from './pluginError'
-import { permissionText } from './permissionCopy'
+import { permissionText, withoutNetwork } from './permissionCopy'
 import type { PluginLang } from './contributionView'
 import { cleanText, displayName, listedLine } from './pluginText'
+import { shortWindowWarning, useWindowWarning } from './windowWarningParts'
 import { buttonStyle } from './styles'
 import type { InstallSource, Listed, PluginInstaller } from './types'
 
 type InstalledRow = Extract<Listed, { kind: 'installed' }>
 
-/** Refusals that are advice, not failures. */
-const NOTICES: Readonly<Record<string, string>> = {
-  confirmation_open: 'Another confirmation is already open. Answer it first, then try again.',
-  plugin_changed: 'This plugin changed while you were deciding. Check it, then try again.',
-}
+/** A switch pressed just as its plugin went, or while a question is open, says
+ *  nothing: the page is read again, and the shell brings its question forward. */
+const QUIET: ReadonlySet<string> = new Set(['confirmation_open', 'not_installed'])
 
 const noteStyle: CSSProperties = { fontSize: '11px', lineHeight: 1.5, color: 'var(--text-faint, #888)', maxWidth: '36em' }
 const headingStyle: CSSProperties = { margin: '14px 0 4px', fontSize: '12px', fontWeight: 600, color: 'var(--text-primary, #eee)' }
@@ -49,31 +50,36 @@ export function sourceLine(source: InstallSource): ReactNode {
   if (source.kind === 'file') {
     // A folder copied on the web is stored as a file with an `origin` the
     // kernel does not read.
-    if (source.origin !== 'folder') return 'From file'
+    if (source.origin !== 'folder') return t`From file`
     return (
       <>
-        <div>Copied from a folder</div>
-        <PathText label="Folder name" value={source.name} />
+        <div>
+          {t`Copied from a folder`}
+        </div>
+        <PathText label={t`Folder name`} value={source.name} />
       </>
     )
   }
   if (source.kind === 'dir') {
     return (
       <>
-        <div>Developer folder</div>
-        <PathText label="Folder" value={source.path} />
+        <div>
+          {t`Developer folder`}
+        </div>
+        <PathText label={t`Folder`} value={source.path} />
       </>
     )
   }
   if (source.kind === 'index') return listedLine(source.url)
-  return `From ${source.kind}`
+  const kind = source.kind
+  return t`From ${kind}`
 }
 
 type Tab = 'overview' | 'console' | 'activity'
-const TABS: readonly { id: Tab; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'console', label: 'Console' },
-  { id: 'activity', label: 'Activity' },
+const TABS: readonly { id: Tab; label: MessageDescriptor }[] = [
+  { id: 'overview', label: msg`Overview` },
+  { id: 'console', label: msg`Console` },
+  { id: 'activity', label: msg`Activity` },
 ]
 
 function when(at: number): string {
@@ -152,17 +158,17 @@ export function PluginDetail({ row, installer, lang, data, run, lockReason = nul
   return (
     // Marked as owning Escape, so Settings' own handler (which runs first)
     // leaves it to this page (`settingsEscape.ts`).
-    <div ref={root} role="region" aria-label={`Details of ${name}`} data-plugin-detail={id} data-settings-escape-child="" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+    <div ref={root} role="region" aria-label={t`Details of ${name}`} data-plugin-detail={id} data-settings-escape-child="" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
       {!headless && (
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           <button ref={back} type="button" style={buttonStyle()} onClick={onClose}>
-            Back
+            {t`Back`}
           </button>
-          <span style={{ color: 'var(--text-primary, #eee)', fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</span>
+          <span style={{ color: 'var(--text-primary, #eee)', fontWeight: 600, overflowWrap: 'anywhere' }}><bdi>{name}</bdi></span>
           <span style={noteStyle}>{row.installed.version}</span>
         </div>
       )}
-      <div role="tablist" aria-label="Plugin details" onKeyDown={tabKeys} style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--border-hairline, rgba(128,128,128,0.25))' }}>
+      <div role="tablist" aria-label={t`Plugin details`} onKeyDown={tabKeys} style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--border-hairline, rgba(128,128,128,0.25))' }}>
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -182,7 +188,7 @@ export function PluginDetail({ row, installer, lang, data, run, lockReason = nul
               background: 'transparent',
             }}
           >
-            {t.label}
+            {i18n._(t.label)}
           </button>
         ))}
       </div>
@@ -215,12 +221,13 @@ function Overview({
   onBusyChange?: (busy: boolean) => void
 }) {
   const id = row.installed.id
-  const required = row.manifest.permissions ?? []
-  const optional = row.manifest.optionalPermissions ?? []
+  const required = withoutNetwork(row.manifest.permissions)
+  const optional = withoutNetwork(row.manifest.optionalPermissions)
   const granted = row.installed.optional_granted
+  const windowWarning = useWindowWarning()
+  const windowLine = (row.manifest.contributes?.windows?.length ?? 0) > 0 ? shortWindowWarning(windowWarning) : null
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => {
     onBusyChange?.(busy !== null)
     return () => onBusyChange?.(false)
@@ -229,7 +236,6 @@ function Overview({
   const change = useCallback(
     async (name: string, on: boolean): Promise<void> => {
       setError(null)
-      setNotice(null)
       setBusy(name)
       try {
         if (on) {
@@ -247,7 +253,8 @@ function Overview({
           const cap = grantCapable(installer)
           if (cap === null) return
           const fresh = (await installer.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
-          if (fresh === undefined || fresh.kind !== 'installed') throw new PluginError('not_installed', 'The plugin is not installed.')
+                // oxlint-disable-next-line lingui/no-unlocalized-strings -- host refusal: its English explanation is shown as it is (D35, mixed)
+          if (fresh === undefined || fresh.kind !== 'installed') throw new PluginError('not_installed', 'The plugin is not installed.', { id })
           await cap.setGrant(
             id,
             [...fresh.installed.grant],
@@ -255,9 +262,7 @@ function Overview({
           )
         }
       } catch (e) {
-        const refusal = toPluginError(e).refusal
-        if (NOTICES[refusal] !== undefined) setNotice(NOTICES[refusal])
-        else setError(errorText(e))
+        if (!QUIET.has(toPluginError(e).refusal)) setError(errorText(e))
       } finally {
         setBusy(null)
         await onChanged()
@@ -277,9 +282,13 @@ function Overview({
         </div>
       )}
 
-      <h3 style={headingStyle}>What it can do</h3>
+      <h3 style={headingStyle}>
+        {t`What it can do`}
+      </h3>
       {required.length === 0 ? (
-        <div style={noteStyle}>It asks for no permissions.</div>
+        <div style={noteStyle}>
+          {t`It asks for no permissions.`}
+        </div>
       ) : (
         <ul style={listStyle}>
           {required.map((p) => (
@@ -287,11 +296,16 @@ function Overview({
           ))}
         </ul>
       )}
+      {windowLine !== null && <div style={{ marginTop: '4px', color: 'var(--status-warning, #e8c84a)' }}>{windowLine}</div>}
 
       {optional.length > 0 && (
         <>
-          <h3 style={headingStyle}>It may ask for more</h3>
-          <div style={noteStyle}>These are off until you allow them. Turning one on asks you first; turning one off does not.</div>
+          <h3 style={headingStyle}>
+            {t`It may ask for more`}
+          </h3>
+          <div style={noteStyle}>
+            {t`These are off until you allow them. Turning one on asks you first; turning one off does not.`}
+          </div>
           {lockReason !== null && (
             <div data-optional-locked="" style={{ ...noteStyle, marginTop: '4px' }}>
               {lockReason}
@@ -305,7 +319,7 @@ function Overview({
                     type="checkbox"
                     role="switch"
                     data-optional-permission={p}
-                    aria-label={`Allow: ${permissionText(p)}`}
+                    aria-label={allowLabel(p)}
                     checked={granted.includes(p)}
                     disabled={busy !== null || lockReason !== null}
                     onChange={(e) => void change(p, e.target.checked)}
@@ -322,23 +336,24 @@ function Overview({
           {error}
         </div>
       )}
-      {notice !== null && (
-        <div role="status" style={{ marginTop: '6px' }}>
-          {notice}
-        </div>
-      )}
 
-      <h3 style={headingStyle}>Where its data is kept</h3>
+      <h3 style={headingStyle}>
+        {t`Where its data is kept`}
+      </h3>
       <div style={{ ...noteStyle, maxWidth: '40em' }}>
-        Anything this plugin saves stays on this device. It does not travel with a model file, and it is not part of Undo.
-        Removing the plugin removes what it saved.
+        {t`Anything this plugin saves stays on this device. It does not travel with a model file, and it is not part of Undo. Removing the plugin removes what it saved.`}
       </div>
       <div style={{ ...noteStyle, maxWidth: '40em', marginTop: '4px' }}>
-        What it saves for one model is kept under that model's id. Two copies of the same file share it, and a SketchUp
-        file has no place for the id, so what was saved for one is not found again when you reopen it.
+        {t`What it saves for one model is kept under that model's id. Two copies of the same file share it, and a SketchUp file has no place for the id, so what was saved for one is not found again when you reopen it.`}
       </div>
     </div>
   )
+}
+
+/** The Allow switch's name: the permission's own words, in Hew's frame. */
+function allowLabel(p: string): string {
+  const text = permissionText(p)
+  return t`Allow: ${text}`
 }
 
 /** Reads a list now and again whenever `watch` says it may have changed. */
@@ -416,21 +431,27 @@ function ConsoleTab({ id, data, cleared, setCleared }: { id: string; data: PaneD
     <div>
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', margin: '6px 0' }}>
         <button type="button" style={buttonStyle(shown.length === 0)} disabled={shown.length === 0} onClick={clear}>
-          Clear view
+          {t`Clear view`}
         </button>
-        <span style={noteStyle}>This only clears what is shown here. Nothing is deleted.</span>
+        <span style={noteStyle}>
+          {t`This only clears what is shown here. Nothing is deleted.`}
+        </span>
       </div>
       {failed && (
         <div role="alert" style={{ color: 'var(--danger-base, #e0574f)' }}>
-          Hew could not read this plugin's console.
+          {t`Hew could not read this plugin's console.`}
         </div>
       )}
       {list === null ? (
-        <div style={noteStyle}>Loading…</div>
+        <div style={noteStyle}>
+          {t`Loading…`}
+        </div>
       ) : shown.length === 0 ? (
-        <div style={noteStyle}>Nothing printed yet.</div>
+        <div style={noteStyle}>
+          {t`Nothing printed yet.`}
+        </div>
       ) : (
-        <ul data-plugin-console="" aria-label="Console lines, newest first" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: '360px', overflowY: 'auto' }}>
+        <ul data-plugin-console="" aria-label={t`Console lines, newest first`} style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: '360px', overflowY: 'auto' }}>
           {shown.map((l, i) => (
             <li key={i} style={{ display: 'flex', gap: '8px', alignItems: 'baseline' }}>
               <span style={{ ...noteStyle, flexShrink: 0 }}>{when(l.at)}</span>
@@ -449,20 +470,47 @@ function ActivityTab({ id, data }: { id: string; data: PaneData }) {
   const read = useCallback(() => data.activity(id), [data, id])
   const watch = useCallback((fn: () => void) => data.onActivity(id, fn), [data, id])
   const { list: all, failed } = useRead<ActivityEntry>(read, watch)
+  const [count, setCount] = useState(0)
+  useEffect(() => {
+    let live = true
+    const again = (): void => {
+      // A count that cannot be read shows as none.
+      void data.failures?.(id).then(
+        (n) => live && setCount(n),
+        () => live && setCount(0),
+      )
+    }
+    const stop = watch(again)
+    again()
+    return () => {
+      live = false
+      stop()
+    }
+  }, [data, id, watch])
   const list = all === null ? null : visibleActivity(all)
+  const failures = compactCount(count)
   return (
     <div>
       {failed && (
         <div role="alert" style={{ color: 'var(--danger-base, #e0574f)' }}>
-          Hew could not read this plugin's activity.
+          {t`Hew could not read this plugin's activity.`}
+        </div>
+      )}
+      {count > 0 && (
+        <div data-plugin-failures="" style={{ marginTop: '6px' }}>
+          {t`Failed commands: ${failures}`}
         </div>
       )}
       {list === null ? (
-        <div style={noteStyle}>Loading…</div>
+        <div style={noteStyle}>
+          {t`Loading…`}
+        </div>
       ) : list.length === 0 ? (
-        <div style={{ ...noteStyle, marginTop: '6px' }}>Nothing has happened yet.</div>
+        <div style={{ ...noteStyle, marginTop: '6px' }}>
+          {t`Nothing has happened yet.`}
+        </div>
       ) : (
-        <ul data-plugin-activity="" aria-label="Activity, newest first" style={{ listStyle: 'none', margin: '6px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: '360px', overflowY: 'auto' }}>
+        <ul data-plugin-activity="" aria-label={t`Activity, newest first`} style={{ listStyle: 'none', margin: '6px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: '360px', overflowY: 'auto' }}>
           {list.map((e, i) => (
             <li key={i} style={{ display: 'flex', gap: '8px', alignItems: 'baseline' }}>
               <span style={{ ...noteStyle, flexShrink: 0 }}>{when(e.at)}</span>

@@ -39,9 +39,11 @@ export const REALM_CSP =
  * A plugin window's policy: the realm's, except that its page starts no
  * Worker of any kind (CB-RULINGS R47). A Worker a page starts would get
  * none of the background's lockdown, so dedicated, shared and service
- * workers are all refused; heavy work belongs in the background.
+ * workers are all refused; heavy work belongs in the background. And every
+ * string that becomes markup goes to the one Trusted Types policy the boot
+ * script makes (`sdk/plugin/src/domGuard.ts`); no page can make another.
  */
-export const SURFACE_CSP = REALM_CSP.replace('worker-src blob:;', "worker-src 'none';")
+export const SURFACE_CSP = `${REALM_CSP.replace('worker-src blob:;', "worker-src 'none';")}; require-trusted-types-for 'script'; trusted-types default`
 
 /** Each realm kind's frame policy. */
 export const REALM_POLICY: Readonly<Record<RealmKind, string>> = { background: REALM_CSP, surface: SURFACE_CSP }
@@ -390,6 +392,7 @@ const inputGate = (() => {
     return !(a instanceof HTMLIFrameElement) && openModals().length > 0
   }
   const updateAll = (): void => {
+    hoverAtRest()
     for (const g of gated) g.update()
   }
   /** Where the focus is now is where the keyboard is: unless it is in one
@@ -418,14 +421,29 @@ const inputGate = (() => {
   const inWindow = (g: Gated, target: EventTarget | null): boolean =>
     target instanceof Node && (g.mount.closest('[data-plugin-window]') ?? g.mount).contains(target)
   const pointerAt = (target: EventTarget | null): void => {
-    for (const g of gated) {
-      const over = inWindow(g, target)
-      if (over !== g.hover) {
-        g.hover = over
-        g.update()
-      }
-    }
+    for (const g of gated) setHover(g, inWindow(g, target))
   }
+  const setHover = (g: Gated, over: boolean): void => {
+    if (over === g.hover) return
+    g.hover = over
+    g.update()
+  }
+  /** Where the pointer last was over the page, or null once it has left.
+   *  A window that opens, moves, resizes or comes to the front under a
+   *  pointer that does not move is found from here (R48's first condition
+   *  then holds without a move): the browser
+   *  reports no pointer event for it, and the press would otherwise land on
+   *  the shield. */
+  let at: { x: number; y: number } | null = null
+  /** Re-reads which windows the pointer is over, from its last place. */
+  const hoverAtRest = (): void => {
+    if (at === null || typeof document.elementFromPoint !== 'function') return
+    const under = document.elementFromPoint(at.x, at.y)
+    for (const g of gated) setHover(g, under !== null && inWindow(g, under))
+  }
+  /** Watches the page for a window moving, resizing or coming to the front
+   *  (their position is a style, and an opened one is a new node). */
+  let placeWatch: MutationObserver | null = null
   /** Dialogs that own the keyboard, seen as they open (F3: one can open
    *  without taking the focus, from a native menu). */
   const watchModals = (): void => {
@@ -477,7 +495,14 @@ const inputGate = (() => {
     // the glass is not the pointer leaving: a tap's own compatibility
     // mousedown comes after it, and must find the window open (F4).
     for (const name of ['pointerover', 'pointermove', 'pointerdown', 'mousedown'] as const) {
-      window.addEventListener(name, (ev) => pointerAt(ev.target), true)
+      window.addEventListener(
+        name,
+        (ev) => {
+          at = { x: ev.clientX, y: ev.clientY }
+          pointerAt(ev.target)
+        },
+        true,
+      )
     }
     // A real press outside a window ends its hold on the focus, even where
     // the press itself moves no focus (the viewport's canvas); and it is
@@ -494,9 +519,15 @@ const inputGate = (() => {
       )
     }
     window.addEventListener('pointerout', (ev) => {
-      if (ev.relatedTarget === null && ev.pointerType !== 'touch') pointerAt(null)
+      if (ev.relatedTarget === null && ev.pointerType !== 'touch') {
+        at = null
+        pointerAt(null)
+      }
     }, true)
-    document.addEventListener('mouseleave', () => pointerAt(null))
+    document.addEventListener('mouseleave', () => {
+      at = null
+      pointerAt(null)
+    })
     // A Tab opens the frames for its own move, before the browser makes it.
     window.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Tab' || !eventTrust.trusted(ev) || keysHeld()) return
@@ -518,8 +549,11 @@ const inputGate = (() => {
         for (const d of openModals()) seenModals.add(d)
         modalWatch = new MutationObserver(watchModals)
         modalWatch.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-modal'] })
+        placeWatch = new MutationObserver(hoverAtRest)
+        placeWatch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] })
       }
       gated.add(g)
+      hoverAtRest()
       // The field that has the keyboard now holds it.
       if (holder === null && ownsKeys(document.activeElement)) holder = document.activeElement
     },
@@ -528,6 +562,8 @@ const inputGate = (() => {
       if (gated.size === 0) {
         modalWatch?.disconnect()
         modalWatch = null
+        placeWatch?.disconnect()
+        placeWatch = null
       }
     },
     tabbing: (): boolean => tabbing,

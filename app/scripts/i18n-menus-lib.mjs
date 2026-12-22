@@ -69,19 +69,56 @@ export function render(labels) {
   return JSON.stringify(labels, null, 2) + '\n'
 }
 
-
-export function readTableRows() {
-  const source = readFileSync(resolve(APP_DIR, 'src/i18n/nativeMenu.ts'), 'utf8')
+/** The rows of `src/i18n/<table>.ts`: the menu's table, or `dialogText`. */
+export function readTableRows(table = 'nativeMenu') {
+  const source = readFileSync(resolve(APP_DIR, 'src/i18n', `${table}.ts`), 'utf8')
   const rows = readNativeMenuTable(source)
   // The parser reads one documented shape per line; an entry written any
   // other way would vanish silently, so count every keyed line too.
   const keyedLines = (source.match(/^\s*'[^']+':\s*msg/gm) ?? []).length
   if (keyedLines !== rows.length) {
     throw new Error(
-      `i18n-menus: nativeMenu.ts has ${keyedLines} entries but ${rows.length} parsed; keep one key: msg\`…\` or msg({ context, message }) per line`,
+      `i18n-menus: ${table}.ts has ${keyedLines} entries but ${rows.length} parsed; keep one key: msg\`…\` or msg({ context, message }) per line`,
     )
   }
   return rows
+}
+
+/**
+ * The branches of an ICU plural that is the whole of `text`, as
+ * [[category, branch]]; null when `text` is not one. The shell has no ICU,
+ * so each category becomes a line of its own, keyed `<key>#<category>`.
+ */
+export function pluralBranches(text) {
+  const head = /^\{\s*\w+\s*,\s*plural\s*,/.exec(text)
+  if (!head || !text.endsWith('}')) return null
+  const body = text.slice(head[0].length, -1)
+  const branches = []
+  let at = 0
+  for (;;) {
+    const open = body.indexOf('{', at)
+    if (open < 0) break
+    let depth = 1
+    let end = open + 1
+    for (; end < body.length && depth > 0; end++) {
+      if (body[end] === '{') depth++
+      else if (body[end] === '}') depth--
+    }
+    if (depth !== 0) throw new Error(`i18n-menus: unbalanced plural: ${text}`)
+    branches.push([body.slice(at, open).trim(), body.slice(open + 1, end - 1)])
+    at = end
+  }
+  return branches
+}
+
+export function expandPlurals(labels) {
+  const out = {}
+  for (const [key, text] of Object.entries(labels)) {
+    const branches = pluralBranches(text)
+    if (!branches) out[key] = text
+    else for (const [category, branch] of branches) out[`${key}#${category}`] = branch
+  }
+  return out
 }
 
 const ACCENTS = {
@@ -104,15 +141,15 @@ export function pseudoLabel(text) {
   return `⟦ ${body}${'.'.repeat(Math.ceil(text.length * 0.3))} ⟧`
 }
 
-/** The JSON text for `locale`'s menu file. */
+/** The JSON text for `locale`'s menu or dialog file, from its table's rows. */
 export function menuFileFor(rows, locale) {
   if (locale === PSEUDO_LOCALE) {
-    const english = labelsFor(rows, null)
+    const english = expandPlurals(labelsFor(rows, null))
     return render(Object.fromEntries(Object.entries(english).map(([k, v]) => [k, pseudoLabel(v)])))
   }
   const lookup =
     locale === SOURCE_LOCALE
       ? null
       : poLookup(parsePo(readFileSync(resolve(APP_DIR, 'src/locales', locale, 'messages.po'), 'utf8')))
-  return render(labelsFor(rows, lookup))
+  return render(expandPlurals(labelsFor(rows, lookup)))
 }

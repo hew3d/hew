@@ -118,6 +118,12 @@ export default defineConfig({
           },
         ]
       : []),
+    // The plugin window guard's rows on the system's WebKitGTK, over its own
+    // WebDriver (e2e/plugin-realm/guardDriver.ts). On demand only, on Linux:
+    // set HEW_PROBE_WEBKITGTK=1 and select it with `--project webkitgtk`.
+    ...(process.env.HEW_PROBE_WEBKITGTK === '1'
+      ? [{ name: 'webkitgtk', testDir: './e2e/plugin-realm', testMatch: '**/guard.spec.ts' }]
+      : []),
     //  — visual-regression goldens on a *pinned* configuration: fixed
     // viewport + DPR=1 + SwiftShader software GL, so a golden PNG is reproducible
     // off a real GPU (docs/dev/DEVELOPMENT.md). Runs ONLY the e2e/visual/ specs (the global

@@ -153,6 +153,36 @@ Reference Card.
 | Parallel Projection / Perspective | Parallelprojektion / Perspektive |
 | Report Bug / Sent Reports | Fehler melden / Gesendete Berichte |
 
+## Plugins
+
+"Sperren" and "Gesperrt" mean locking a part, so a blocked plugin is
+"blockiert".
+
+| English | German |
+| --- | --- |
+| plugin | Plugin (das Plugin) |
+| Hew plugin list / plugin list | Hew-Plugin-Liste / Plugin-Liste |
+| plugin package | Plugin-Paket |
+| developer mode / developer folder | Entwicklermodus / Entwicklerordner |
+| sandbox | Sandbox |
+| permission | Berechtigung |
+| a plugin asks for (a permission) | verlangen |
+| install / uninstall | installieren / deinstallieren |
+| update (a plugin) | Update / aktualisieren |
+| Roll back (to the earlier version) | Vorversion wiederherstellen / Wiederherstellen |
+| turn on / turn off (a plugin) | einschalten / ausschalten |
+| blocked (by the plugin list) | blockiert |
+| held back (by Hew) | zurückgehalten |
+| stopped (a plugin) | angehalten |
+| review (a change) | prüfen |
+| author | Autor |
+| command (of a plugin) | Befehl |
+| window / panel | Fenster / Bereich |
+| toolbar | Symbolleiste |
+| console / activity | Konsole / Aktivität |
+| unsigned | nicht signiert |
+| this build / copy of Hew | diese Version / Kopie von Hew |
+
 ## Command-palette keywords
 
 Lowercase entries in `registry.ts` and `curveEntries.ts` are search

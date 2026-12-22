@@ -9,13 +9,16 @@
  * - `import-model`: a model Hew imports into the document (`.stl`, `.dae`,
  *   `.glb`, `.gltf`), through the same steps as File ▸ Import.
  * - `image`: a picture Place Image arms (`.png`, `.jpg`, `.jpeg`).
+ * - `plugin-package`: a `.hewplugin`, which no drop opens: the window says
+ *   where plugins are installed from (D26), and where it does not do that,
+ *   treats it as `unsupported`.
  * - `unsupported`: anything else, including `.hewx`, `model.hew.txt` and a
  *   name with no extension. A drop that holds one toasts once (UnsupportedFileType) and
  *   opens the first usable file beside it, if any.
  */
 import { isPictureFileName } from '../tools/imageInfo'
 
-export type DroppedFileKind = 'open' | 'import-model' | 'import-skp' | 'image' | 'unsupported'
+export type DroppedFileKind = 'open' | 'import-model' | 'import-skp' | 'image' | 'plugin-package' | 'unsupported'
 
 const MODEL_EXTENSIONS = new Set(['stl', 'dae', 'glb', 'gltf'])
 
@@ -27,6 +30,7 @@ export function classifyDroppedFile(name: string): DroppedFileKind {
   const ext = base.slice(dot + 1).toLowerCase()
   if (ext === 'hew') return 'open'
   if (ext === 'skp') return 'import-skp'
+  if (ext === 'hewplugin') return 'plugin-package'
   if (MODEL_EXTENSIONS.has(ext)) return 'import-model'
   if (isPictureFileName(base)) return 'image'
   return 'unsupported'
@@ -34,7 +38,10 @@ export function classifyDroppedFile(name: string): DroppedFileKind {
 
 /** The index of the first dropped name Hew can use, or -1 if none is usable. */
 export function firstDroppableIndex(names: readonly string[]): number {
-  return names.findIndex((name) => classifyDroppedFile(name) !== 'unsupported')
+  return names.findIndex((name) => {
+    const kind = classifyDroppedFile(name)
+    return kind !== 'unsupported' && kind !== 'plugin-package'
+  })
 }
 
 /** The first dropped path Hew can use, or undefined if none is usable. */

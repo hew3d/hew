@@ -1,4 +1,4 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- protocol words, log lines and plugin copy; English only until the feature graduates. */
+/* oxlint-disable lingui/no-unlocalized-strings -- protocol words, log lines and replies a plugin reads; what the person is told is worded in hostCoreCopy.ts. */
 /**
  * The plugin host of one document window: it registers each enabled
  * plugin's commands, starts a plugin's realm when the plugin is first
@@ -63,7 +63,7 @@
 
 import type { ForwardRequestJson } from '../api/dispatchResult'
 import { parseDispatch } from '../api/dispatchResult'
-import { getBusy, setBusy, subscribeBusy } from '../api/busyState'
+import { announceBusy, getBusy, setBusy, subscribeBusy } from '../api/busyState'
 import { pumpDocumentId, pumpEvents, registerBroadcastSink, registerEventSink } from '../api/eventPump'
 import type { ForwardReplyJson, ForwardRouter } from '../api/forwardRouter'
 import {
@@ -107,17 +107,20 @@ import type {
 import type { ActionOutcome, PluginToastOptions, ToastShown } from '../preview/pluginUiTypes'
 import type { ContributionStore } from './contributionStore'
 import { formatForName, isExecutableName, sanitizeSuggestedName, withPdfExtension } from './fileRules'
+import { paramsFit } from './paramsFit'
 import { MAX_OPEN_FILE_BYTES, MAX_OPEN_FILES, MAX_OPEN_PICK_BYTES, type OpenFilesAnswer, type PluginClipboard, type PluginFiles, type SaveTargetAnswer, type ViewPdfAnswer } from './fileTypes'
 import { findAction, hiddenInShop, iconDataUrl, isToolCommand, isWindowCommand, localText, MAX_ICON_BYTES, NO_LANG, pluginName, whenHolds, type PluginLang } from './contributionView'
-import { toPluginError } from './pluginError'
+import { actionFailureText, namedToast } from './errorCopy'
+import { cannotRunText, didNotStartText, noWindowInShopText, pdfUnopenedText, reloadLabel, stoppedWorkingText, turnedOffText, updatedBeforeFinishedText } from './hostCoreCopy'
+import { errorForLog, toPluginError } from './pluginError'
 import { loadPluginLang } from './pluginLangLoad'
 import { isLocaleTag, MAX_CATALOG_BYTES, type LocalesDecl, type Messages } from './pluginLocale'
-import { blockedLine, cleanText, compareCodePoints, displayName, MAX_BLOCK_REASON_CHARS } from './pluginText'
+import { blockedLine, cleanText, compareCodePoints, displayName, FOCUS_THEFT_REASON, MAX_BLOCK_REASON_CHARS } from './pluginText'
 import { blockKey, blocksChanged, blockShown, newBlocks } from './blockAnnounce'
 import { checkBootMessage, checkRealmMessage, checkSurfaceMessage, LIMITS, RateMeter, SURFACE_LIMITS, wellFormed } from './realm/validate'
 import type { PluginStorageBackend } from './storageBackend'
 import type { GrantDecider, PluginStoreAccess } from './storeAccess'
-import { blockOf, needsConsent, type Installed, type Listed, type LocalizableString, type PluginManifest, type WindowContribution } from './types'
+import { blockOf, needsConsent, type Installed, type Listed, type LocalizableString, type PluginManifest, type WindowContribution, type ActionContribution } from './types'
 import type { WhenContext } from './when'
 import type { ForwardedKey } from '../keymap/forwarded'
 
@@ -268,8 +271,7 @@ export type FocusEntry = 'tab' | 'host' | 'page' | 'inert' | 'typing'
  *  or dialog held the keyboard, that stop its plugin, counted in one run. */
 export const FOCUS_THEFTS_TO_STOP = 3
 
-/** Why such a plugin stopped, in its log and on its windows' notice. */
-export const FOCUS_THEFT_REASON = 'took the keyboard while you were typing'
+export { FOCUS_THEFT_REASON }
 
 /** What a plugin window's frame is made for: whose, which window, and its
  *  title (the manifest's, cleaned), which names the frame. */
@@ -490,8 +492,15 @@ export interface HostEnv {
   /** A plugin's console lines since the last call, at most one call a
    *  second per plugin and 64 lines a call. Fire and forget, as `report`. */
   console?(id: string, lines: ConsoleLine[]): void
+  /** A command of plugin `id` failed (it threw, rejected, or answered with
+   *  what cannot be sent): `count` is how many have since this host was
+   *  made. Fire and forget, as `report`. */
+  failures?(id: string, count: number): void
   /** Hew's language: the app's active locale. */
   locale(): string
+  /** The `when` context of this window now, for checking an action that
+   *  waited for its plugin to start. Absent: the context of its click. */
+  whenContext?(): WhenContext
   /** Calls `listener` each time `locale` answers something else; returns
    *  the way to stop. */
   onLocaleChange?(listener: () => void): () => void
@@ -768,9 +777,6 @@ const ENDED_MAX = 4_096
 export const FILES_BYTES_PER_REQUEST = 64 << 20
 export const FILES_BYTES_PER_SECOND = 128 << 20
 
-/** How long a reply that says the plugin crashed waits before it is told,
- *  for the host to stop the plugin and say so itself. */
-const CRASH_REPORT_MS = 250
 
 /** The refusal a bus call gets when the forward it names has ended. */
 export const FORWARD_ENDED = 'forward_ended'
@@ -847,8 +853,30 @@ function setReadScope(scene: Scene, conn: number, open: boolean): void {
 }
 
 /** A start that could not go on for a reason that is not the plugin's: it
- *  is answered `unavailable` and the plugin stays enabled. */
-class NotStarted extends Error {}
+ *  is answered `unavailable` and the plugin stays enabled. `why`: the
+ *  document was replaced meanwhile, another command held it past the start
+ *  timeout, or anything else. */
+class NotStarted extends Error {
+  constructor(
+    message: string,
+    readonly why: 'document' | 'held' | 'other' = 'other',
+  ) {
+    super(message)
+  }
+}
+
+/** An action clicked while its plugin was starting. */
+interface QueuedClick {
+  action: string
+  when: WhenContext
+}
+
+/** The click that began a plugin's start, until it ends. `quiet`: the person
+ *  was told of the failed start already, or has nothing to be told. */
+interface StartingClick {
+  done: Promise<void>
+  quiet: boolean
+}
 
 /** A start overtaken by a teardown. */
 class Stale extends Error {}
@@ -874,6 +902,18 @@ export function forwardTimeoutMs(declared: unknown): number {
   if (typeof declared !== 'number' || !Number.isFinite(declared) || declared <= 0) return MAX_FORWARD_TIMEOUT_MS
   return Math.min(MAX_FORWARD_TIMEOUT_MS, Math.max(1_000, Math.round(declared)))
 }
+
+/** A command as a manifest declares it, as far as handing a call on goes. */
+interface DeclaredCommand {
+  id?: unknown
+  class?: unknown
+  timeout_ms?: number
+  params?: unknown
+}
+
+/** A manifest's defaults for a command that names no params or limit. */
+const NO_PARAMS = { type: 'object', properties: {}, additionalProperties: false }
+const DEFAULT_COMMAND_MS = 50_000
 
 const REFUSAL_NAME = /^[a-z][a-z0-9_]{0,63}$/
 const REALM_FAILURES = new Set(['crashed', 'no_handler'])
@@ -960,6 +1000,8 @@ interface OpenForward {
   /** A person's click started it (`runAction`): the plugin counts as acted
    *  in while it is open. */
   activated: boolean
+  /** The realms whose open forwards led to this one. */
+  chain: ReadonlySet<LiveRealm>
   /** What its activation was already used for, of what it allows once
    *  (`takeActivationOnce`). */
   spent: Set<OncePerAct>
@@ -1131,6 +1173,12 @@ interface Tracked {
   joiners: Set<number>
   /** Bumped by every teardown: a stale async step checks it and stops. */
   gen: number
+  /** Set while the package that replaces this record waits for the calls
+   *  running in its realm: new calls wait for `done`, resolved once the
+   *  record is replaced, removed or kept after all. */
+  retiring: { realm: LiveRealm; done: Promise<void>; resolve(): void } | null
+  /** A call outlived its limit while the realm was retiring. */
+  drainExpired: boolean
   /** Event frames for the plugin that came while it was not ready for
    *  them (from its listener, or on its own connection while it started),
    *  oldest first, at most `MAX_HELD_EVENTS`; delivered when it is. */
@@ -1237,6 +1285,8 @@ export interface PluginHost extends ForwardRouter {
    *  `plugins-dev-changed` does. */
   reload(id: string): Promise<void>
   states(): Record<string, RealmState>
+  /** How many commands of plugin `id` have failed since this host was made. */
+  failedReplies(id: string): number
   /** Why each `blocked` plugin is. */
   reasons(): Record<string, BlockReason>
   /** The person just acted in plugin `id`'s own UI: for `activationMs`
@@ -1365,6 +1415,8 @@ export function createPluginHost(
   const windowsRefused = (): boolean => env.windowGate !== undefined && !env.windowGate.pluginWindows()
   const windowsRefusal = (): string => env.windowGate?.refusal ?? ''
   const plugins = new Map<string, Tracked>()
+  // Failed commands by plugin id, kept while this host lives.
+  const failedCounts = new Map<string, number>()
   const byConn = new Map<number, Tracked>()
   /** A starting plugin's connection, before its realm exists. */
   const starting = new Map<number, Tracked>()
@@ -1473,7 +1525,7 @@ export function createPluginHost(
     try {
       fn()
     } catch (e) {
-      log('error', `the plugin host failed: ${e instanceof Error ? e.message : String(e)}`)
+      log('error', `the plugin host failed: ${e instanceof Error ? e.message : errorForLog(e)}`)
     }
   }
 
@@ -1529,7 +1581,7 @@ export function createPluginHost(
     try {
       sent = env.report?.(p.id, state, reason)
     } catch (e) {
-      log('warn', `the state of ${p.id} could not be reported: ${String(e)}`)
+      log('warn', `the state of ${p.id} could not be reported: ${errorForLog(e)}`)
       refused()
       return
     }
@@ -1683,7 +1735,7 @@ export function createPluginHost(
         // language, and the native menu is pushed from this.
         publish()
       })
-      .catch((e: unknown) => log('warn', `a change of language could not be applied: ${String(e)}`))
+      .catch((e: unknown) => log('warn', `a change of language could not be applied: ${errorForLog(e)}`))
   }
   const unlistenLocale = env.onLocaleChange?.(onLanguage) ?? (() => {})
 
@@ -1767,7 +1819,7 @@ export function createPluginHost(
       try {
         env.console?.(p.id, lines.slice(i, i + CONSOLE_LINES_PER_CALL))
       } catch (e) {
-        log('warn', `the console of ${p.id} could not be handed on: ${String(e)}`)
+        log('warn', `the console of ${p.id} could not be handed on: ${errorForLog(e)}`)
       }
     }
   }
@@ -1777,12 +1829,12 @@ export function createPluginHost(
       if (p.realm !== null && message.t !== 'ping') p.realm.lastActivity = sched.now()
       p.realm?.channel.port.postMessage(message, transfer)
     } catch (e) {
-      log('warn', `could not reach the plugin ${p.id}: ${String(e)}`)
+      log('warn', `could not reach the plugin ${p.id}: ${errorForLog(e)}`)
     }
   }
 
   // ------------------------------------------------- the window's own calls
-  async function dispatch(conn: number, frame: string, stamp?: number): Promise<string | undefined> {
+  async function dispatch(conn: number, frame: string, stamp?: number, chain?: ReadonlySet<LiveRealm>): Promise<string | undefined> {
     let scene = env.scene()
     if (scene === null) return undefined
     if (stamp === undefined) {
@@ -1802,7 +1854,7 @@ export function createPluginHost(
       const result = dispatchNow(scene, conn, frame, stamp)
       if (result.kind === 'none') return undefined
       if (result.kind === 'reply') return result.frame
-      return await serveOwned(scene, conn, result.token, result.forward)
+      return await serveOwned(scene, conn, result.token, result.forward, chain)
     } finally {
       queueMicrotask(release)
     }
@@ -1842,7 +1894,62 @@ export function createPluginHost(
    * forward's timeout or its plugin stopping (all through `serve`), or an
    * outer compound closing over this one (`unwind`).
    */
-  function serveOwned(scene: Scene, conn: number, token: number, fwd: ForwardRequestJson): Promise<string> {
+  function serveOwned(scene: Scene, conn: number, token: number, fwd: ForwardRequestJson, chain?: ReadonlySet<LiveRealm>): Promise<string> {
+    // A command that writes, whose plugin is being replaced, holds nothing
+    // until it is: the commands still running may need the document.
+    return fwd.mutating && replacing(fwd.plugin, chain) !== null
+      ? serveOnceReplaced(scene, conn, token, fwd, chain)
+      : serveNow(scene, conn, token, fwd, chain)
+  }
+
+  /** The wait a new call to `id` is in while the package that replaces it
+   *  waits for its old realm, or null. A call made by a command still
+   *  running in that realm is part of that run and waits for nothing. */
+  const replacing = (id: string, chain?: ReadonlySet<LiveRealm>): Tracked['retiring'] => {
+    const retiring = plugins.get(id)?.retiring ?? null
+    return retiring === null || chain?.has(retiring.realm) === true ? null : retiring
+  }
+
+  async function serveOnceReplaced(scene: Scene, conn: number, token: number, fwd: ForwardRequestJson, chain?: ReadonlySet<LiveRealm>): Promise<string> {
+    const made = plugins.get(fwd.plugin)
+    for (let wait = replacing(fwd.plugin, chain); wait !== null; wait = replacing(fwd.plugin, chain)) await wait.done
+    const outer = fwd.caller.forward
+    // Then it waits for the document as any call does, unless it was made
+    // inside the compound that holds it.
+    if (typeof outer !== 'number') {
+      let front = false
+      while (env.scene() === scene && (scene.busy() || (!front && waiting.length > 0) || env.bridge.isOpeningDocument?.() === true)) {
+        await turn(front)
+        front = true
+      }
+    }
+    const unrun = (failed: 'unavailable' | 'cancelled'): string => completeForwardWith(scene, conn, token, fwd.request_id, { failed })
+    // What it was made in has gone: the document, or the outer command.
+    if (env.scene() !== scene || (typeof outer === 'number' && !isForwardOpen(scene, outer))) return unrun('cancelled')
+    const next = plugins.get(fwd.plugin)
+    if (next === made) return serveNow(scene, conn, token, fwd, chain)
+    const timeout_ms = next === undefined ? null : limitIn(next, fwd)
+    if (timeout_ms !== null) return serveNow(scene, conn, token, { ...fwd, timeout_ms }, chain)
+    if (clickedByPerson(fwd)) tellNotTaken(next)
+    return unrun('unavailable')
+  }
+
+  /** Whether `fwd` is a click in this window. Only while the action
+   *  connection belongs to the window's scene: a new scene counts its
+   *  connections from the start again. */
+  const clickedByPerson = (fwd: ForwardRequestJson): boolean =>
+    actionConnection !== null && actionConnection.scene === env.scene() && fwd.caller.identity === actionIdentity
+
+  /** A click that was handed to no version: `next`, which replaced the one
+   *  clicked, cannot take it. Nothing else says so (`actionEnded` is quiet
+   *  about a call a replacement ended). A plugin that was turned off or
+   *  removed, or one that stopped, says nothing here. */
+  function tellNotTaken(next: Tracked | undefined): void {
+    if (disposed || next === undefined || next.state === 'crashed') return
+    guardedHost(() => env.toast(cleanText(updatedBeforeFinishedText(shownName(next)), 400)))
+  }
+
+  function serveNow(scene: Scene, conn: number, token: number, fwd: ForwardRequestJson, chain?: ReadonlySet<LiveRealm>): Promise<string> {
     const controller = new AbortController()
     let compound: OpenCompound | null = null
     let ownBusy = false
@@ -1862,7 +1969,7 @@ export function createPluginHost(
           endCompound(scene, compound)
           committed = true
         } catch (e) {
-          log('error', `Scene.compound_end refused a compound the host opened: ${String(e)}`)
+          log('error', `Scene.compound_end refused a compound the host opened: ${errorForLog(e)}`)
           answer = { failed: 'crashed' }
         }
       }
@@ -1893,7 +2000,7 @@ export function createPluginHost(
           finish({ failed: 'cancelled' })
         })
       } catch (e) {
-        log('error', `Scene.compound_begin refused a forward the host was handed: ${String(e)}`)
+        log('error', `Scene.compound_begin refused a forward the host was handed: ${errorForLog(e)}`)
         return Promise.resolve(completeForwardWith(scene, conn, token, fwd.request_id, { failed: 'unavailable' }))
       }
       if (wasFree) {
@@ -1901,19 +2008,20 @@ export function createPluginHost(
         setBusy({ plugin: fwd.plugin, pluginName: nameToShow(fwd.plugin), label: fwd.label ?? null, startedAt: performance.now(), cancel: () => controller.abort() })
       }
     }
-    void serve(fwd, controller.signal).then((answer) => finish(controller.signal.aborted ? { failed: 'cancelled' } : answer))
+    void serve(fwd, controller.signal, chain).then((answer) => finish(controller.signal.aborted ? { failed: 'cancelled' } : answer))
     return answered
   }
 
   // ------------------------------------------------------------- serving
-  function serve(fwd: ForwardRequestJson, signal: AbortSignal): Promise<ForwardReplyJson> {
-    const p = plugins.get(fwd.plugin)
-    if (p === undefined || p.state === 'crashed' || disposed || storeBlocked(p)) return Promise.resolve({ failed: 'unavailable' })
+  function serve(fwd: ForwardRequestJson, signal: AbortSignal, chain: ReadonlySet<LiveRealm> = new Set()): Promise<ForwardReplyJson> {
+    // The record that serves it: a later one when this is replaced before
+    // the call was handed to a realm.
+    const first = plugins.get(fwd.plugin)
+    if (first === undefined || first.state === 'crashed' || disposed || storeBlocked(first)) return Promise.resolve({ failed: 'unavailable' })
+    let p: Tracked = first
     if (signal.aborted) return Promise.resolve({ failed: 'cancelled' })
-    const timeoutMs = forwardTimeoutMs(fwd.timeout_ms)
-    // Only while the action connection belongs to the window's scene: a new
-    // scene counts its connections from the start again.
-    const activated = actionConnection !== null && actionConnection.scene === env.scene() && fwd.caller.identity === actionIdentity
+    let timeoutMs = forwardTimeoutMs(fwd.timeout_ms)
+    const activated = clickedByPerson(fwd)
     // The realm's generation, taken again once the start is done: a start
     // may wait for an idle unload to end first.
     let gen = p.gen
@@ -1943,6 +2051,8 @@ export function createPluginHost(
           if (fwd.mutating) counted.openMutating--
           else counted.openReadOnly--
           syncReadScope(p, counted)
+          // The last call a retiring realm ran has ended.
+          if (p.retiring !== null && p.realm === counted && counted.forwards.size === 0) finishDrain(p)
           counted = null
         }
         signal.removeEventListener('abort', onAbort)
@@ -1961,72 +2071,144 @@ export function createPluginHost(
         settle({ failed: 'cancelled' })
       }
       signal.addEventListener('abort', onAbort, { once: true })
-      activate(p, 'command', stampFor(fwd)).then(
-        (realm) => {
-          if (settled) return
-          if (realm === null || p.realm !== realm || plugins.get(p.id) !== p) {
-            settle({ failed: p.state === 'crashed' ? 'crashed' : 'unavailable' })
-            return
-          }
-          gen = p.gen
-          realmId = ++realm.nextForward
-          const run = (): void => {
-            since = Date.now()
-            timer = setTimeout(() => {
-              giveUp()
-              settle({ failed: 'timeout' })
-              crash(p, gen, 'timeout', `the command ${cleanText(fwd.local, 64)} did not answer within ${Math.round(timeoutMs / 1000)} s`)
-            }, left)
-          }
-          realm.forwards.set(realmId, {
-            fwd,
-            settle,
-            activated,
-            spent: new Set(),
-            givingUp,
-            pause() {
-              if (pauses++ > 0 || settled || timer === null || budget <= 0) return
-              clearTimeout(timer)
-              timer = null
-              left = Math.max(0, left - (Date.now() - since))
-              stopped = {
-                since: Date.now(),
-                spent: setTimeout(() => {
-                  stopped = null
-                  budget = 0
-                  run()
-                }, budget),
+      const handOver = (): void => {
+        // A call made by a command still running in a retiring realm is part
+        // of that run, and waiting for the realm to end would never end.
+        const own = p.retiring !== null && p.realm === p.retiring.realm && chain.has(p.retiring.realm) ? p.realm : null
+        const started = own !== null ? Promise.resolve(own) : activate(p, 'command', stampFor(fwd))
+        started.then(
+          (realm) => {
+            if (settled) return
+            if (realm === null || p.realm !== realm || plugins.get(p.id) !== p) {
+              // Replaced before anything was handed over, so nothing has run:
+              // the new record serves it.
+              const next = plugins.get(p.id)
+              const limit = next !== undefined && next !== p && !disposed ? limitIn(next, fwd) : null
+              if (next !== undefined && limit !== null) {
+                timeoutMs = left = forwardTimeoutMs(limit)
+                p = next
+                gen = p.gen
+                handOver()
+                return
               }
-            },
-            resume() {
-              if (pauses === 0 || --pauses > 0 || settled || stopped === null) return
-              clearTimeout(stopped.spent)
-              budget = Math.max(0, budget - (Date.now() - stopped.since))
-              stopped = null
-              run()
-            },
-          })
-          counted = realm
-          if (fwd.mutating) realm.openMutating++
-          else realm.openReadOnly++
-          syncReadScope(p, realm)
-          // The clock runs from here: starting the realm has limits of its
-          // own, and a plugin that is only slow to start is not stopped.
-          run()
-          post(p, {
-            t: 'forward',
-            id: realmId,
-            local: fwd.local,
-            params: JSON.stringify(fwd.params ?? {}),
-            caller: JSON.stringify(fwd.caller),
-            timeout_ms: timeoutMs,
-            ...(activated ? { origin: 'user' as const } : {}),
-          })
-        },
-        () => settle({ failed: 'crashed' }),
-      )
+              if (activated && next !== p) tellNotTaken(next)
+              settle({ failed: p.state === 'crashed' ? 'crashed' : 'unavailable' })
+              return
+            }
+            gen = p.gen
+            realmId = ++realm.nextForward
+            const run = (): void => {
+              since = Date.now()
+              timer = setTimeout(() => {
+                giveUp()
+                const detail = `the command ${cleanText(fwd.local, 64)} did not answer within ${Math.round(timeoutMs / 1000)} s`
+                // A version being replaced is not reported as stopped.
+                const retiring = p.retiring !== null && p.gen === gen
+                if (retiring) p.drainExpired = true
+                settle({ failed: 'timeout' })
+                if (retiring) endRetiring(p, detail, activated)
+                else crash(p, gen, 'timeout', detail)
+              }, left)
+            }
+            realm.forwards.set(realmId, {
+              fwd,
+              settle,
+              activated,
+              chain,
+              spent: new Set(),
+              givingUp,
+              pause() {
+                if (pauses++ > 0 || settled || timer === null || budget <= 0) return
+                clearTimeout(timer)
+                timer = null
+                left = Math.max(0, left - (Date.now() - since))
+                stopped = {
+                  since: Date.now(),
+                  spent: setTimeout(() => {
+                    stopped = null
+                    budget = 0
+                    run()
+                  }, budget),
+                }
+              },
+              resume() {
+                if (pauses === 0 || --pauses > 0 || settled || stopped === null) return
+                clearTimeout(stopped.spent)
+                budget = Math.max(0, budget - (Date.now() - stopped.since))
+                stopped = null
+                run()
+              },
+            })
+            counted = realm
+            if (fwd.mutating) realm.openMutating++
+            else realm.openReadOnly++
+            syncReadScope(p, realm)
+            // The clock runs from here: starting the realm has limits of its
+            // own, and a plugin that is only slow to start is not stopped.
+            run()
+            post(p, {
+              t: 'forward',
+              id: realmId,
+              local: fwd.local,
+              params: JSON.stringify(fwd.params ?? {}),
+              caller: JSON.stringify(fwd.caller),
+              timeout_ms: timeoutMs,
+              ...(activated ? { origin: 'user' as const } : {}),
+            })
+          },
+          () => settle({ failed: 'crashed' }),
+        )
+      }
+      handOver()
     })
   }
+
+  /** The time limit `next` gives a call made of the version it replaces,
+   *  or null when that call cannot be handed to it: it must declare the
+   *  command with the same class, and take the params. */
+  const limitIn = (next: Tracked, fwd: ForwardRequestJson): number | null => {
+    if (next.state === 'crashed' || storeBlocked(next)) return null
+    const commands = (next.manifest as Manifest).contributes?.commands as DeclaredCommand[] | undefined
+    const declared = commands?.find((c) => c.id === fwd.local)
+    if (declared === undefined || declared.class !== (fwd.mutating ? 'mutating' : 'read_only')) return null
+    if (!paramsFit(declared.params ?? NO_PARAMS, fwd.params ?? {})) return null
+    return declared.timeout_ms ?? DEFAULT_COMMAND_MS
+  }
+
+  // ------------------------------------------------------------ retiring
+  /** Stops a retiring realm whose call ran out of time, as a reload does. */
+  function endRetiring(p: Tracked, detail: string, clicked: boolean): void {
+    log('warn', `Plugin ${p.id} ${p.version} was being replaced and ${detail}; it is stopped.`)
+    // One notice for everything the person clicked that this ends.
+    const told = clicked || [...(p.realm?.forwards.values() ?? [])].some((f) => f.activated)
+    dropWindows(p.id, false)
+    teardown(p, { kind: 'unload', reason: 'reload' })
+    setState(p, 'enabled')
+    if (told) guardedHost(() => env.toast(cleanText(updatedBeforeFinishedText(shownName(p)), 400)))
+  }
+
+  /** Looks at the store again so the replacement `p` waits for goes ahead,
+   *  and keeps looking while the list cannot be read. */
+  function finishDrain(p: Tracked): void {
+    const retiring = p.retiring
+    let tries = 0
+    const again = (): void => {
+      if (disposed || retiring === null || p.retiring !== retiring) return
+      void sync().then((read) => {
+        if (!read) setTimeout(again, LIST_RETRY_MS * Math.min(++tries, MAX_LIST_RETRIES))
+      })
+    }
+    again()
+  }
+
+  /** Ends `p`'s retirement and hands back what releases the calls waiting
+   *  for it, to run once `plugins` says what they should meet. */
+  function stopRetiring(p: Tracked): () => void {
+    const retiring = p.retiring
+    p.retiring = null
+    return () => retiring?.resolve()
+  }
+
 
   /** Holds the read scope on a realm's connection exactly while a
    *  read-only forward is open on it and no mutating one is: a command
@@ -2047,7 +2229,7 @@ export function createPluginHost(
       setReadScope(scene, realm.conn, want)
       realm.scopeHeld = want
     } catch (e) {
-      log('error', `Scene read scope refused on a plugin's connection: ${String(e)}`)
+      log('error', `Scene read scope refused on a plugin's connection: ${errorForLog(e)}`)
     }
   }
 
@@ -2087,6 +2269,8 @@ export function createPluginHost(
    * compound that waits for this plugin never waits for its hello too).
    */
   function activate(p: Tracked, reason: ActivationReason, stamp?: number): Promise<LiveRealm | null> {
+    // A realm being replaced takes nothing new: the call waits for that.
+    if (p.retiring !== null) return p.retiring.done.then(() => activate(p, reason, stamp))
     // A realm unloading for idleness takes nothing new: the call waits for
     // the unload to end and starts the plugin again (one start for every
     // call that waited).
@@ -2109,16 +2293,20 @@ export function createPluginHost(
         if (p.gen === gen && plugins.get(p.id) === p && p.state === 'activating') {
           p.blocked = e.reason
           setState(p, 'blocked', e.reason)
+          activationFailed(p, { blocked: e.reason })
         }
         log('info', `Plugin ${p.id} ${p.version} cannot start now (${e.reason}).`)
         return null
       }
       if (e instanceof NotStarted) {
-        if (p.gen === gen && p.state === 'activating') setState(p, 'enabled')
+        if (p.gen === gen && p.state === 'activating') {
+          setState(p, 'enabled')
+          activationFailed(p, e.why)
+        }
         log('warn', `Plugin ${p.id} ${p.version} did not start: ${e.message}. It starts again when one of its commands is called.`)
         return null
       }
-      crash(p, gen, 'start', e instanceof Error ? e.message : String(e))
+      crash(p, gen, 'start', e instanceof Error ? e.message : errorForLog(e))
       return null
     })
     p.activation = started
@@ -2176,7 +2364,7 @@ export function createPluginHost(
     const frame = JSON.stringify({ jsonrpc: '2.0', id, method, params })
     for (;;) {
       if (p.gen !== gen) throw new Stale()
-      if (env.scene() !== scene) throw new NotStarted('the document changed')
+      if (env.scene() !== scene) throw new NotStarted('the document changed', 'document')
       let stamp: number | undefined | null = undefined
       if (scene.busy()) {
         const top = innermostForward(scene)
@@ -2202,7 +2390,7 @@ export function createPluginHost(
         if (reply === undefined || !refusedBusy(reply)) throw new Error(`${method} was refused`)
       }
       const left = deadline - Date.now()
-      if (left <= 0) throw new NotStarted('another command held the document for longer than the start timeout')
+      if (left <= 0) throw new NotStarted('another command held the document for longer than the start timeout', 'held')
       await nextNudge(left)
     }
   }
@@ -2417,7 +2605,7 @@ export function createPluginHost(
     try {
       fn()
     } catch (e) {
-      crash(p, gen, 'host', `the host could not handle a message: ${e instanceof Error ? e.message : String(e)}`)
+      crash(p, gen, 'host', `the host could not handle a message: ${e instanceof Error ? e.message : errorForLog(e)}`)
     }
   }
 
@@ -2548,6 +2736,7 @@ export function createPluginHost(
         if (reply === null) return violation(p, gen, 'the plugin answered with something that is not a reply')
         realm.forwards.delete(m.id)
         noteEnded(realm, m.id, true)
+        if ('failed' in reply && reply.failed === 'crashed') countFailure(p.id)
         open.settle(reply)
         return
       }
@@ -2573,6 +2762,13 @@ export function createPluginHost(
       case 'pong':
         return
     }
+  }
+
+  /** Counts a command the plugin answered as failed; the plugin runs on. */
+  function countFailure(id: string): void {
+    const count = (failedCounts.get(id) ?? 0) + 1
+    failedCounts.set(id, count)
+    guardedHost(() => env.failures?.(id, count))
   }
 
   /** A console line, into the log within two budgets: a few lines a second,
@@ -2636,7 +2832,8 @@ export function createPluginHost(
     if (frameMethod(frame) === PERMISSION_REQUEST) return permissionRequest(p, gen, realm, frame, openForward)
     const method = frameMethod(frame)
     realm.waiting++
-    dispatch(realm.conn, frame, stamp).then(
+    const chain = openForward === undefined ? undefined : new Set([...openForward.chain, realm])
+    dispatch(realm.conn, frame, stamp, chain).then(
       (reply) => {
         realm.waiting--
         if (p.gen !== gen || reply === undefined) return
@@ -2648,7 +2845,7 @@ export function createPluginHost(
       },
       (e: unknown) => {
         realm.waiting--
-        log('error', `a call from ${p.id} failed in the host: ${String(e)}`)
+        log('error', `a call from ${p.id} failed in the host: ${errorForLog(e)}`)
       },
     )
   }
@@ -2748,7 +2945,7 @@ export function createPluginHost(
       (answer) => guardedHost(() => close(answer, false)),
       (e: unknown) =>
         guardedHost(() => {
-          if (open) log('warn', `Plugin ${p.id}: a sheet could not be shown: ${String(e)}`)
+          if (open) log('warn', `Plugin ${p.id}: a sheet could not be shown: ${errorForLog(e)}`)
           close(fallback, false)
         }),
     )
@@ -2803,7 +3000,7 @@ export function createPluginHost(
       setLanguage(p, tag).then(
         () => ok({}),
         (e: unknown) => {
-          log('warn', `Plugin ${p.id}: its language could not be saved: ${String(e)}`)
+          log('warn', `Plugin ${p.id}: its language could not be saved: ${errorForLog(e)}`)
           send(JSON.stringify({ jsonrpc: '2.0', id: call.id, error: { code: -32603, message: 'The language could not be saved.' } }))
         },
       )
@@ -2818,7 +3015,7 @@ export function createPluginHost(
     }
     const notInShop = UI_NOT_IN_SHOP[method]
     if (viewer && notInShop !== undefined) {
-      if (method === 'hew.ui.open') limitedToast(p, `${shownName(p)} cannot open a window in Shop Mode.`)
+      if (method === 'hew.ui.open') limitedToast(p, noWindowInShopText(shownName(p)))
       return refuse('not_available_in_shop', notInShop)
     }
     if ((method === 'hew.ui.ask' || method === 'hew.ui.open_url') && env.sheets === undefined) return send(call.kernelReply)
@@ -2967,12 +3164,12 @@ export function createPluginHost(
         // The bytes stay outstanding until the effect's answer is posted.
         void bytesEffect(p, gen, realm, { method, frame: m.frame, id: wanted.id, forward: named.open }, m.bytes).then(done, (e: unknown) => {
           done()
-          log('error', `a call from ${p.id} failed in the host: ${String(e)}`)
+          log('error', `a call from ${p.id} failed in the host: ${errorForLog(e)}`)
         })
       },
       (e: unknown) => {
         done()
-        log('error', `a call from ${p.id} failed in the host: ${String(e)}`)
+        log('error', `a call from ${p.id} failed in the host: ${errorForLog(e)}`)
       },
     )
   }
@@ -3048,7 +3245,7 @@ export function createPluginHost(
       (error: unknown) => {
         openPanels.delete(p.id)
         guardedHost(() => {
-          if (waiting) log('warn', `Plugin ${p.id}: a file dialog failed: ${String(error)}`)
+          if (waiting) log('warn', `Plugin ${p.id}: a file dialog failed: ${errorForLog(error)}`)
           close({ error })
         })
       },
@@ -3100,7 +3297,6 @@ export function createPluginHost(
       const epoch = documentEpoch
       const request = {
         plugin: p.id,
-        title: `${shownName(p)}: save a file`,
         suggestedName: sanitizeSuggestedName(String(params.suggested_name)),
         formats: formats.map((f) => ({ id: f.id, label: f.label, extension: f.extensions[0] })),
       }
@@ -3127,7 +3323,7 @@ export function createPluginHost(
     }
 
     const multiple = params.multiple === true
-    const request = { plugin: p.id, title: `${shownName(p)}: open ${multiple ? 'files' : 'a file'}`, formats, multiple }
+    const request = { plugin: p.id, formats, multiple }
     showPanel<OpenFilesAnswer>(p, realm, call.forward, (signal) => files.open(request, signal), (outcome) => {
       if ('gaveUp' in outcome) return reply.ok({ cancelled: true })
       if ('error' in outcome) {
@@ -3197,7 +3393,7 @@ export function createPluginHost(
       await env.files!.write(held.target, bytes)
     } catch (e) {
       // The plugin is told neither the path nor what the system said.
-      log('warn', `Plugin ${p.id}: a file could not be written: ${String(e)}`)
+      log('warn', `Plugin ${p.id}: a file could not be written: ${errorForLog(e)}`)
       return reply.refuse('save_failed')
     }
     reply.ok({ saved: true })
@@ -3223,7 +3419,7 @@ export function createPluginHost(
     // (R44): the desktop opens a viewer with no dialog in front of it.
     if (!takeActivationOnce(p, realm, call.forward, 'download')) return reply.refuse('no_user_activation', NO_ACTIVATION_FILES)
     const params = (JSON.parse(call.frame) as { params?: { name?: unknown } }).params ?? {}
-    const request = { plugin: p.id, title: `${shownName(p)}: show a PDF`, name: withPdfExtension(String(params.name)), bytes }
+    const request = { plugin: p.id, name: withPdfExtension(String(params.name)), bytes }
     showPanel<ViewPdfAnswer>(p, realm, call.forward, (signal) => files.viewPdf(request, signal), (outcome) => {
       if ('gaveUp' in outcome) return reply.ok({ cancelled: true })
       if ('error' in outcome) {
@@ -3235,7 +3431,7 @@ export function createPluginHost(
       if (unopened !== undefined) {
         // Saved, but no program could open it: the person is told where it
         // is; the plugin only that it was saved and not shown.
-        guardedHost(() => env.toast(`${PDF_UNOPENED} It is at ${unopened}`, { from: shownName(p), kind: 'warning' }))
+        guardedHost(() => env.toast(pdfUnopenedText(unopened), { from: shownName(p), kind: 'warning' }))
         return reply.refuse('save_failed', PDF_UNOPENED)
       }
       reply.ok(outcome.answer.cancelled ? { cancelled: true } : {})
@@ -3289,7 +3485,7 @@ export function createPluginHost(
           for (const done of w.waiters) done(error)
         }
       })
-      .catch((e: unknown) => log('error', `writing the storage of ${p.id} failed in the host: ${String(e)}`))
+      .catch((e: unknown) => log('error', `writing the storage of ${p.id} failed in the host: ${errorForLog(e)}`))
     return p.flushed
   }
 
@@ -3600,7 +3796,7 @@ export function createPluginHost(
       if (p.gen === gen) answer({ t: 'files', id: m.id, entries, missing }, entries.map((e) => e.bytes))
     }).catch((e: unknown) => {
       asker.fileIds.delete(m.id)
-      log('error', `a file request from ${p.id} failed in the host: ${String(e)}`)
+      log('error', `a file request from ${p.id} failed in the host: ${errorForLog(e)}`)
       // The plugin's request is still answered: everything missing.
       if (p.gen === gen) answer({ t: 'files', id: m.id, entries: [], missing: [...new Set(m.paths)] }, [])
     })
@@ -3676,7 +3872,7 @@ export function createPluginHost(
     try {
       s.channel.port.postMessage(message, transfer)
     } catch (e) {
-      log('warn', `could not reach a plugin window: ${String(e)}`)
+      log('warn', `could not reach a plugin window: ${errorForLog(e)}`)
     }
   }
 
@@ -3820,7 +4016,7 @@ export function createPluginHost(
         if (surface !== null) guardedHost(() => navigated(p, entry, surface as LiveSurface, 'load'))
       })
     } catch (e) {
-      return failed(e instanceof Error ? e.message : String(e))
+      return failed(e instanceof Error ? e.message : errorForLog(e))
     }
     if (!current() || p.gen !== gen || p.realm !== realm) {
       try {
@@ -3952,6 +4148,8 @@ export function createPluginHost(
         return surfaceLink(p, entry, s, m.url)
       case 'pagehide':
         return navigated(p, entry, s, 'pagehide')
+      case 'forbidden':
+        return trespassed(p, entry, s, m.name)
     }
   }
 
@@ -4093,6 +4291,16 @@ export function createPluginHost(
     closeWindow(p.id, entry.id, 'host', true)
   }
 
+  /** A window whose page got a link hint, a frame or a `<meta http-equiv>`
+   *  into its document past the boot script's guard: closed by Hew, once,
+   *  and the plugin runs on. */
+  function trespassed(p: Tracked, entry: OpenWindow, s: LiveSurface, name: string): void {
+    if (s.closed || s.stopped || entry.surface !== s) return
+    const what = name === 'unknown' ? 'something' : name === 'meta' ? 'a <meta http-equiv>' : `a <${name}>`
+    log('warn', `Plugin ${p.id} ${p.version}: the window ${entry.id} closed: its page held ${what} that a plugin window may not have`)
+    closeWindow(p.id, entry.id, 'host')
+  }
+
   /**
    * Closes plugin `id`'s window `window`, in one step: `surface_gone` to the
    * background while it runs, the frame removed and its pings stopped, the
@@ -4128,7 +4336,7 @@ export function createPluginHost(
       note.call(scene, p.id, 'window_closed', window, reason)
       pumpEvents(scene)
     } catch (e) {
-      log('warn', `Plugin ${p.id}: the close of its window ${window} could not be reported: ${String(e)}`)
+      log('warn', `Plugin ${p.id}: the close of its window ${window} could not be reported: ${errorForLog(e)}`)
     }
   }
 
@@ -4265,6 +4473,8 @@ export function createPluginHost(
         /* nothing to report it to */
       }
     }
+    // A retiring realm that ended lets the replacement go ahead.
+    if (realm !== null && p.retiring !== null) finishDrain(p)
   }
 
   /** R50: each plugin's focus entries counted in its current run. */
@@ -4304,13 +4514,10 @@ export function createPluginHost(
     try {
       // Shop has no Library > Plugins; a reload starts a new host there,
       // where the plugin is no longer stopped.
-      const message =
-        env.platform === 'shop'
-          ? `${shownName(p)} stopped working. Reload the page to start it again.`
-          : `${shownName(p)} stopped working. To start it again, turn it off and on in Library > Plugins.`
+      const message = stoppedWorkingText(shownName(p), env.platform === 'shop')
       // With a window open, the toast offers the Reload its window does.
       if ((windows.get(p.id)?.size ?? 0) === 0) env.toast(message)
-      else env.toast(message, { kind: 'error', action: { label: 'Reload', run: () => void restartPlugin(p.id) } })
+      else env.toast(message, { kind: 'error', action: { label: reloadLabel(), run: () => void restartPlugin(p.id) } })
     } catch {
       /* a toast that fails must not stop the host */
     }
@@ -4420,7 +4627,7 @@ export function createPluginHost(
       pumpEvents(scene)
       log('info', `Plugin ${p.id} ${p.version} was granted more while it runs.`)
     } catch (e) {
-      log('warn', `Plugin ${p.id} ${p.version}: the new grant could not be applied while it runs (${String(e)}); it is reloaded.`)
+      log('warn', `Plugin ${p.id} ${p.version}: the new grant could not be applied while it runs (${errorForLog(e)}); it is reloaded.`)
       dropWindows(p.id, false)
       teardown(p, { kind: 'unload', reason: 'reload' })
       setState(p, 'enabled')
@@ -4441,7 +4648,7 @@ export function createPluginHost(
       setConnectionGrant(scene, listener.conn, env.grantJson(p.id, listener.document, grant, viewer))
       listener.grant = grant
     } catch (e) {
-      log('warn', `Plugin ${p.id}: its listener could not take the new grant (${String(e)}).`)
+      log('warn', `Plugin ${p.id}: its listener could not take the new grant (${errorForLog(e)}).`)
       closeListener(p)
       ensureListener(p)
       return
@@ -4571,7 +4778,7 @@ export function createPluginHost(
         try {
           if (!(await sync())) await sync()
         } catch (e) {
-          log('warn', `Plugin ${p.id}: the plugin list could not be read after a grant: ${String(e)}`)
+          log('warn', `Plugin ${p.id}: the plugin list could not be read after a grant: ${errorForLog(e)}`)
         } finally {
           close()
         }
@@ -4580,7 +4787,7 @@ export function createPluginHost(
       (e: unknown) => {
         settled = true
         close()
-        log('warn', `Plugin ${p.id}: its permission request could not be put to the person: ${String(e)}`)
+        log('warn', `Plugin ${p.id}: its permission request could not be put to the person: ${errorForLog(e)}`)
         // Another question is on the screen: the plugin may ask again once
         // it is answered. Anything else (the plugin changed or went, a
         // name it does not declare, nowhere to ask) is a no for now, with
@@ -4640,7 +4847,7 @@ export function createPluginHost(
     p.listenerOpening = opening
     void openListener(p, opening)
       .catch((e: unknown) => {
-        log('warn', `Plugin ${p.id}: its events could not be listened for: ${String(e)}`)
+        log('warn', `Plugin ${p.id}: its events could not be listened for: ${errorForLog(e)}`)
         closeListener(p)
       })
       .finally(() => {
@@ -4798,6 +5005,10 @@ export function createPluginHost(
   let actionCalls = 0
   /** Actions running now, by `<plugin id> <action id>`. */
   const running = new Set<string>()
+  /** The click that is starting a plugin, by plugin id. */
+  const startingClicks = new Map<string, StartingClick>()
+  /** Clicks waiting for a plugin to start, in click order, by plugin id. */
+  const queues = new Map<string, QueuedClick[]>()
 
   const closeActionConnection = (): void => {
     const held = actionConnection
@@ -4853,31 +5064,32 @@ export function createPluginHost(
   const documentHeld = (scene: Scene): boolean => scene.busy() || waiting.length > 0 || env.bridge.isOpeningDocument?.() === true
 
   const actionToast = (p: Tracked, text: string): void => {
-    guardedHost(() => env.toast(cleanText(`${shownName(p)}: ${text}`, 400)))
+    guardedHost(() => env.toast(cleanText(namedToast(shownName(p), text), 400)))
   }
 
   /** Reads an action's reply, and tells the person about a failure that
    *  nothing else tells them about. */
-  function actionEnded(p: Tracked, method: string, reply: string): ActionOutcome {
+  function actionEnded(p: Tracked, method: string, reply: string, quiet = false): ActionOutcome {
     const error = (JSON.parse(reply) as { error?: { code?: unknown; message?: unknown; data?: Record<string, unknown> } }).error
     if (error === undefined) return 'ran'
     if (error.data?.refusal === 'plugin_command_cancelled') return 'cancelled'
     // The person turned it off or removed it while it ran, or a reload
     // replaced it, which ends what it was running: no failure to tell of.
-    const gone = (): boolean => disposed || plugins.get(p.id) !== p
+    // A click that timed out in a retiring realm was told so already.
+    const gone = (): boolean => {
+      const now = plugins.get(p.id)
+      if (disposed || now === undefined) return true
+      if (p.drainExpired && error.data?.reason === 'timeout') return true
+      return (now !== p || p.drainExpired) && error.data?.refusal === 'plugin_unavailable'
+    }
     // A plugin that stopped has its own toast.
     const tell = (text: string): void => {
-      if (!gone() && plugins.get(p.id)?.state !== 'crashed') actionToast(p, text)
+      if (!quiet && !gone() && plugins.get(p.id)?.state !== 'crashed') actionToast(p, text)
     }
-    const explanation = error.data?.explanation
-    const text = typeof explanation === 'string' && explanation !== '' ? explanation : String(error.message)
+    const text = actionFailureText(error, p.id)
     if (error.code === -32601 && error.data?.plugin === p.id) {
       log('warn', `Plugin ${p.id} registers no handler for ${cleanText(method, 200)}.`)
-      tell('The plugin has no handler for this action. Its author needs to fix it.')
-    } else if (error.data?.reason === 'crashed') {
-      // The realm's report of the error that stops it may still be on its
-      // way behind this reply.
-      setTimeout(() => tell(text), CRASH_REPORT_MS)
+      tell(text)
     } else tell(text)
     return 'failed'
   }
@@ -4893,35 +5105,137 @@ export function createPluginHost(
       const params = windowParams(action.args)
       if (declaredWindow(p.manifest, window) === null || params === null) return 'failed'
       activations.set(p.id, sched.now())
-      void openEntry(p, window, params).catch((e: unknown) => log('error', `an action of ${pluginId} failed in the host: ${String(e)}`))
+      void openEntry(p, window, params).catch((e: unknown) => log('error', `an action of ${pluginId} failed in the host: ${errorForLog(e)}`))
       return 'ran'
     }
     // Neither an action id nor a plugin id holds a space.
-    const key = `${pluginId} ${actionId}`
-    if (running.has(key)) return 'in_flight'
+    if (running.has(`${pluginId} ${actionId}`)) return 'in_flight'
+    if (queues.get(pluginId)?.some((c) => c.action === actionId) === true) return 'starting'
     const scene = env.scene()
     // Dropped, as every menu action is: `dispatch` would queue it.
     if (scene === null || documentHeld(scene)) return 'busy'
-    // The click is the person's act whatever state the plugin is in.
+    // A click on a plugin that is starting waits its turn (`drainClicks`).
     if (p.state === 'activating') {
+      // The click is the person's act whatever state the plugin is in.
       activations.set(p.id, sched.now())
+      queueClick(pluginId, { action: actionId, when })
       return 'starting'
     }
+    return runCommand(p, actionId, action, when, scene)
+  }
+
+  async function runCommand(p: Tracked, actionId: string, action: ActionContribution, when: WhenContext, scene: Scene): Promise<ActionOutcome> {
+    const key = `${p.id} ${actionId}`
     running.add(key)
+    let started: StartingClick | undefined
+    let finish = (): void => {}
+    if (p.state !== 'activated' && !startingClicks.has(p.id)) {
+      started = { quiet: false, done: new Promise<void>((r) => (finish = r)) }
+      startingClicks.set(p.id, started)
+    }
     try {
       const conn = await openActionConnection(scene)
-      if (env.scene() !== scene || clickable(pluginId, actionId, when)?.p !== p) return 'disabled'
+      if (env.scene() !== scene || clickable(p.id, actionId, when)?.p !== p) return 'disabled'
       if (documentHeld(scene)) return 'busy'
       activations.set(p.id, sched.now())
-      const method = `${pluginId}.${action.command}`
+      const method = `${p.id}.${action.command}`
       const reply = await dispatch(conn, JSON.stringify({ jsonrpc: '2.0', id: `host-action-${++actionCalls}`, method, params: action.args ?? {} }))
-      return reply === undefined ? 'failed' : actionEnded(p, method, reply)
+      return reply === undefined ? 'failed' : actionEnded(p, method, reply, started?.quiet)
     } catch (e) {
-      log('error', `an action of ${pluginId} failed in the host: ${String(e)}`)
+      log('error', `an action of ${p.id} failed in the host: ${errorForLog(e)}`)
       return 'failed'
     } finally {
       running.delete(key)
+      if (started !== undefined && startingClicks.get(p.id) === started) startingClicks.delete(p.id)
+      finish()
     }
+  }
+
+  function queueClick(pluginId: string, click: QueuedClick): void {
+    const queue = queues.get(pluginId)
+    if (queue !== undefined) {
+      queue.push(click)
+      return
+    }
+    const made = [click]
+    queues.set(pluginId, made)
+    void drainClicks(pluginId, made).catch((e: unknown) => log('error', `an action of ${pluginId} failed in the host: ${errorForLog(e)}`))
+  }
+
+  /** Runs a plugin's queued clicks, in click order and one at a time, once
+   *  its start and the click that began it are over. Each is checked again
+   *  as a click made now. The queue is dropped when it is no longer the
+   *  plugin's: the plugin was turned off or removed, or its start failed
+   *  (`activationFailed`). */
+  async function drainClicks(pluginId: string, queue: QueuedClick[]): Promise<void> {
+    /** When the wait for a held document ends. */
+    let deadline: number | null = null
+    try {
+      while (queues.get(pluginId) === queue && queue.length > 0) {
+        const p = plugins.get(pluginId)
+        // A crashed plugin has its own toast.
+        if (disposed || p === undefined || p.state === 'crashed') return
+        if (p.state === 'blocked') {
+          if (p.blocked !== null) blockedToast(p, p.blocked)
+          return
+        }
+        if (p.retiring !== null) {
+          await p.retiring.done
+          continue
+        }
+        if (p.activation !== null) {
+          await p.activation
+          continue
+        }
+        const click = startingClicks.get(pluginId)
+        const scene = env.scene()
+        // The wait for a held document is bounded from here on, whether or
+        // not the click that began the start has ended.
+        if (scene === null || documentHeld(scene)) {
+          deadline ??= Date.now() + timings.startMs
+          const left = deadline - Date.now()
+          if (left <= 0) {
+            announceBusy()
+            return
+          }
+          await Promise.race([nextNudge(left), ...(click === undefined ? [] : [click.done])])
+          continue
+        }
+        deadline = null
+        if (click !== undefined) {
+          await Promise.race([click.done, nextNudge(timings.startMs)])
+          continue
+        }
+        const next = queue.shift() as QueuedClick
+        const found = clickable(pluginId, next.action, env.whenContext?.() ?? next.when)
+        if (found === null || running.has(`${pluginId} ${next.action}`)) {
+          log('info', `Plugin ${pluginId}: the queued action ${next.action} no longer applies, so it did not run.`)
+          continue
+        }
+        const outcome = await runCommand(found.p, next.action, found.action, env.whenContext?.() ?? next.when, scene)
+        if (outcome === 'busy') queue.unshift(next)
+      }
+    } finally {
+      if (queues.get(pluginId) === queue) queues.delete(pluginId)
+    }
+  }
+
+  const blockedToast = (p: Tracked, reason: BlockReason): void => {
+    guardedHost(() => env.toast(cleanText(cannotRunText(shownName(p), reason), 400)))
+  }
+
+  /** `p`'s start failed. What waits behind it is dropped and the person told
+   *  once, in place of the failure of the click that began the start. A
+   *  document replaced meanwhile says nothing: the clicks were made on it. */
+  function activationFailed(p: Tracked, why: NotStarted['why'] | { blocked: BlockReason }): void {
+    const click = startingClicks.get(p.id)
+    const queued = queues.get(p.id)
+    if (why !== 'document' && (queued === undefined || queued.length === 0)) return
+    if (click !== undefined) click.quiet = true
+    queues.delete(p.id)
+    if (why === 'held') announceBusy()
+    else if (why === 'other') guardedHost(() => env.toast(cleanText(didNotStartText(shownName(p)), 400)))
+    else if (why !== 'document') blockedToast(p, why.blocked)
   }
 
   /** Writes one line the host itself has to say to `p`'s console, which
@@ -4979,7 +5293,7 @@ export function createPluginHost(
       const why = e.data?.refusal === 'plugin_bad_result' && typeof e.data.why === 'string' ? e.data.why : e.code === -32602 ? String(e.message) : typeof e.message === 'string' ? e.message : ''
       return endCall('failed', cleanText(why, 400))
     } catch (e) {
-      log('warn', `a call of ${pluginId}.${command} failed in the host: ${String(e)}`)
+      log('warn', `a call of ${pluginId}.${command} failed in the host: ${errorForLog(e)}`)
       return endCall('failed')
     }
   }
@@ -5012,7 +5326,7 @@ export function createPluginHost(
       scene.register_plugin_commands(p.id, JSON.stringify(resolveLabels(list, langs.get(p.id)?.english ?? {})))
       return true
     } catch (e) {
-      log('error', `Plugin ${p.id} ${p.version}: its commands could not be registered: ${String(e)}`)
+      log('error', `Plugin ${p.id} ${p.version}: its commands could not be registered: ${errorForLog(e)}`)
       return false
     }
   }
@@ -5117,7 +5431,7 @@ export function createPluginHost(
       listed = await env.store.list()
       listRetries = 0
     } catch (e) {
-      log('warn', `The plugin list could not be read: ${String(e)}`)
+      log('warn', `The plugin list could not be read: ${errorForLog(e)}`)
       // A reload that was asked for is not lost: it waits for the next
       // sync, and a few more are asked for, each a little later.
       if (force.size > 0 && !disposed) {
@@ -5144,6 +5458,12 @@ export function createPluginHost(
     for (const id of [...langs.keys()]) if (!names.has(id)) langs.delete(id)
     for (const id of [...langNotes.keys()]) if (!names.has(id)) langNotes.delete(id)
     installedNames = names
+    // A removed plugin's failures do not count against a later install of it.
+    for (const id of [...failedCounts.keys()]) {
+      if (present.has(id)) continue
+      failedCounts.delete(id)
+      guardedHost(() => env.failures?.(id, 0))
+    }
     guardedHost(() => env.sweepUiState?.(present))
     const devMode = await devModeNow()
     if (disposed) return false
@@ -5155,8 +5475,11 @@ export function createPluginHost(
       if (enabled.has(id)) continue
       // Turned off or uninstalled: its windows go, with no message.
       dropWindows(id, true)
+      const release = stopRetiring(p)
       teardown(p, { kind: 'unload', reason: 'disable' })
       plugins.delete(id)
+      queues.delete(id)
+      release()
       showWindows()
       // Turned off or uninstalled: an act before that counts for nothing.
       activations.delete(id)
@@ -5198,6 +5521,7 @@ export function createPluginHost(
       // is and applies the grant to it in place; anything else rebuilds it.
       const widened = p !== undefined && grantOnly && onlyAddsOptional(p.installed, installed)
       if (p !== undefined && (p.key === key || widened) && !force.has(id)) {
+        stopRetiring(p)()
         // A folder's refreshed manifest keeps the version and the grant.
         const manifestChanged = JSON.stringify(p.manifest) !== JSON.stringify(manifest)
         p.installed = installed
@@ -5239,7 +5563,32 @@ export function createPluginHost(
       // Opening a window again starts its plugin, so a change of grant does
       // not do it for one that is stopped or could not start.
       const windowsStayStopped = stopped || (grantOnly && p?.state === 'blocked')
+      // A package that replaces another (an update, an install over it, a
+      // roll back) lets the calls running in the old realm end first. A
+      // developer folder, a reload asked for, a block and a permission taken
+      // back stop it at once.
+      const drains =
+        p !== undefined &&
+        p.realm !== null &&
+        p.realm.forwards.size > 0 &&
+        !force.has(id) &&
+        blockedBy === null &&
+        p.installed.source.kind !== 'dir' &&
+        installed.source.kind !== 'dir' &&
+        (p.version !== installed.version || p.installed.installed_at_ms !== installed.installed_at_ms) &&
+        !takesBack(p.installed, installed)
+      if (p !== undefined && drains) {
+        if (p.retiring === null) {
+          let resolve: () => void = () => {}
+          const done = new Promise<void>((r) => (resolve = r))
+          p.retiring = { realm: p.realm!, done, resolve }
+          log('info', `Plugin ${p.id} ${p.version} is replaced once the commands it is running have ended.`)
+        }
+        continue
+      }
+      let release: () => void = () => {}
       if (p !== undefined) {
+        release = stopRetiring(p)
         // A window the new manifest no longer declares closes while the
         // old realm can still hear it; the rest get new frames once the
         // new realm runs, and the old one is told nothing of them.
@@ -5265,6 +5614,8 @@ export function createPluginHost(
         activation: null,
         joiners: new Set(),
         gen: (p?.gen ?? 0) + 1,
+        retiring: null,
+        drainExpired: false,
         held: [],
         heldDropped: 0,
         listener: null,
@@ -5285,6 +5636,7 @@ export function createPluginHost(
         hostConsoleAt: new Map(),
       }
       plugins.set(id, p)
+      release()
       setState(p, 'enabled')
       void readIcons(p)
       if (!register(p)) {
@@ -5337,7 +5689,7 @@ export function createPluginHost(
         const now = await env.store.list()
         if (!disposed) sayBlocks(now)
       })
-      .catch((e: unknown) => log('warn', `The blocked plugins could not be announced: ${String(e)}`))
+      .catch((e: unknown) => log('warn', `The blocked plugins could not be announced: ${errorForLog(e)}`))
   }
 
   function sayBlocks(listed: readonly Listed[]): void {
@@ -5347,13 +5699,13 @@ export function createPluginHost(
       announcing.add(key)
       const { id, installed, manifest } = row
       const reason = cleanText(blockOf(installed)?.reason ?? '', MAX_BLOCK_REASON_CHARS)
-      const said = `Hew turned off ${pluginName(id, manifest.name, langOf(id))}.`
+      const said = turnedOffText(pluginName(id, manifest.name, langOf(id)), reason)
       const mark = (): void => {
         announcing.delete(key)
         blockShown(key)
       }
       guardedHost(() => {
-        const later = env.toast(reason === '' ? said : `${said} ${reason}`, { announcement: true })
+        const later = env.toast(said, { announcement: true })
         if (later) later(mark)
         else mark()
       })
@@ -5405,6 +5757,7 @@ export function createPluginHost(
       await sync()
     },
     reload,
+    failedReplies: (id) => failedCounts.get(id) ?? 0,
     states() {
       const out: Record<string, RealmState> = {}
       for (const [id, p] of plugins) out[id] = p.state
@@ -5444,6 +5797,7 @@ export function createPluginHost(
     dispose() {
       if (disposed) return
       disposed = true
+      queues.clear()
       unlistenStore()
       unlistenUnits()
       unlistenTheme()
@@ -5458,7 +5812,9 @@ export function createPluginHost(
         if (p.reportRetry !== null) clearTimeout(p.reportRetry)
         p.reportRetry = null
         dropWindows(p.id, true)
+        const release = stopRetiring(p)
         teardown(p, { kind: 'unload', reason: 'window_closed' })
+        release()
         try {
           env.scene()?.unregister_plugin_commands(p.id)
         } catch {

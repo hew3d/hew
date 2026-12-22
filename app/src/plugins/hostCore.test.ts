@@ -13,13 +13,15 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { requiresPreview } from '../test/requiresPreview'
 import { createRuntime, HewRefusal, type Hew } from '../../../sdk/plugin/src/core'
 import { RUNTIME_LIMITS, type HostToRealm } from '../../../sdk/plugin/src/protocol'
-import { getBusy, setBusy } from '../api/busyState'
+import { getBusy, getBusyPulse, notifyBusy, setBusy } from '../api/busyState'
 import { pumpEvents, setPumpDocumentId } from '../api/eventPump'
-import type { LiveBridgeDeps } from '../api/liveBridge'
+import { installLiveBridge, type LiveBridgeDeps } from '../api/liveBridge'
+import { setForwardRouter } from '../api/forwardRouter'
 import type { ForwardRequestJson } from '../api/dispatchResult'
 import type { Scene } from '../wasm/loader'
 import type { UnitsState } from '../units/unitsApi'
 import { storeBlock, BYTES_COMMANDS, createPluginHost, DEFAULT_TIMINGS, FOCUS_GRACE_MS, FOCUS_THEFT_REASON, FOCUS_THEFTS_TO_STOP, FOCUS_POINTER_MS, MAX_FORWARD_TIMEOUT_MS, MAX_PENDING_BUS, surfaceKeyPlatform, type HostScheduler, type HostTimings, forwardTimeoutMs, packagePath, readForwardReply, type FocusEntry, type HostEnv, type PluginHost, type PortLike, type RealmChannel, type SurfaceChannel } from './hostCore'
+import { failures, noteFailures, resetHostState } from './hostState'
 import type { PluginStorageBackend } from './storageBackend'
 import type { ForwardedKey } from '../keymap/forwarded'
 import type { PluginStoreAccess } from './storeAccess'
@@ -28,6 +30,37 @@ import { PluginError } from './pluginError'
 import { compareCodePoints } from './pluginText'
 import { isExecutableName } from './fileRules'
 import { webGrantDecider } from './grantSheet'
+
+// The live bridge installs only in the desktop shell: one test below turns
+// that on and speaks to it as the shell does.
+const shell = vi.hoisted(() => ({
+  on: false,
+  listeners: new Map<string, (event: { payload: unknown }) => void>(),
+  emitted: [] as [string, unknown][],
+}))
+vi.mock('../io/fileHost', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../io/fileHost')>()
+  return { ...real, get isTauri() { return shell.on || real.isTauri } }
+})
+// And the coupling that sends the bridge's forwards to a host.
+vi.mock('../preview', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../preview')>()
+  return { ...real, behaviorEnabled: (id: string) => (shell.on && id === 'plugin-forward') || real.behaviorEnabled(id) }
+})
+vi.mock('@tauri-apps/api/webviewWindow', () => ({
+  getCurrentWebviewWindow: () => ({
+    listen: (event: string, handler: (event: { payload: unknown }) => void) => {
+      shell.listeners.set(event, handler)
+      return Promise.resolve(() => {})
+    },
+  }),
+}))
+vi.mock('@tauri-apps/api/event', () => ({
+  emit: (event: string, payload: unknown) => {
+    shell.emitted.push([event, payload])
+    return Promise.resolve()
+  },
+}))
 import { createContributionStore, type ContributionStore } from './contributionStore'
 import { createElement } from 'react'
 import { cleanup, render } from '@testing-library/react'
@@ -365,7 +398,7 @@ function fakeScene() {
         case 'timeout':
           return JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32003, message: 'the plugin did not answer in time', data: { plugin: p.plugin, method: p.method, reason: 'timeout' } } })
         case 'crashed':
-          return JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32003, message: 'the plugin stopped while handling this command', data: { plugin: p.plugin, method: p.method, reason: 'crashed' } } })
+          return JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32003, message: 'the plugin could not finish this command', data: { plugin: p.plugin, method: p.method, reason: 'crashed' } } })
         case 'cancelled':
           return refused('plugin_command_cancelled', 'The user cancelled this command while it was running.')
         case 'unavailable':
@@ -1196,6 +1229,149 @@ describe('the plugin host', () => {
       h.realms[0].send({ t: 'console', level: 'log', args: ['after'], at: 0 })
       await flush()
       expect(h.logs.at(-1)).toBe(`info: [${ID}] after`)
+    })
+  })
+
+  // D27 (PLG-1): an uncaught error in a command fails that command only, and
+  // the host counts the failed replies of each plugin, in memory.
+  describe('a command that fails', () => {
+    const OTHER = 'com.example.other'
+    const failing: Main = (hew, H) => {
+      hew.commands.handle('greet', (params) => {
+        const how = (params as { how?: string }).how
+        if (how === 'throw') throw new Error('boom went off')
+        if (how === 'bigint') return { n: 10n }
+        if (how === 'huge') return { text: 'x'.repeat(2 << 20) }
+        if (how === 'refuse') throw new H('not_today', 'Not today.')
+        return { fine: true }
+      })
+      hew.commands.handle('tag', async () => {
+        await hew.api.tag.create({ path: 'x' } as never)
+        throw new Error('boom after a write')
+      })
+    }
+    const fail = (how: string, id: string = ID) => call(h, `${id}.greet`, { how })
+
+    async function start(extra: HarnessOpts = {}): Promise<void> {
+      h = harness({ main: failing, ...extra })
+      await h.host.sync()
+    }
+
+    it('answers that command crashed and leaves the plugin running: same realm, same commands, no stop toast', async () => {
+      await start()
+      expect((await fail('throw')).error).toMatchObject({ code: -32003, data: { reason: 'crashed', plugin: ID } })
+      await flush(60)
+      expect(h.host.states()[ID]).toBe('activated')
+      expect((await fail('ok')).result).toEqual({ fine: true })
+      expect(h.realms).toHaveLength(1)
+      expect(h.scene.registered.has(ID)).toBe(true)
+      expect(h.scene.states.filter(([, s]) => s === 'crashed')).toEqual([])
+      expect(h.toasts).toEqual([])
+      // The author can still read why.
+      expect(h.logs.some((l) => l.includes('boom went off'))).toBe(true)
+    })
+
+    it('counts each failed reply, unsendable and oversized ones too; not a success or a refusal', async () => {
+      await start()
+      expect(h.host.failedReplies(ID)).toBe(0)
+      await fail('ok')
+      await fail('refuse')
+      expect(h.host.failedReplies(ID)).toBe(0)
+      for (const [i, how] of ['throw', 'bigint', 'huge', 'throw'].entries()) {
+        expect((await fail(how)).error, how).toMatchObject({ data: { reason: 'crashed' } })
+        await flush(20)
+        expect(h.host.failedReplies(ID), how).toBe(i + 1)
+        expect(h.host.states()[ID], how).toBe('activated')
+      }
+      expect(h.realms).toHaveLength(1)
+    })
+
+    it('counts each plugin on its own', async () => {
+      await start({
+        list: [
+          { kind: 'installed', installed: installed(), manifest: manifest(), previous_version: null },
+          { kind: 'installed', installed: installed({ id: OTHER }), manifest: manifest({ id: OTHER }), previous_version: null },
+        ],
+      })
+      await fail('throw')
+      await fail('throw')
+      await fail('throw', OTHER)
+      expect(h.host.failedReplies(ID)).toBe(2)
+      expect(h.host.failedReplies(OTHER)).toBe(1)
+      expect(h.host.failedReplies('com.example.none')).toBe(0)
+    })
+
+    it('keeps a plugin whose every command fails running', async () => {
+      await start()
+      for (let i = 0; i < 25; i++) await fail('throw')
+      await flush(60)
+      expect(h.host.failedReplies(ID)).toBe(25)
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(h.realms).toHaveLength(1)
+    })
+
+    it('forgets the count of a plugin that was removed, when it is installed again', async () => {
+      resetHostState()
+      await start({ env: { failures: noteFailures } })
+      const row = h.list
+      await fail('throw')
+      await fail('throw')
+      await flush(20)
+      expect(failures(ID)).toBe(2)
+      h.list = []
+      await h.host.sync()
+      h.list = row
+      await h.host.sync()
+      expect(h.host.failedReplies(ID)).toBe(0)
+      expect(failures(ID)).toBe(0)
+      await fail('throw')
+      await flush(20)
+      expect(h.host.failedReplies(ID)).toBe(1)
+      expect(failures(ID)).toBe(1)
+    })
+
+    it('counts in this window only', async () => {
+      await start()
+      await fail('throw')
+      const elsewhere = harness({ main: failing })
+      await elsewhere.host.sync()
+      expect(h.host.failedReplies(ID)).toBe(1)
+      expect(elsewhere.host.failedReplies(ID)).toBe(0)
+      elsewhere.host.dispose()
+    })
+
+    it('takes back what a mutating command wrote before it threw, and counts it', async () => {
+      await start()
+      expect((await call(h, `${ID}.tag`)).error).toMatchObject({ data: { reason: 'crashed' } })
+      await flush(60)
+      expect(h.scene.compound_abort).toHaveBeenCalledTimes(1)
+      expect(h.scene.compound_end).not.toHaveBeenCalled()
+      expect(getBusy()).toBeNull()
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(h.host.failedReplies(ID)).toBe(1)
+    })
+
+    it('tells the person who clicked that it did not work, without saying the plugin stopped', async () => {
+      await start({
+        list: [
+          {
+            kind: 'installed',
+            installed: installed(),
+            manifest: manifest({
+              contributes: {
+                commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.' }],
+                actions: [{ id: 'boom', label: 'Boom', command: 'greet', args: { how: 'throw' } }],
+              },
+            }),
+            previous_version: null,
+          },
+        ],
+      })
+      expect(await h.host.runAction(ID, 'boom', { selection: { count: 0, kinds: [] }, document: { empty: false } } as unknown as WhenContext)).toBe('failed')
+      await vi.waitFor(() => expect(h.toasts).toHaveLength(1))
+      expect(h.toasts[0]).not.toMatch(/stopped|turn it off|reload/i)
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(h.host.failedReplies(ID)).toBe(1)
     })
   })
 
@@ -2531,7 +2707,9 @@ describe('the plugin host, a folder plugin', () => {
       notCrashed(h)
     })
 
-    it('during activation starts it once, answers the waiting forward unavailable, and leaves no compound open', async () => {
+    // D29: nothing had been handed to the old realm, so the new record serves
+    // the call. `it.fails` until the host does.
+    it('during activation starts it once, serves the waiting forward from the new record, and leaves no compound open', async () => {
       const read = gate<ArrayBuffer>()
       h = harness({
         list: folder({}, withSlowManifest()),
@@ -2549,7 +2727,9 @@ describe('the plugin host, a folder plugin', () => {
       h.devChanged(unchanged)
       await flush(60)
       read.open(new TextEncoder().encode(ID).buffer as ArrayBuffer)
-      expect((await reply).error?.data?.refusal).toBe('plugin_unavailable')
+      const answer = await reply
+      expect(answer.error).toBeUndefined()
+      expect(answer.result).toEqual({ done: true })
       await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
       await flush(60)
       expect(h.realms).toHaveLength(1)
@@ -2653,6 +2833,13 @@ const eventsSent = (h: Harness, n: number): string[] =>
     .map((m) => JSON.parse((m as { frame: string }).frame) as { method?: string; params?: { n?: number } })
     .filter((f) => f.method?.startsWith('hew.event.') === true)
     .map((f) => `${f.method!.slice('hew.event.'.length)}:${f.params?.n ?? ''}`)
+
+/** A developer-folder plugin's row at `version`. */
+function folderListed(version: string): Listed[] {
+  return [
+    { kind: 'installed', installed: installed({ version, source: { kind: 'dir', path: '/dev/hello' } as never }), manifest: manifest({ version }), previous_version: null },
+  ]
+}
 
 const listed = (inst: Partial<Installed> = {}, man: Partial<Record<string, unknown>> = {}): Listed[] => [
   { kind: 'installed', installed: installed(inst), manifest: manifest(man), previous_version: null },
@@ -5892,20 +6079,283 @@ describe('the plugin host, running a plugin action', () => {
       expect(forwardsSent(h, 1)[0].origin).toBe('user')
     })
 
-    it('ignores a click while the plugin is still starting, and does not run it later', async () => {
-      const starting = gate()
-      const r = await start({ beforeOpen: () => starting.promise })
-      const first = run('say')
-      await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activating'))
-      let outcome: string | undefined
-      void run('peek').then((o) => (outcome = o))
-      await flush(60)
-      expect(outcome).toBe('starting')
-      starting.open()
-      expect(await first).toBe('ran')
-      await flush(60)
-      expect(r.runs.map((x) => x.command)).toEqual(['greet'])
-      expect(h.toasts).toEqual([])
+    // D24: a click while the plugin starts is queued, not lost.
+    describe('a click while the plugin is still starting', () => {
+      /** Started by the first click and held in `activating` until `open`. */
+      async function starting(opts: Partial<HarnessOpts> = {}) {
+        const open = gate()
+        const r = await start({ beforeOpen: () => open.promise, ...opts })
+        const first = run('say')
+        await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activating'))
+        return { r, first, open: () => open.open() }
+      }
+      const ran = (r: ReturnType<typeof recorder>) => r.runs.map((x) => [x.command, x.params])
+
+      it('runs the queued actions once the plugin has started, in click order, as the person\'s own', async () => {
+        const { r, first, open } = await starting()
+        expect(await run('peek')).toBe('starting')
+        expect(await run('say-again')).toBe('starting')
+        await flush(60)
+        expect(r.runs).toEqual([])
+        open()
+        expect(await first).toBe('ran')
+        await vi.waitFor(() => expect(r.runs).toHaveLength(3))
+        expect(ran(r)).toEqual([
+          ['greet', { name: 'Ada' }],
+          ['peek', {}],
+          ['greet', {}],
+        ])
+        expect(r.runs.map((x) => x.origin)).toEqual(['user', 'user', 'user'])
+        expect(h.toasts).toEqual([])
+      })
+
+      it('runs the same action once however often it is clicked, and again when clicked later', async () => {
+        const { r, first, open } = await starting()
+        for (const action of ['peek', 'peek', 'say', 'peek']) await run(action)
+        open()
+        await first
+        await vi.waitFor(() => expect(r.of('peek')).toHaveLength(1))
+        await flush(60)
+        expect(ran(r).map(([c]) => c)).toEqual(['greet', 'peek'])
+        expect(await run('peek')).toBe('ran')
+        expect(r.of('peek')).toHaveLength(2)
+      })
+
+      it('queues clicks when something other than a click started the plugin', async () => {
+        const open = gate()
+        const r = await start({ beforeOpen: () => open.promise })
+        const called = call(h, `${ID}.greet`)
+        await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activating'))
+        expect(await run('peek')).toBe('starting')
+        expect(await run('say')).toBe('starting')
+        expect(await run('peek')).toBe('starting')
+        open.open()
+        await called
+        await vi.waitFor(() => expect(r.runs).toHaveLength(3))
+        await flush(60)
+        // The socket call's own run, and the two clicks in their order.
+        expect(r.runs.filter((x) => x.origin !== 'user').map((x) => x.command)).toEqual(['greet'])
+        expect(r.runs.filter((x) => x.origin === 'user').map((x) => x.command)).toEqual(['peek', 'greet'])
+      })
+
+      it('loses none of the queue when a queued action writes', async () => {
+        const { r, first, open } = await starting()
+        expect(await run('add')).toBe('starting')
+        expect(await run('peek')).toBe('starting')
+        open()
+        await first
+        await vi.waitFor(() => expect(r.runs).toHaveLength(3))
+        expect(r.runs.map((x) => x.command)).toEqual(['greet', 'tag', 'peek'])
+        expect(h.toasts).toEqual([])
+      })
+
+      it('queues nothing while the document is held: the click is `busy` and never runs', async () => {
+        const { r, first, open } = await starting()
+        h.scene.compounds.push({ kernel: 999n, forward: 999 })
+        expect(await run('peek')).toBe('busy')
+        h.scene.compounds.pop()
+        open()
+        await first
+        await flush(60)
+        expect(r.of('peek')).toHaveLength(0)
+      })
+
+      it.each(['a click', 'a socket call'])('says once that it stopped when the start %s began fails, and drops the queue', async (starter) => {
+        let fail!: (e: unknown) => void
+        const failing = new Promise<void>((_, reject) => (fail = reject))
+        let starts = 0
+        const r = await start({ beforeOpen: async () => (++starts === 1 ? failing : undefined) })
+        const first = starter === 'a click' ? run('say') : call(h, `${ID}.greet`)
+        await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activating'))
+        await run('peek')
+        await run('say-again')
+        fail(new Error('the frame never answered'))
+        await first
+        await flush(80)
+        expect(h.host.states()[ID]).toBe('crashed')
+        expect(r.runs).toEqual([])
+        expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Library > Plugins.'])
+        // Turned off and on again: what was queued does not come back.
+        h.list = [actionRow(ID, { enabled: false })]
+        await h.host.sync()
+        h.list = [actionRow()]
+        await h.host.sync()
+        expect(await run('say')).toBe('ran')
+        await flush(60)
+        expect(r.runs.map((x) => x.command)).toEqual(['greet'])
+        expect(h.toasts).toHaveLength(1)
+      })
+
+      const NOT_STARTED = 'Hello did not start, so this did not run. Try again.'
+
+      it('says once that the plugin did not start, however many actions were queued, and drops them', async () => {
+        const r = recorder()
+        // The desktop shell has not given the document an id by the start timeout.
+        h = harness({ list: [actionRow()], main: r.main, platform: 'desktop', documentId: null, timings: { startMs: 250 } })
+        await h.host.sync()
+        const first = run('say')
+        await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activating'))
+        expect(await run('peek')).toBe('starting')
+        expect(await run('say-again')).toBe('starting')
+        await first
+        await flush(80)
+        expect(h.host.states()[ID]).toBe('enabled')
+        expect(r.runs).toEqual([])
+        expect(h.toasts).toEqual([NOT_STARTED])
+      })
+
+      /** A start held at the read of the main script, with `peek` queued. */
+      async function atTheRead(then?: () => never) {
+        const read = gate()
+        const r = await start({
+          timings: { startMs: 250 },
+          readFile: async (id) => {
+            await read.promise
+            then?.()
+            return new TextEncoder().encode(id).buffer as ArrayBuffer
+          },
+        })
+        const first = run('say')
+        await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activating'))
+        expect(await run('peek')).toBe('starting')
+        return { r, first, open: () => read.open() }
+      }
+
+      it('says once that a plugin the start found blocked cannot run, with why, and drops the queue', async () => {
+        const { r, first, open } = await atTheRead(() => {
+          throw new PluginError('developer_mode_off', 'developer mode is off')
+        })
+        open()
+        await first
+        await flush(80)
+        expect(h.host.states()[ID]).toBe('blocked')
+        expect(r.runs).toEqual([])
+        expect(h.toasts).toHaveLength(1)
+        // The reason is the wording the plugin's row shows for the block.
+        expect(h.toasts[0]).toMatch(/^Hello cannot run right now\. \S.*developer mode/i)
+      })
+
+      it('drops the queue without a word when the document was replaced during the start', async () => {
+        const { r, first, open } = await atTheRead()
+        // The start has to wait to say hello, and meanwhile the scene goes.
+        h.scene.compounds.push({ kernel: 999n, forward: 999 })
+        open()
+        await flush(30)
+        const next = fakeScene()
+        h.env.scene = () => next as unknown as Scene
+        await first
+        await flush(80)
+        expect(r.runs).toEqual([])
+        expect(h.toasts).toEqual([])
+      })
+
+      it('runs the queue one at a time: the next starts when the one before has ended', async () => {
+        const { r, first, open } = await starting()
+        r.held.add('peek')
+        expect(await run('peek')).toBe('starting')
+        expect(await run('say-again')).toBe('starting')
+        open()
+        await first
+        await vi.waitFor(() => expect(r.of('peek')).toHaveLength(1))
+        await flush(80)
+        expect(r.runs.map((x) => x.command)).toEqual(['greet', 'peek'])
+        r.of('peek')[0].release()
+        await vi.waitFor(() => expect(r.runs.map((x) => x.command)).toEqual(['greet', 'peek', 'greet']))
+      })
+
+      it('checks each queued action again with the `when` of that moment, drops one that no longer holds without a toast, and goes on', async () => {
+        let current = whenAt(1)
+        const { r, first, open } = await starting({ env: { whenContext: () => current } })
+        expect(await run('picked', whenAt(1))).toBe('starting')
+        expect(await run('peek', whenAt(1))).toBe('starting')
+        current = whenAt(0)
+        open()
+        await first
+        await vi.waitFor(() => expect(r.of('peek')).toHaveLength(1))
+        await flush(60)
+        expect(r.runs.map((x) => x.command)).toEqual(['greet', 'peek'])
+        expect(h.toasts).toEqual([])
+        expect(h.logs.some((l) => l.includes(ID) && l.includes('picked'))).toBe(true)
+      })
+
+      it('waits, with the queue, for a document something else holds', async () => {
+        const { r, first, open } = await starting()
+        expect(await run('peek')).toBe('starting')
+        h.scene.compounds.push({ kernel: 999n, forward: 999 })
+        open()
+        await flush(80)
+        expect(r.of('peek')).toHaveLength(0)
+        h.scene.compounds.pop()
+        notifyBusy()
+        await first
+        await vi.waitFor(() => expect(r.of('peek')).toHaveLength(1))
+        expect(h.toasts).toEqual([])
+      })
+
+      it('shows the busy notice once and drops the rest when the document is still held after `startMs`', async () => {
+        const { r, first, open } = await starting({ timings: { startMs: 150 } })
+        expect(await run('peek')).toBe('starting')
+        expect(await run('say-again')).toBe('starting')
+        const before = getBusyPulse()
+        h.scene.compounds.push({ kernel: 999n, forward: 999 })
+        open()
+        // Real time, past `startMs`: microtasks alone do not run its timer.
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        expect(getBusyPulse()).toBe(before + 1)
+        h.scene.compounds.pop()
+        notifyBusy()
+        await first
+        await flush(80)
+        expect(r.of('peek')).toHaveLength(0)
+        expect(r.of('greet').length).toBeLessThanOrEqual(1)
+        expect(getBusyPulse()).toBe(before + 1)
+      })
+
+      it('answers `starting` for an action already queued even while the document is held, and `busy` for another', async () => {
+        const { r, first, open } = await starting()
+        expect(await run('peek')).toBe('starting')
+        h.scene.compounds.push({ kernel: 999n, forward: 999 })
+        expect(await run('peek')).toBe('starting')
+        expect(await run('say-again')).toBe('busy')
+        h.scene.compounds.pop()
+        open()
+        await first
+        await vi.waitFor(() => expect(r.of('peek')).toHaveLength(1))
+        await flush(60)
+        expect(r.runs.map((x) => x.command)).toEqual(['greet', 'peek'])
+      })
+
+      it('queues nothing behind a first click that writes: the document is held during the start', async () => {
+        const open = gate()
+        const r = await start({ beforeOpen: () => open.promise })
+        const first = run('add')
+        await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activating'))
+        expect(await run('peek')).toBe('busy')
+        open.open()
+        expect(await first).toBe('ran')
+        await flush(60)
+        expect(r.of('peek')).toHaveLength(0)
+      })
+
+      it.each([
+        ['turned off', [actionRow(ID, { enabled: false })]],
+        ['uninstalled', [] as Listed[]],
+      ])('drops the queue without a word when the plugin is %s', async (_what, list) => {
+        const { r, first, open } = await starting()
+        expect(await run('peek')).toBe('starting')
+        h.list = list
+        await h.host.sync()
+        open()
+        await first
+        await flush(80)
+        expect(r.runs).toEqual([])
+        expect(h.toasts).toEqual([])
+        h.list = [actionRow()]
+        await h.host.sync()
+        expect(await run('say')).toBe('ran')
+        await flush(60)
+        expect(r.runs.map((x) => x.command)).toEqual(['greet'])
+      })
     })
 
     it('runs nothing of a crashed plugin', async () => {
@@ -5977,13 +6427,19 @@ describe('the plugin host, running a plugin action', () => {
     })
 
     it('adds no second toast when the plugin crashes during the action', async () => {
+      let entered = false
       await start({
         main: (hew) =>
           hew.commands.handle('greet', () => {
-            throw new Error('boom')
+            entered = true
+            return new Promise(() => {})
           }),
       })
-      expect(await run('say')).toBe('failed')
+      const done = run('say')
+      await vi.waitFor(() => expect(entered).toBe(true))
+      // An error outside any command still stops the plugin.
+      h.realms[0].send({ t: 'error', message: 'boom' })
+      expect(await done).toBe('failed')
       await flush(60)
       expect(h.host.states()[ID]).toBe('crashed')
       expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Library > Plugins.'])
@@ -6761,6 +7217,17 @@ describe('the plugin host, surfaces', () => {
       await settle()
       expectClosed(s, 'host')
       expect(logged('the window main closed: it left its page (pagehide)')).toHaveLength(1)
+    })
+
+    it('is closed when its boot script finds an element a window may not have', async () => {
+      await begin()
+      const s = await openReady()
+      s.send({ t: 'forbidden', name: 'link' })
+      s.send({ t: 'forbidden', name: 'iframe' })
+      await settle()
+      expectClosed(s, 'host')
+      expect(logged('the window main closed: its page held a <link> that a plugin window may not have')).toHaveLength(1)
+      expect(logged('the window main closed')).toHaveLength(1)
     })
 
     it('is closed once when two detectors fire', async () => {
@@ -9575,11 +10042,11 @@ interface FilesHew {
 const SECRET = '/home/someone/private/parts.csv'
 
 function fakeEffects() {
-  type SaveRequest = { plugin: string; title: string; suggestedName: string; formats: { id: string; label: string; extension: string }[] }
-  type OpenRequest = { plugin: string; title: string; formats: { id: string; label: string; extensions: string[] }[]; multiple: boolean }
+  type SaveRequest = { plugin: string; suggestedName: string; formats: { id: string; label: string; extension: string }[] }
+  type OpenRequest = { plugin: string; formats: { id: string; label: string; extensions: string[] }[]; multiple: boolean }
   type Chosen = { cancelled: true } | { cancelled: false; name: string; formatId: string; target: unknown }
   type Opened = { cancelled: true } | { cancelled: false; files: { name: string; bytes: ArrayBuffer }[] }
-  type ViewPdfRequest = { plugin: string; title: string; name: string; bytes: ArrayBuffer }
+  type ViewPdfRequest = { plugin: string; name: string; bytes: ArrayBuffer }
   const files = {
     saveTarget: vi.fn(async (req: SaveRequest, _signal: AbortSignal): Promise<Chosen> => ({
       cancelled: false,
@@ -9590,7 +10057,7 @@ function fakeEffects() {
     write: vi.fn(async (_target: unknown, _bytes: ArrayBuffer): Promise<void> => {}),
     open: vi.fn(async (_req: OpenRequest, _signal: AbortSignal): Promise<Opened> => ({ cancelled: true })),
     // `PluginFiles.viewPdf(request, signal)` (M5 D50): the request is
-    // { plugin, title, name (cleaned, ends .pdf), bytes }.
+    // { plugin, name (cleaned, ends .pdf), bytes }.
     viewPdf: vi.fn(async (_req: ViewPdfRequest, _signal: AbortSignal): Promise<{ cancelled: boolean; unopened?: string }> => ({ cancelled: false })),
   }
   const clipboard = {
@@ -9689,14 +10156,14 @@ describe('the plugin host, files and the clipboard (P3-3 to P3-7)', () => {
     JSON.stringify(h.realms[realm].toRealm, (_k, v: unknown) => (v instanceof ArrayBuffer ? '[bytes]' : v))
 
   describe('choosing where to save and writing there', () => {
-    it("asks with a title naming the plugin, the cleaned name, and the manifest's formats in the order named", async () => {
+    it("asks with the plugin's id and no title, the cleaned name, and the manifest's formats in the order named", async () => {
       const t = await begin({ harness: {} })
       await t.target(['tabbed', 'json'], '../../private/CON.csv')
       expect(t.fx.files.saveTarget).toHaveBeenCalledTimes(1)
       const [req, signal] = t.fx.files.saveTarget.mock.calls[0]
       expect(req.plugin).toBe(ID)
-      expect(req.title).toContain('CutList')
-      expect(req.title).not.toContain('\u202e')
+      // The shell words the panel's title (D38): the page sends none.
+      expect(req).not.toHaveProperty('title')
       // Cleaned (`fileRules.ts` has the rules): no folder, no device name.
       expect(req.suggestedName).not.toMatch(/\/|\.\.|^con(\.|$)/i)
       expect(req.suggestedName).toMatch(/\.csv$/)
@@ -10135,7 +10602,6 @@ describe('the plugin host, files and the clipboard (P3-3 to P3-7)', () => {
       const [req] = t.fx.files.open.mock.calls[0]
       expect(req).toEqual({
         plugin: ID,
-        title: expect.stringContaining('CutList'),
         formats: [
           { id: 'sheet', label: 'Sheet', extensions: ['csv', 'txt'] },
           { id: 'data', label: 'Data', extensions: ['json', 'csv'] },
@@ -10489,15 +10955,14 @@ describe('the plugin host, files and the clipboard (P3-3 to P3-7)', () => {
       return outcome(view(t, name, bytes))
     }
 
-    it('gives the host the plugin, a title naming it, a cleaned name and the bytes, and answers {}', async () => {
+    it('gives the host the plugin, no title, a cleaned name and the bytes, and answers {}', async () => {
       const t = await begin()
       t.act()
       expect(await t.api().files.viewPdf({ bytes: pdf('hello'), name: 'plan.pdf' })).toEqual({})
       expect(t.fx.files.viewPdf).toHaveBeenCalledTimes(1)
       const [req, signal] = t.fx.files.viewPdf.mock.calls[0]
       expect(req.plugin).toBe(ID)
-      expect(req.title).toContain('CutList')
-      expect(req.title).not.toContain('‮')
+      expect(req).not.toHaveProperty('title')
       expect(req.name).toBe('plan.pdf')
       expect(textOf(req.bytes)).toBe('%PDF-1.7\nhello')
       expect(signal).toBeInstanceOf(AbortSignal)
@@ -11852,5 +12317,683 @@ describe('the busy store names the plugin of a forward the host owns', () => {
     const busy = await busyDuringTag({ name: { $t: 'name' }, locales: { default: 'en', catalogs: 'locales' } })
     expect(busy).not.toBeNull()
     expect(busy?.pluginName).toBeNull()
+  })
+})
+
+// Known defect, not yet fixed: an update tears the old record down at once, so
+// calls that meet it are answered `plugin_unavailable`. `it.fails` keeps the
+// suite green while that is so; the fix turns them into `it`. The plain `it`s
+// are what a replacement must still end at once (D29).
+describe('the plugin host, a command that arrives as an update lands', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+  })
+
+  it('answers a call that was starting the old version with the new one, not plugin_unavailable', async () => {
+    const reading = gate()
+    const release = gate()
+    let held = true
+    h = harness({
+      list: listed(),
+      readFile: async (id) => {
+        if (held) {
+          reading.open()
+          await release.promise
+        }
+        return new TextEncoder().encode(id).buffer as ArrayBuffer
+      },
+    })
+    await h.host.sync()
+    const reply = call(h, `${ID}.greet`)
+    await reading.promise
+    held = false
+    h.list = listed({ version: '0.2.0', installed_at_ms: 999 })
+    await h.host.sync()
+    release.open()
+    expect((await reply).error).toBeUndefined()
+  })
+
+  const UPDATE = { version: '0.2.0', installed_at_ms: 999 }
+
+  /** `greet` running in the old version, held until `release`. */
+  async function running(opts: Partial<HarnessOpts> = {}) {
+    const release = gate()
+    let runs = 0
+    h = harness({
+      list: listed(),
+      main: (hew) =>
+        hew.commands.handle('greet', async () => {
+          runs++
+          await release.promise
+          return 'done'
+        }),
+      ...opts,
+    })
+    await h.host.sync()
+    const reply = call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(runs).toBe(1))
+    return { reply, release: () => release.open(), runs: () => runs }
+  }
+
+  // What does not drain. These hold today and must keep holding.
+  const atOnce: [string, () => Promise<unknown>, Partial<HarnessOpts>?][] = [
+    ['an update takes a permission back', () => ((h.list = listed({ ...UPDATE, optional_granted: [] })), h.host.sync())],
+    ['the person asks for a reload', () => h.host.reload(ID)],
+    [
+      'a developer folder is refreshed',
+      () => ((h.list = folderListed('1.1.0')), h.host.sync()),
+      { list: folderListed('1.0.0'), devMode: async () => true },
+    ],
+  ]
+  for (const [what, act, opts] of atOnce) {
+    it(`ends a running call at once, without a drain, when ${what}`, async () => {
+      const c = await running(opts)
+      await act()
+      expect((await c.reply).error?.data?.refusal).toBe('plugin_unavailable')
+      expect(h.realms[0].channel.remove).toHaveBeenCalled()
+    })
+  }
+
+  for (const [what, list] of [
+    ['turned off', () => listed({ ...UPDATE, enabled: false })],
+    ['uninstalled', (): Listed[] => []],
+    ['blocked', () => listed({ ...UPDATE, blocked: { reason: 'unsafe' } })],
+  ] as const) {
+    it(`tears down at once when the plugin is ${what} during a drain`, async () => {
+      const c = await running()
+      h.list = listed(UPDATE)
+      const updated = h.host.sync()
+      await flush(60)
+      // The drain is under way.
+      expect(h.realms[0].channel.remove).not.toHaveBeenCalled()
+      h.list = list()
+      // The drain must not hold up the next look at the store.
+      await h.host.sync()
+      expect((await c.reply).error?.data?.refusal).toBe('plugin_unavailable')
+      expect(h.realms[0].channel.remove).toHaveBeenCalled()
+      await updated
+    })
+  }
+
+  for (const [what, act] of [
+    ['an update that takes a permission back', () => ((h.list = listed({ ...UPDATE, optional_granted: [] })), h.host.sync())],
+    ['a reload the person asked for', () => h.host.reload(ID)],
+  ] as const) {
+    it(`serves a call still starting the plugin from the new record across ${what}`, async () => {
+      const reading = gate()
+      const release = gate()
+      let held = true
+      h = harness({
+        list: listed(),
+        readFile: async (id) => {
+          if (held) {
+            reading.open()
+            await release.promise
+          }
+          return new TextEncoder().encode(id).buffer as ArrayBuffer
+        },
+      })
+      await h.host.sync()
+      const reply = call(h, `${ID}.greet`)
+      await reading.promise
+      held = false
+      await act()
+      release.open()
+      expect((await reply).error).toBeUndefined()
+      // Judged by the grants of the record that served it.
+      const grant = JSON.parse(h.grantCalls.at(-1)![2]) as string[]
+      expect(grant.includes('model.write')).toBe(what.startsWith('a reload'))
+    })
+  }
+
+  const TWO_COMMANDS = {
+    contributes: {
+      commands: [
+        { id: 'greet', class: 'read_only', summary: 'Greets.' },
+        { id: 'peek', class: 'read_only', summary: 'Peeks.' },
+      ],
+    },
+  }
+
+  it("keeps a running handler's call to its own plugin with the old version, and a new call waits for the new one", async () => {
+    const release = gate()
+    let realms = 0
+    let runs = 0
+    let nested: number | undefined
+    const servedBy: number[] = []
+    h = harness({
+      list: listed({}, TWO_COMMANDS),
+      main: (hew) => {
+        const realm = realms++
+        hew.commands.handle('greet', async () => {
+          runs++
+          await release.promise
+          await hew.transact([{ method: `${ID}.peek`, params: {} }])
+          nested = servedBy.at(-1)
+          return 'done'
+        })
+        hew.commands.handle('peek', () => {
+          servedBy.push(realm)
+          return { realm }
+        })
+      },
+    })
+    await h.host.sync()
+    const reply = call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(runs).toBe(1))
+    h.list = listed(UPDATE, TWO_COMMANDS)
+    const updated = h.host.sync()
+    await flush(60)
+    let outside: Reply | undefined
+    void call(h, `${ID}.peek`).then((r) => (outside = r))
+    await flush(60)
+    expect(outside).toBeUndefined()
+    expect(servedBy).toEqual([])
+    release.open()
+    expect((await reply).result).toBe('done')
+    expect(nested).toBe(0)
+    await updated
+    await vi.waitFor(() => expect(outside?.result).toEqual({ realm: 1 }))
+  })
+
+  /** `greet` with a 2 s limit, never answering in the old version. */
+  const SLOW = {
+    contributes: {
+      commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.', timeout_ms: 2_000 }],
+      actions: [{ id: 'say', label: 'Say', command: 'greet' }],
+    },
+  }
+  const hangsOnce = () => {
+    let realms = 0
+    return (hew: Hew) => {
+      const realm = realms++
+      hew.commands.handle('greet', () => (realm === 0 ? new Promise(() => {}) : 'new'))
+    }
+  }
+  const notStopped = () => {
+    expect(h.host.states()[ID]).not.toBe('crashed')
+    expect(h.scene.states.some(([, s]) => s === 'crashed')).toBe(false)
+    expect(h.scene.registered.has(ID)).toBe(true)
+  }
+
+  it('answers a call that times out during a drain as a timeout, then replaces the plugin with no crash and no toast', async () => {
+    vi.useFakeTimers()
+    try {
+      h = harness({ list: listed({}, SLOW), main: hangsOnce() })
+      await h.host.sync()
+      const reply = call(h, `${ID}.greet`)
+      await vi.advanceTimersByTimeAsync(10)
+      h.list = listed(UPDATE, SLOW)
+      void h.host.sync()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(h.realms[0].channel.remove).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect((await reply).error).toMatchObject({ code: -32003, data: { reason: 'timeout', plugin: ID } })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(h.realms[0].channel.remove).toHaveBeenCalled()
+      notStopped()
+      expect(h.toasts).toEqual([])
+      const next = call(h, `${ID}.greet`)
+      await vi.advanceTimersByTimeAsync(100)
+      expect((await next).result).toBe('new')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("tells the person when the click they made timed out during a drain", async () => {
+    vi.useFakeTimers()
+    try {
+      const row = (inst: Partial<Installed> = {}): Listed[] => [actionRow(ID, inst, SLOW)]
+      h = harness({ list: row(), main: hangsOnce() })
+      await h.host.sync()
+      const outcome = h.host.runAction(ID, 'say', whenAt())
+      await vi.advanceTimersByTimeAsync(10)
+      h.list = row(UPDATE)
+      void h.host.sync()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(h.realms[0].channel.remove).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2_100)
+      expect(await outcome).toBe('failed')
+      notStopped()
+      expect(h.toasts).toEqual(['Hello was updated before this finished. Try it again.'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a call running in the old version finish before it is torn down, and runs it once', async () => {
+    const release = gate()
+    let runs = 0
+    h = harness({
+      list: listed(),
+      main: (hew) =>
+        hew.commands.handle('greet', async () => {
+          runs++
+          await release.promise
+          return 'done'
+        }),
+    })
+    await h.host.sync()
+    const reply = call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(runs).toBe(1))
+    h.list = listed({ version: '0.2.0', installed_at_ms: 999 })
+    // Not awaited yet: the update may wait for the call.
+    const updated = h.host.sync()
+    await flush(60)
+    release.open()
+    const answer = await reply
+    expect(answer.error).toBeUndefined()
+    expect(answer.result).toBe('done')
+    await updated
+    await vi.waitFor(() => expect(h.realms[0].channel.remove).toHaveBeenCalled())
+    await flush(60)
+    expect(runs).toBe(1)
+  })
+
+  // A call waiting for a drain holds nothing: it takes the document only when
+  // it is handed to the new record. The live bridge takes its own hold before
+  // `serve`; this is the host's own path.
+  it("lets the old command keep reaching the document while a mutating call waits for the new version", async () => {
+    const release = gate()
+    let realms = 0
+    let runs = 0
+    h = harness({
+      list: listed(),
+      main: (hew) => {
+        const realm = realms++
+        hew.commands.handle('greet', async () => {
+          runs++
+          await release.promise
+          await hew.api.query.scene({})
+          return 'done'
+        })
+        hew.commands.handle('tag', () => ({ realm }))
+      },
+    })
+    await h.host.sync()
+    let old: Reply | undefined
+    void call(h, `${ID}.greet`).then((r) => (old = r))
+    await vi.waitFor(() => expect(runs).toBe(1))
+    h.list = listed(UPDATE)
+    void h.host.sync()
+    await flush(60)
+    let waiting: Reply | undefined
+    void call(h, `${ID}.tag`).then((r) => (waiting = r))
+    await flush(60)
+    expect(waiting).toBeUndefined()
+    expect(h.scene.compounds).toEqual([])
+    expect(getBusy()).toBeNull()
+    release.open()
+    // Well inside either command's limit: nothing here may run out of time.
+    await vi.waitFor(() => expect(old?.result).toBe('done'))
+    await vi.waitFor(() => expect(waiting?.result).toEqual({ realm: 1 }))
+    expect(h.scene.compound_begin).toHaveBeenCalledTimes(1)
+    expect(h.scene.compound_end).toHaveBeenCalledTimes(1)
+    expect(getBusy()).toBeNull()
+  })
+
+  /** `greet` running in the old version, and `peek` called while it drains:
+   *  `was` and `now` are what each version declares of `peek`. */
+  async function waitingForNew(was: Record<string, unknown>, now: Record<string, unknown>, params: unknown = {}) {
+    const release = gate()
+    let realms = 0
+    let runs = 0
+    const newRuns: unknown[] = []
+    const decls = (peek: Record<string, unknown>) => ({
+      contributes: {
+        commands: [
+          { id: 'greet', class: 'read_only', summary: 'Greets.' },
+          { id: 'peek', class: 'read_only', summary: 'Peeks.', ...peek },
+        ],
+      },
+    })
+    h = harness({
+      list: listed({}, decls(was)),
+      main: (hew) => {
+        const realm = realms++
+        hew.commands.handle('greet', async () => {
+          runs++
+          await release.promise
+          return 'done'
+        })
+        hew.commands.handle('peek', (p) => {
+          if (realm > 0) newRuns.push(p)
+          return { realm }
+        })
+      },
+    })
+    await h.host.sync()
+    void call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(runs).toBe(1))
+    h.list = listed(UPDATE, decls(now))
+    void h.host.sync()
+    await flush(60)
+    let reply: Reply | undefined
+    void call(h, `${ID}.peek`, params).then((r) => (reply = r))
+    await flush(60)
+    expect(reply).toBeUndefined()
+    release.open()
+    await vi.waitFor(() => expect(reply).toBeDefined())
+    return { reply: reply!, newRuns }
+  }
+
+  const refusedUnrun = (c: { reply: Reply; newRuns: unknown[] }) => {
+    expect(c.reply.error?.data?.refusal).toBe('plugin_unavailable')
+    expect(c.newRuns).toEqual([])
+    expect(h.scene.compounds).toEqual([])
+  }
+
+  for (const [was, now] of [
+    ['read_only', 'mutating'],
+    ['mutating', 'read_only'],
+  ] as const) {
+    it(`does not hand a waiting call to a command that was ${was} and is now ${now}`, async () => {
+      refusedUnrun(await waitingForNew({ class: was }, { class: now }))
+    })
+  }
+
+  const NEEDS_N = { params: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'], additionalProperties: false } }
+
+  for (const [what, params] of [
+    ['lack a property the new schema requires', {}],
+    ['have a type the new schema does not take', { n: 'one' }],
+  ] as const) {
+    it(`does not hand a waiting call to the new version when its params ${what}`, async () => {
+      refusedUnrun(await waitingForNew({}, NEEDS_N, params))
+    })
+  }
+
+  it('hands a waiting call to the new version when its params pass the new schema', async () => {
+    const c = await waitingForNew({}, NEEDS_N, { n: 1 })
+    expect(c.reply.result).toEqual({ realm: 1 })
+    expect(c.newRuns).toEqual([{ n: 1 }])
+  })
+
+  for (const [was, now, answersAfter] of [
+    [30_000, 2_000, null],
+    [2_000, 10_000, 5_000],
+  ] as const) {
+    it(`gives a waiting call the new version's limit of ${now} ms, not the ${was} ms it was made under`, async () => {
+      vi.useFakeTimers()
+      try {
+        const release = gate()
+        let realms = 0
+        const decls = (limit: number) => ({
+          contributes: {
+            commands: [
+              { id: 'greet', class: 'read_only', summary: 'Greets.' },
+              { id: 'peek', class: 'read_only', summary: 'Peeks.', timeout_ms: limit },
+            ],
+          },
+        })
+        h = harness({
+          list: listed({}, decls(was)),
+          main: (hew) => {
+            const realm = realms++
+            hew.commands.handle('greet', async () => {
+              await release.promise
+              return 'done'
+            })
+            hew.commands.handle('peek', () => new Promise((resolve) => {
+              if (realm > 0 && answersAfter !== null) setTimeout(() => resolve('new'), answersAfter)
+            }))
+          },
+        })
+        await h.host.sync()
+        void call(h, `${ID}.greet`)
+        await vi.advanceTimersByTimeAsync(10)
+        h.list = listed(UPDATE, decls(now))
+        void h.host.sync()
+        await vi.advanceTimersByTimeAsync(100)
+        let reply: Reply | undefined
+        void call(h, `${ID}.peek`).then((r) => (reply = r))
+        await vi.advanceTimersByTimeAsync(10)
+        release.open()
+        await vi.advanceTimersByTimeAsync(100)
+        expect(reply).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(answersAfter ?? now)
+        if (answersAfter === null) expect(reply?.error?.data?.reason).toBe('timeout')
+        else expect(reply?.result).toBe('new')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  }
+
+  // One toast for a timed-out drain while anything the person clicked is open.
+  const UPDATED_TOAST = 'Hello was updated before this finished. Try it again.'
+  const clickRows = (limit: number, inst: Partial<Installed> = {}): Listed[] => [
+    actionRow(ID, inst, {
+      contributes: {
+        commands: [
+          { id: 'greet', class: 'read_only', summary: 'Greets.', timeout_ms: 2_000 },
+          { id: 'peek', class: 'read_only', summary: 'Peeks.', timeout_ms: limit },
+          { id: 'nod', class: 'read_only', summary: 'Nods.', timeout_ms: limit },
+        ],
+        actions: [
+          { id: 'look', label: 'Look', command: 'peek' },
+          { id: 'nod', label: 'Nod', command: 'nod' },
+        ],
+      },
+    }),
+  ]
+  const neverAnswers = (hew: Hew) => {
+    for (const command of ['greet', 'peek', 'nod']) hew.commands.handle(command, () => new Promise(() => {}))
+  }
+
+  /** `look` and `nod` clicked and running, with `limit` to answer in. */
+  async function clicked(limit: number, inst: Partial<Installed> = {}, opts: Partial<HarnessOpts> = {}) {
+    h = harness({ list: clickRows(limit, inst), main: neverAnswers, ...opts })
+    await h.host.sync()
+    const outcomes = [h.host.runAction(ID, 'look', whenAt())]
+    await vi.advanceTimersByTimeAsync(10)
+    outcomes.push(h.host.runAction(ID, 'nod', whenAt()))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(sent(h, 0, 'forward')).toHaveLength(2)
+    return outcomes
+  }
+
+  async function timedOutDrain(limit: number) {
+    const outcomes = await clicked(limit)
+    const socket = call(h, `${ID}.greet`)
+    await vi.advanceTimersByTimeAsync(10)
+    h.list = clickRows(limit, UPDATE)
+    void h.host.sync()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(h.realms[0].channel.remove).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2_100)
+    expect(h.realms[0].channel.remove).toHaveBeenCalled()
+    await socket
+    await Promise.all(outcomes)
+  }
+
+  it('tells the person once when a drain times out on a call they did not click, with clicked actions still open', async () => {
+    vi.useFakeTimers()
+    try {
+      await timedOutDrain(30_000)
+      expect(h.toasts).toEqual([UPDATED_TOAST])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('tells the person once, not once for each, when several clicked actions run out of a drain together', async () => {
+    vi.useFakeTimers()
+    try {
+      await timedOutDrain(2_000)
+      expect(h.toasts).toEqual([UPDATED_TOAST])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  for (const [what, inst, opts, act] of [
+    ['the person asks for a reload', {}, {}, () => h.host.reload(ID)],
+    [
+      'the person asks for a reload during a drain',
+      {},
+      {},
+      async () => {
+        h.list = clickRows(30_000, UPDATE)
+        void h.host.sync()
+        await vi.advanceTimersByTimeAsync(100)
+        await h.host.reload(ID)
+      },
+    ],
+    [
+      'a developer folder is refreshed',
+      { source: { kind: 'dir', path: '/dev/hello' } as never },
+      { devMode: async () => true },
+      () => ((h.list = clickRows(30_000, { ...UPDATE, source: { kind: 'dir', path: '/dev/hello' } as never })), h.host.sync()),
+    ],
+  ] as const) {
+    it(`says nothing about clicked actions that end when ${what}`, async () => {
+      vi.useFakeTimers()
+      try {
+        const outcomes = await clicked(30_000, inst, opts)
+        void act()
+        await vi.advanceTimersByTimeAsync(200)
+        expect(h.realms[0].channel.remove).toHaveBeenCalled()
+        await Promise.all(outcomes)
+        expect(h.toasts).toEqual([])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  }
+
+  // A click made during a drain was handed to neither version when the new
+  // one cannot take it: the person is told, not left with nothing.
+  for (const cls of ['read_only', 'mutating'] as const) {
+    it(`tells the person when the new version has no command for the ${cls} action they clicked during the drain`, async () => {
+      const release = gate()
+      let runs = 0
+      const ran: string[] = []
+      const rows = (inst: Partial<Installed>, withNod: boolean): Listed[] => [
+        actionRow(ID, inst, {
+          contributes: {
+            commands: [
+              { id: 'greet', class: 'read_only', summary: 'Greets.' },
+              ...(withNod ? [{ id: 'nod', class: cls, summary: 'Nods.' }] : []),
+            ],
+            actions: withNod ? [{ id: 'nod', label: 'Nod', command: 'nod' }] : [],
+          },
+        }),
+      ]
+      h = harness({
+        list: rows({}, true),
+        main: (hew) => {
+          hew.commands.handle('greet', async () => {
+            runs++
+            await release.promise
+            return 'done'
+          })
+          hew.commands.handle('nod', () => void ran.push('nod'))
+        },
+      })
+      await h.host.sync()
+      void call(h, `${ID}.greet`)
+      await vi.waitFor(() => expect(runs).toBe(1))
+      h.list = rows(UPDATE, false)
+      void h.host.sync()
+      await flush(60)
+      const outcome = h.host.runAction(ID, 'nod', whenAt())
+      await flush(60)
+      release.open()
+      expect(await outcome).toBe('failed')
+      expect(ran).toEqual([])
+      await flush(60)
+      expect(h.toasts).toHaveLength(1)
+      expect(h.toasts[0]).toContain('Hello')
+    })
+  }
+
+  // The live bridge takes the document before the host sees the call, so a
+  // socket call that writes holds it through the drain: the old command then
+  // waits out its time limit, and the call is served by the new version.
+  it('serves a socket call that writes by the new version, once, after the old command it holds the document from runs out', async () => {
+    vi.useFakeTimers()
+    shell.on = true
+    let uninstall = (): void => {}
+    try {
+      const release = gate()
+      const rows = (inst: Partial<Installed> = {}): Listed[] => [
+        actionRow(ID, inst, {
+          contributes: {
+            commands: [
+              { id: 'greet', class: 'read_only', summary: 'Greets.', timeout_ms: 2_000 },
+              { id: 'tag', class: 'mutating', summary: 'Adds a tag.' },
+            ],
+            actions: [{ id: 'look', label: 'Look', command: 'greet' }],
+          },
+        }),
+      ]
+      let realms = 0
+      const tagged: number[] = []
+      let read = false
+      h = harness({
+        list: rows(),
+        main: (hew) => {
+          const realm = realms++
+          hew.commands.handle('greet', async () => {
+            await release.promise
+            await hew.api.query.scene({})
+            read = true
+            return 'done'
+          })
+          hew.commands.handle('tag', () => {
+            tagged.push(realm)
+            return { realm }
+          })
+        },
+      })
+      await h.host.sync()
+      setForwardRouter(h.host)
+      uninstall = installLiveBridge(h.bridge)
+      await vi.waitFor(() => expect(shell.listeners.has('hew://api-frame')).toBe(true))
+      const old = h.host.runAction(ID, 'look', whenAt())
+      await vi.advanceTimersByTimeAsync(10)
+      h.list = rows(UPDATE)
+      void h.host.sync()
+      await vi.advanceTimersByTimeAsync(100)
+      shell.listeners.get('hew://api-connection-open')!({ payload: { connId: 1 } })
+      shell.listeners.get('hew://api-frame')!({ payload: { connId: 1, frame: JSON.stringify({ jsonrpc: '2.0', id: 5, method: `${ID}.tag`, params: {} }) } })
+      await vi.advanceTimersByTimeAsync(10)
+      const replies = (): Reply[] => shell.emitted.filter(([e]) => e === 'hew://api-reply').map(([, p]) => JSON.parse((p as { frame: string }).frame) as Reply)
+      // Held, with the notice that offers Cancel, while the old command runs.
+      expect(h.scene.compounds).toHaveLength(1)
+      expect(getBusy()?.plugin).toBe(ID)
+      expect(getBusy()?.cancel).toBeTypeOf('function')
+      release.open()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(read).toBe(false)
+      expect(replies()).toEqual([])
+      await vi.advanceTimersByTimeAsync(2_000)
+      await old
+      await vi.advanceTimersByTimeAsync(100)
+      expect(h.toasts).toEqual([UPDATED_TOAST])
+      expect(h.scene.states.map(([, state]) => state)).not.toContain('crashed')
+      expect(replies()).toEqual([expect.objectContaining({ result: { realm: 1 } })])
+      expect(tagged).toEqual([1])
+      expect(h.scene.compound_begin).toHaveBeenCalledTimes(1)
+      expect(h.scene.compound_end).toHaveBeenCalledTimes(1)
+      expect(h.scene.compound_abort).not.toHaveBeenCalled()
+      expect(getBusy()).toBeNull()
+      // And nothing runs again later.
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(tagged).toEqual([1])
+      expect(replies()).toHaveLength(1)
+    } finally {
+      uninstall()
+      setForwardRouter(null)
+      shell.on = false
+      vi.useRealTimers()
+    }
   })
 })

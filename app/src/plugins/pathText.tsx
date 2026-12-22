@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates. */
 /**
  * A path or folder name that came from outside Hew (a folder the person
  * picked, a request over the live API) is data, and can be written to read
@@ -41,7 +40,7 @@ export function PathText({ label, value, max = MAX_PATH_SHOWN }: { label: string
   return (
     <div data-path-text="">
       <div style={labelStyle}>{label}</div>
-      <code style={dataStyle}>{elideMiddle(value, max)}</code>
+      <code style={dataStyle}><bdi>{elideMiddle(value, max)}</bdi></code>
     </div>
   )
 }

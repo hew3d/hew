@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin install copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * Shop Mode's Plugins sheet (INDEX-PLAN I55), on the `shop/Sheet.tsx` frame:
  * the installed plugins, the listed plugins Shop runs, and "Install from
@@ -7,10 +6,11 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { t } from '@lingui/core/macro'
 import type { ShopPluginManagerProps } from '../preview/pluginUiTypes'
 import { Sheet } from '../shop/Sheet'
 import type { SheetDetent } from '../shop/sheetDetents'
-import { CardChanges, CardControls, cardState, cardStyle, ManifestPermissions, OfferLines, UnreadableCard } from './cardParts'
+import { CardChanges, CardControls, cardState, cardStyle, ManifestPermissions, OfferLines, Refusal, UnreadableCard } from './cardParts'
 import { noteStyle, TurnOnSheet } from './confirmSheets'
 import { ConsentSheet } from './ConsentSheet'
 import { GenericGlyph } from './GenericGlyph'
@@ -22,6 +22,7 @@ import { usePluginRows } from './pluginRows'
 import { displayName } from './pluginText'
 import { buttonStyle } from './styles'
 import type { IndexPlugin, PluginInstaller } from './types'
+import { InShop } from './windowWarningParts'
 
 /** The listed plugins Shop offers: those it runs, and all they require, all
  *  the way down. */
@@ -39,9 +40,19 @@ function shopListed(plugins: IndexPlugin[]): IndexPlugin[] {
 }
 
 /** A phone's file chooser can grey out a package it has no type for. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- media query, not text
 const coarsePointer = (): boolean => typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
 
-export function ShopPluginManager({ orientation, containerRef, onClose, installer }: ShopPluginManagerProps & { installer?: PluginInstaller }) {
+export function ShopPluginManager(props: ShopPluginManagerProps & { installer?: PluginInstaller }) {
+  // No window opens here, so nothing here warns about one.
+  return (
+    <InShop.Provider value>
+      <ShopPlugins {...props} />
+    </InShop.Provider>
+  )
+}
+
+function ShopPlugins({ orientation, containerRef, onClose, installer }: ShopPluginManagerProps & { installer?: PluginInstaller }) {
   const inst = useMemo(() => installer ?? pluginInstaller(), [installer])
   const langEnv = useMemo(() => defaultLangEnv(), [])
   const rows = usePluginRows(inst, langEnv)
@@ -83,12 +94,16 @@ export function ShopPluginManager({ orientation, containerRef, onClose, installe
         containerRef={containerRef}
         detent={detent}
         onDetentChange={setDetent}
-        dialogLabel="Plugins"
-        title={<span style={{ fontFamily: 'var(--font-family-ui)', fontSize: '16px', fontWeight: 600, color: 'var(--shop-text)' }}>Plugins</span>}
+        dialogLabel={t`Plugins`}
+        title={
+          <span style={{ fontFamily: 'var(--font-family-ui)', fontSize: '16px', fontWeight: 600, color: 'var(--shop-text)' }}>
+            {t`Plugins`}
+          </span>
+        }
         actions={
           <button
             type="button"
-            aria-label="Close plugins"
+            aria-label={t`Close plugins`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={onClose}
             style={{
@@ -112,6 +127,7 @@ export function ShopPluginManager({ orientation, containerRef, onClose, installe
         }
       >
         {/* Fingers, not a mouse: every control is at least a hit target tall. */}
+        {/* oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS, not text */}
         <style>{`.hew-shop-plugins button, .hew-shop-plugins label, .hew-shop-plugins summary { min-height: var(--hit-min); }
 .hew-shop-plugins summary { display: flex; align-items: center; }`}</style>
         <div
@@ -120,15 +136,19 @@ export function ShopPluginManager({ orientation, containerRef, onClose, installe
         >
           {error !== null && (
             <div ref={errorBox} role="alert" style={{ color: 'var(--danger-base, #e0574f)' }}>
-              {error}
+              <Refusal rows={rows} />
             </div>
           )}
           {notice !== null && <div role="status">{notice}</div>}
 
           {items === null ? (
-            <div style={noteStyle}>Loading…</div>
+            <div style={noteStyle}>
+              {t`Loading…`}
+            </div>
           ) : items.length === 0 ? (
-            <div style={noteStyle}>No plugins are installed.</div>
+            <div style={noteStyle}>
+              {t`No plugins are installed.`}
+            </div>
           ) : (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {items.map((l) => {
@@ -145,7 +165,7 @@ export function ShopPluginManager({ orientation, containerRef, onClose, installe
                     )}
                     <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
-                        <span style={{ color: 'var(--text-primary, #eee)', fontWeight: 600 }}>{name}</span>
+                        <span style={{ color: 'var(--text-primary, #eee)', fontWeight: 600 }}><bdi>{name}</bdi></span>
                         <span style={noteStyle}>{l.installed.version}</span>
                       </div>
                       <div style={noteStyle}>{sourceLine(l.installed.source)}</div>
@@ -160,7 +180,7 @@ export function ShopPluginManager({ orientation, containerRef, onClose, installe
             </ul>
           )}
 
-          <ListSection list={list} working={working} empty={forShop.length === 0 ? 'No plugins are listed yet.' : 'Every listed plugin is installed.'}>
+          <ListSection list={list} working={working} empty={forShop.length === 0 ? t`No plugins are listed yet.` : t`Every listed plugin is installed.`}>
             {offered.map((p) => (
               <ListedRow key={p.id} installer={inst} plugin={p} working={working} fetchIcons={list.fetchIcons} gone={list.isGone(p.id, p.offer)} onInstall={(id, version) => void rows.stageListed(id, version)} />
             ))}
@@ -168,13 +188,13 @@ export function ShopPluginManager({ orientation, containerRef, onClose, installe
 
           <div>
             <button type="button" disabled={picking} style={buttonStyle(picking)} onClick={() => fileInput.current?.click()}>
-              Install from file
+              {t`Install from file`}
             </button>
             <input
               ref={fileInput}
               type="file"
               accept={coarsePointer() ? undefined : '.hewplugin'}
-              aria-label="Plugin package"
+              aria-label={t`Plugin package`}
               style={{ display: 'none' }}
               onChange={(e) => {
                 const file = e.target.files?.[0]
@@ -203,7 +223,7 @@ export function ShopPluginManager({ orientation, containerRef, onClose, installe
       )}
 
       {pending !== null && (
-        <ConsentSheet consent={pending.consent} onInstall={() => void rows.install()} onCancel={rows.cancel} busy={sheetBusy} error={sheetError} />
+        <ConsentSheet consent={pending.consent} onInstall={() => void rows.install()} onCancel={rows.cancel} busy={sheetBusy} error={sheetError} lost={rows.lost} />
       )}
     </div>
   )

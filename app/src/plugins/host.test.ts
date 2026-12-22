@@ -110,6 +110,25 @@ describe("the shell's record of a plugin's states", () => {
   beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => vi.restoreAllMocks())
 
+  it('tells the shell the newest count of failed commands, once for a burst (D27)', async () => {
+    vi.useFakeTimers()
+    try {
+      const calls: unknown[] = []
+      const page = shellRecorder(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+        calls.push([command, args])
+        return null as T
+      })
+      for (const n of [1, 2, 3]) page.failures('com.example.a', n)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(calls).toEqual([['plugin_report_failures', { id: 'com.example.a', count: 3 }]])
+      page.failures('com.example.a', 4)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(calls.at(-1)).toEqual(['plugin_report_failures', { id: 'com.example.a', count: 4 }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('stamps each report with a seq that only grows, within a page and across a reload, and rejects when the shell refuses', async () => {
     const reports: Record<string, unknown>[] = []
     let refuse = false

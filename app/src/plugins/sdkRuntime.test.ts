@@ -56,6 +56,34 @@ function setup() {
 describe('the SDK runtime', () => {
   beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
+  // D27 (PLG-1): a failed command is not a failed plugin.
+  it.each([
+    ['throws', () => { throw new TypeError('oops') }, 'TypeError: oops'],
+    ['rejects', () => Promise.reject(new Error('rejected')), 'Error: rejected'],
+    ['throws what is no Error', () => { throw 'just words' }, 'just words'],
+    ['returns a bigint', () => ({ n: 10n }), 'could not be sent'],
+    ['returns a cycle', () => { const o: Record<string, unknown> = {}; o.self = o; return o }, 'could not be sent'],
+    ['returns a function', () => () => {}, 'could not be sent'],
+    ['answers too big', () => ({ text: 'x'.repeat(RUNTIME_LIMITS.frameChars) }), 'too large to send'],
+  ] as [string, () => unknown, string][])('a command that %s fails alone: a crashed reply, the reason on the console, and no error for the host', async (_how, handler, said) => {
+    const { rt, flush, last, sent } = setup()
+    rt.receive(HELLO)
+    rt.hew.commands.handle('bad', handler)
+    rt.hew.commands.handle('good', () => 'fine')
+    const forward = (id: number, local: string): void =>
+      rt.receive({ t: 'forward', id, local, params: '{}', caller: '{}', timeout_ms: 30_000 })
+
+    forward(1, 'bad')
+    await flush()
+    expect(last('forward_reply')).toEqual({ t: 'forward_reply', id: 1, reply: '{"failed":"crashed"}' })
+    expect(sent.filter((m) => m.t === 'error')).toEqual([])
+    const errors = sent.filter((m) => m.t === 'console' && m.level === 'error')
+    expect(JSON.stringify(errors)).toContain(said)
+    forward(2, 'good')
+    await flush()
+    expect(last('forward_reply')).toEqual({ t: 'forward_reply', id: 2, reply: '{"ok":"fine"}' })
+  })
+
   it('holds everything until hello, then acknowledges and sends it in order', async () => {
     const { rt, sent } = setup()
     rt.hew.commands.handle('greet', () => 'hi')
@@ -99,7 +127,8 @@ describe('the SDK runtime', () => {
     forward(4, 'bug')
     await flush()
     expect(last('forward_reply')).toEqual({ t: 'forward_reply', id: 4, reply: '{"failed":"crashed"}' })
-    expect(last('error').message).toBe('TypeError: oops')
+    // The command failed; the plugin did not, so the host is told of no error.
+    expect(sent.filter((m) => m.t === 'error')).toEqual([])
     forward(5, 'missing')
     expect(last('forward_reply')).toEqual({ t: 'forward_reply', id: 5, reply: '{"failed":"no_handler"}' })
     expect(sent.filter((m) => m.t === 'forward_reply').map((m) => (m as { id: number }).id)).toEqual([1, 2, 3, 4, 5])

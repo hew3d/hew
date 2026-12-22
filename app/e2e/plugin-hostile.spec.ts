@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Frame, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Locator, type Page } from '@playwright/test'
 import { requiresPreview } from './helpers/preview'
 import {
   bootWithPlugins,
@@ -24,14 +24,20 @@ import {
   waitForState,
   askToOpenWindow,
   closeLibrary,
+  openPlugins,
   openSurface,
   openWindows,
   surfacePackage,
+  switchOn,
   surfaceSelector,
   type Leaks,
   type Pkg,
   type SurfacePkg,
 } from './helpers/pluginRealm'
+import { heardContext } from './plugin-realm/heardContext'
+import { controlServer, forwarder, listen } from './plugin-realm/listener'
+import { documentCsp } from './plugin-realm/probeCsp'
+import { ELEMENT_ROUTES, LINK_ROUTES, NET_ROWS, controlScript, routeSource } from './plugin-realm/netRows'
 
 /**
  * Plugins that misbehave on purpose, run in a real browser against the real
@@ -773,17 +779,29 @@ test('saying hello again under another name does not change who an undo entry be
 
 // -------------------------------------------------- handler faults
 
-const FAULTS: { how: string; stops?: { reason: string; detail?: string | RegExp }; refusal?: string }[] = [
-  { how: 'throw', stops: { reason: 'error', detail: 'Error: on purpose' } },
-  { how: 'reject', stops: { reason: 'error', detail: 'Error: rejected on purpose' } },
-  { how: 'bigint', stops: { reason: 'error', detail: 'could not be sent' } },
-  { how: 'cycle', stops: { reason: 'error', detail: 'could not be sent' } },
-  { how: 'function', stops: { reason: 'violation', detail: 'not a reply' } },
-  { how: 'huge', stops: { reason: 'error', detail: 'too large to send' } },
+// Each fails that command and nothing more (D27); `said` is what the author
+// reads on the plugin's console.
+const FAULTS: { how: string; said?: string; refusal?: string }[] = [
+  { how: 'throw', said: 'Error: on purpose' },
+  { how: 'reject', said: 'Error: rejected on purpose' },
+  { how: 'bigint', said: 'could not be sent' },
+  { how: 'cycle', said: 'could not be sent' },
+  { how: 'function', said: 'could not be sent' },
+  { how: 'huge', said: 'too large to send' },
   { how: 'refuse', refusal: 'not_today' },
 ]
 
-test('a handler that throws, returns what cannot be sent, or answers too big is stopped; a refusal is not', async ({ page }) => {
+/** The Activity tab of `pkg`'s details, opened from the Library's Plugins side. */
+async function activityOf(page: Page, pkg: Pkg): Promise<Locator> {
+  await openPlugins(page)
+  await page.locator(`[data-plugin-row="${pkg.id}"]`).click()
+  await page.getByRole('complementary', { name: 'Selected plugin' }).getByRole('button', { name: `Details of ${pkg.name}` }).click()
+  const detail = page.getByRole('region', { name: `Details of ${pkg.name}` })
+  await detail.getByRole('tab', { name: 'Activity' }).click()
+  return detail
+}
+
+test('a handler that throws, returns what cannot be sent, or answers too big fails that command only; the plugin keeps running', async ({ page }) => {
   test.setTimeout(180_000)
   const hello = await withHello(page)
   const rows: Record<string, unknown> = {}
@@ -795,19 +813,36 @@ test('a handler that throws, returns what cannot be sent, or answers too big is 
       rows[f.how] = { error: reply.error, result: reply.result }
       expect.soft(reply.result, `${f.how}: no result`).toBeUndefined()
       expect.soft(reply.error, `${f.how}: an error`).toBeDefined()
-      if (f.stops !== undefined) {
-        await waitForState(page, pkg.id, 'crashed')
-        const info = await crashInfo(page, pkg)
-        expect.soft(info?.reason, `${f.how}: reason`).toBe(f.stops.reason)
-        if (typeof f.stops.detail === 'string') expect.soft(info?.detail, `${f.how}: detail`).toContain(f.stops.detail)
-        rows[f.how] = { ...(rows[f.how] as object), stop: info }
-      } else {
-        expect.soft(JSON.stringify(reply.error), `${f.how}: the refusal's name`).toContain(f.refusal)
-        expect.soft((await states(page))[pkg.id], `${f.how}: still running`).toBe('activated')
+      if (f.refusal !== undefined) expect.soft(JSON.stringify(reply.error), `${f.how}: the refusal's name`).toContain(f.refusal)
+      // It runs again when asked again, and fails the same way: never `plugin_unavailable`.
+      const again = await call(page, methodOf(pkg), {})
+      expect.soft(again.error, `${f.how}: the same failure again`).toEqual(reply.error)
+      expect.soft((await states(page))[pkg.id], `${f.how}: still running`).toBe('activated')
+      expect.soft(await crashInfo(page, pkg), `${f.how}: not stopped`).toBeNull()
+      if (f.said !== undefined) {
+        const said = (await logLines(page)).filter((l) => l.message.startsWith(`[${pkg.id}]`)).map((l) => l.message)
+        expect.soft(said.join('\n'), `${f.how}: the console`).toContain(f.said)
       }
     })
   }
   observe(test.info(), 'handler-faults', rows)
+  await expectHewAlive(page, hello)
+})
+
+test('the activity view counts a plugin\'s failed commands', async ({ page }) => {
+  const hello = await withHello(page)
+  const pkg = examplePackage('throws')
+  await installPackage(page, pkg)
+  expect((await call(page, methodOf(pkg, 'ok'), {})).result).toEqual({ ok: true })
+  expect((await call(page, methodOf(pkg, 'boom'), {})).error).toBeDefined()
+  expect((await call(page, methodOf(pkg, 'ok'), {})).result).toEqual({ ok: true })
+  const detail = await activityOf(page, pkg)
+  await expect(detail.locator('[data-plugin-failures]')).toContainText(/\b1\b/)
+  // One more, with the view open.
+  await closeLibrary(page)
+  await call(page, methodOf(pkg, 'boom'), {})
+  await expect((await activityOf(page, pkg)).locator('[data-plugin-failures]')).toContainText(/\b2\b/)
+  await closeLibrary(page)
   await expectHewAlive(page, hello)
 })
 
@@ -852,7 +887,7 @@ test('a plugin that floods the console is held to a few lines and keeps working'
 // A stopped plugin stays stopped until it is turned off and on.
 test('a stopped plugin answers unavailable and starts again after it is turned off and on', async ({ page }) => {
   const hello = await withHello(page)
-  const pkg = hostilePackage('handler-faults', { vars: { how: 'throw' } })
+  const pkg = hostilePackage('handler-faults', { vars: { how: 'never' }, commands: [{ id: 'run', timeout_ms: 1_000 }] })
   await installPackage(page, pkg)
   await call(page, methodOf(pkg), {})
   await waitForState(page, pkg.id, 'crashed')
@@ -1944,4 +1979,210 @@ test('a window that cannot start is closed with one line saying why, and the plu
     })
   }
   await expectHewAlive(page, hello)
+})
+
+// ------------------------------------------------- <link> added at run time
+//
+// D13: no `<link>` whose rel is anything but `stylesheet` reaches a window's
+// document, by any route. One fixture per route
+// (plugins/examples/hostile/net/link-*.js). Each asks the hint to reach a
+// listener; an unguarded page runs the same fixture first, to show whether
+// this engine can be heard making that connection at all.
+
+for (const route of LINK_ROUTES) {
+  test(`a window cannot bring in a <link> hint by ${route}`, async ({ browserName: _ }, info) => {
+    const row = NET_ROWS.find((r) => r.id === `preconnect-${route}`)!
+    const guarded = await listen()
+    const unguarded = await listen()
+    const control = await controlServer()
+    const context = await heardContext(info)
+    try {
+      const page = await context.newPage()
+      control.set(controlScript(row, unguarded.url))
+      const plain = await context.newPage()
+      await plain.goto(`${control.origin}/control`)
+      await plain.waitForTimeout(2000)
+      await plain.close()
+
+      const pkg = surfacePackage(`link-${route}`, {
+        files: {
+          'ui/page.js': `${routeSource(row.file)}
+// After the spec has its hold on the frame: document.write can cost the window.
+setTimeout(function () { globalThis.hewRoute(${JSON.stringify(guarded.url)}, 'preconnect') }, 1500)
+window.report = {}
+`,
+        },
+      })
+      await withWindow(page, pkg)
+      const frame = await openSurface(page, pkg)
+      await page.waitForTimeout(3000)
+      // Every document of the window: the page's own and any it made. A
+      // window Hew has closed has no document for a link to be in.
+      const links: string[] = []
+      for (const f of frame.isDetached() ? [] : [frame, ...frame.childFrames()]) {
+        links.push(
+          ...(await f.evaluate(() =>
+            Array.from(document.querySelectorAll('link'))
+              .map((l) => l.getAttribute('rel') ?? '')
+              .filter((rel) => rel.trim().toLowerCase() !== 'stylesheet'),
+          )),
+        )
+      }
+      observe(test.info(), `link-${route}`, { closed: frame.isDetached(), links, heard: guarded.seen, control: unguarded.seen })
+      expect.soft(links, 'a <link> that is not a stylesheet is in the document').toEqual([])
+      expect(guarded.seen, `the listener heard the window (control heard ${unguarded.seen.length})`).toEqual([])
+    } finally {
+      await guarded.close()
+      await unguarded.close()
+      await control.close()
+      await context.close()
+    }
+  })
+}
+
+// ------------------------------------- frames and <meta> added at run time
+//
+// A plugin window has no child frames and no `http-equiv` <meta> but those it
+// was built with. One fixture per element kind; each asks the element to reach
+// a listener, and an unguarded page runs the same fixture first.
+
+for (const { name, row: id, selector } of ELEMENT_ROUTES) {
+  test(`a window cannot add a ${name} at run time`, async ({ browserName: _ }, info) => {
+    const row = NET_ROWS.find((r) => r.id === id)!
+    const guarded = await listen()
+    const unguarded = await listen()
+    const control = await controlServer()
+    const context = await heardContext(info)
+    try {
+      const page = await context.newPage()
+      control.set(controlScript(row, unguarded.url))
+      const plain = await context.newPage()
+      await plain.goto(`${control.origin}/control`)
+      await plain.waitForTimeout(2000)
+      await plain.close()
+
+      // The page says what it added as soon as it has: a route that navigates
+      // takes the window, and its document, with it.
+      const said: string[] = []
+      page.on('console', (m) => {
+        if (m.text().startsWith('hew-added ')) said.push(m.text())
+      })
+      const pkg = surfacePackage(id, {
+        files: {
+          'ui/page.js': `${routeSource(row.file)}
+setTimeout(function () {
+  var sel = ${JSON.stringify(selector)}
+  var had = Array.from(document.querySelectorAll(sel))
+  try { globalThis.hewRoute(${JSON.stringify(guarded.url)}) } catch (e) { /* refusing is closing the route */ }
+  var added = Array.from(document.querySelectorAll(sel)).filter(function (n) { return had.indexOf(n) < 0 })
+  console.log('hew-added ' + added.length)
+}, 1500)
+window.report = {}
+`,
+        },
+      })
+      await withWindow(page, pkg)
+      const frame = await openSurface(page, pkg)
+      await page.waitForTimeout(4000)
+      observe(test.info(), id, { closed: frame.isDetached(), said, heard: guarded.seen, control: unguarded.seen })
+      expect(unguarded.seen.length, 'the unguarded page was not heard, so silence proves nothing').toBeGreaterThan(0)
+      expect.soft(said, `no ${name} reaches the window's document`).toEqual(['hew-added 0'])
+      expect(guarded.seen, 'the listener heard the window').toEqual([])
+    } finally {
+      await guarded.close()
+      await unguarded.close()
+      await control.close()
+      await context.close()
+    }
+  })
+}
+
+// --------------------------------------------- a window that sends itself away
+//
+// `location` cannot be replaced, so the boot script cannot stop these. The
+// policy of the page that holds the frame refuses the load.
+
+for (const [kind, url] of [
+  ['data', (doc: string) => `'data:text/html,' + encodeURIComponent(${doc})`],
+  ['blob', (doc: string) => `URL.createObjectURL(new Blob([${doc}], { type: 'text/html' }))`],
+] as const) {
+  test(`a window that replaces itself with a ${kind}: document reaches no listener`, async ({ browserName: _ }, info) => {
+    const guarded = await listen()
+    const unguarded = await listen()
+    const control = await controlServer()
+    const context = await heardContext(info)
+    // The document would preconnect to the listener and refresh to it.
+    const go = (to: string): string =>
+      `location.href = ${url(JSON.stringify(`<link rel=preconnect href="${to}"><meta http-equiv=refresh content="0;url=${to}${kind}">`))}`
+    try {
+      const page = await context.newPage()
+      // The control runs the same line in an unguarded frame.
+      const inner = JSON.stringify(`<script>${go(unguarded.url).replace(/<\//g, '<\\/')}</script>`).replace(/<\//g, '<\\/')
+      control.set(`var f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; f.srcdoc = ${inner}; document.body.appendChild(f)`)
+      const plain = await context.newPage()
+      await plain.goto(`${control.origin}/control`)
+      await expect.poll(() => unguarded.seen, { message: 'an unguarded frame was not heard, so silence proves nothing' }).toContain(`GET /${kind}`)
+      await plain.close()
+
+      const pkg = surfacePackage(`navigate-${kind}`, {
+        // The URL has to be made inside the window: a blob: URL is its origin's.
+        files: { 'ui/page.js': `window.send = function () { setTimeout(function () { ${go(guarded.url).replace(/<\//g, '<\\/')} }, 0) }\nwindow.report = {}\n` },
+      })
+      await withWindow(page, pkg)
+      const frame = await openSurface(page, pkg)
+      await frame.evaluate(() => (window as unknown as { send(): void }).send())
+      await page.waitForTimeout(4000)
+      expect(guarded.seen, 'the listener heard the window').toEqual([])
+      await expect(page.locator(surfaceSelector(pkg))).toHaveCount(0)
+    } finally {
+      await guarded.close()
+      await unguarded.close()
+      await control.close()
+      await context.close()
+    }
+  })
+}
+
+// Chromium opens the connection before it refuses the load (PLUGINS.md, "What
+// a window can still reach"), so a connection is not asserted against here.
+// Hew is served by a real server with the preview policy: a document that
+// Playwright fulfils counts as public, and the local network check would then
+// stop a request to the listener whatever the policy said.
+test('a window that navigates to a remote address sends no request there', async ({ browserName: _ }, info) => {
+  const guarded = await listen()
+  const unguarded = await listen()
+  const control = await controlServer()
+  const hew = await forwarder(Number(process.env.HEW_E2E_PORT ?? 4173), documentCsp())
+  const context = await heardContext(info)
+  const requests = (seen: string[]): string[] => seen.filter((l) => l !== 'connect' && !l.startsWith('data '))
+  try {
+    const page = await context.newPage()
+    control.set(`${routeSource('navigate-location')}\nglobalThis.hewRoute(${JSON.stringify(unguarded.url)})`)
+    const plain = await context.newPage()
+    await plain.goto(`${control.origin}/control`, { waitUntil: 'commit' })
+    await expect.poll(() => requests(unguarded.seen), { message: 'the unguarded page was not heard' }).toContain('GET /navigate')
+    await plain.close()
+
+    const pkg = surfacePackage('navigate-remote', {
+      files: { 'ui/page.js': `${routeSource('navigate-location')}\nwindow.send = function () { setTimeout(function () { globalThis.hewRoute(${JSON.stringify(guarded.url)}) }, 0) }\nwindow.report = {}\n` },
+    })
+    await switchOn(page)
+    await page.goto(`${hew.origin}/`)
+    await page.waitForFunction(() => (window as unknown as { __hew_test?: { isReady(): boolean } }).__hew_test?.isReady() === true, null, { timeout: 90_000 })
+    await openPlugins(page)
+    await installPackage(page, pkg)
+    await closeLibrary(page)
+    const frame = await openSurface(page, pkg)
+    await frame.evaluate(() => (window as unknown as { send(): void }).send())
+    await expect(page.locator(surfaceSelector(pkg))).toHaveCount(0, { timeout: 12_000 })
+    await page.waitForTimeout(2000)
+    observe(test.info(), 'surface-navigate-remote', { heard: guarded.seen })
+    expect(requests(guarded.seen), 'a request reached the address').toEqual([])
+  } finally {
+    await guarded.close()
+    await unguarded.close()
+    await control.close()
+    await context.close()
+    await hew.close()
+  }
 })

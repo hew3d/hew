@@ -1,4 +1,4 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy is English only until the feature graduates. */
+/* oxlint-disable lingui/no-unlocalized-strings -- the refusal explanations here are the English detail a plugin's code reads; a person sees the errorCopy.ts wording for host_capability_missing (D35, D36). */
 /**
  * Where plugin windows may open (CB-RULINGS R43, R45, R50). One committed
  * constant per tier: the web build (any browser), and the Linux, macOS and
@@ -33,9 +33,12 @@
  * windows are refused on that run.
  *
  * A change to the boot script, the all-frames guard or the frame policy
- * puts a tier that was turned on by a measured run back to `false` until
- * that run is repeated. Only a host told its tier reads these.
+ * does not turn a tier off. The rows it affects are added to the untested
+ * record in docs/agents/PLUGINS.md, which names the run that would show
+ * them. Only a host told its tier reads these.
  */
+
+import { logRefusal, PluginError } from './pluginError'
 
 /** A place Hew runs plugin windows in. Shop Mode refuses them all and is
  *  not a tier. */
@@ -97,6 +100,10 @@ export function pluginWindowsOnWindows(constant: boolean = PLUGIN_WINDOWS_ON_WIN
 export const LINUX_PRECONNECT_REFUSAL =
   'Plugin windows are not available on this system: its WebKitGTK cannot turn off link preconnect (WebKitGTK 2.42 or newer is needed).'
 
+/** The same refusal under its name in the ledger, for the log. A plugin is
+ *  still answered `host_capability_missing`. */
+const PRECONNECT_STAYS_OPEN = new PluginError('linux_link_preconnect', LINUX_PRECONNECT_REFUSAL)
+
 /** R45 on the Linux desktop: whether the shell turned WebKitGTK's link
  *  preconnect off in this webview. Unknown until it answers. */
 let linuxPreconnect: 'unknown' | 'off' | 'open' = 'unknown'
@@ -119,6 +126,7 @@ export async function checkLinuxPreconnect(invoke: (command: string) => Promise<
     off = false
   }
   linuxPreconnect = off ? 'off' : 'open'
+  if (!off) logRefusal(PRECONNECT_STAYS_OPEN)
   for (const fn of listeners) fn()
 }
 

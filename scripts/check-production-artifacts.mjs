@@ -47,7 +47,9 @@
 //   markers       Every loader marker and shell command of the registry
 //                 occurs in preview-only code (one listed exception keeps
 //                 the older rule: anywhere in the code) — the code it marks (a marker that marks nothing
-//                 would make the bundle scan vacuous). Needs no build.
+//                 would make the bundle scan vacuous). No marker or state
+//                 line is a catalog message: every build carries the
+//                 catalogs. Needs no build.
 //   bundle        No file of the app build holds a `loader.markers` string
 //                 or a Preview feature's state line from
 //                 preview-features.json. The kernel's .wasm is left out: it
@@ -347,6 +349,32 @@ const loaders = registry.filter((f) => f.loader)
     }
   }
   console.log(`check-production-artifacts: markers: ${named.length} names found in ${sources.length} source files`)
+
+  // Every build carries the catalogs, so a marker that is part of a message
+  // (or holds a whole one) is in a production bundle whatever code it marks.
+  const CATALOG = 'app/src/locales/en/messages.po'
+  const messages = msgids(read(at(CATALOG)))
+  if (messages.length < 1000) problem('markers', `${CATALOG} yielded ${messages.length} msgids; the catalog check read nothing`)
+  for (const needle of [...new Set([...loaders.flatMap((f) => f.loader.markers), ...registry.map((f) => f.state)])]) {
+    if (messages.some((m) => m.includes(needle))) {
+      problem('markers', `the registry names "${needle}", which is a catalog message (${CATALOG}); every build carries the catalogs, so it marks nothing`)
+    }
+  }
+}
+
+/** The msgids of a .po file, continued lines joined and unescaped. */
+function msgids(po) {
+  const found = []
+  let id = null
+  for (const line of po.split('\n')) {
+    if (line.startsWith('msgid ')) id = JSON.parse(line.slice('msgid '.length))
+    else if (id !== null && line.startsWith('"')) id += JSON.parse(line)
+    else if (id !== null) {
+      if (id !== '') found.push(id)
+      id = null
+    }
+  }
+  return found
 }
 
 // ---------------------------------------------------------------- bundle

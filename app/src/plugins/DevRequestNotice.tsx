@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin install copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * DevRequestNotice: a program on this computer asked, over the live API
  * (`hew.plugin.dev`), to load a plugin from a folder. The shell keeps the
@@ -22,18 +21,18 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { t } from '@lingui/core/macro'
 import { ConsentSheet } from './ConsentSheet'
 import { PathText } from './pathText'
 import { errorText, toPluginError } from './pluginError'
 import { devRequestNotice } from './storeAccess'
 import { buttonStyle } from './styles'
 import type { DevRequest, PendingView, PluginInstaller } from './types'
+import { useHeldPending } from './useHeldPending'
 
-/** Refusals that are advice, not failures. */
-const NOTICES: Readonly<Record<string, string>> = {
-  confirmation_open: 'Another confirmation is already open. Answer it first, then try again.',
-  request_gone: 'That request is no longer waiting.',
-}
+/** Refusals that are not said: the shell brings its open question forward,
+ *  and a request that is gone takes its card with it. */
+const QUIET: ReadonlySet<string> = new Set(['confirmation_open', 'request_gone'])
 
 const cornerStyle: CSSProperties = {
   position: 'fixed',
@@ -66,7 +65,9 @@ export interface DevRequestNoticeProps {
   onBusyChange?: (busy: boolean) => void
 }
 
-/** The sentence that says what was asked, before the folder itself. */
+/** The sentence that says what was asked, before the folder itself. The page
+ *  renders it through `Trans`; this English copy is the one the tests read. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- English copy for the tests; the page renders the Trans line below
 export const REQUEST_LINE = 'A program on this computer asked to load a plugin from this folder:'
 
 /** Pane notices mounted in this document. Where Settings is a page inside
@@ -93,6 +94,9 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
   const inFlow = useRef(false)
   // Answers can come out of order; only the latest look is applied.
   const latest = useRef(0)
+  // Requests whose time ran out here, so no later look brings one back.
+  const expired = useRef(new Set<string>())
+  const held = useHeldPending(installer, pending?.token)
 
   const look = useCallback(async (): Promise<void> => {
     if (installer.devRequest === undefined) return
@@ -103,7 +107,7 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
     } catch {
       return
     }
-    if (mine === latest.current && !inFlow.current) setRequest(found)
+    if (mine === latest.current && !inFlow.current) setRequest(found !== null && expired.current.has(found.id) ? null : found)
   }, [installer])
 
   const endFlow = useCallback((): void => {
@@ -139,6 +143,21 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
     }
   }, [installer, look])
 
+  // The card goes when the shell would drop its request.
+  useEffect(() => {
+    if (request?.expires_at_ms === undefined) return
+    const { id, expires_at_ms } = request
+    const timer = setTimeout(
+      () => {
+        expired.current.add(id)
+        setRequest((now) => (now?.id === id ? null : now))
+        setMessage(null)
+      },
+      Math.max(0, expires_at_ms - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [request])
+
   const flowing = busy || pending !== null
   useEffect(() => {
     onBusyChange?.(flowing)
@@ -146,8 +165,7 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
   }, [flowing, onBusyChange])
 
   const say = (e: unknown): void => {
-    const refusal = toPluginError(e).refusal
-    setMessage({ text: NOTICES[refusal] ?? errorText(e), error: NOTICES[refusal] === undefined })
+    if (!QUIET.has(toPluginError(e).refusal)) setMessage({ text: errorText(e), error: true })
   }
 
   const choose = async (): Promise<void> => {
@@ -182,10 +200,10 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
       const record = await installer.commit(pending.token, true)
       const name = pending.consent.name
       setPending(null)
-      setMessage({ text: record === null ? 'Nothing was installed.' : `${name} is installed.`, error: false })
+      setMessage({ text: record === null ? t`Nothing was installed.` : t`${name} is installed.`, error: false })
       endFlow()
     } catch (e) {
-      setSheetError(errorText(e))
+      if (!held.lostBy(e) && toPluginError(e).refusal !== 'confirmation_open') setSheetError(errorText(e))
     } finally {
       setSheetBusy(false)
     }
@@ -212,21 +230,23 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
       setRequest(null)
     } catch {
       // Not dismissed in Hew: the card stays, and says so.
-      setMessage({ text: "Hew couldn't dismiss the request. Try again, or let it expire in a few minutes.", error: false })
+      setMessage({ text: t`Hew couldn't dismiss the request. Try again, or let it expire in a few minutes.`, error: false })
     }
   }
 
   if (pending !== null) {
-    return <ConsentSheet consent={pending.consent} onInstall={() => void install()} onCancel={cancel} busy={sheetBusy} error={sheetError} />
+    return <ConsentSheet consent={pending.consent} onInstall={() => void install()} onCancel={cancel} busy={sheetBusy} error={sheetError} lost={held.lost} />
   }
   if (request === null && message === null) return null
   if (placement === 'window' && panes > 0) return null
   return (
-    <div role="region" aria-label="Request to load a plugin" data-plugin-dev-request="" style={placement === 'window' ? cornerStyle : inlineStyle}>
+    <div role="region" aria-label={t`Request to load a plugin`} data-plugin-dev-request="" style={placement === 'window' ? cornerStyle : inlineStyle}>
       {request !== null && (
         <>
-          <div style={{ color: 'var(--text-primary, #eee)', marginBottom: '4px' }}>{REQUEST_LINE}</div>
-          <PathText label="Folder" value={request.path} />
+          <div style={{ color: 'var(--text-primary, #eee)', marginBottom: '4px' }}>
+            {t`A program on this computer asked to load a plugin from this folder:`}
+          </div>
+          <PathText label={t`Folder`} value={request.path} />
         </>
       )}
       {message !== null && (
@@ -236,11 +256,11 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
       )}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '10px' }}>
         <button type="button" style={buttonStyle()} onClick={() => void dismiss()}>
-          Dismiss
+          {t`Dismiss`}
         </button>
         {request !== null && (
           <button type="button" disabled={busy} style={buttonStyle(busy, true)} onClick={() => void choose()}>
-            Choose Folder…
+            {t`Choose Folder…`}
           </button>
         )}
       </div>

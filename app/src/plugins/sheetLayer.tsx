@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- window features; plugin sheet copy is English only until the feature graduates. */
 /**
  * Hew's two sheets for running plugins (`HostEnv.sheets`), drawn in a React
  * root of their own, so that the editor and Shop show them the same way and
@@ -30,6 +29,7 @@ export function openAddress(url: string): void {
         /* best effort */
       })
   } else {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- window target and features, not text
     window.open(url, '_blank', 'noopener,noreferrer')
   }
 }

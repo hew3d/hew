@@ -1,10 +1,11 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates. */
 /**
  * The installed plugins in the Library window: the header's chips, form toggle
  * and Install…, then list rows or grid tiles, or what is said instead.
  */
 
 import { useEffect, useRef, type ReactNode } from 'react'
+import { i18n, type MessageDescriptor } from '@lingui/core'
+import { msg, t } from '@lingui/core/macro'
 import { EnableSwitch, unreadableLine } from './cardParts'
 import { GenericGlyph } from './GenericGlyph'
 import type { Chip } from './installedFilter'
@@ -16,20 +17,18 @@ import type { ViewForm } from './viewForm'
 
 type Rows = ReturnType<typeof usePluginRows>
 
-const INTRO = 'Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it.'
-
-const GRID = 'Grid view'
-const LIST = 'List view'
+const GRID = msg`Grid view`
+const LIST = msg`List view`
 
 export interface InstallChoice {
   label: string
   run: () => void
 }
 
-const CHIPS: { chip: Chip; label: string }[] = [
-  { chip: 'all', label: 'All' },
-  { chip: 'on', label: 'On' },
-  { chip: 'off', label: 'Off' },
+const CHIPS: { chip: Chip; label: MessageDescriptor }[] = [
+  { chip: 'all', label: msg`All` },
+  { chip: 'on', label: msg`On` },
+  { chip: 'off', label: msg`Off` },
 ]
 
 /** "Install…": a menu of the ways to install; where there is only one and
@@ -66,7 +65,7 @@ function InstallButton({
         style={buttonStyle(disabled)}
         onClick={() => (menu ? setOpen(!open) : choices[0].run())}
       >
-        Install…
+        {t`Install…`}
       </button>
       {menu && open && (
         <div className="hwplg-menu">
@@ -108,18 +107,18 @@ export function InstalledHeader({
     <div className="hwplg-head">
       <h2>{title}</h2>
       <div className="hwplg-tools">
-        <div className="hwplg-seg" role="group" aria-label="Show">
+        <div className="hwplg-seg" role="group" aria-label={t`Show`}>
           {CHIPS.map((c) => (
             <button key={c.chip} type="button" aria-pressed={chip === c.chip} onClick={() => onChip(c.chip)}>
-              {c.label}
+              {i18n._(c.label)}
             </button>
           ))}
         </div>
-        <div className="hwplg-seg" role="group" aria-label="View">
-          <button type="button" aria-label={GRID} title={GRID} aria-pressed={form === 'grid'} onClick={() => onForm('grid')}>
+        <div className="hwplg-seg" role="group" aria-label={t`View`}>
+          <button type="button" aria-label={i18n._(GRID)} title={i18n._(GRID)} aria-pressed={form === 'grid'} onClick={() => onForm('grid')}>
             ▦
           </button>
-          <button type="button" aria-label={LIST} title={LIST} aria-pressed={form === 'list'} onClick={() => onForm('list')}>
+          <button type="button" aria-label={i18n._(LIST)} title={i18n._(LIST)} aria-pressed={form === 'list'} onClick={() => onForm('list')}>
             ☰
           </button>
         </div>
@@ -188,7 +187,7 @@ function Item({
   const title = (version: string | null) => (
     <span className="hwplg-title">
       <span className="hwplg-name" title={facts.name}>
-        {facts.name}
+        <bdi>{facts.name}</bdi>
       </span>
       {version !== null && <span className="hwplg-version hwplg-faint">{version}</span>}
     </span>
@@ -266,7 +265,7 @@ export function InstalledItems({
   onSelect: (id: string) => void
 }) {
   return (
-    <div role="grid" aria-label="Plugins" className={form === 'grid' ? 'hwplg-grid' : 'hwplg-list'} data-plugin-form={form}>
+    <div role="grid" aria-label={t`Plugins`} className={form === 'grid' ? 'hwplg-grid' : 'hwplg-list'} data-plugin-form={form}>
       {items.map((item) => (
         <Item key={item.id} rows={rows} item={item} form={form} selected={selectedId === item.id} onSelect={onSelect} />
       ))}
@@ -289,15 +288,17 @@ export function NothingInstalled({
 }) {
   return (
     <div className="hwplg-empty">
-      <div>{loading ? 'Loading…' : 'No plugins are installed.'}</div>
-      <p>{INTRO}</p>
+      <div>{loading ? t`Loading…` : t`No plugins are installed.`}</div>
+      <p>
+        {t`Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it.`}
+      </p>
       {!loading && (
         <div className="hwplg-actions">
           <button type="button" style={buttonStyle(false, true)} onClick={onBrowse}>
-            Browse the Hew plugin list
+            {t`Browse the Hew plugin list`}
           </button>
           <button type="button" disabled={installDisabled} style={buttonStyle(installDisabled)} onClick={onInstallFile}>
-            Install from a file…
+            {t`Install from a file…`}
           </button>
         </div>
       )}

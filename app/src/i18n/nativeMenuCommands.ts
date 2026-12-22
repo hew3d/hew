@@ -145,6 +145,7 @@ export const NATIVE_MENU_COMMANDS: Readonly<Record<string, string>> = {
   'win-object-info': 'toggle-object-info',
   'win-library': 'toggle-library',
   'win-plugins': 'open-plugins',
+  'win-more-plugin-commands': 'open-palette',
   'win-debug-log': 'toggle-debug-log',
   'help-report-bug': 'report-bug',
   'help-sent-reports': 'sent-reports',

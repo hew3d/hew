@@ -34,8 +34,8 @@ function readOpenReply(reply: unknown): { cancelled: true } | { cancelled: false
 
 export function desktopPluginFiles(invoke: ShellInvoke): PluginFiles {
   return {
-    async saveTarget({ plugin, title, suggestedName, formats }) {
-      const picked = (await invoke('plugin_pick_save', { id: plugin, title, suggestedName, formats })) as { pickId: string; format: string; name: string } | null
+    async saveTarget({ plugin, suggestedName, formats }) {
+      const picked = (await invoke('plugin_pick_save', { id: plugin, kind: 'save', suggestedName, formats })) as { pickId: string; format: string; name: string } | null
       return picked === null ? { cancelled: true } : { cancelled: false, name: picked.name, formatId: picked.format, target: picked.pickId }
     },
     async write(target, bytes) {
@@ -47,8 +47,10 @@ export function desktopPluginFiles(invoke: ShellInvoke): PluginFiles {
       const unopened = await invoke('plugin_view_pdf', new Uint8Array(bytes), { headers: { 'x-hew-name': encodeURIComponent(name) } })
       return typeof unopened === 'string' && unopened !== '' ? { cancelled: false, unopened } : { cancelled: false }
     },
-    async open({ plugin, title, formats, multiple }) {
-      return readOpenReply(await invoke('plugin_pick_open', { id: plugin, title, formats, multiple }))
+    async open({ plugin, formats, multiple }) {
+      // The shell words the panel's title from its kind and the plugin's
+      // record, so the page cannot name another plugin there.
+      return readOpenReply(await invoke('plugin_pick_open', { id: plugin, kind: multiple ? 'open_many' : 'open', formats }))
     },
   }
 }

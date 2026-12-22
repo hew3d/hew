@@ -10,7 +10,6 @@ import { webPluginClipboard, webPluginFiles } from './filesWeb'
 
 const SAVE = {
   plugin: 'com.example.cutlist',
-  title: 'Cut list: save a file',
   suggestedName: 'parts.csv',
   formats: [
     { id: 'csv', label: 'CSV', extension: 'csv' },
@@ -20,7 +19,6 @@ const SAVE = {
 }
 const OPEN = {
   plugin: 'com.example.cutlist',
-  title: 'Cut list: open a file',
   formats: [{ id: 'csv', label: 'CSV', extensions: ['csv', 'txt'] }],
   multiple: true,
 }
@@ -246,7 +244,7 @@ describe('a plugin handing a PDF to the person on the web', () => {
     vi.restoreAllMocks()
   })
 
-  const VIEW = { plugin: 'com.example.cutlist', title: 'Cut list: save a PDF', name: 'plan.pdf', bytes: bytes('%PDF-1.7\nbody') }
+  const VIEW = { plugin: 'com.example.cutlist', name: 'plan.pdf', bytes: bytes('%PDF-1.7\nbody') }
   type Viewer = { viewPdf(request: typeof VIEW, signal: AbortSignal): Promise<{ cancelled: boolean }> }
   const viewer = (): Viewer => webPluginFiles() as unknown as Viewer
 

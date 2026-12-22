@@ -1,4 +1,4 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin identifiers and a developer console line; English only until the feature graduates. */
+/* oxlint-disable lingui/no-unlocalized-strings -- plugin identifiers and the author-facing "Catalog ... ignored" log line; no person string here. */
 /**
  * The one place that reads a plugin's catalog files and makes its
  * `PluginLang` (M5 D31 to D35): the host and Settings > Plugins both call

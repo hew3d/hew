@@ -158,16 +158,6 @@ describe('requestGrant on the web', () => {
     await first
   })
 
-  it('refuses, and writes nothing, when the plugin changed while the person decided', async () => {
-    const { inst, mock, change } = fakeInstaller('web')
-    const answer = requestGrant(inst, 'com.example.one', ['files'])
-    const allow = await screen.findByRole('button', { name: 'Allow' })
-    change(record({ version: '2.0.0' }))
-    const caught = refusal(answer)
-    act(() => allow.click())
-    expect(await caught).toBe('plugin_changed')
-    expect(mock.setGrant).not.toHaveBeenCalled()
-  })
 
   it('answers declined when the stored record does not hold what was asked for after a yes', async () => {
     const { inst, mock } = fakeInstaller('web')

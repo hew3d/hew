@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- protocol words and log lines; English only until the feature graduates. */
 /**
  * Starts the plugin host for one document window. Reached only through
  * `preview/loaderRoots.ts` (`loadPluginHost`), which a production build
@@ -51,12 +50,13 @@ import {
   type SurfaceChannel,
   type SurfaceInfo,
 } from './hostCore'
-import { noteConsole, noteHostState, resetHostState } from './hostState'
+import { noteConsole, noteFailures, noteHostState, resetHostState } from './hostState'
 import { hostUnits } from './hostUnits'
-import { toPluginError } from './pluginError'
+import { errorForLog, toPluginError } from './pluginError'
 import { pluginInstaller, startPluginListCheck } from './installer'
 import { hostToast } from './pluginToast'
 import { createPluginUi } from './pluginUi'
+import { whenContextFrom } from './contributionView'
 import { createPrintHostFacade } from './printHostFacade'
 import { createPluginPrintStore } from './printStore'
 import { createHostSheetStore } from './sheetHostFacade'
@@ -99,6 +99,9 @@ export interface PluginHostOptions {
   /** Whether a document is open, for the lists' menu rows; a window that
    *  does not say has one. */
   hasDocument?(): boolean
+  /** The window's state now, which a `when` clause is read from: what an
+   *  action that waited for its plugin to start is checked against. */
+  appState?(): WhenAppState
   /** Given the host's `surfaceEdit` when it starts, and null when it
    *  stops: what a native Edit menu command asks first. */
   onSurfaceEdit?(edit: SurfaceEdit | null): void
@@ -158,6 +161,7 @@ const invokeRaw: ShellInvoke = async (command, args, options) => {
 function mountPoint(): HTMLElement {
   const mount = document.createElement('div')
   mount.setAttribute('aria-hidden', 'true')
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS
   mount.style.cssText = 'position:fixed;width:0;height:0;overflow:hidden;pointer-events:none;left:-1px;top:-1px'
   document.body.appendChild(mount)
   return mount
@@ -200,6 +204,9 @@ export function onThemeChange(listener: () => void, root: HTMLElement = document
   }
 }
 
+/** How long a count of failed commands waits for more before it is sent. */
+const FAILURE_REPORT_MS = 1_000
+
 /**
  * The shell's record of a plugin's states and console (desktop). A refusal
  * (`report_too_often`, `console_rate_limited`, a plugin just uninstalled)
@@ -217,19 +224,23 @@ export function onThemeChange(listener: () => void, root: HTMLElement = document
 export function shellRecorder(invoke: typeof invokeShell = invokeShell): {
   report(id: string, state: ReportedState, reason: string | null): Promise<void>
   console(id: string, lines: ConsoleLine[]): void
+  failures(id: string, count: number): void
 } {
   const told = new Set<string>()
+  // The newest count of each plugin waiting to be sent.
+  const failed = new Map<string, number>()
   let lastSeq = 0
   const swallow = (id: string, what: string) => (e: unknown) => {
     const key = `${id} ${what} ${toPluginError(e).refusal}`
     if (told.has(key)) return
     told.add(key)
-    LogStore.log.info('plugins', `the shell did not take ${what} for ${id}: ${String(e)}`)
+    LogStore.log.info('plugins', `the shell did not take ${what} for ${id}: ${errorForLog(e)}`)
   }
   return {
     report(id, state, reason) {
       const seq = Math.max(Date.now(), lastSeq + 1)
       lastSeq = seq
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- log line wording
       const logRefusal = swallow(id, 'a state')
       return invoke('plugin_report_state', reason === null ? { id, state, seq } : { id, state, reason, seq }).then(
         () => undefined,
@@ -240,7 +251,20 @@ export function shellRecorder(invoke: typeof invokeShell = invokeShell): {
       )
     },
     console(id, lines) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- log line wording
       void invoke('plugin_console_append', { id, lines }).catch(swallow(id, 'console lines'))
+    },
+    failures(id, count) {
+      const waiting = failed.has(id)
+      failed.set(id, count)
+      if (waiting) return
+      // At most one call a second per plugin, with the count as it is then.
+      setTimeout(() => {
+        const latest = failed.get(id)
+        failed.delete(id)
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- log line wording
+        void invoke('plugin_report_failures', { id, count: latest }).catch(swallow(id, 'a failure count'))
+      }, FAILURE_REPORT_MS)
     },
   }
 }
@@ -289,6 +313,7 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
     scene: () => opts.bridge.getScene(),
     ...(wantsSheets ? { onSheetRefresh: (plugin: string, sheet: string) => sheetStore?.refresh(plugin, sheet) } : {}),
     bridge: opts.bridge,
+    ...(opts.appState === undefined ? {} : { whenContext: () => whenContextFrom(opts.appState!()) }),
     platform,
     store,
     ...(grants === undefined ? {} : { grants }),
@@ -316,6 +341,11 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
     console(id, lines) {
       noteConsole(id, lines)
       shell?.console(id, lines)
+    },
+    failures(id, count) {
+      noteFailures(id, count)
+      // Zero is a removed plugin: the shell forgot its count with it.
+      if (count > 0) shell?.failures(id, count)
     },
     log: (level, message) => LogStore.log[level]('plugins', message),
     locale: () => i18n.locale || 'en',
@@ -390,7 +420,9 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
         if (scene === null) throw new Error('__hew_test.plugins.call: no document')
         if (testConn === null) {
           const conn = scene.api_connection_open()
+          // oxlint-disable-next-line lingui/no-unlocalized-strings -- test hook protocol frame
           await host.dispatch(conn, '{"jsonrpc":"2.0","id":"test-hello","method":"hew.meta.hello","params":{"protocol":1}}')
+          // oxlint-disable-next-line lingui/no-unlocalized-strings -- test hook protocol frame
           await host.dispatch(conn, '{"jsonrpc":"2.0","id":"test-attach","method":"hew.doc.attach","params":{}}')
           testConn = conn
         }

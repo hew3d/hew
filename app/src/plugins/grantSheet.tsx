@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin permission copy; English only until the feature graduates, and stays out of the catalogs. */
 /**
  * Widening a plugin's optional permissions, asked of the person.
  *
@@ -60,8 +59,8 @@ function askOnSheet(consent: ConsentPayload, grant: { added: PermissionLine[]; w
  * Asks whether plugin `id` may also have the optional permissions `add` and
  * writes the wider grant when the person says yes. Rejects (a `PluginError`)
  * when the plugin is not installed or does not declare one of the names,
- * when another question is open, when the record changed while the person
- * was deciding, or where there is nobody to ask. Once `signal` aborts (a
+ * when another question is open, or where there is nobody to ask. A record
+ * that changed while the person was deciding is asked about again. Once `signal` aborts (a
  * plugin's question that timed out or whose plugin went), the sheet leaves
  * the page, nothing is written and the answer is `declined`. The desktop
  * branch is the Settings switch's and takes no signal. `lang` is the
@@ -69,55 +68,72 @@ function askOnSheet(consent: ConsentPayload, grant: { added: PermissionLine[]; w
  */
 export async function requestGrant(inst: PluginInstaller, id: string, add: string[], signal?: AbortSignal, lang?: PluginLang): Promise<GrantOutcome> {
   const cap = grantCapable(inst)
-  if (cap === null) throw new PluginError('unsupported', 'Permissions cannot be changed here.')
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- host refusal: the page shows its English explanation as written (D35)
+  if (cap === null) throw new PluginError('unsupported', 'Permissions cannot be changed here.', { what: 'change' })
   const row = (await inst.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
-  if (row === undefined || row.kind !== 'installed') throw new PluginError('not_installed', 'The plugin is not installed.')
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- host refusal: the page shows its English explanation as written (D35)
+  if (row === undefined || row.kind !== 'installed') throw new PluginError('not_installed', 'The plugin is not installed.', { id })
   const declared = row.manifest.optionalPermissions ?? []
   if (add.some((n) => !declared.includes(n))) {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- host refusal: the page shows its English explanation as written (D35)
     throw new PluginError('unknown_permission', 'This plugin does not declare one of the permissions asked for.')
   }
-  const held = row.installed.optional_granted
-  const optional = [...new Set([...held, ...add])]
-  const grant = [...row.installed.grant]
-  const holdsAll = (granted: readonly string[]): boolean => add.every((n) => granted.includes(n))
-  if (holdsAll(held)) return 'granted'
+  const holdsAll = (granted: readonly string[], names: string[] = add): boolean => names.every((n) => granted.includes(n))
+  if (holdsAll(row.installed.optional_granted)) return 'granted'
   const cancelled = (): boolean => signal?.aborted === true
   if (cancelled()) return 'declined'
 
   if (inst.tier === 'desktop') {
     // The shell asks, and answers with the record as it stands.
-    return holdsAll((await cap.setGrant(id, grant, optional)).optional_granted) ? 'granted' : 'declined'
+    const optional = [...new Set([...row.installed.optional_granted, ...add])]
+    return holdsAll((await cap.setGrant(id, [...row.installed.grant], optional)).optional_granted) ? 'granted' : 'declined'
   }
 
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- host refusal: the page shows its English explanation as written (D35)
   if (sheetOpen) throw new PluginError('confirmation_open', 'Another confirmation is already open. Answer it first, then try again.')
-  if (cap.grantLines === undefined) throw new PluginError('unsupported', 'This build of Hew cannot say what a permission would allow.')
-  const lines = await cap.grantLines(id, grant, optional)
-  const consent: ConsentPayload = {
-    id,
-    name: displayName(row.manifest, lang),
-    version: row.installed.version,
-    permissions: [],
-    optional: [],
-    warnings: [],
-    on_startup: false,
-    shows_windows: false,
-    activation_reason: null,
-    signer: null,
-    unsigned: false,
-    source: row.installed.source,
-    replaces: null,
-    update: null,
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- host refusal: the page shows its English explanation as written (D35)
+  if (cap.grantLines === undefined) throw new PluginError('unsupported', 'This build of Hew cannot say what a permission would allow.', { what: 'permission' })
+  let shown = row
+  let want = add
+  // What was shown is what is written: a plugin that changed while the person
+  // decided is asked about again, as it is now.
+  for (;;) {
+    const grant = [...shown.installed.grant]
+    const optional = [...new Set([...shown.installed.optional_granted, ...want])]
+    const lines = await cap.grantLines(id, grant, optional)
+    const consent: ConsentPayload = {
+      id,
+      name: displayName(shown.manifest, lang),
+      version: shown.installed.version,
+      permissions: [],
+      optional: [],
+      warnings: [],
+      on_startup: false,
+      shows_windows: false,
+      activation_reason: null,
+      signer: null,
+      unsigned: false,
+      source: shown.installed.source,
+      replaces: null,
+      update: null,
+    }
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- host refusal: the page shows its English explanation as written (D35)
+    if (sheetOpen) throw new PluginError('confirmation_open', 'Another confirmation is already open. Answer it first, then try again.')
+    if (cancelled()) return 'declined'
+    if (!(await askOnSheet(consent, lines, signal))) return 'declined'
+    const now = (await inst.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
+    if (cancelled()) return 'declined'
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- host refusal: the page shows its English explanation as written (D35)
+    if (now === undefined || now.kind !== 'installed') throw new PluginError('not_installed', 'The plugin is not installed.', { id })
+    if (recordFingerprint(now.installed) === recordFingerprint(shown.installed)) {
+      return holdsAll((await cap.setGrant(id, grant, optional)).optional_granted, want) ? 'granted' : 'declined'
+    }
+    // Names it no longer declares are dropped from the request.
+    want = want.filter((n) => (now.manifest.optionalPermissions ?? []).includes(n))
+    if (want.length === 0) return 'declined'
+    if (holdsAll(now.installed.optional_granted, want)) return 'granted'
+    shown = now
   }
-  if (sheetOpen) throw new PluginError('confirmation_open', 'Another confirmation is already open. Answer it first, then try again.')
-  if (cancelled()) return 'declined'
-  if (!(await askOnSheet(consent, lines, signal))) return 'declined'
-  // What was shown is what is written, or nothing is.
-  const now = (await inst.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
-  if (cancelled()) return 'declined'
-  if (now === undefined || now.kind !== 'installed' || recordFingerprint(now.installed) !== recordFingerprint(row.installed)) {
-    throw new PluginError('plugin_changed', 'This plugin changed while you were deciding. Check it, then try again.')
-  }
-  return holdsAll((await cap.setGrant(id, grant, optional)).optional_granted) ? 'granted' : 'declined'
 }
 
 /** The web's answer to a running plugin that asks for more

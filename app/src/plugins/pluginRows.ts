@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin install copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * What a screen that lists installed plugins does with them (Settings >
  * Plugins, and the Shop Mode sheet): the rows with their icons and names, the
@@ -7,25 +6,55 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import { pruneDevProblems, seedDevProblems } from './devProblems'
-import { GONE_LINE, offerOf, offerSpeaks, stageable, usePluginList } from './indexList'
+import { GONE_LINE, goneLine, offerOf, offerSpeaks, stageable, usePluginList } from './indexList'
 import { errorText, logRefusal, PluginError, toPluginError } from './pluginError'
-import { permissionText } from './permissionCopy'
-import { displayName } from './pluginText'
+import { permissionText, withoutNetwork } from './permissionCopy'
+import { cleanText, displayName } from './pluginText'
 import type { PluginLang } from './contributionView'
 import { LANG_OVERRIDE_KEY, type LangEnv } from './langEnv'
 import { loadPluginLang } from './pluginLangLoad'
 import { isLocaleTag, MAX_CATALOG_BYTES, type LocalesDecl, type Messages } from './pluginLocale'
-import type { Installed, Listed, PendingView, PluginInstaller, PluginManifest } from './types'
+import { blockOf, type Installed, type Listed, type PendingView, type PluginInstaller, type PluginManifest } from './types'
+import { useHeldPending } from './useHeldPending'
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
 
 /** The desktop shell's refusals for a "no" in its own confirmation. */
 export const DECLINED: ReadonlySet<string> = new Set(['rollback_declined', 'enable_declined', 'uninstall_declined', 'developer_mode_declined'])
 
-/** Refusals that are advice, not failures: shown as a plain notice. */
-export const NOTICES: Readonly<Record<string, string>> = {
-  confirmation_open: 'Another confirmation is already open. Answer it first, then try again.',
-  plugin_changed: 'This plugin changed while you were deciding. Check it, then try again.',
+/** A control pressed just as its plugin changed elsewhere says nothing: the
+ *  row is read again and shows what is so. `confirmation_open` is one too, as
+ *  the shell brings its open question forward. */
+export const QUIET: ReadonlySet<string> = new Set(['confirmation_open'])
+const SWITCH_RACES: ReadonlySet<string> = new Set([...QUIET, 'not_installed', 'dependency_missing'])
+const ROLLBACK_RACES: ReadonlySet<string> = new Set([
+  ...SWITCH_RACES,
+  'no_previous_version',
+  'dependency_cycle',
+  'command_name_taken',
+  'hew_version_unsupported',
+  'blocked',
+  'install_blocked',
+])
+
+/** The ids a `dependency_missing` refusal names in its text. The kernel
+ *  writes each as `id range` (installed.rs check_requires), and a range may
+ *  hold ", " between comparators (">=1.2.0, <2.0.0"), so a piece that starts
+ *  like a comparator continues the entry before it. */
+function missingIn(text: string): string[] | undefined {
+  const found = /needs other plugins first: (.+)\.$/.exec(text)
+  if (found === null) return undefined
+  const ids: string[] = []
+  for (const piece of found[1].split(', ')) {
+    // A range split at its comma ("<2.0", "2.0") continues the entry before
+    // it. A plugin id may start with a digit ("3dtools.example"), so only a
+    // comparator or a bare dotted version counts as a continuation.
+    if (ids.length > 0 && /^(?:[<>=~^*]|\d+(?:\.\d+)*$)/.test(piece)) continue
+    ids.push(piece.split(' ')[0])
+  }
+  return ids
 }
 
 /** Whether a manifest declares a window, which needs no permission, so the
@@ -43,7 +72,10 @@ function declaresWindow(manifest: PluginManifest): boolean {
 /** `onStage` runs as an install begins (the pane closes its menu). */
 export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?: () => void) {
   const [items, setItems] = useState<Listed[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // The refusal at the top; `missing` names the plugins it needs.
+  const [problem, setProblem] = useState<{ text: string; missing?: string[] } | null>(null)
+  const error = problem?.text ?? null
+  const setError = useCallback((text: string | null): void => setProblem(text === null ? null : { text }), [])
   const [notice, setNoticeText] = useState<string | null>(null)
   // A notice about one plugin's review or folder is tied to that plugin and
   // the state it was raised in; a change of either ends it.
@@ -56,6 +88,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
   // Changes under way that `busy` does not cover (switch, uninstall, rollback).
   const [running, setRunning] = useState(0)
   const [pending, setPending] = useState<PendingView | null>(null)
+  const held = useHeldPending(inst, pending?.token)
   const [sheetBusy, setSheetBusy] = useState(false)
   const [sheetError, setSheetError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
@@ -82,7 +115,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
       setError(errorText(e))
       setItems((cur) => cur ?? [])
     }
-  }, [inst])
+  }, [inst, setError])
 
   useEffect(() => {
     void refresh()
@@ -168,13 +201,38 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
   }, [items, inst, langEnv, localeTick])
 
   const list = usePluginList(inst)
+  // A list that comes to block an earlier version, or lifts that block,
+  // changes no record, so the rows are read again for their `rollback_block`.
+  const blockedPrevious = (list.view?.installed ?? []).flatMap((e) => (e.previousBlocked ? [e.id] : [])).join(' ')
+  const blockedSeen = useRef(blockedPrevious)
+  useEffect(() => {
+    if (blockedSeen.current === blockedPrevious) return
+    blockedSeen.current = blockedPrevious
+    void refresh()
+  }, [blockedPrevious, refresh])
+
   // One change at a time: a stage, a commit or a fetch holds every control
   // that would start another.
   const working = busy || sheetBusy || list.fetching
 
+  // The names this screen has seen, so a requirement that has since been
+  // uninstalled is still named (a "Needs" line) when it was known here.
+  const seenNames = useRef(new Map<string, string>())
+  useEffect(() => {
+    for (const l of items ?? []) {
+      if (l.kind === 'installed') seenNames.current.set(l.installed.id, displayName(l.manifest, langs[l.installed.id]))
+    }
+    for (const p of list.view?.plugins ?? []) {
+      const name = cleanText(p.name, 100)
+      if (name !== '') seenNames.current.set(p.id, name)
+    }
+  }, [items, langs, list.view])
+
   const nameOf = (id: string): string => {
     const found = items?.find((l) => l.kind === 'installed' && l.installed.id === id)
-    return found?.kind === 'installed' ? displayName(found.manifest, langs[id]) : id
+    if (found?.kind === 'installed') return displayName(found.manifest, langs[id])
+    const listed = list.view?.plugins.find((p) => p.id === id)
+    return (listed === undefined ? '' : cleanText(listed.name, 100)) || seenNames.current.get(id) || id
   }
 
   const stage = async (run: () => Promise<PendingView | null>, id?: string): Promise<void> => {
@@ -190,7 +248,10 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
       }
     } catch (e) {
       logRefusal(e, id)
-      setError(errorText(e))
+      // The sentence is worded in the app language; the ids come from the
+      // kernel's English, which is the only text that names them.
+      const { refusal, message } = toPluginError(e)
+      if (!QUIET.has(refusal)) setProblem({ text: errorText(e), missing: refusal === 'dependency_missing' ? missingIn(message) : undefined })
     } finally {
       setBusy(false)
     }
@@ -221,7 +282,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
       // the line goes at the top.
       if (!stageable(after)) {
         if (!offerSpeaks(after)) {
-          setError(GONE_LINE)
+          setError(goneLine())
           logGone(id)
         }
         return null
@@ -245,12 +306,12 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
       const review = pending.consent.review === true
       setPending(null)
       // The desktop asks once more in a native dialog; a "no" there installs nothing.
-      if (record === null) setNotice(review ? 'Nothing was changed.' : 'Nothing was installed.')
+      if (record === null) setNotice(review ? i18n._(msg`Nothing was changed.`) : i18n._(msg`Nothing was installed.`))
       await refresh()
       await list.reload()
     } catch (e) {
       logRefusal(e)
-      setSheetError(errorText(e))
+      if (!held.lostBy(e) && !QUIET.has(toPluginError(e).refusal)) setSheetError(errorText(e))
     } finally {
       setSheetBusy(false)
     }
@@ -266,7 +327,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
     if (token !== undefined) inst.commit(token, false).catch(() => undefined)
   }
 
-  const run = async (work: () => Promise<void>, id?: string): Promise<void> => {
+  const run = async (work: () => Promise<void>, id?: string, quiet: ReadonlySet<string> = QUIET): Promise<void> => {
     setError(null)
     setNotice(null)
     setRunning((n) => n + 1)
@@ -276,59 +337,110 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
       // A "no" in the shell's own confirmation is an answer, not a failure.
       logRefusal(e, id)
       const refusal = toPluginError(e).refusal
-      if (NOTICES[refusal] !== undefined) setNotice(NOTICES[refusal])
-      else if (!DECLINED.has(refusal)) setError(errorText(e))
+      if (!quiet.has(refusal) && !DECLINED.has(refusal)) setError(errorText(e))
     }
     await refresh()
     setRunning((n) => n - 1)
+  }
+
+  const openTurnOn = (l: Extract<Listed, { kind: 'installed' }>): void => {
+    setConfirming(null)
+    setRollingBack(null)
+    setTurningOn({
+      id: l.installed.id,
+      name: displayName(l.manifest, langs[l.installed.id]),
+      lines: withoutNetwork(l.manifest.permissions).map((p) => permissionText(p)),
+      showsWindows: declaresWindow(l.manifest),
+      shown: recordFingerprint(l.installed),
+    })
+  }
+
+  /** The plugin as the store holds it now, for a question to be asked again. */
+  const installedNow = async (id: string): Promise<Extract<Listed, { kind: 'installed' }> | undefined> => {
+    const found = (await inst.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
+    return found?.kind === 'installed' ? found : undefined
+  }
+
+  /** A web question whose plugin changed under it: `askAgain` with what is so
+   *  now. Nothing is applied from the old answer. */
+  const reasking = async (change: () => Promise<void>, askAgain: () => Promise<void>): Promise<void> => {
+    try {
+      await change()
+    } catch (e) {
+      if (toPluginError(e).refusal !== 'plugin_changed') throw e
+      await askAgain()
+    }
   }
 
   // On the web the pane asks before turning a plugin on, as the desktop shell
   // does in its own dialog; turning one off asks nothing.
   const askToggle = (l: Extract<Listed, { kind: 'installed' }>, enabled: boolean): Promise<void> => {
     if (enabled && inst.tier === 'web') {
-      setConfirming(null)
-      setRollingBack(null)
-      setTurningOn({
-        id: l.installed.id,
-        name: displayName(l.manifest, langs[l.installed.id]),
-        lines: (l.manifest.permissions ?? []).map((p) => permissionText(p)),
-        showsWindows: declaresWindow(l.manifest),
-        shown: recordFingerprint(l.installed),
-      })
+      openTurnOn(l)
       return Promise.resolve()
     }
     return toggle(l.installed.id, enabled)
   }
 
   const toggle = (id: string, enabled: boolean, shown?: string): Promise<void> =>
-    run(async () => {
-      const also = shown === undefined ? await inst.setEnabled(id, enabled) : await inst.setEnabled(id, enabled, shown)
-      if (also.length > 0) {
-        setNotice(`Turning off ${nameOf(id)} also turned off ${also.map(nameOf).join(', ')}, because they need it.`)
-      }
-    }, id)
+    run(
+      () =>
+        reasking(
+          async () => {
+            const also = shown === undefined ? await inst.setEnabled(id, enabled) : await inst.setEnabled(id, enabled, shown)
+            if (also.length > 0) {
+              const name = nameOf(id)
+              const others = also.map(nameOf).join(', ')
+              setNotice(i18n._(msg`Turning off ${name} also turned off ${others}, because they need it.`))
+            }
+          },
+          async () => {
+            const now = await installedNow(id)
+            // Already on, gone, or no longer able to be turned on: the row says so.
+            if (now === undefined || now.installed.enabled || blockOf(now.installed) !== null || (now.enable_block ?? null) !== null) return
+            openTurnOn(now)
+          },
+        ),
+      id,
+      SWITCH_RACES,
+    )
 
   // On the web the pane asks first and lists what the earlier version can do;
   // on the desktop the shell asks in its own dialog.
-  const askRollback = (current: Installed): Promise<void> =>
-    run(async () => {
-      const id = current.id
-      if (inst.previous === undefined) {
-        await inst.rollback(id)
-        return
-      }
-      const prev = await inst.previous(id)
-      setConfirming(null)
-      setTurningOn(null)
-      setRollingBack({
-        id,
-        version: prev.installed.version,
-        lines: (prev.manifest.permissions ?? []).map((p) => permissionText(p)),
-        showsWindows: declaresWindow(prev.manifest),
-        shown: rollbackFingerprint(current, prev.installed),
-      })
-    }, current.id)
+  const openRollback = async (current: Installed): Promise<void> => {
+    const id = current.id
+    if (inst.previous === undefined) {
+      await inst.rollback(id)
+      return
+    }
+    const prev = await inst.previous(id)
+    setConfirming(null)
+    setTurningOn(null)
+    setRollingBack({
+      id,
+      version: prev.installed.version,
+      lines: withoutNetwork(prev.manifest.permissions).map((p) => permissionText(p)),
+      showsWindows: declaresWindow(prev.manifest),
+      shown: rollbackFingerprint(current, prev.installed),
+    })
+  }
+
+  const askRollback = (current: Installed): Promise<void> => run(() => openRollback(current), current.id, ROLLBACK_RACES)
+
+  /** The web's yes to "Go back to …?". */
+  const rollBack = (id: string, shown: string): Promise<void> =>
+    run(
+      () =>
+        reasking(
+          async () => void (await inst.rollback(id, shown)),
+          async () => {
+            const now = await installedNow(id)
+            if (now !== undefined && now.previous_version !== null) await openRollback(now.installed)
+          },
+        ),
+      id,
+      ROLLBACK_RACES,
+    )
 
   const askRemove = (id: string): void => {
     setTurningOn(null)
@@ -336,10 +448,17 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
     setConfirming(id)
   }
 
-  const remove = (id: string): Promise<void> =>
+  /** `shown`, on the web, is the dependents the question named. */
+  const remove = (id: string, shown?: readonly string[]): Promise<void> =>
     run(async () => {
       setConfirming(null)
-      await inst.uninstall(id)
+      await reasking(
+        () => (shown === undefined ? inst.uninstall(id) : inst.uninstall(id, shown)),
+        async () => {
+          await refresh()
+          askRemove(id)
+        },
+      )
     }, id)
 
   return {
@@ -355,6 +474,9 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
     running: running > 0,
     error,
     setError,
+    missing: problem?.missing,
+    lost: held.lost,
+    rollBack,
     notice,
     setNotice,
     noticeScope,

@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- picker options and plugin copy; English only until the feature graduates. */
 /**
  * A plugin's files and clipboard in a browser: the File System Access
  * pickers where there are some, else a download and a file input, and
@@ -11,6 +10,8 @@
  * original in place when a write fails.
  */
 
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import { MAX_OPEN_FILE_BYTES, MAX_OPEN_FILES, MAX_OPEN_PICK_BYTES, type OpenFilesRequest, type PluginClipboard, type PluginFiles, type SaveTargetRequest, type ViewPdfRequest } from './fileTypes'
 import { formatForName } from './fileRules'
 import { PluginError } from './pluginError'
@@ -60,19 +61,23 @@ const closedByPerson = (e: unknown): boolean => (e as { name?: unknown } | null)
 
 /** What the browser says when a picker comes too long after the click: its
  *  own activation has run out, though Hew's has not. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- browser error names, not text
 const STALE_CLICK = new Set(['SecurityError', 'NotAllowedError'])
 
 const staleClick = (): PluginError =>
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal a plugin's code reads
   new PluginError('no_user_activation', 'The browser shows a file dialog only right after a click, and that click was too long ago. Ask again after the person acts in the plugin.')
 
 /** The error a picker threw, as the plugin is to hear it. */
 const pickerError = (e: unknown): unknown => (STALE_CLICK.has(String((e as { name?: unknown } | null)?.name)) ? staleClick() : e)
 
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal a plugin's code reads
 const tooLarge = (): PluginError => new PluginError('files_too_large', 'A file the person picked is too large.')
 
 /** Reads `files`, after holding their sizes to the limits: nothing is read
  *  of a pick that is too much. */
 async function readFiles(files: readonly PickedFile[]): Promise<{ name: string; bytes: ArrayBuffer }[]> {
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal a plugin's code reads
   if (files.length > MAX_OPEN_FILES) throw new PluginError('files_too_many', 'Too many files were picked.')
   let total = 0
   for (const file of files) {
@@ -137,7 +142,7 @@ async function savePdf(pickers: Pickers, request: ViewPdfRequest): Promise<{ can
   try {
     handle = await pickers.showSaveFilePicker({
       suggestedName: request.name,
-      types: [pickerType('PDF', ['pdf'])],
+      types: [pickerType(i18n._(msg`PDF`), ['pdf'])],
       excludeAcceptAllOption: true,
     })
   } catch (e) {
@@ -212,6 +217,7 @@ export function webPluginFiles(): PluginFiles {
         if (closedByPerson(e)) return { cancelled: true }
         throw pickerError(e)
       }
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal a plugin's code reads
       if (handles.length > MAX_OPEN_FILES) throw new PluginError('files_too_many', 'Too many files were picked.')
       const files: PickedFile[] = []
       for (const handle of handles) files.push(await handle.getFile())

@@ -1,9 +1,9 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates. */
 /**
  * A folder plugin's state with its buttons, and what its window pages point
  * at outside the package. Everything a plugin wrote is shown as data.
  */
 
+import { t } from '@lingui/core/macro'
 import { folderState } from './folderState'
 import { noteStyle } from './confirmSheets'
 import { PathText } from './pathText'
@@ -29,7 +29,7 @@ export function FolderState({
   problem: string | undefined
   onReview: (id: string) => Promise<void>
 }) {
-  const state = folderState(row, devMode, problem)
+  const state = folderState(row, devMode, problem, rows.nameOf)
   if (state === null) return null
   return (
     <div data-plugin-folder-state="" style={{ marginTop: '4px' }}>
@@ -42,11 +42,11 @@ export function FolderState({
       {state.review && (
         <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
           <button type="button" disabled={rows.busy} style={buttonStyle(rows.busy, true)} onClick={() => void onReview(row.installed.id)}>
-            Review
+            {t`Review`}
           </button>
           {row.installed.enabled && (
             <button type="button" style={buttonStyle()} onClick={() => void rows.toggle(row.installed.id, false)}>
-              Turn Off
+              {t`Turn Off`}
             </button>
           )}
         </div>
@@ -57,13 +57,20 @@ export function FolderState({
 
 export function PageProblems({ references }: { references: string[] | undefined }) {
   if (references === undefined) return null
+  const more = references.length - MAX_REFERENCES_SHOWN
   return (
     <div data-plugin-page-problems="" style={{ marginTop: '4px' }}>
-      <div style={{ color: 'var(--text-primary, #eee)' }}>A window's page points outside the plugin's package. Windows load nothing from there.</div>
+      <div style={{ color: 'var(--text-primary, #eee)' }}>
+        {t`A window's page points outside the plugin's package. Windows load nothing from there.`}
+      </div>
       {references.slice(0, MAX_REFERENCES_SHOWN).map((reference) => (
-        <PathText key={reference} label="Address" value={reference} />
+        <PathText key={reference} label={t`Address`} value={reference} />
       ))}
-      {references.length > MAX_REFERENCES_SHOWN && <div style={noteStyle}>And {references.length - MAX_REFERENCES_SHOWN} more.</div>}
+      {references.length > MAX_REFERENCES_SHOWN && (
+        <div style={noteStyle}>
+          {t`And ${more} more.`}
+        </div>
+      )}
     </div>
   )
 }

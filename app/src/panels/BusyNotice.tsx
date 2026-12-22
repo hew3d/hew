@@ -6,22 +6,25 @@
  * that; `pulseBusy()` makes it flash to answer a blocked attempt.
  */
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
-import { getBusyPulse, subscribeBusyPulse, useBusy } from '../api/busyState'
+import { dismissAnnouncedBusy, getAnnouncedBusy, getBusyPulse, subscribeAnnouncedBusy, subscribeBusyPulse, useBusy } from '../api/busyState'
 import { useSheetZ } from './sheetZ'
 
 export function BusyNotice() {
   const busy = useBusy()
-  if (busy === null) return null
-  return <Notice name={busy.label ?? busy.pluginName} cancel={busy.cancel} />
+  const announced = useSyncExternalStore(subscribeAnnouncedBusy, getAnnouncedBusy, getAnnouncedBusy)
+  useEffect(() => dismissAnnouncedBusy, [])
+  if (busy !== null) return <Notice name={busy.label ?? busy.pluginName} cancel={busy.cancel} />
+  // A hold with no command of this window's to name or cancel.
+  return announced ? <Notice name={null} /> : null
 }
 
 /** The strip itself: one layer above the plugin sheets wherever they are
  *  drawn (over the full-window Settings page too), so a command that is
  *  asking the person something can always be cancelled. It looks for that
  *  page only while the strip is up. */
-function Notice({ name, cancel }: { name: string | null; cancel(): void }) {
+function Notice({ name, cancel }: { name: string | null; cancel?(): void }) {
   const { t } = useLingui()
   const zIndex = useSheetZ() + 1
   // Pulses from before this notice appeared are not its own.
@@ -54,9 +57,11 @@ function Notice({ name, cancel }: { name: string | null; cancel(): void }) {
       }}
     >
       <span>{name === null ? t`A plugin is working…` : t`${name} is working…`}</span>
-      <button type="button" onClick={() => cancel()}>
-        <Trans>Cancel</Trans>
-      </button>
+      {cancel !== undefined && (
+        <button type="button" onClick={() => cancel()}>
+          <Trans>Cancel</Trans>
+        </button>
+      )}
     </div>
   )
 }

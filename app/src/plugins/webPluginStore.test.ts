@@ -259,6 +259,36 @@ describe('updates, rollback', () => {
   })
 })
 
+describe('Roll back only names an earlier version', () => {
+  /** The version the installed row offers to roll back to. */
+  const offered = async (store: WebPluginStore): Promise<string | null | undefined> => {
+    const row = (await store.list())[0]
+    return row?.kind === 'installed' ? row.previous_version : undefined
+  }
+
+  it('offers none after rolling back, when what is kept is newer', async () => {
+    const { store } = setup()
+    for (const version of ['0.1.0', '0.1.1', '0.1.2']) await install(store, { version })
+    expect(await offered(store)).toBe('0.1.1')
+    expect((await store.rollback('com.example.one')).version).toBe('0.1.1')
+    expect(await offered(store)).toBeNull()
+  })
+
+  it('offers none after an older package is installed over a newer one', async () => {
+    const { store } = setup()
+    await install(store, { version: '0.1.2' })
+    await install(store, { version: '0.1.1' })
+    expect(await offered(store)).toBeNull()
+  })
+
+  it('offers none after the same version is installed again', async () => {
+    const { store } = setup()
+    await install(store, { version: '0.1.2' })
+    await install(store, { version: '0.1.2' })
+    expect(await offered(store)).toBeNull()
+  })
+})
+
 describe('previous and the commit recheck', () => {
   it('reads the version a rollback would restore, without changing anything', async () => {
     const { root, store } = setup()
@@ -297,12 +327,11 @@ describe('on, off, uninstall', () => {
     expect(l.kind === 'installed' && l.installed).toMatchObject({ enabled: true, startup_allowed: true })
   })
 
-  it('turns off the plugins that need the one turned off, and refuses to remove it while they run', async () => {
+  it('turns off the plugins that need the one turned off', async () => {
     const { store } = setup()
     await install(store, { id: 'com.example.base', name: 'Base' })
     await install(store, { id: 'com.example.mid', requires: [{ id: 'com.example.base', range: '*' }] })
     await install(store, { id: 'com.example.top', requires: [{ id: 'com.example.mid', range: '*' }] })
-    expect(await refusal(store.uninstall('com.example.base'))).toBe('dependency_missing')
     const also = await store.setEnabled('com.example.base', false)
     expect(also.sort()).toEqual(['com.example.mid', 'com.example.top'])
     const listed = await store.list()
@@ -330,7 +359,8 @@ describe('on, off, uninstall', () => {
     expect([...keys.keys()].sort()).toEqual(['hew.plugin.com.example.one-more/prefs', 'hew.settings.units'])
     expect(plugins.dirs.has('com.example.one')).toBe(false)
     expect([...staging.dirs.keys()]).toEqual([`com.example.one-more-${token}`])
-    expect(await refusal(store.uninstall('com.example.one'))).toBe('not_installed')
+    // Gone already: there is nothing left to refuse.
+    await expect(store.uninstall('com.example.one')).resolves.toBeUndefined()
   })
 })
 
@@ -408,7 +438,137 @@ describe('command names', () => {
     expect(failure?.message).toBe(
       'Another installed plugin already has a command named "com.acme.tool.run". Rename this plugin\'s command.',
     )
-    expect(await refusal(store.uninstall('com.acme.tool'))).toBe('not_installed')
+    expect((await store.list()).map((l) => (l.kind === 'installed' ? l.installed.id : l.id))).toEqual(['com.acme'])
+  })
+})
+
+describe('plugins that require other plugins', () => {
+  const needs = (id: string, range = '*') => ({ requires: [{ id, range }] })
+  const BASE = 'com.example.base'
+  const MID = 'com.example.mid'
+  const TOP = 'com.example.top'
+  const OFF = 'com.example.off'
+
+  const enabledById = async (store: WebPluginStore): Promise<Record<string, boolean>> =>
+    Object.fromEntries((await store.list()).flatMap((l) => (l.kind === 'installed' ? [[l.installed.id, l.installed.enabled]] : [])))
+
+  it('removes a required plugin, turning off its dependents, direct and through another', async () => {
+    const { root, store } = setup()
+    await install(store, { id: BASE })
+    await install(store, { id: OFF, ...needs(BASE) })
+    await store.setEnabled(OFF, false)
+    await install(store, { id: MID, ...needs(BASE) })
+    await install(store, { id: TOP, ...needs(MID) })
+    await install(store, { id: 'com.example.alone' })
+    const off = await textAt(root, `plugins/${OFF}/installed.json`)
+    await store.uninstall(BASE)
+    expect(await enabledById(store)).toEqual({ 'com.example.alone': true, [MID]: false, [OFF]: false, [TOP]: false })
+    expect(await textAt(root, `plugins/${OFF}/installed.json`)).toBe(off)
+  })
+
+  it('does not turn on a plugin whose requirement is off, until it is on', async () => {
+    const { root, store } = setup()
+    await install(store, { id: BASE })
+    await install(store, { id: MID, ...needs(BASE) })
+    await store.setEnabled(BASE, false)
+    const before = treeOf(root)
+    const record = await textAt(root, `plugins/${MID}/installed.json`)
+    await expect(store.setEnabled(MID, true)).rejects.toMatchObject({ refusal: 'dependency_missing', message: expect.stringContaining(BASE) })
+    expect(treeOf(root)).toEqual(before)
+    expect(await textAt(root, `plugins/${MID}/installed.json`)).toBe(record)
+    await store.setEnabled(BASE, true)
+    await store.setEnabled(MID, true)
+    expect((await enabledById(store))[MID]).toBe(true)
+  })
+
+  it('does not turn on a plugin whose requirement is not installed', async () => {
+    const { store } = setup()
+    await install(store, { id: BASE })
+    await install(store, { id: MID, ...needs(BASE) })
+    await store.setEnabled(BASE, false)
+    await store.uninstall(BASE)
+    expect(await refusal(store.setEnabled(MID, true))).toBe('dependency_missing')
+    expect((await enabledById(store))[MID]).toBe(false)
+  })
+
+  // The range itself is the kernel's to judge (`plugin_install_check`); the
+  // store must ask it rather than look for the id alone.
+  it('asks the kernel whether the requirement is met', async () => {
+    const wasm = fakeWasm()
+    let met = true
+    const check = wasm.plugin_install_check
+    wasm.plugin_install_check = (...args) => {
+      if (!met) throw 'INSTALL_DEPENDENCY_MISSING: This needs other plugins first: com.example.base ^1.'
+      check(...args)
+    }
+    const { store } = setup({ wasm })
+    await install(store, { id: BASE })
+    await install(store, { id: MID, ...needs(BASE, '^1') })
+    await store.setEnabled(MID, false)
+    met = false
+    expect(await refusal(store.setEnabled(MID, true))).toBe('dependency_missing')
+  })
+})
+
+describe('the row says why a plugin cannot be turned on', () => {
+  const BASE = 'com.example.base'
+  const MID = 'com.example.mid'
+
+  /** A kernel that judges a `^N` range by the major version. */
+  function wasmWithRanges(): PluginWasm {
+    const wasm = fakeWasm()
+    const check = wasm.plugin_install_check
+    wasm.plugin_install_check = (manifest, source, running, installed) => {
+      const { requires } = JSON.parse(manifest) as { requires?: { id: string; range: string }[] }
+      const rows = JSON.parse(installed) as { installed: { id: string; version: string } }[]
+      for (const r of requires ?? []) {
+        const have = rows.find((row) => row.installed.id === r.id)
+        if (have === undefined || (r.range.startsWith('^') && have.installed.version.split('.')[0] !== r.range.slice(1))) {
+          throw `INSTALL_DEPENDENCY_MISSING: This needs other plugins first: ${r.id} ${r.range}.`
+        }
+      }
+      check(manifest, source, running, installed)
+    }
+    return wasm
+  }
+
+  const block = async (store: WebPluginStore, id = MID): Promise<unknown> => {
+    const row = (await store.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
+    expect(row).toBeDefined()
+    return (row as unknown as { enable_block?: unknown }).enable_block ?? null
+  }
+  const needs = (names: string[], wrong_version: string[] = []) => ({ reason: 'needs_plugin', names, wrong_version })
+
+  async function pair() {
+    const { store } = setup({ wasm: wasmWithRanges() })
+    await install(store, { id: BASE })
+    await install(store, { id: MID, requires: [{ id: BASE, range: '^1' }] })
+    return store
+  }
+
+  it('names a requirement that is off or not installed, until it is on again', async () => {
+    const store = await pair()
+    await store.setEnabled(MID, false)
+    expect(await block(store)).toBeNull()
+    await store.setEnabled(BASE, false)
+    expect(await block(store)).toEqual(needs([BASE]))
+    await store.uninstall(BASE)
+    expect(await block(store)).toEqual(needs([BASE]))
+    await install(store, { id: BASE })
+    expect(await block(store)).toBeNull()
+  })
+
+  it('names a requirement at the wrong version apart, as the kernel judges it', async () => {
+    const store = await pair()
+    await store.setEnabled(MID, false)
+    await install(store, { id: BASE, version: '2.0.0' })
+    expect(await block(store)).toEqual(needs([], [BASE]))
+  })
+
+  it('gives none for a plugin that is on', async () => {
+    const store = await pair()
+    await install(store, { id: BASE, version: '2.0.0' })
+    expect(await block(store)).toBeNull()
   })
 })
 
@@ -434,6 +594,79 @@ describe('a rollback follows the install rules', () => {
     const before = treeOf(root)
     expect(await refusal(store.rollback('com.acme'))).toBe('dependency_missing')
     expect(treeOf(root)).toEqual(before)
+  })
+})
+
+describe('the row says why Roll back would fail', () => {
+  const commands = (...ids: string[]) => ({ contributes: { commands: ids.map((id) => ({ id, class: 'read_only', summary: 's' })) } })
+  const DEP = 'com.example.dep'
+
+  async function rowOf(store: WebPluginStore, id = 'com.acme') {
+    const row = (await store.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
+    return row as unknown as { previous_version: string | null; rollback_block?: unknown }
+  }
+  const reason = async (store: WebPluginStore) => (await rowOf(store)).rollback_block ?? null
+
+  /** The kernel refusing a manifest whose `hew` asks for a later Hew. */
+  function wasmWithHewCheck(): PluginWasm {
+    const wasm = fakeWasm()
+    const check = wasm.plugin_install_check
+    let later = false
+    wasm.plugin_hew_version_ok = () => !later
+    wasm.plugin_install_check = (manifest, ...rest) => {
+      if (later && (JSON.parse(manifest) as { hew?: string }).hew !== undefined) {
+        throw 'INSTALL_HEW_VERSION_UNSUPPORTED: This plugin needs Hew >=99, and this is Hew 1.5.0.'
+      }
+      check(manifest, ...rest)
+    }
+    return Object.assign(wasm, { downgrade: () => void (later = true) })
+  }
+
+  it('gives none when the earlier version can come back, and none without one', async () => {
+    const { store } = setup()
+    await install(store, { id: 'com.acme' })
+    expect(await reason(store)).toBeNull()
+    await install(store, { id: 'com.acme', version: '2.0.0' })
+    expect(await reason(store)).toBeNull()
+  })
+
+  it('needs_hew', async () => {
+    const wasm = wasmWithHewCheck() as PluginWasm & { downgrade(): void }
+    const { store } = setup({ wasm })
+    await install(store, { id: 'com.acme', hew: '>=99' })
+    await install(store, { id: 'com.acme', version: '2.0.0' })
+    // Hew is older now than the one the earlier version was installed under.
+    wasm.downgrade()
+    expect(await reason(store)).toEqual({ reason: 'needs_hew' })
+  })
+
+  it('needs_plugin, naming it, until it is installed again', async () => {
+    const { store } = setup()
+    await install(store, { id: DEP })
+    await install(store, { id: 'com.acme', requires: [{ id: DEP, range: '^1' }] })
+    await install(store, { id: 'com.acme', version: '2.0.0' })
+    await store.uninstall(DEP)
+    expect(await reason(store)).toEqual({ reason: 'needs_plugin', names: [DEP] })
+    await install(store, { id: DEP })
+    expect(await reason(store)).toBeNull()
+  })
+
+  it('command_name_taken, naming the command', async () => {
+    const { store } = setup()
+    await install(store, { id: 'com.acme', ...commands('tool.run') })
+    await install(store, { id: 'com.acme', version: '2.0.0' })
+    await install(store, { id: 'com.acme.tool', ...commands('run') })
+    expect(await reason(store)).toEqual({ reason: 'command_name_taken', name: 'com.acme.tool.run' })
+  })
+
+  it('has neither an earlier version nor a reason when the earlier copy cannot be read', async () => {
+    const { root, store } = setup()
+    await install(store, { id: 'com.acme' })
+    await install(store, { id: 'com.acme', version: '2.0.0' })
+    const previous = root.dirs.get('plugins')!.dirs.get('com.acme')!.dirs.get('previous')!
+    previous.files.delete('installed.json')
+    expect((await rowOf(store)).previous_version).toBeNull()
+    expect(await reason(store)).toBeNull()
   })
 })
 
@@ -856,7 +1089,7 @@ describe('swapping versions survives a failure at every step', () => {
     expect(listed).toHaveLength(1)
     const [l] = listed
     if (l.kind !== 'installed') throw new Error(`unreadable: ${JSON.stringify(l)}`)
-    return { current: l.installed.version, previous: l.previous_version }
+    return { current: l.installed.version, previous: (await env.store.previous(ID)).installed.version }
   }
 
   async function bothIntact(env: ReturnType<typeof setup>, arrangement: { current: string; previous: string }): Promise<void> {

@@ -46,6 +46,19 @@ export function formatNumber(value: number, opts: FormatNumberOptions = {}): str
   return formatNumberIn(intlLocale(), value, opts)
 }
 
+/** Compact count: 1234 → "1234", 56789 → "56.8k", 1234567 → "1.23M". */
+export function compactCount(n: number): string {
+  if (n >= 1_000_000) {
+    const m = formatNumber(n / 1_000_000, { fractionDigits: 2 })
+    return t({ comment: 'Compact count in millions, e.g. 1.23M triangles', message: `${m}M` })
+  }
+  if (n >= 10_000) {
+    const k = formatNumber(n / 1_000, { fractionDigits: 1 })
+    return t({ comment: 'Compact count in thousands, e.g. 56.8k triangles', message: `${k}k` })
+  }
+  return formatNumber(n, { grouping: false })
+}
+
 const relativeCache = new Map<string, Intl.RelativeTimeFormat>()
 
 /**

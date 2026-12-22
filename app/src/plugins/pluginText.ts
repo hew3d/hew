@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin install copy and identifiers; English only until the feature graduates. */
 /**
  * Plugin-written text, made safe to show. A manifest string can hide
  * characters or pass for Hew's own words, so anything the app shows that a
@@ -6,7 +5,11 @@
  * applies before it builds a consent payload.
  */
 
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
+import type { MessageDescriptor } from '@lingui/core'
 import type { PluginLang } from './contributionView'
+import type { BlockReason } from './hostCore'
 import type { LocalizableString, PluginManifest } from './types'
 
 /** What Rust's `char::is_whitespace` accepts (Unicode White_Space). Each
@@ -128,12 +131,33 @@ export function compareCodePoints(a: string, b: string): number {
  *  with the list's own reason; a damaged block has none. */
 export function blockedLine(reason: string): string {
   const why = cleanText(reason, MAX_BLOCK_REASON_CHARS)
-  return why === '' ? 'The Hew plugin list blocked this plugin.' : `The Hew plugin list blocked this plugin: ${why}`
+  return why === '' ? i18n._(msg`The Hew plugin list blocked this plugin.`) : i18n._(msg`The Hew plugin list blocked this plugin: ${why}`)
+}
+
+/** What a plugin that may not run now says of why, by the block's reason:
+ *  a stopped window's notice, and the toast of a click that could not run. */
+export const BLOCKED_LINES: Record<BlockReason, MessageDescriptor> = {
+  blocked: msg`The Hew plugin list blocked this plugin.`,
+  needs_developer_mode: msg`This plugin runs from a folder. To run it, turn on developer mode in Settings > Plugins.`,
+  needs_review: msg`This plugin's folder changed. Review the change in Library > Plugins.`,
+  folder_missing: msg`Hew can't find this plugin's folder.`,
+  main_missing: msg`Hew can't find this plugin's main file.`,
+}
+
+/** Why the host stopped a plugin that kept taking the keyboard: what its log
+ *  and the host's row say, in English. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- English for the log and the host's row; a window words it by STOPPED_NOTICE_LINES
+export const FOCUS_THEFT_REASON = 'took the keyboard while you were typing'
+
+/** The whole line a stopped window shows, by the reason its host gave. */
+export const STOPPED_NOTICE_LINES: Readonly<Record<string, MessageDescriptor>> = {
+  [FOCUS_THEFT_REASON]: msg`It took the keyboard while you were typing.`,
 }
 
 /** Where a plugin from the plugin list is published (INDEX-PLAN I52). */
 export function listedLine(reference: string): string {
-  return `From the Hew plugin list. Published at ${cleanText(reference, 256)}.`
+  const address = cleanText(reference, 256)
+  return i18n._(msg`From the Hew plugin list. Published at ${address}.`)
 }
 
 /** The longest block reason shown (`MAX_BLOCK_REASON_CHARS` in

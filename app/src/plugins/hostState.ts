@@ -29,6 +29,7 @@ const stateListeners = new Set<() => void>()
 const lines = new Map<string, ConsoleLine[]>()
 const changes = new Map<string, HostStateEntry[]>()
 const consoleListeners = new Map<string, Set<() => void>>()
+const failed = new Map<string, number>()
 
 const notify = (fns: Iterable<() => void>): void => {
   for (const fn of [...fns]) {
@@ -69,6 +70,17 @@ export function activity(id: string): readonly HostStateEntry[] {
   return changes.get(id) ?? []
 }
 
+/** The host reports how many commands of plugin `id` have failed. */
+export function noteFailures(id: string, count: number): void {
+  failed.set(id, count)
+  notify(stateListeners)
+}
+
+/** How many commands of plugin `id` have failed in this page. */
+export function failures(id: string): number {
+  return failed.get(id) ?? 0
+}
+
 /** Plugin `id`'s console lines, oldest first, at most `MAX_CONSOLE_LINES`. */
 export function consoleLines(id: string): readonly ConsoleLine[] {
   return lines.get(id) ?? []
@@ -100,5 +112,6 @@ export function resetHostState(): void {
   states = {}
   lines.clear()
   changes.clear()
+  failed.clear()
   notify(stateListeners)
 }

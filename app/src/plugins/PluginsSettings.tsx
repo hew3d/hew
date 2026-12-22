@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates. */
 /**
  * Settings > Plugins: what is installed, the way to the Library (where plugins
  * are managed), the check of the Hew plugin list, and on the desktop the
@@ -16,6 +15,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
+import { plural, t } from '@lingui/core/macro'
 import { useLingui } from '@lingui/react/macro'
 import { CHECK_SOURCES_HELP, CHECK_SOURCES_LABEL, setCheckSources, useCheckSources } from '../settings/checkSources'
 import { useStoredUpdateCount } from '../settings/pluginUpdateMark'
@@ -23,15 +23,22 @@ import { noteStyle } from './confirmSheets'
 import { pluginInstaller } from './installer'
 import { errorText, logRefusal, toPluginError } from './pluginError'
 import { useDevMode } from './pluginPaneState'
-import { DECLINED, NOTICES } from './pluginRows'
+import { DECLINED, QUIET } from './pluginRows'
 import { buttonStyle } from './styles'
 import type { Listed, PluginInstaller } from './types'
 
 
-const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+/** "N turned on · N updates": the counts, in one sentence. */
+function turnedOnText(on: number, updates: number): string {
+  const updateCount = plural(updates, { one: '# update', other: '# updates' })
+  return t`${on} turned on · ${updateCount}`
+}
 
-export function PluginsSettings({ installer, onManage }: {
+export function PluginsSettings({ installer, onManage, checkSwitch = true }: {
   installer?: PluginInstaller
+  /** False where the page around this section already has the switch for
+   *  checking sources. */
+  checkSwitch?: boolean
   /** Where Settings is drawn inside a document window: closes it and opens the
    *  Library on Plugins. Absent in the Settings window, which stays open and
    *  asks the shell for the Library window. */
@@ -90,8 +97,7 @@ export function PluginsSettings({ installer, onManage }: {
       // A "no" in the shell's own confirmation is an answer, not a failure.
       logRefusal(e)
       const refusal = toPluginError(e).refusal
-      if (NOTICES[refusal] !== undefined) setNotice(NOTICES[refusal])
-      else if (!DECLINED.has(refusal)) setError(errorText(e))
+      if (!QUIET.has(refusal) && !DECLINED.has(refusal)) setError(errorText(e))
     }
     await readDevMode()
   }
@@ -102,8 +108,7 @@ export function PluginsSettings({ installer, onManage }: {
   return (
     <div data-plugins-settings="" style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '44em' }}>
       <div style={noteStyle}>
-        Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what
-        you allowed when you installed it.
+        {t`Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it.`}
       </div>
 
       <div
@@ -119,18 +124,26 @@ export function PluginsSettings({ installer, onManage }: {
       >
         <div style={{ flex: 1, minWidth: 0 }}>
           {items === null ? (
-            error === null && <div style={noteStyle}>Loading…</div>
+            error === null && (
+              <div style={noteStyle}>
+                {t`Loading…`}
+              </div>
+            )
           ) : items.length === 0 ? (
-            <div style={noteStyle}>No plugins are installed.</div>
+            <div style={noteStyle}>
+              {t`No plugins are installed.`}
+            </div>
           ) : (
             <>
-              <div style={{ color: 'var(--text-primary, #eee)' }}>{count(items.length, 'plugin')} installed</div>
-              <div style={noteStyle}>{`${on} turned on · ${count(updates, 'update')}`}</div>
+              <div style={{ color: 'var(--text-primary, #eee)' }}>
+                {plural(items.length, { one: '# plugin installed', other: '# plugins installed' })}
+              </div>
+              <div style={noteStyle}>{turnedOnText(on, updates)}</div>
             </>
           )}
         </div>
         <button type="button" style={buttonStyle()} onClick={manage}>
-          Manage plugins…
+          {t`Manage plugins…`}
         </button>
       </div>
 
@@ -141,11 +154,15 @@ export function PluginsSettings({ installer, onManage }: {
       )}
       {notice !== null && <div role="status">{notice}</div>}
 
-      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-        <input type="checkbox" role="switch" aria-label={i18n._(CHECK_SOURCES_LABEL)} checked={checks} onChange={(e) => setCheckSources(e.target.checked)} />
-        <span>{i18n._(CHECK_SOURCES_LABEL)}</span>
-      </label>
-      <div style={noteStyle}>{i18n._(CHECK_SOURCES_HELP)}</div>
+      {checkSwitch && (
+        <>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+            <input type="checkbox" role="switch" aria-label={i18n._(CHECK_SOURCES_LABEL)} checked={checks} onChange={(e) => setCheckSources(e.target.checked)} />
+            <span>{i18n._(CHECK_SOURCES_LABEL)}</span>
+          </label>
+          <div style={noteStyle}>{i18n._(CHECK_SOURCES_HELP)}</div>
+        </>
+      )}
 
       {inst.tier === 'desktop' && inst.devMode !== undefined && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -153,14 +170,18 @@ export function PluginsSettings({ installer, onManage }: {
             <input
               type="checkbox"
               role="switch"
-              aria-label="Developer mode"
+              aria-label={t`Developer mode`}
               checked={devMode === true}
               disabled={devMode === null}
               onChange={(e) => void switchDevMode(e.target.checked)}
             />
-            <span>Developer mode</span>
+            <span>
+              {t`Developer mode`}
+            </span>
           </label>
-          <div style={noteStyle}>Run a plugin you are writing straight from its folder. Turn this on only if you write plugins.</div>
+          <div style={noteStyle}>
+            {t`Run a plugin you are writing straight from its folder. Turn this on only if you write plugins.`}
+          </div>
         </div>
       )}
     </div>

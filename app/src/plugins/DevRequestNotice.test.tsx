@@ -150,15 +150,15 @@ describe('DevRequestNotice', () => {
     expect(screen.queryByRole('region')).toBeNull()
   })
 
-  it('a request gone by the time of the click is said, and the notice looks again', async () => {
+  it('a request gone by the time of the click is not said, and the notice looks again', async () => {
     const f = fake(asked('/home/me/old'))
     f.inst.pickAndStage.mockRejectedValueOnce(new PluginError('request_gone', 'raw'))
     render(<DevRequestNotice installer={f.inst} placement="window" />)
     const region = await screen.findByRole('region')
     f.setWaiting(asked('/home/me/new', B))
     fireEvent.click(within(region).getByRole('button', { name: 'Choose Folder…' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('That request is no longer waiting.')
     await waitFor(() => expect(shownPath(screen.getByRole('region'))).toBe('/home/me/new'))
+    expect(screen.queryByRole('status')).toBeNull()
   })
 
   it('a cancelled picker or sheet installs nothing, and a request that came during the flow is shown after', async () => {
@@ -224,12 +224,15 @@ describe('DevRequestNotice', () => {
     await waitFor(() => expect(screen.queryByRole('region')).toBeNull())
   })
 
-  it('shows a refusal in the notice: another dialog as a plain notice, anything else as an error', async () => {
+  it('says nothing while another dialog is open, and shows any other refusal as an error', async () => {
     const f = fake(asked('/home/me/asked'))
     f.inst.pickAndStage.mockRejectedValueOnce(new PluginError('confirmation_open', 'raw'))
     render(<DevRequestNotice installer={f.inst} placement="window" />)
     fireEvent.click(within(await screen.findByRole('region')).getByRole('button', { name: 'Choose Folder…' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Another confirmation is already open.')
+    await waitFor(() => expect(f.inst.pickAndStage).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose Folder…' })).toBeEnabled())
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
     f.inst.pickAndStage.mockRejectedValueOnce(new PluginError('developer_mode_off', 'Turn on developer mode in Settings > Plugins to run a plugin from a folder.'))
     fireEvent.click(within(await screen.findByRole('region')).getByRole('button', { name: 'Choose Folder…' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Turn on developer mode in Settings > Plugins')

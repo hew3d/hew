@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- storage names and plugin copy; English only until the feature graduates. */
 /**
  * The mark and the notice for plugin updates (INDEX-PLAN I53, I54): the count
  * of installed plugins with an update, shared between windows through
@@ -8,6 +7,8 @@
  * which shared surfaces draw.
  */
 
+import { i18n } from '@lingui/core'
+import { msg, plural } from '@lingui/core/macro'
 import { UPDATES_EVENT, UPDATES_KEY } from '../settings/pluginUpdateMark'
 import { cleanText, MAX_NAME_CHARS } from './pluginText'
 import type { ToastShown } from '../preview/pluginUiTypes'
@@ -38,12 +39,25 @@ function readAnnounced(): Set<string> {
   }
 }
 
+/** The names of the plugins a notice shows, joined; `rest` counts the rest.
+ *  At most `MAX_NAMED` names are passed, so the shapes are written out. */
+function listText(named: string[], rest: number): string {
+  const [a = '', b = '', c = ''] = named
+  if (rest > 0) return i18n._(msg`${a}, ${b}, ${c} and ${plural(rest, { one: '# more', other: '# more' })}`)
+  if (named.length === 2) return i18n._(msg`${a} and ${b}`)
+  if (named.length === 3) return i18n._(msg`${a}, ${b} and ${c}`)
+  return a
+}
+
 function noticeText(entries: { name: string; version: string }[], platform?: 'shop'): string {
   const named = entries.slice(0, MAX_NAMED).map((e) => `${e.name} ${e.version}`)
   const rest = entries.length - named.length
-  if (rest > 0) named.push(`${rest} more`)
-  const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`
-  return `${list} ${entries.length === 1 ? 'is' : 'are'} available. Update in ${platform === 'shop' ? 'Settings' : 'Library'} > Plugins.`
+  const list = listText(named, rest)
+  const count = entries.length
+  if (platform === 'shop') {
+    return i18n._(msg`${list} ${plural(count, { one: 'is', other: 'are' })} available. Update in Settings > Plugins.`)
+  }
+  return i18n._(msg`${list} ${plural(count, { one: 'is', other: 'are' })} available. Update in Library > Plugins.`)
 }
 
 /** One toast for the `update` offers not announced yet. A version is

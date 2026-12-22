@@ -333,18 +333,22 @@ test('the focus is reported where it is: moves inside one shadow root, a closed 
     await expect.poll(undoToField).toBe(false)
   })
 
-  await test.step('a closed root made from markup is refused, where the boot script could not see its field; an open one is made', async () => {
+  await test.step('no root is made from markup, where the boot script could not see its field: the template stays a template', async () => {
     const declarative = (how: string, mode: string): Promise<string> =>
       frame.evaluate(([h, m]) => (window as unknown as { roots: { declarative(how: string, mode: string): string } }).roots.declarative(h, m), [how, mode] as const)
-    for (const how of ['setHTMLUnsafe', 'shadowSetHTMLUnsafe', 'parseHTMLUnsafe', 'nested']) {
-      expect(await declarative(how, 'closed'), how).toBe('NotSupportedError')
-      expect(await declarative(how, 'CLOSED'), how).toBe('NotSupportedError')
-      expect(await declarative(how, 'open'), how).toBe('made')
+    // `Document.parseHTMLUnsafe` is not in a window at all.
+    for (const mode of ['closed', 'CLOSED', 'open']) {
+      for (const how of ['setHTMLUnsafe', 'shadowSetHTMLUnsafe', 'nested']) expect(await declarative(how, mode), how).toBe('made')
+      expect(await declarative('parseHTMLUnsafe', mode)).toBe('TypeError')
+      const left = await frame.evaluate((m) => {
+        const dsd = document.querySelector(`#dsdhost-${m} #dsd`)!
+        return { root: dsd.shadowRoot, template: dsd.querySelector('template')?.hasAttribute('shadowrootmode') }
+      }, mode)
+      expect(left, mode).toEqual({ root: null, template: false })
     }
-    expect(await frame.evaluate(() => document.querySelector('#dsdhost-open #dsd')!.shadowRoot !== null)).toBe(true)
     for (const how of ['setHTMLUnsafe', 'parseHTMLUnsafe', 'nested']) {
       const svg = await frame.evaluate((h) => (window as unknown as { roots: { svgTemplate(how: string): string } }).roots.svgTemplate(h), how)
-      expect(svg, `SVG template, ${how}`).toBe('made')
+      expect(svg, `SVG template, ${how}`).toBe(how === 'parseHTMLUnsafe' ? 'TypeError' : 'made')
     }
   })
 

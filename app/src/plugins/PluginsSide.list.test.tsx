@@ -422,7 +422,7 @@ describe('selection and the detail pane (D24, listed)', () => {
     const { inst } = fake({ view: indexView({ plugins: [full()] }) })
     show(inst)
     const p = await selectListed(ALPHA)
-    for (const text of ['Alpha', '1.2.0 · By Alpha Author · MIT', 'Alpha does things.', 'What it can do', 'Read the whole model', 'May ask for later:', 'Pick and save files', 'It can change your model.']) {
+    for (const text of ['Alpha', '1.2.0 · By Alpha Author · MIT', 'Alpha does things.', 'What it can do', 'Read the model: every object, component, material, tag, and attribute', 'May ask for later:', 'Ask you to pick files, and save files you choose', 'It can change your model.']) {
       expect(p).toHaveTextContent(text)
     }
     expect(within(p).getByRole('link', { name: 'Homepage' })).toHaveAttribute('href', 'https://example.com/alpha')
@@ -637,8 +637,8 @@ describe('one entry per listed plugin (I49)', () => {
     expect(row.querySelector('img')).toBeNull()
     expect(inst.indexIcon).not.toHaveBeenCalled()
     const p = await selectListed(ALPHA)
-    expect(p).toHaveTextContent('Read the whole model')
-    expect(p).toHaveTextContent('Pick and save files')
+    expect(p).toHaveTextContent('Read the model: every object, component, material, tag, and attribute')
+    expect(p).toHaveTextContent('Ask you to pick files, and save files you choose')
     expect(p).toHaveTextContent('It can change your model.')
   })
 

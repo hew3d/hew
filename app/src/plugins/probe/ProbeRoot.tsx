@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { runNetArm, type NetArm, type NetReport } from './netRun'
 import { runProbe, type ProbeResults } from './probe'
 
 declare global {
@@ -6,6 +7,8 @@ declare global {
     __hew_probe?: { done: boolean; results?: ProbeResults }
     /** Re-runs rows on the mounted probe page (the offline row needs this). */
     __hew_probe_run?: (rows: string[]) => Promise<ProbeResults>
+    /** Runs the guarded arm of one network row; the driver's listener observes. */
+    __hew_net_run?: (arm: NetArm) => Promise<NetReport>
   }
 }
 
@@ -37,6 +40,7 @@ export function ProbeRoot() {
       outRef.current!.textContent = JSON.stringify(results, null, 2)
       return results
     }
+    window.__hew_net_run = (arm) => runNetArm(mountRef.current!, arm)
     window.__hew_probe = { done: false }
     void run(rows).then((results) => {
       window.__hew_probe = { done: true, results }

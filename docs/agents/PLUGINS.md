@@ -65,9 +65,15 @@ so.
 10. **Crash containment.** A background that throws, hangs, times out, or
     is killed produces a typed error on its in-flight requests, a notice,
     and no other effect. (Lands with the realm.)
-11. **Plugins make no network requests of their own.** All outbound
-    traffic goes through `hew.net.fetch`, which enforces the manifest's
-    host list in the host. (Lands with the network proxy.)
+11. **No permission gives a plugin the network.** A `network:` line is
+    refused when a package is staged, and `hew.net.fetch` does not exist.
+    A plugin's background has no way out on any engine measured. A
+    plugin's window is a web page, and its script can make some engines
+    contact a host of its choosing in ways Hew cannot stop from inside
+    the page; "What a window can still reach" says which engines, how
+    much can leave, and what was not measured. The one thing meant to
+    leave is an address the person reads in full and opens
+    (`hew.ui.open_url`).
 12. **An API major stays served for two years after its successor**,
     through an adapter.
 13. **Compute-then-commit is the default write pattern.** A plugin reads,
@@ -415,7 +421,7 @@ it makes that would change the document is refused `-32001` with
 and for anything else the plugin does meanwhile: a timer, an event
 listener, a window handler. Catch the refusal and try again once the
 command has ended, or make the change inside a `mutating` command; a
-handler that lets the refusal escape stops the plugin. While one of the
+handler that lets the refusal escape fails its command. While one of the
 plugin's `mutating` commands runs, writes are allowed and join that
 command's undo entry. Saving, exporting and changing the selection or the
 view are not model changes and are not refused.
@@ -1314,8 +1320,8 @@ as it runs.
 opens a window or whose command is declared `mutating`: Shop cannot change
 the model, and a plugin has no windows there. Toolbars and dock verbs do not
 appear in Shop. A command declared `read_only` that writes anyway is refused
-on the plugin's own grant, and a handler that does not catch that stops the
-plugin.
+on the plugin's own grant, and a handler that does not catch that fails its
+command.
 
 Plugin actions have no keyboard shortcuts.
 
@@ -1389,7 +1395,8 @@ has no access to Hew's page and no connection to the bus: it reaches
 `hew.*` commands through the plugin's background. Its `console` goes to the
 browser's developer tools only.
 
-A page is cut off from the network and from storage:
+A page is cut off from storage and, except as "What a window can still
+reach" says, from the network:
 
 - `fetch`, `XMLHttpRequest`, `sendBeacon`, WebSockets and every other
   request are refused by the frame's policy.
@@ -1401,7 +1408,8 @@ A page is cut off from the network and from storage:
 - A page cannot start a Worker: `new Worker`, a module Worker and
   `SharedWorker` all fail. Heavy work belongs in the background, which can
   start Workers and passes results to the page.
-- A page cannot make a frame of its own that escapes any of this.
+- A page has no frames, no `<link>` but a stylesheet and no
+  `<meta http-equiv>`: see "What a page's document may not hold".
 
 What a page should keep it asks its background to keep, with `hew.storage`.
 
@@ -1415,8 +1423,9 @@ Hew builds the page from the window's `html` file:
   woff woff2 ttf otf`) are inlined. A URL inside a stylesheet is relative
   to that stylesheet.
 - `<meta>`, `<base>`, `<iframe>`, `<object>`, `<embed>`, `<frame>` and
-  every `<link>` that is not a stylesheet are removed. Inline `on...=`
-  attributes do not run; use `addEventListener`.
+  every `<link>` that is not a stylesheet are removed, from the content of
+  a `<template>` too. Inline `on...=` attributes do not run; use
+  `addEventListener`.
 - `document.readyState` is already `complete` when the first script runs,
   and no `DOMContentLoaded` or `load` is fired for it.
 - `hew`, the theme tokens and the UI kit exist before the first script.
@@ -1430,12 +1439,107 @@ writes one line to the plugin's log. A missing image is dropped.
 context menu do nothing. A click on a link never navigates the page: a
 `#fragment` link scrolls to its target, an `http` or `https` link asks the
 person through "Opening a link", and any other link does nothing. A page
-that navigates itself from script is closed (`window_closed`, reason
-`host`). A file dropped on a plugin window is handled by Hew, as a drop
-anywhere else is.
+that navigates itself from script does not get the document it asked for.
+Where the engine shows an error page for the refused load (Chromium), Hew
+closes the window (`window_closed`, reason `host`); where the engine leaves
+the page as it was (Firefox), the window stays. A file dropped on a plugin
+window is handled by Hew, as a drop anywhere else is.
 
 In developer mode Library > Plugins checks each window's page and lists
 references that point outside the package.
+
+### What a page's document may not hold
+
+Three things reach the network, or a document without Hew's boot script,
+without asking the frame's policy first: a `<link>` that is not a stylesheet
+(`preconnect`, `dns-prefetch`, `modulepreload` and the like), a frame
+(`iframe`, `frame`, `frameset`, `object`, `embed`), and a
+`<meta http-equiv>`. A page can put none of them in its document from script
+either. Each thing Hew removes or refuses writes one line to the page's
+console, and the script goes on:
+
+- `document.createElement('iframe')` and the other frame names give an inert
+  `<hew-removed>` element. `customElements.define` with `extends` a frame
+  element throws.
+- A `<link>` takes no `rel` but exactly `stylesheet`, by any call, and a
+  `<meta>` takes no `http-equiv`. The call does nothing, and an element
+  already in the document leaves it.
+- `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe`,
+  `createContextualFragment` and `DOMParser` work, without those elements in
+  the result. `shadowrootmode` is taken off a `<template>`, so markup makes no
+  shadow root: call `attachShadow`. A root made there is never `clonable`.
+- A call that inserts a node (`appendChild`, `append`, `replaceWith`,
+  `Range.insertNode`, `table.caption = ...` and so on) does nothing at all
+  when what it is given holds one of them, or a `<link>` with no `rel` yet.
+  Set `rel` before you insert a stylesheet link.
+- `document.write`, `writeln` and `open` do nothing. Once a page has loaded
+  they would replace the document; build the page with the DOM instead.
+- Pasted markup that holds one of them comes in as plain text. A `<meta
+  charset>` or `<meta http-equiv="content-type">`, which many programs put on
+  the clipboard, does not count: that paste keeps its formatting.
+
+These are absent, so calling one throws a `TypeError`: `setHTML`,
+`Document.parseHTML`, `Document.parseHTMLUnsafe`, `XSLTProcessor`, and
+wherever the engine has them `appendHTML`, `prependHTML`, `beforeHTML`,
+`afterHTML`, `replaceWithHTML` and every `stream...HTML` form. The
+`...HTMLUnsafe` calls that stay take no options.
+
+Where the engine has Trusted Types the frame requires them, and Hew's boot
+script owns the one `default` policy: a page passes plain strings as usual,
+and `trustedTypes.createPolicy` throws. A library that makes a policy of its
+own must do without one when that fails.
+
+The known limits:
+
+- The guard runs in the same page as the plugin's code. It is written to
+  leave no way around it, but it is not a barrier the engine keeps. On the
+  Linux desktop the shell also turns link preconnect off, which is one.
+- `select[i] = option` and `select.options[i] = option` are handled by the
+  engine with no call Hew could stand in front of. An `<option>` that held a
+  forbidden element would go in that way. No call makes such an option.
+- Behind all of it Hew watches the document and every shadow root. If a
+  forbidden element is found there it is removed and the window is closed
+  (`window_closed`, reason `host`), with a line in the plugin's log: "the
+  window main closed: its page held a <link> that a plugin window may not
+  have". By then a link hint may already have connected.
+- Name lookups have not been observed on any engine in a run whose
+  control proved a lookup would have been seen. In one Chromium run with the
+  machine's resolver replaced, a script-made preconnect, `dns-prefetch`,
+  `prerender`, a frame and a remote self-navigation each caused a
+  lookup, before the guard existed. It has not been repeated with the
+  guard.
+- macOS and Windows: no route above has been measured in the desktop
+  app, and neither engine documents a switch for link hints.
+
+### What a window can still reach
+
+**On the web app in Chromium, a window's script can still open connections to
+a host of its choosing.** `location.href = 'https://<any name>/'`, `assign`
+and `replace` are refused by the policy of Hew's own page, but Chromium
+connects to the host before it refuses. No request is sent: no path, query or
+body leaves. What does leave is the host name, in the name lookup and, for an
+`https` address, in the TLS hello, and the port. A script can put data of its
+own, the model included, into that name.
+
+It is not small. A name holds up to 253 characters, and in the measured run
+one window connected to 500 addresses from a single loop before Hew closed
+it. `hew.ui.open` needs no click, so the background can open the window
+again; 40 openings in 20 seconds all connected. The person sees the window
+close (or flash) and a line in the plugin's log, "the window main closed: it
+left its page". Hew does not stop the plugin.
+
+Nothing in the page can prevent it: `location` cannot be replaced, the
+`navigation` object's `navigate` event does not fire in a window, and
+tightening the host page's `frame-src` (measured with `'none'` and `'self'`)
+does not stop the connection. Firefox, measured in the web app, and WebKit and
+the Linux desktop, measured in the probe with a single navigation, connect to
+nothing. macOS, Windows and Safari have not been measured.
+
+What the host page's policy does stop is every such document and request: it
+allows no frame but Hew's own origin, so a window cannot turn into a `data:`,
+`blob:` or remote document, which would run with no guard. No Hew page policy
+may admit a frame from anywhere else. On the web build a window can also send
+one request to Hew's own origin, with a query it chose.
 
 ### Talking to the background
 
@@ -1549,11 +1653,27 @@ When a sheet Hew showed for the window closes, the focus goes back into
 the window it came from.
 
 Hew finds the focused field inside shadow roots, closed ones included,
-only when the root was made with `attachShadow`. Markup that would make a
-closed root by the parser (`<template shadowrootmode="closed">` given to
-`setHTMLUnsafe`, `Document.parseHTMLUnsafe`, `setHTML` or
-`Document.parseHTML`) is refused with a `NotSupportedError`; open ones are
-made as usual.
+only when the root was made with `attachShadow`, which is the only way to
+make one in a plugin window (see "What a page's document may not hold").
+
+A press that arrives with no pointer position before it, which only a test
+driver makes, lands on Hew's shield and opens the window; the next press
+reaches the page. A window that opens, moves, resizes or comes to the front
+under a pointer that is resting is hovered without a move, so the first press
+on it reaches the page.
+
+**The first touch is a known limit for 1.6.0.** On a touchscreen, the first
+tap into a plugin window that is not in use gives the page `mousedown`,
+`mouseup` and `click`, and no pointer or touch events. The tap opens the
+window, and the second tap is a whole press, with `pointerdown` as well. A
+touch is hit-tested once, at `touchstart`, and nothing under a resting finger
+opens the window first, so the shield takes it. The limit comes back each
+time the person returns to the window from the model. Plugin windows do not
+open in Shop Mode. Measured on Chromium only.
+
+For authors: act on `click`. A control that acts on `pointerdown` or
+`touchstart` alone does nothing on that first tap. The UI kit's
+`<hew-button>` and the example windows act on `click`.
 
 ### Asking the person
 
@@ -3155,6 +3275,9 @@ the plugin's lines newest first (`plugin_console_read` and the
 `plugins-console` hint on the desktop; the host's last 500 on the web),
 each cleaned, cut to 1,000 characters and shown as wrapped text in its own
 block, with "Clear view", which only empties what the page shows. Activity
+says how many of the plugin's commands have failed, when any have (in this
+page on the web; on the desktop summed over the windows open now, read with
+`plugin_failures_read`), and
 lists the plugin's changes of state newest first in plain words
 (`plugin_activity_read`; on the web the changes the page saw while
 Library > Plugins was open). This data is read through `app/src/plugins/paneData.ts`.
@@ -3181,7 +3304,9 @@ hew-cli events --live --filter plugin_state
   `detail` of the `plugin_state` event (`{plugin, state: "crashed",
   detail}`), which `hew-cli events` prints as it happens. The `reason:
   "crashed"` a caller sees on a command that was in flight is something
-  else: it says the plugin stopped while handling the call, not why.
+  else: it says the plugin could not finish the call, not why. A command
+  that throws, rejects, or returns what cannot be sent answers it and fails
+  alone: the plugin keeps running, and the reason is on its console.
   `hew-cli plugin list` and `hew.plugin.list` say whether a plugin is
   installed and turned on, not whether it is running, so use the
   activity list for that.
@@ -3346,6 +3471,15 @@ reported, or `null`), so Library > Plugins can show a crashed plugin as stopped.
 `plugin_activity_read {id}` answers the entries, newest first. On the
 web Library > Plugins reads the host's state directly.
 
+**Failed commands.** A host counts, in memory, the commands each plugin has
+answered as failed (an uncaught error, a result that cannot be sent or is
+too large); a refusal, a timeout and a stop are not counted, and no count
+stops a plugin. On the desktop it sends the count with
+`plugin_report_failures {id, count}`, at most once a second per plugin. The
+shell keeps the last count of each window until the window closes or its
+page starts again, tells every window `plugins-state` when one changes, and
+`plugin_failures_read {id}` answers their sum.
+
 **Console.** Each window's host sends a plugin's console lines to the
 shell about once a second with `plugin_console_append {id, lines:
 [{level, text, at}]}`: at most 64 lines a call (`too_many_lines`),
@@ -3434,19 +3568,54 @@ Installing a package over an installed id is an update. The installed
 copy moves to `previous/` (the copy before that is dropped), the new
 record keeps `enabled`, `data_version`, unknown fields, and the optional
 grants the new manifest still declares, and the sheet shows what is new
-since the accepted grant. "Roll back to <version>" appears when
-`previous/` exists and swaps the two, so a second rollback goes forward
-again. Roll back is disabled, with "The Hew plugin list blocked version
+since the accepted grant. "Roll back to <version>" appears when the
+version in `previous/` is earlier than the installed one (semver
+precedence), and swaps the two. After a rollback, or after an older or the
+same version is installed over a plugin, what `previous/` holds is not
+earlier, so no button is shown; only one earlier version is kept. The way
+back to the newer version is Update, when the plugin list offers it, or
+installing the file or folder again. Roll back is disabled, with "The Hew plugin list blocked version
 <v>.", while the list blocks the previous version. The version coming
 back follows the install rules, checked
 against what is installed now before anything moves (on the desktop
 before the person is asked): its `hew` range (`hew_version_unsupported`),
 what it requires (`dependency_missing`, `dependency_cycle`), and no
 command name another installed plugin has (`command_name_taken`). Turning a plugin off also turns off every enabled plugin that
-requires it, and Library > Plugins names them. Uninstall asks first, is refused
-while an enabled plugin requires the one being removed, and removes
+requires it, and Library > Plugins names them. A plugin whose required
+plugin is missing, off or at a version outside the range it asks for
+cannot be turned on: its switch is disabled and names what it needs. Uninstall
+asks first, names every enabled plugin that requires the one being removed,
+directly or through another, turns those off, and removes
 `plugin-data/<id>/` first, then the folder (its saved data included), any
 staging entry, and the plugin's `hew.plugin.<id>/` settings keys.
+
+**An update while the plugin's commands run.** Replacing an installed
+package (an update, a reinstall, a roll back) does not fail a call that
+meets it. A call that has not yet been handed to the old version is
+served by the new one, if the new manifest declares the command with the
+same class and the call's params pass the new schema; otherwise it is
+answered `plugin_unavailable`. A call already running in the old version
+finishes there before the old version is stopped, within its own
+timeout, and the calls its handler makes stay with the old version. No
+call runs twice. The exceptions and limits:
+
+- A developer-folder reload and `hew.plugin.reload` do not wait: a
+  running call ends `plugin_unavailable`, as the developer asked.
+- An update that takes a permission back does not wait either. The old
+  version stops at once.
+- If a running call outlives its timeout, the old version is stopped as
+  for a reload, not as a crash. A command the person clicked shows
+  "<name> was updated before this finished. Try it again."
+- A mutating call from the socket (`hew-cli`, MCP, another app) takes
+  the document before the host sees it. If the old version's running
+  command is read-only and then needs the document, the two wait on each
+  other until the old command's timeout ends it. The socket call is then
+  served by the new version. The busy notice shows meanwhile, with
+  Cancel. A call that arrives through the app does not have this limit:
+  it waits for the old version holding nothing.
+- While the old version finishes, a file it reads from its package is
+  the new package's file. A call that breaks on it fails as any failed
+  call does.
 
 On the desktop each of these that widens what a plugin may do, or
 removes it, is confirmed in a native dialog the shell builds from what
@@ -4015,6 +4184,7 @@ that need those are skipped or recorded as not exercised there.
 - Chromium, a plugin window's page: the frame policy's `webrtc 'block'` is ignored, and before Hew's lock a page could send text of its choosing to any address in WebRTC's connection checks. With `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` and `RTCIceCandidate` locked by the boot script, a listener received nothing, from the page, from a frame the page made, or from a Worker. The lock is the only barrier on this engine. WebKitGTK exposes no WebRTC to the page.
 - Linux WebKitGTK, a plugin window's page: a Worker started by the page had a working Cache API that was shared between plugins and outlived an uninstall, so a page starts no Workers on any engine (`worker-src 'none'` in the window's frame policy). A `<link rel="preconnect">` added by script opened a connection to a host of the page's choosing, sending nothing; the desktop app turns link preconnect off in its webviews, and refuses plugin windows where it cannot (WebKitGTK older than 2.42).
 - Chromium and Linux WebKitGTK, keyboard focus: `inert` on a frame does not stop the page's own `focus()`. Hew's boot script makes the focus calls do nothing while the window is not in use, returns any focus a page still takes, and stops the plugin the third time it takes it from the person's typing. Typing 30 characters into a Hew field against a page taking the focus every 20 ms: on the Linux desktop none reached the page in any run and 1 to 4 were lost to both; on Chromium at most 1 reached the page in 110 runs. The limit Hew holds to is 3 keys before the plugin is stopped.
+- A plugin window's script-made navigation to a remote address: Chromium (web) opens a TCP connection, with a TLS hello for `https`, and sends no request. Firefox (web), WebKit and the Linux desktop (probe) open none. A link hint, a frame and a `<meta http-equiv>` added by script, which before the window's guard reached the network (preconnect on Chromium, Firefox, WebKit and unguarded WebKitGTK; `prerender`, `<iframe>`, `<frame>` and meta refresh on Chromium), no longer do in the runs recorded. See "What a window can still reach" under "Windows".
 - macOS WKWebView: the three checks above (WebRTC, Workers and storage, keyboard focus) have not been run, so the macOS desktop app refuses to open plugin windows.
 - Cross-origin isolation is not used on any engine: the host sends no COOP/COEP, `hew.supports("wasm.threads")` is false everywhere, and a Worker is required on every engine (no `background.worker` fallback).
 

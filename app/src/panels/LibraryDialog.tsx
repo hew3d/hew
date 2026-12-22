@@ -1640,6 +1640,7 @@ export function LibraryDialog({
         onClick={variant === 'modal' ? (e) => e.stopPropagation() : undefined}
         role={variant === 'modal' ? 'dialog' : 'region'}
         aria-modal={variant === 'modal' ? 'true' : undefined}
+        data-library-dialog=""
         aria-label={t`Library`}
       >
         {variant === 'modal' && (

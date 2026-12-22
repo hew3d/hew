@@ -233,6 +233,9 @@ export type SurfaceToHost =
   | { t: 'escape' }
   | { t: 'open_url'; url: string }
   | { t: 'pagehide' }
+  /** The page got an element into its document that a window may not hold,
+   *  past the guard (`domGuard.ts`): its name, or `unknown`. */
+  | { t: 'forbidden'; name: string }
   | { t: 'pong'; n: number }
 
 // ------------------------------------------------------------- direct port

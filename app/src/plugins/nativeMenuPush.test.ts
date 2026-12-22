@@ -7,6 +7,9 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { NATIVE_MENU_LABELS } from '../i18n/nativeMenu'
+import { NATIVE_MENU_COMMANDS } from '../i18n/nativeMenuCommands'
+import * as LogStore from '../log/LogStore'
 import { createContributionStore, type ContributedPlugin, type ContributionStore } from './contributionStore'
 import type { WhenAppState } from './contributionView'
 import { MAX_NATIVE_MENU_BYTES, nativeMenuSpec, startNativeMenuPush, type NativeMenuSpec } from './nativeMenuPush'
@@ -169,6 +172,22 @@ describe('the native menu push payload', () => {
       const spec = specOf(make(plugin(A), plugin(B)).ui)
       expect(spec.pluginMenus.map((m) => m.plugin)).toEqual([A, B])
       expect(bytes(spec)).toBeLessThanOrEqual(MAX_NATIVE_MENU_BYTES)
+      expect(spec).not.toHaveProperty('more')
+    })
+
+    // D25: the shell draws `more` as a last item, "More plugin commands…",
+    // which opens the command palette.
+    it('asks for the "More plugin commands…" item when plugins were left out, within the cap', () => {
+      const ids = ['com.example.a', 'com.example.b', 'com.example.c', 'com.example.d', 'com.example.e', 'com.example.f']
+      const spec = specOf(make(...ids.map(big)).ui)
+      expect(spec.pluginMenus.length).toBeLessThan(ids.length)
+      expect(spec).toHaveProperty('more', true)
+      expect(bytes(spec)).toBeLessThanOrEqual(MAX_NATIVE_MENU_BYTES)
+    })
+
+    it('labels that item and sends it to the command palette', () => {
+      expect(NATIVE_MENU_LABELS['win-more-plugin-commands']?.message).toBe('More plugin commands…')
+      expect(NATIVE_MENU_COMMANDS['win-more-plugin-commands']).toBe('open-palette')
     })
 
     it('leaves out whole plugins, last by id first, until the bytes fit', () => {
@@ -328,5 +347,16 @@ describe('when the native menu is pushed', () => {
     w.focus()
     await settle()
     expect(w.invoke.mock.calls.length).toBe(calls + 1)
+  })
+
+  // D25: a push the shell refused is not swallowed.
+  it('logs a push the shell refused', async () => {
+    const w = start(mac, plugin(A))
+    await settle()
+    LogStore.clear()
+    w.invoke.mockRejectedValueOnce(new Error('menu_too_large: zzqx'))
+    w.focus()
+    await settle()
+    expect(LogStore.getEntries().map((e) => e.message).join('\n')).toContain('menu_too_large: zzqx')
   })
 })

@@ -1,10 +1,11 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates. */
 /**
  * What the Hew plugin list view of the Library's Plugins side shows for one
  * listed plugin: its mark, its by-line and the filter the chip and search
  * leave. The offers are `offerOf`'s and the sentences are `indexList`'s.
  */
 
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import { cleanText, MAX_NAME_CHARS } from './pluginText'
 import type { IndexOffer, IndexPlugin, IndexView } from './types'
 
@@ -31,8 +32,9 @@ export function installedOnList(view: IndexView | null, id: string): boolean {
 /** The mark an entry shows for an update or a replacement; null otherwise. */
 export function listedMark(offer: IndexOffer | undefined): string | null {
   if (offer?.version === undefined) return null
-  if (offer.kind === 'update') return `Update ${offer.version}`
-  if (offer.kind === 'replace') return `Install ${offer.version}`
+  const { version } = offer
+  if (offer.kind === 'update') return i18n._(msg`Update ${version}`)
+  if (offer.kind === 'replace') return i18n._(msg`Install ${version}`)
   return null
 }
 
@@ -40,7 +42,9 @@ export function listedMark(offer: IndexOffer | undefined): string | null {
 export function listedBy(plugin: IndexPlugin): string {
   const author = cleanText(plugin.author.name, MAX_NAME_CHARS)
   const license = cleanText(plugin.license, MAX_NAME_CHARS)
-  return [author === '' ? null : `By ${author}`, license === '' ? null : license].filter((part) => part !== null).join(' · ')
+  if (author === '') return license
+  if (license === '') return i18n._(msg`By ${author}`)
+  return i18n._(msg`By ${author} · ${license}`)
 }
 
 /** "{version} · By {author} · {license}", as a tile and the pane say it. */

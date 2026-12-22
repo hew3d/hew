@@ -4,7 +4,7 @@ description: "Text held back from other chapters until plugins graduate from Pre
 order: 108
 preview: [plugins]
 ---
-This page is not published. It holds the text that describes what Hew does while a plugin command runs, kept out of the chapters named below so that the published guide describes exactly what a production build has. When the feature graduates, move each section into the place it names and delete this page. Each section is the exact text to paste, between the fences.
+This page is not published. It holds the text about plugins that belongs in other chapters, kept out of them so that the published guide describes exactly what a production build has. When the feature graduates, move each section into the place it names and delete this page. Each section is the exact text to paste, between the fences.
 
 ## Section 1
 
@@ -36,4 +36,50 @@ Chapter **Files, saving, and recovery**, section **Undo history**: add to the en
 
 ~~~markdown
 While a plugin command runs, Undo and Redo are grayed; they come back when the command finishes or you cancel it.
+~~~
+
+## Section 4
+
+Chapter **The Library**: a new paragraph at the end of the introduction, before the heading **What a library item is**.
+
+~~~markdown
+The same window has a second side, **Plugins**, chosen with the switch at the top. It is where you find, install, and manage add-ons made by other people. See [Plugins](/learn/plugins/).
+~~~
+
+## Section 5
+
+Chapter **Printing**, section **Each Scene and the cut list**: a new paragraph at the end of the section.
+
+~~~markdown
+A plugin can add pages of its own to a print job, such as a parts report. Each set of pages a plugin offers is a checkbox in the print dialog, named with the plugin's name. Check it and the row says "Getting pages…" until the plugin has made them, then how many there are; **Print…** and **Save PDF…** wait until then. Plugin pages come after the cut-list pages and count in "Page N of M". If the plugin can't make its pages, the row says so and the rest of the job prints without them.
+~~~
+
+## Section 6
+
+Chapter **Hew on your phone**, section **Working in Shop Mode**: a new paragraph at the end of the section.
+
+~~~markdown
+Plugins work in Shop Mode too. **Plugins** in the settings menu installs one from the plugin list or from a file, and a plugin can add a list of its own to the document menu, beside the Parts sheet. A plugin's windows don't open on the phone. See [Plugins on your phone](/learn/plugins/#plugins-on-your-phone).
+~~~
+
+## Section 7
+
+Chapter **Settings**: a whole section, placed between **Editing** and **Theme**.
+
+~~~markdown
+## Plugins
+
+**Settings ▸ Plugins** shows how many plugins are installed, how many are turned on, and how many have an update. **Manage plugins…** opens the Plugins side of the Library, where everything else about plugins is done.
+
+**Check for new and changed items** is the same setting as the one under **Settings ▸ Folders**. On, Hew checks your Library sources and the plugin list when it starts and when you open the Library. Off, it checks only when you press **Refresh**.
+
+**Developer mode**, in the desktop app, runs a plugin straight from the folder it is being written in. Turn it on only if you write plugins. See [Plugins](/learn/plugins/).
+~~~
+
+## Section 8
+
+Chapter **Publishing a source**, section **6. Tell people, or ask to be listed**: a new paragraph at the end of the section.
+
+~~~markdown
+A source holds Library items only. Plugins are listed separately, in the Hew plugin list; [Write a plugin](/plugins/write/) says how to get one listed.
 ~~~

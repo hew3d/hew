@@ -79,6 +79,8 @@ export interface PluginToastLook {
   isError: boolean
   actions?: { label: string; run(): void }[]
   announcement?: boolean
+  /** Shown above a modal sheet, so that its action can be pressed. */
+  aboveSheets?: boolean
 }
 
 /** What a window answers for an announcement it cannot put up at once: it is

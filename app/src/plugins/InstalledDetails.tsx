@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates. */
 /**
  * The Details page inside the Library window: the way back, the plugin's
  * controls, and `PluginDetail`'s tabs.
@@ -42,7 +41,7 @@ export function InstalledDetails({
       </button>
       <div className="hwplg-status" style={{ alignItems: 'flex-start' }}>
         <div>
-          <div className="hwplg-name">{facts.name}</div>
+          <div className="hwplg-name"><bdi>{facts.name}</bdi></div>
           <div className="hwplg-faint">{byLine(item)}</div>
         </div>
         <CardControls rows={rows} installer={rows.installer} row={listed} name={facts.name} state={card} />

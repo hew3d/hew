@@ -17,10 +17,12 @@
  */
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { ExtraPagesStore } from '../print/extraRows'
 import { StoredUpdateDot, useStoredUpdateCount } from '../settings/pluginUpdateMark'
-import type { NativeMenuPush, NativeMenuPushStart, PluginSheetStore, PluginsSideProps, PluginToastLook, PluginUi, PluginWindowLayerProps, ToastShown, PluginWindows, ShopPluginManagerProps, SurfaceEdit } from './pluginUiTypes'
+import type { NativeMenuPush, NativeMenuPushStart, PluginSheetStore, PluginsSideProps, PluginToastLook, PluginUi, PluginWindowLayerProps, ToastShown, PluginWindows, ShopPluginManagerProps, SurfaceEdit, WhenAppState } from './pluginUiTypes'
 
 export type { ExtraPagesStore }
 export type {
@@ -54,7 +56,7 @@ export const ProbeRoot: Root = __HEW_PREVIEW__
 
 /** Settings > Plugins. `onManage` is given where Settings is drawn inside a
  *  document window. */
-export const PluginsSettings: LazyExoticComponent<ComponentType<{ onManage?: () => void }>> | null = __HEW_PREVIEW__
+export const PluginsSettings: LazyExoticComponent<ComponentType<{ onManage?: () => void; checkSwitch?: boolean }>> | null = __HEW_PREVIEW__
   ? lazy(() => import('../plugins/PluginsSettings.tsx').then((m) => ({ default: m.PluginsSettings })))
   : null
 
@@ -66,10 +68,13 @@ export const pluginsSide: {
   Side: LazyExoticComponent<ComponentType<PluginsSideProps>>
 } | null = __HEW_PREVIEW__
   ? {
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates.
-      label: 'Plugins',
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- plugin copy, as above.
-      searchPlaceholder: 'Search plugins…',
+      // Read when asked, so the words follow Hew's language at display time.
+      get label() {
+        return i18n._(msg`Plugins`)
+      },
+      get searchPlaceholder() {
+        return i18n._(msg`Search plugins…`)
+      },
       Side: lazy(() => import('../plugins/PluginsSide.tsx').then((m) => ({ default: m.PluginsSide }))),
     }
   : null
@@ -89,8 +94,9 @@ export const shopPluginManager: {
   UpdateDot: typeof StoredUpdateDot
 } | null = __HEW_PREVIEW__
   ? {
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates.
-      label: 'Plugins',
+      get label() {
+        return i18n._(msg`Plugins`)
+      },
       Manager: lazy(() => import('../plugins/ShopPluginManager.tsx').then((m) => ({ default: m.ShopPluginManager }))),
       useUpdateCount: useStoredUpdateCount,
       UpdateDot: StoredUpdateDot,
@@ -128,6 +134,8 @@ export interface PluginHostStart {
   onPluginSheets?(store: PluginSheetStore | null): void
   /** Whether a document is open, for the lists' menu rows. */
   hasDocument?(): boolean
+  /** The window's state now, for a `when` clause read after a click. */
+  appState?(): WhenAppState
   /** Given what a native Edit menu command must ask first when the host
    *  starts, and null when it stops. */
   onSurfaceEdit?(edit: SurfaceEdit | null): void

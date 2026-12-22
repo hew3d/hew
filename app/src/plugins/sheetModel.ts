@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin list checks; English console text and header lines only. */
 /**
  * The check on one `rows` result of a plugin's Shop Mode list
  * (docs/design/plugins/impl/M5-PLAN.md D41). Pure: no React, no host. Display
@@ -8,6 +7,8 @@
  * `why` to the plugin's console). Text is measured after `cleanText`, in
  * characters.
  */
+import { i18n } from '@lingui/core'
+import { msg, plural } from '@lingui/core/macro'
 import { rowSubtitle } from '../shop/listRows'
 import { cleanText } from './pluginText'
 
@@ -50,18 +51,22 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const cutFields = new Set<string>()
 const noExtra = (o: Record<string, unknown>, keys: string[], what: string): void => {
   const extra = Object.keys(o).find((k) => !keys.includes(k))
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   if (extra !== undefined) refuse(`${what} has an unknown key "${extra}"`)
 }
 
 /** A string field: cleaned, then measured. `required` fields must be strings. */
 function text(value: unknown, name: string, max: number, required: boolean): string {
   if (value === undefined || value === null) {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
     if (required) refuse(`${name} must be a string`)
     return ''
   }
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   if (typeof value !== 'string') return refuse(`${name} must be a string`)
   const clean = cleanText(value, Number.MAX_SAFE_INTEGER)
   const length = [...clean].length
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   if (length > max) refuse(`${name} is ${length} characters; the limit is ${max}`)
   return clean
 }
@@ -69,9 +74,11 @@ function text(value: unknown, name: string, max: number, required: boolean): str
 /** Display text: cut to `max` with an ellipsis, and the field noted once. */
 function shown(value: unknown, field: string, max: number, required: boolean): string {
   if (value === undefined || value === null) {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
     if (required) refuse(`${field} must be a string`)
     return ''
   }
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   if (typeof value !== 'string') return refuse(`${field} must be a string`)
   const clean = cleanText(value, Number.MAX_SAFE_INTEGER)
   if ([...clean].length <= max) return clean
@@ -81,15 +88,20 @@ function shown(value: unknown, field: string, max: number, required: boolean): s
 
 function idOf(value: unknown, name: string): string {
   const id = text(value, name, SHEET_LIMITS.id, true)
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   if (id === '') refuse(`${name} is empty`)
   return id
 }
 
 function convert(value: unknown): SheetListModel {
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   if (!isRecord(value)) return refuse('the result must be an object with a sections array')
   const raw = value.sections
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   if (!Array.isArray(raw)) return refuse('the result must be an object with a sections array')
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   if (raw.length > SHEET_LIMITS.sections) refuse(`too many sections: the limit is ${SHEET_LIMITS.sections}, this list has ${raw.length}`)
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
   noExtra(value, ['sections', 'peek', 'empty'], 'the result')
   const peek = shown(value.peek, 'peek', SHEET_LIMITS.peek, false)
   const empty = shown(value.empty, 'empty', SHEET_LIMITS.empty, false)
@@ -98,22 +110,30 @@ function convert(value: unknown): SheetListModel {
   const sections: SheetSectionModel[] = []
   let total = 0
   for (const s of raw) {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
     if (!isRecord(s)) refuse('a section is not an object')
     const section = s as Record<string, unknown>
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
     noExtra(section, ['id', 'title', 'rows'], 'a section')
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
     const id = idOf(section.id, 'section id')
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
     if (sectionIds.has(id)) refuse(`section id "${id}" is used twice (ids must be unique)`)
     sectionIds.add(id)
     // A title or label with nothing to draw after cleaning shows its id.
     const title = shown(section.title, 'title', SHEET_LIMITS.title, true) || id
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
     if (!Array.isArray(section.rows)) refuse(`section "${id}" has no rows array`)
     const rawRows = section.rows as unknown[]
     total += rawRows.length
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
     if (total > SHEET_LIMITS.rows) refuse(`too many rows: the limit is ${SHEET_LIMITS.rows} in total`)
     const rows: SheetRow[] = []
     for (const r of rawRows) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
       if (!isRecord(r)) refuse('a row is not an object')
       const row = r as Record<string, unknown>
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
       noExtra(row, ['id', 'label', 'detail', 'qty', 'entity'], 'a row')
       const rid = idOf(row.id, 'row id')
       if (rowIds.has(rid)) refuse(`row id "${rid}" is used twice (ids must be unique)`)
@@ -125,6 +145,7 @@ function convert(value: unknown): SheetListModel {
         if (typeof row.qty !== 'number' || !Number.isInteger(row.qty) || row.qty < 1) refuse(`row "${rid}": qty must be a whole number of at least 1`)
         qty = row.qty as number
         if (qty > SHEET_LIMITS.qty) {
+          // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the plugin's console, English
           cutFields.add(`qty (${SHEET_LIMITS.qty})`)
           qty = SHEET_LIMITS.qty
         }
@@ -155,10 +176,10 @@ const rowCount = (list: SheetListModel): number => list.sections.reduce((n, s) =
 export function headerLine(list: SheetListModel): string {
   if (list.peek !== null) return list.peek
   const n = rowCount(list)
-  return n === 1 ? '1 row' : `${n} rows`
+  return i18n._(msg`${plural(n, { one: '1 row', other: '# rows' })}`)
 }
 
 /** What a list with no rows says. */
 export function emptyLine(list: SheetListModel): string {
-  return list.empty ?? 'Nothing to show'
+  return list.empty ?? i18n._(msg`Nothing to show`)
 }

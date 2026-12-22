@@ -112,14 +112,15 @@ describe('createRealmFrame', () => {
 describe('the surface document (C8)', () => {
   beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
-  it("is the background's, but for the hew-realm value and worker-src (R47)", () => {
+  it("is the background's, but for the hew-realm value, worker-src (R47) and Trusted Types", () => {
     const background = realmSrcdoc(NONCE)
     const surface = realmSrcdoc(NONCE, 'surface')
     expect(background).toContain('<meta name="hew-realm" content="background">')
     expect(surface).toBe(
       background
         .replace('<meta name="hew-realm" content="background">', '<meta name="hew-realm" content="surface">')
-        .replace('worker-src blob:;', "worker-src 'none';"),
+        .replace('worker-src blob:;', "worker-src 'none';")
+        .replace("webrtc 'block'\"", "webrtc 'block'; require-trusted-types-for 'script'; trusted-types default\""),
     )
     expect(SURFACE_CSP).toContain("worker-src 'none';")
     expect(SURFACE_CSP).not.toContain('worker-src blob:')
@@ -301,6 +302,27 @@ describe('createSurfaceFrame', () => {
       const w = await watched()
       w.tab().preventDefault()
       w.steal()
+      expect(w.entries).toEqual(['page'])
+    })
+
+    it('a focus call on a frame that has the focus explains nothing when the focus then goes straight to another frame', async () => {
+      const w = await watched()
+      const other = document.createElement('iframe')
+      document.body.appendChild(other)
+      // Focus going from one frame to another is no event of Hew's page:
+      // jsdom's are stopped before anything of Hew's hears them.
+      const stop = (ev: Event): void => ev.stopImmediatePropagation()
+      const unheard = (move: () => void): void => {
+        for (const type of ['focusin', 'focusout']) window.addEventListener(type, stop, true)
+        move()
+        for (const type of ['focusin', 'focusout']) window.removeEventListener(type, stop, true)
+      }
+      const toFrame = (): void => unheard(() => HTMLElement.prototype.focus.call(w.frame))
+      toFrame()
+      w.frame.focus()
+      unheard(() => HTMLElement.prototype.focus.call(other))
+      toFrame()
+      w.enter()
       expect(w.entries).toEqual(['page'])
     })
 

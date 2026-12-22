@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin window copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * PluginWindow: one plugin's window, drawn on `FloatingWindow`.
  *
@@ -15,9 +14,11 @@
  */
 
 import { useCallback, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import { i18n } from '@lingui/core'
+import { t } from '@lingui/core/macro'
 import { FloatingWindow } from '../panels/FloatingWindow'
 import type { PluginWindowLayerProps, PluginWindowView } from '../preview/pluginUiTypes'
-import { blockedLine, cleanText, MAX_NAME_CHARS } from './pluginText'
+import { BLOCKED_LINES, cleanText, MAX_NAME_CHARS, STOPPED_NOTICE_LINES } from './pluginText'
 import { windowStateKey } from './pluginUiState'
 import { buttonStyle } from './styles'
 
@@ -25,16 +26,6 @@ import { buttonStyle } from './styles'
 const FLOOR = 48
 /** Narrower than this, the title strip is compact. */
 const COMPACT_BELOW = 160
-
-type BlockReason = Extract<PluginWindowView['state'], { kind: 'blocked' }>['reason']
-
-const BLOCKED: Record<BlockReason, string> = {
-  blocked: blockedLine(''),
-  needs_developer_mode: 'This plugin runs from a folder. To run it, turn on developer mode in Settings > Plugins.',
-  needs_review: "This plugin's folder changed. Review the change in Library > Plugins.",
-  folder_missing: "Hew can't find this plugin's folder.",
-  main_missing: "Hew can't find this plugin's main file.",
-}
 
 /** The plugin's icon, from a `data:` URL and into an `<img>` alone; a
  *  generic one when there is none or it will not load. */
@@ -88,8 +79,14 @@ function StoppedNotice({ reloading, notice, onReload }: { reloading: boolean; no
   const waiting = reloading || pressed !== null
   return (
     <div data-plugin-window-overlay="" role="status" style={noticeStyle}>
-      <strong style={{ color: 'var(--text-primary, #eee)' }}>Stopped</strong>
-      {notice === undefined ? null : <span data-plugin-window-notice="">It {notice}.</span>}
+      <strong style={{ color: 'var(--text-primary, #eee)' }}>
+        {t`Stopped`}
+      </strong>
+      {notice === undefined || STOPPED_NOTICE_LINES[notice] === undefined ? null : (
+        <span data-plugin-window-notice="">
+          {i18n._(STOPPED_NOTICE_LINES[notice])}
+        </span>
+      )}
       <button
         type="button"
         disabled={waiting}
@@ -101,7 +98,7 @@ function StoppedNotice({ reloading, notice, onReload }: { reloading: boolean; no
           onReload()
         }}
       >
-        Reload
+        {t`Reload`}
       </button>
     </div>
   )
@@ -135,7 +132,7 @@ export function PluginWindow({ view, zIndex, passDrops, onRaise, onClose, onRelo
       <StoppedNotice reloading={state.reloading} notice={state.notice} onReload={() => onReload(plugin)} />
     ) : state.kind === 'blocked' ? (
       <div data-plugin-window-overlay="" role="status" style={noticeStyle}>
-        {state.line ?? BLOCKED[state.reason] ?? "Hew can't run this plugin right now."}
+        {state.line ?? (BLOCKED_LINES[state.reason] === undefined ? t`Hew can't run this plugin right now.` : i18n._(BLOCKED_LINES[state.reason]))}
       </div>
     ) : null
 

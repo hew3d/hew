@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- a shell command name and payload fields; nothing here is shown to a person. */
 /**
  * The window's push of its plugins' contributions to the native macOS menu
  * bar, through the `plugin_set_menus` shell command (planned and applied by
@@ -19,6 +18,10 @@
  * `Label (Plugin)` suffix and escapes `&` itself.
  */
 
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
+import { errorForLog } from './pluginError'
+import * as LogStore from '../log/LogStore'
 import type { ContributionsView, MenuNodeView, PluginUi, WhenAppState } from '../preview/pluginUiTypes'
 import { compareCodePoints } from './pluginText'
 
@@ -43,6 +46,9 @@ export interface NativeMenuSpec {
   toolbars: { plugin: string; id: string; pluginName: string; label: string; shown: boolean }[]
   /** The word for View ▸ Toolbars, in the window language. */
   toolbarsTitle: string
+  /** Set when plugins were left out to fit: the shell adds "More plugin
+   *  commands…" to the Window menu. */
+  more?: true
 }
 
 /** Drops the separators that open, close or follow another. */
@@ -87,7 +93,7 @@ function specWithout(view: ContributionsView, left: ReadonlySet<string>): Native
   const toolbars = view.toolbars
     .filter((t) => !left.has(t.plugin))
     .map((t) => ({ plugin: t.plugin, id: t.id, pluginName: t.pluginName, label: t.label, shown: t.shown }))
-  return { roots, pluginMenus, toolbars, toolbarsTitle: view.words.toolbars }
+  return { roots, pluginMenus, toolbars, toolbarsTitle: view.words.toolbars, ...(left.size > 0 ? { more: true as const } : {}) }
 }
 
 const encoder = new TextEncoder()
@@ -146,7 +152,7 @@ export interface NativeMenuPush {
   stop(): void
 }
 
-const EMPTY_TITLE = 'Toolbars'
+const EMPTY_TITLE = msg`Toolbars`
 
 /** Starts a window's native menu push (see the module doc). Inert anywhere
  *  but macOS desktop. */
@@ -154,11 +160,12 @@ export function startNativeMenuPush(opts: NativeMenuPushOptions): NativeMenuPush
   if (!(opts.platform.isTauri && opts.platform.isMac)) return { refresh() {}, stop() {} }
   let stopped = false
   let queued = false
-  let title = EMPTY_TITLE
+  let title = i18n._(EMPTY_TITLE)
 
   const send = (spec: NativeMenuSpec): void => {
-    opts.invoke('plugin_set_menus', { spec }).catch(() => {
-      /* an older or refusing shell: the menu keeps what it had */
+    opts.invoke('plugin_set_menus', { spec }).catch((e: unknown) => {
+      // An older or refusing shell: the menu keeps what it had.
+      LogStore.log.warn('plugins', `The plugin menus were not taken: ${e instanceof Error ? e.message : errorForLog(e)}`)
     })
   }
   // Pushes made in one task go as one, after it.

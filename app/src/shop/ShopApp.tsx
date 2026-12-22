@@ -92,6 +92,7 @@ import { ViewsSheet } from './ViewsSheet'
 import { ReceiveConfirmSheet } from './ReceiveConfirmSheet'
 import { receiveSiteHandoffFile, siteHandoffRequested, stripSiteHandoffParam, type SiteHandoffFile, type SiteHandoffStatus } from '../io/siteHandoff'
 import { classifyDroppedFile } from '../io/dropRouting'
+import { createAfterModalSheets } from '../io/whenNoModalSheet'
 import { ScenePill } from './ScenePill'
 import { getSceneTransitions, SCENE_TRANSITION_MS } from '../settings/sceneTransitions'
 import {
@@ -1447,6 +1448,7 @@ export function ShopApp() {
     onPluginPrint: behaviorEnabled('plugin-contributions') ? setPluginPrint : undefined,
     onPluginSheets: behaviorEnabled('plugin-contributions') ? setPluginSheets : undefined,
     hasDocument: () => docNameRef.current !== null,
+    appState: () => shopPluginApp(activeTool, activeContext),
   })
   const pluginHostRef = useRef(pluginHost)
   pluginHostRef.current = pluginHost
@@ -1512,6 +1514,19 @@ export function ShopApp() {
     return true
   }, [showToast, applyOpenedBytes, t])
 
+  // A plugin package handed to Shop is never read or staged: it says where
+  // plugins are installed from (D26). A modal sheet stays in front.
+  const [afterSheets] = useState(createAfterModalSheets)
+  useEffect(() => () => afterSheets.cancel(), [afterSheets])
+  const noticesPackages = pluginManager !== null
+  const showPackageNotice = useCallback(() => {
+    showToast(t`Plugins are installed from the Library.`, {
+      isError: false,
+      aboveSheets: true,
+      actions: [{ label: t`Open Plugins`, run: () => afterSheets.run(() => setPluginManagerOpen(true)) }],
+    })
+  }, [showToast, afterSheets, t])
+
   const openDocument = useCallback(async () => {
     const liveScene = sceneRef.current
     if (liveScene === null || pulseIfHeld()) return
@@ -1521,6 +1536,10 @@ export function ShopApp() {
       pick = await fileHostRef.current.openAny()
     } catch (err: unknown) {
       if (err instanceof UnsupportedFileError) {
+        if (noticesPackages && classifyDroppedFile(err.fileName) === 'plugin-package') {
+          showPackageNotice()
+          return
+        }
         // The ledger code goes to the log, as the app's coded toasts do.
         LogStore.log.warn('tool', '[UnsupportedFileType] Hew cannot open this kind of file.')
         showToast(t`Hew cannot open this kind of file.`)
@@ -1556,7 +1575,7 @@ export function ShopApp() {
       return
     }
     applyOpenedBytes(liveScene, pick.name, pick.bytes)
-  }, [showToast, applyOpenedBytes, openSkpBytes, pulseIfHeld, t])
+  }, [showToast, applyOpenedBytes, openSkpBytes, pulseIfHeld, noticesPackages, showPackageNotice, t])
 
   // ---------------------------------------------------------------- site handoff (D36)
   // A page on a listed site opened this tab with `?handoff=1` and sends one
@@ -2316,7 +2335,17 @@ export function ShopApp() {
   }, [hintsAllowed, activeHint, hintDotScreen])
 
   return (
-    <div style={{ position: 'fixed', inset: 0, overflow: 'hidden', background: 'var(--shop-dock)' }}>
+    <div
+      style={{ position: 'fixed', inset: 0, overflow: 'hidden', background: 'var(--shop-dock)' }}
+      // Only a dropped plugin package is taken; any other drop is left to
+      // the browser.
+      onDragOver={noticesPackages ? (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() } : undefined}
+      onDrop={noticesPackages ? (e) => {
+        if (!Array.from(e.dataTransfer.files).some((f) => classifyDroppedFile(f.name) === 'plugin-package')) return
+        e.preventDefault()
+        showPackageNotice()
+      } : undefined}
+    >
       {/* Fullscreen viewport — canvas full-bleed behind every chrome overlay
           below (design §1 "Status bar area"). Everything else (top strip,
           isolate banner, the fused dock+sheet, toasts, the empty state) is
@@ -2983,7 +3012,7 @@ export function ShopApp() {
                 position: 'absolute',
                 bottom: hasDocument ? `${sheetHeightPx + 12}px` : 'max(20px, calc(env(safe-area-inset-bottom) + 12px))',
                 left: 0, right: LANDSCAPE_RAIL_CLEARANCE_CSS,
-                zIndex: 45, display: 'flex', justifyContent: 'center', pointerEvents: 'none',
+                zIndex: toast.look?.aboveSheets === true ? 3100 : 45, display: 'flex', justifyContent: 'center', pointerEvents: 'none',
               }}
             >
               <div className={toast.leaving ? 'shop-toast-out' : 'shop-toast-in'} style={{ ...toastContentStyle, ...toastLookStyle(toast.look) }}>
@@ -2999,7 +3028,7 @@ export function ShopApp() {
                 ...toastLookStyle(toast.look),
                 position: 'absolute', left: '50%', transform: 'translate(-50%, 0)',
                 bottom: hasDocument ? `${sheetHeightPx + DOCK_ROW_HEIGHT_PX}px` : 'max(24px, calc(env(safe-area-inset-bottom) + 16px))',
-                zIndex: 45,
+                zIndex: toast.look?.aboveSheets === true ? 3100 : 45,
               }}
             >
               {toast.message}

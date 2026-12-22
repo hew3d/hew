@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin list state and console text; English only. */
 /**
  * The state of a plugin's list in Shop Mode (docs/design/plugins/impl/M5-PLAN.md
  * D42, D44 to D48). One list is open at a time. The store has no realm, no
@@ -13,6 +12,8 @@
  * generation, and an answer from an older one, or for a list that has been
  * closed, is dropped.
  */
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import type { NodeRef } from '../panels/nodeModel'
 import type { OpenSheet, PluginSheetStore, SheetSection } from '../preview/pluginUiTypes'
 import type { ContributionStore, ContributedPlugin } from './contributionStore'
@@ -44,6 +45,8 @@ export interface SheetStoreDeps {
 }
 
 export type PluginSheetStoreHandle = PluginSheetStore & {
+  /** The debug name, SHEET_STORE_MARK. */
+  readonly name: string
   /** What `hew.ui.sheet.refresh` calls, with the manifest's local sheet id. */
   refresh(plugin: string, sheet: string): void
   dispose(): void
@@ -51,9 +54,11 @@ export type PluginSheetStoreHandle = PluginSheetStore & {
 
 const DEBOUNCE_MS = 300
 const BUSY_RETRY_MS = 500
-const CRASHED_TITLE = 'This plugin stopped working'
-const BLOCKED_TITLE = 'This plugin is blocked and cannot run now'
+const CRASHED_TITLE = msg`This plugin stopped working`
+const BLOCKED_TITLE = msg`This plugin is blocked and cannot run now`
 const MAX_TITLE_CHARS = 64
+/** The store's debug name. It is also a loader marker: the text is in Preview code only. */
+export const SHEET_STORE_MARK = 'hew-plugin-sheet-store'
 
 type State = OpenSheet['state']
 interface Open {
@@ -184,6 +189,7 @@ export function createPluginSheetStore(deps: SheetStoreDeps): PluginSheetStoreHa
     if (result.ok) {
       const checked = checkSheetRows(result.value)
       if (checked.ok) {
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- console text for the plugin author, English
         for (const cut of checked.cuts) deps.console(at.plugin, `${cur.sheet.rows}: ${cut} was cut to fit`, `${cur.sheet.rows}:cut:${cut.split(' (')[0]}`)
         return settle('ready', checked.list)
       }
@@ -222,8 +228,11 @@ export function createPluginSheetStore(deps: SheetStoreDeps): PluginSheetStoreHa
             })),
           }))
     let message: string | null = null
-    if (state === 'pending') message = 'Getting list…'
-    else if (state === 'unavailable' || state === 'stopped') message = `${o.pluginName} could not make this list`
+    if (state === 'pending') message = i18n._(msg`Getting list…`)
+    else if (state === 'unavailable' || state === 'stopped') {
+      const name = o.pluginName
+      message = i18n._(msg`${name} could not make this list`)
+    }
     else if (list !== null && rows === 0) message = emptyLine(list)
     return { id: o.id, title: o.title, pluginName: o.pluginName, peek: state === 'ready' && list !== null ? headerLine(list) : '', state, message, sections }
   }
@@ -273,6 +282,7 @@ export function createPluginSheetStore(deps: SheetStoreDeps): PluginSheetStoreHa
   const offLanguage = deps.onLanguageChange(() => schedule())
 
   return {
+    name: SHEET_STORE_MARK,
     subscribe(fn) {
       subs.add(fn)
       return () => {
@@ -283,7 +293,7 @@ export function createPluginSheetStore(deps: SheetStoreDeps): PluginSheetStoreHa
       if (!deps.hasDocument()) return []
       return plugins().flatMap((p) => {
         const name = nameOf(p)
-        const title = p.state === 'crashed' ? CRASHED_TITLE : p.state === 'blocked' ? (p.blockedLine ?? BLOCKED_TITLE) : null
+        const title = p.state === 'crashed' ? i18n._(CRASHED_TITLE) : p.state === 'blocked' ? (p.blockedLine ?? i18n._(BLOCKED_TITLE)) : null
         return sheetsOf(p).map((s) => ({ id: `sheet:${p.id}:${s.id}`, text: `${titleOf(p, s)} (${name})`, disabled: title !== null, title }))
       })
     },

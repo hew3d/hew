@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin copy and protocol words; English only until the feature graduates. */
 /**
  * What a screen that shows the plugin list shares (Settings > Plugins, and the
  * Shop Mode sheet): reading the cached view, fetching it when it is due
@@ -7,6 +6,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import { appVersionString } from '../buildInfo'
 import { getCheckSources, useCheckSources } from '../settings/checkSources'
 import { errorText, logRefusal } from './pluginError'
@@ -16,8 +17,13 @@ import type { IndexOffer, IndexView, PluginInstaller } from './types'
 /** Opening the page fetches a list older than this. */
 export const OPEN_FETCH_AGE_MS = 10 * 60 * 1000
 
-/** What a button for a version Hew could not get says (I31). */
+/** What a button for a version Hew could not get says (I31), in the English
+ *  the refusal log keeps. The screen shows `goneLine()`. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- the English the refusal log keeps; the screen uses goneLine()
 export const GONE_LINE = 'This version is no longer available.'
+
+/** The line a button for a version Hew could not get shows (I31). */
+export const goneLine = (): string => i18n._(msg`This version is no longer available.`)
 
 /** Per installer, so per window: plugin id to the version that could not be
  *  had. A published version's bytes never change, so the two name it. */
@@ -177,20 +183,26 @@ export function installedEntry(view: IndexView | null, id: string): IndexView['i
 const namesOf = (offer: IndexOffer): string => offer.needsPlugins.map((p) => p.name || p.id).join(', ')
 
 /** A listed plugin whose installed copy is a developer folder: no button. */
-export const FOLDER_LINE = 'Installed from a developer folder'
+export const folderLine = (): string => i18n._(msg`Installed from a developer folder`)
 
 /** Why a listed plugin's Install is disabled, or null when the offer says
  *  nothing about that. A blocked one has its own line (`blockedLine`). */
 export function rowLine(offer: IndexOffer): string | null {
   switch (offer.kind) {
-    case 'needsHew':
-      return offer.needsHew === undefined ? 'Needs a newer Hew.' : `Needs Hew ${offer.needsHew}. This is Hew ${appVersionString()}.`
-    case 'needsPlugin':
-      return `Needs ${namesOf(offer)}. Install that first.`
+    case 'needsHew': {
+      const needed = offer.needsHew
+      if (needed === undefined) return i18n._(msg`Needs a newer Hew.`)
+      const running = appVersionString()
+      return i18n._(msg`Needs Hew ${needed}. This is Hew ${running}.`)
+    }
+    case 'needsPlugin': {
+      const names = namesOf(offer)
+      return i18n._(msg`Needs ${names}. Install that first.`)
+    }
     case 'unreadable':
-      return 'Hew cannot read the installed copy. Remove it first.'
+      return i18n._(msg`Hew cannot read the installed copy. Remove it first.`)
     case 'folder':
-      return FOLDER_LINE
+      return folderLine()
     default:
       return null
   }
@@ -200,12 +212,18 @@ export function rowLine(offer: IndexOffer): string | null {
  *  line; `fromList` is whether it was installed from the list. */
 export function cardLine(offer: IndexOffer, fromList: boolean): string | null {
   switch (offer.kind) {
-    case 'needsPlugin':
-      return `Version ${offer.version} needs ${namesOf(offer)}.`
-    case 'current':
-      return offer.newer === undefined ? null : `Version ${offer.newer} needs a newer Hew.`
+    case 'needsPlugin': {
+      const version = String(offer.version)
+      const names = namesOf(offer)
+      return i18n._(msg`Version ${version} needs ${names}.`)
+    }
+    case 'current': {
+      const newer = offer.newer
+      if (newer === undefined) return null
+      return i18n._(msg`Version ${newer} needs a newer Hew.`)
+    }
     case 'unlisted':
-      return fromList ? 'No longer on the Hew plugin list.' : null
+      return fromList ? i18n._(msg`No longer on the Hew plugin list.`) : null
     default:
       return null
   }
@@ -215,7 +233,8 @@ export function cardLine(offer: IndexOffer, fromList: boolean): string | null {
 export function cardButton(offer: IndexOffer): { label: string; version: string } | null {
   const { kind, version } = offer
   if (version === undefined || (kind !== 'update' && kind !== 'replace')) return null
-  return { label: kind === 'update' ? `Update to ${version}` : `Install ${version}`, version }
+  const label = kind === 'update' ? i18n._(msg`Update to ${version}`) : i18n._(msg`Install ${version}`)
+  return { label, version }
 }
 
-export const rollbackBlockedLine = (version: string): string => `The Hew plugin list blocked version ${version}.`
+export const rollbackBlockedLine = (version: string): string => i18n._(msg`The Hew plugin list blocked version ${version}.`)

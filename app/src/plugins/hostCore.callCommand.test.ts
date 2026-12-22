@@ -292,7 +292,7 @@ function fakeScene() {
         case 'timeout':
           return JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32003, message: 'the plugin did not answer in time', data: { plugin: p.plugin, method: p.method, reason: 'timeout' } } })
         case 'crashed':
-          return JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32003, message: 'the plugin stopped while handling this command', data: { plugin: p.plugin, method: p.method, reason: 'crashed' } } })
+          return JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32003, message: 'the plugin could not finish this command', data: { plugin: p.plugin, method: p.method, reason: 'crashed' } } })
         case 'cancelled':
           return refused('plugin_command_cancelled', 'The user cancelled this command while it was running.')
         case 'unavailable':
@@ -1017,12 +1017,14 @@ describe('the plugin host, callCommand (D1 to D6)', () => {
       expect(h.toasts).toEqual([])
     })
 
-    it('when the command throws: failed, and the existing stopped-working toast shows once', async () => {
+    it('when the command throws: failed, the plugin keeps running, and no toast (D27)', async () => {
       await start()
       expect(await callIt('boom')).toEqual({ ok: false, why: 'failed' })
-      await flush(60)
-      expect(h.host.states()[ID]).toBe('crashed')
-      expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Library > Plugins.'])
+      await flush(400)
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(h.toasts).toEqual([])
+      expect((await callIt('greet')).ok).toBe(true)
+      expect(h.realms).toHaveLength(1)
     })
 
     it('when the kernel refuses the params as invalid_params; the plugin never runs', async () => {

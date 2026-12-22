@@ -108,6 +108,14 @@ describe('Settings > Plugins', () => {
     expect(screen.getByRole('switch', { name: CHECK_LABEL })).toBeChecked()
   })
 
+  // The Windows page leaves this switch to its Library card; here the section
+  // is alone on its screen and keeps it.
+  it('keeps its own check switch on this tab', async () => {
+    await pane()
+    expect(screen.getAllByRole('switch', { name: CHECK_LABEL })).toHaveLength(1)
+    expect(document.querySelector('[data-plugins-settings]')).toContainElement(screen.getByRole('switch', { name: CHECK_LABEL }))
+  })
+
   it('shows no plugin cards and nothing that installs, and asks only for the list', async () => {
     const p = await pane({ rows: [listed('com.example.one'), listed('com.example.two')] })
     await waitFor(() => expect(words()).toContain('2 plugins installed'))
@@ -234,7 +242,7 @@ describe('Settings > Plugins on the desktop: Developer mode', () => {
     await waitFor(() => expect(el).toBeChecked())
   })
 
-  it('takes a "no" in the native confirmation quietly, and another open dialog as a plain notice', async () => {
+  it('takes a "no" in the native confirmation quietly, and says nothing when another dialog is open', async () => {
     const p = await pane({ tier: 'desktop', devMode: false })
     const el = await sw()
     p.next.setDevMode = () => Promise.reject('developer_mode_declined: Developer mode was left off.')
@@ -246,8 +254,11 @@ describe('Settings > Plugins on the desktop: Developer mode', () => {
     expect(screen.queryByRole('status')).toBeNull()
     p.next.setDevMode = () => Promise.reject('confirmation_open: raw')
     fireEvent.click(el)
-    expect(await screen.findByRole('status')).toHaveTextContent('Another confirmation is already open.')
-    expect(el).not.toBeChecked()
+    await waitFor(() => expect(p.count('setDevMode:true')).toBe(2))
+    await waitFor(() => expect(el).not.toBeChecked())
+    // The shell brings the open question to the front; the page adds nothing.
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
   })
 
   it("shows what the shell says after a change, not the page's own idea of it", async () => {

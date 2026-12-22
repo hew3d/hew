@@ -1,4 +1,4 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- log lines, ids and MIME types; English only until the feature graduates. */
+/* oxlint-disable lingui/no-unlocalized-strings -- log lines, error texts a plugin or the log reads, ids and MIME types; no person string here. */
 /**
  * The host's side of the plugin window layer for one document window. It
  * takes the rows the host lists (`PluginWindowLayer`), adds what a window is
@@ -12,6 +12,7 @@
  * raises it and leaves the keys where they are.
  */
 
+import { errorForLog } from './pluginError'
 import type { PlaceRequest } from '../panels/FloatingWindow'
 import type { PluginWindowLayerProps, PluginWindows, PluginWindowView } from '../preview/pluginUiTypes'
 import { iconDataUrl, localText, MAX_ICON_BYTES, NO_LANG } from './contributionView'
@@ -167,7 +168,7 @@ export function createWindowStore(deps: WindowStoreDeps): WindowStore {
     publish()
     void deps
       .restartPlugin(plugin)
-      .catch((e: unknown) => deps.log(`Plugin ${plugin} could not be reloaded: ${String(e)}`))
+      .catch((e: unknown) => deps.log(`Plugin ${plugin} could not be reloaded: ${errorForLog(e)}`))
       .finally(() => {
         reloading.delete(plugin)
         if (!disposed) publish()

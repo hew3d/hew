@@ -28,6 +28,13 @@ describe('desktop installer', () => {
     return { calls, answers, handlers, events, unlisten, installer: makeDesktopInstaller({ invoke: invoke as never, listen }) }
   }
 
+  it('holds a pending install through its command', async () => {
+    const { calls, answers, installer } = setup()
+    answers.set('plugin_hold_pending', false)
+    expect(await installer.holdPending('tok')).toBe(false)
+    expect(calls).toEqual([['plugin_hold_pending', { token: 'tok' }]])
+  })
+
   it('maps each call to its command with the page arguments only', async () => {
     const { calls, answers, installer } = setup()
     answers.set('plugin_list', [])

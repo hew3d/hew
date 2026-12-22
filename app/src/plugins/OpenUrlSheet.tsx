@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin sheet copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * OpenUrlSheet: the question before `hew.ui.open_url` leaves Hew, asked every
  * time. It names the host on a line of its own, as the URL parser writes it
@@ -10,6 +9,7 @@
  */
 
 import { useRef, type ReactElement } from 'react'
+import { t } from '@lingui/core/macro'
 import { PluginSheet } from './PluginSheet'
 import { cleanText } from './pluginText'
 import { buttonStyle } from './styles'
@@ -53,13 +53,14 @@ export function OpenUrlSheet({ pluginName, url, onOpen, onCancel }: OpenUrlSheet
   return (
     <PluginSheet
       pluginName={pluginName}
-      heading="Open this web page?"
+      rootAttributes={{ 'data-plugin-open-url': '' }}
+      heading={t`Open this web page?`}
       cancelRef={cancelRef}
       onCancel={cancel}
       buttons={
         <>
           <button ref={cancelRef} type="button" style={buttonStyle()} onClick={cancel}>
-            Cancel
+            {t`Cancel`}
           </button>
           <button
             type="button"
@@ -70,12 +71,14 @@ export function OpenUrlSheet({ pluginName, url, onOpen, onCancel }: OpenUrlSheet
               onOpen()
             }}
           >
-            Open
+            {t`Open`}
           </button>
         </>
       }
     >
-      <div style={{ marginTop: '8px' }}>This plugin wants to open a page on this site in your browser:</div>
+      <div style={{ marginTop: '8px' }}>
+        {t`This plugin wants to open a page on this site in your browser:`}
+      </div>
       <div
         data-url-host=""
         dir="ltr"
@@ -89,7 +92,9 @@ export function OpenUrlSheet({ pluginName, url, onOpen, onCancel }: OpenUrlSheet
       >
         {visibleUrl(hostOf(url))}
       </div>
-      <div style={{ marginTop: '8px' }}>The whole address:</div>
+      <div style={{ marginTop: '8px' }}>
+        {t`The whole address:`}
+      </div>
       <code
         dir="ltr"
         style={{

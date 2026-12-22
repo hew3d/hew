@@ -8,6 +8,8 @@
  */
 
 import { useState, type ComponentType } from 'react'
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { PluginsSideProps } from '../preview/pluginUiTypes'
 import type { LangEnv } from './langEnv'
@@ -107,7 +109,8 @@ export async function rowOf(text: string): Promise<HTMLElement> {
 }
 
 /** The detail pane. */
-export const pane = (): HTMLElement => screen.getByRole('complementary', { name: 'Selected plugin' })
+// The name is the active locale's, as the screen words it.
+export const pane = (): HTMLElement => screen.getByRole('complementary', { name: i18n._(msg`Selected plugin`) })
 
 /** Clicks the row that shows `text`; answers the detail pane. */
 export async function selectPlugin(text: string): Promise<HTMLElement> {

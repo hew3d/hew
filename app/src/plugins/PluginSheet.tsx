@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin sheet styles and key names; English only until the feature graduates. */
 /**
  * PluginSheet: the modal frame of a sheet Hew draws for a running plugin
  * (`AskSheet`, `OpenUrlSheet`). It names the plugin in Hew's own place at the
@@ -10,6 +9,7 @@
  * the last to open, which is the one on top, takes keys.
  */
 
+import { t } from '@lingui/core/macro'
 import { useLayoutEffect, useRef, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { cleanText, MAX_NAME_CHARS } from './pluginText'
@@ -17,6 +17,7 @@ import { useSheetZ } from '../panels/sheetZ'
 
 const open: object[] = []
 
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS selector, not text
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]'
 
 const boxStyle: CSSProperties = {
@@ -42,9 +43,11 @@ export interface PluginSheetProps {
   children: ReactNode
   /** The buttons, which stay in view while the rest scrolls. */
   buttons: ReactNode
+  /** Attributes of the sheet's root, such as a sheet's own marker. */
+  rootAttributes?: Record<string, string>
 }
 
-export function PluginSheet({ pluginName, heading, cancelRef, onCancel, children, buttons }: PluginSheetProps): ReactElement {
+export function PluginSheet({ pluginName, heading, cancelRef, onCancel, children, buttons, rootAttributes }: PluginSheetProps): ReactElement {
   const box = useRef<HTMLDivElement>(null)
   const zIndex = useSheetZ()
   const onCancelRef = useRef(onCancel)
@@ -96,6 +99,7 @@ export function PluginSheet({ pluginName, heading, cancelRef, onCancel, children
   return createPortal(
     <div
       data-plugin-sheet=""
+      {...rootAttributes}
       onClick={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
@@ -107,7 +111,7 @@ export function PluginSheet({ pluginName, heading, cancelRef, onCancel, children
         justifyContent: 'center',
       }}
     >
-      <div ref={box} role="dialog" aria-modal="true" aria-label={`${name}: ${heading}`} style={boxStyle}>
+      <div ref={box} role="dialog" aria-modal="true" aria-label={t`${name}: ${heading}`} style={boxStyle}>
         <div style={{ padding: '14px 18px 4px', overflowY: 'auto', minHeight: 0, flex: '1 1 auto' }}>
           <div style={{ fontWeight: 600, fontSize: '12px', overflowWrap: 'anywhere' }}>
             <bdi>{name}</bdi>

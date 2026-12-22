@@ -83,6 +83,8 @@ export const SIDE_CSS = `
 /* A button is taller than a line of text, so it stands beside both. */
 .hwplg-list .hwplg-action { grid-row: 1 / span 2; }
 .hwplg-list .hwplg-line:has(~ .hwplg-action) { grid-column: 2; }
+/* The window warning wraps under the row's two lines; none of it is cut. */
+.hwplg-list .hwplg-warn { grid-column: 2 / -1; }
 .hwplg-badge {
   display: inline-block;
   padding: 1px 6px;
@@ -122,6 +124,8 @@ export const SIDE_CSS = `
    gets cut. */
 @container (min-width: 560px) {
   .hwplg-list .hwplg-cell { display: flex; }
+  .hwplg-list .hwplg-cell:has(> .hwplg-warn) { flex-wrap: wrap; }
+  .hwplg-list .hwplg-warn { flex-basis: 100%; }
   .hwplg-list .hwplg-title { flex: 0 1 auto; max-width: 50%; }
   .hwplg-list .hwplg-line { display: flex; flex: 1 1 0; align-items: center; justify-content: flex-end; gap: 4px; }
   .hwplg-line > .hwplg-source { order: 1; flex: none; }

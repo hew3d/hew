@@ -37,6 +37,18 @@ msgstr "· أخضر"
 msgid "· red"
 msgstr "· أحمر"
 
+#: src/plugins/errorCopy.ts
+msgid "\"{id}\" has no change waiting for review."
+msgstr "لا يوجد لدى \"{id}\" تغيير ينتظر المراجعة."
+
+#: src/plugins/errorCopy.ts
+msgid "\"{id}\" has no earlier version to go back to."
+msgstr "لا يوجد لدى \"{id}\" إصدار سابق للرجوع إليه."
+
+#: src/plugins/errorCopy.ts
+msgid "\"{id}\" is not installed."
+msgstr "\"{id}\" غير مثبّتة."
+
 #: src/App.tsx
 msgid "\"{itemName}\" can't be edited in place because it has no Library identity. Use Open as document, then Save to Library."
 msgstr "لا يمكن تحرير \"{itemName}\" في موضعه لأنه ليس له هوية في المكتبة. استخدم «فتح كمستند»، ثم «حفظ في المكتبة»."
@@ -121,6 +133,10 @@ msgstr "لم يُحدَّث “{name}”: الإصدار الجديد سيحتو
 msgid "“{name}” was not updated."
 msgstr "لم يُحدَّث “{name}”."
 
+#: src/plugins/errorCopy.ts
+msgid "\"{path}\" changed while Hew was reading the folder. Try again."
+msgstr "تغيّر \"⁨{path}⁩\" أثناء قراءة Hew للمجلد. حاول مرة أخرى."
+
 #: src/tools/typedEntry.ts
 msgid "“{value}” needs a size greater than zero, so nothing was changed."
 msgstr "يحتاج «{value}» إلى حجم أكبر من الصفر، لذا لم يتغير شيء."
@@ -172,6 +188,11 @@ msgstr "{0, plural, zero {# أشكال أخرى لا يمكن إغلاقها ب�
 msgid "{0, plural, one {# part} other {# parts}}"
 msgstr "{0, plural, zero {# قطع} one {# قطعة} two {قطعتان} few {# قطع} many {# قطعةً} other {# قطعة}}"
 
+#. placeholder {0}: items.length
+#: src/plugins/PluginsSettings.tsx
+msgid "{0, plural, one {# plugin installed} other {# plugins installed}}"
+msgstr "{0, plural, zero {لم تُثبَّت أي إضافة} one {تم تثبيت # إضافة} two {تم تثبيت إضافتين} few {تم تثبيت # إضافات} many {تم تثبيت # إضافةً} other {تم تثبيت # إضافة}}"
+
 #. placeholder {0}: item.summary.objects
 #: src/library/libraryModel.ts
 msgid "{0, plural, one {# solid} other {# solids}}"
@@ -207,9 +228,29 @@ msgstr "{0, plural, zero {لم يُربط شيء: # كائنات بدت متشا
 msgid "{0, plural, one {paint on the faces of # copy was dropped} other {paint on the faces of # copies was dropped}}"
 msgstr "{0, plural, zero {تم إسقاط الطلاء على أوجه # نسخ} one {تم إسقاط الطلاء على أوجه # نسخة} two {تم إسقاط الطلاء على أوجه نسختين} few {تم إسقاط الطلاء على أوجه # نسخ} many {تم إسقاط الطلاء على أوجه # نسخةً} other {تم إسقاط الطلاء على أوجه # نسخة}}"
 
+#: src/plugins/updateMark.ts
+msgid "{a} and {b}"
+msgstr "{a} و{b}"
+
+#: src/plugins/updateMark.ts
+msgid "{a}, {b} and {c}"
+msgstr "{a} و{b} و{c}"
+
+#: src/plugins/updateMark.ts
+msgid "{a}, {b}, {c} and {rest, plural, one {# more} other {# more}}"
+msgstr "{a} و{b} و{c} {rest, plural, zero {و# أخرى} one {وواحدة أخرى} two {واثنتان أخريان} few {و# أخرى} many {و# أخرى} other {و# أخرى}}"
+
 #: src/panels/library/SourceBrowser.tsx
 msgid "{added} added, {failed} failed"
 msgstr "تمت إضافة {added}، وفشلت {failed}"
+
+#: src/plugins/PluginsSide.tsx
+msgid "{all, plural, one {# plugin} other {# plugins}}"
+msgstr "{all, plural, zero {# إضافة} one {# إضافة} two {إضافتان} few {# إضافات} many {# إضافةً} other {# إضافة}}"
+
+#: src/plugins/PluginsSide.tsx
+msgid "{allText} · {on} on · {updateText}"
+msgstr "{allText} · المشغّلة: {on} · {updateText}"
 
 #: src/health/healthCopy.ts
 msgid "{base}. The distance you typed is used where it fits; other objects use their own."
@@ -247,6 +288,10 @@ msgstr "يبقى {chordLabel} مع {ownerLabel} على جهاز Mac هذا ول�
 #: src/health/healthCopy.ts
 msgid "{copies, plural, one {# copy} other {# copies}}"
 msgstr "{copies, plural, zero {# نسخ} one {# نسخة} two {نسختان} few {# نسخ} many {# نسخةً} other {# نسخة}}"
+
+#: src/i18n/dialogText.ts
+msgid "{count, plural, one {…and # more} other {…and # more}}"
+msgstr "{count, plural, zero {…و# أخرى} one {…وواحدة أخرى} two {…واثنتان أخريان} few {…و# أخرى} many {…و# أخرى} other {…و# أخرى}}"
 
 #: src/panels/changesModel.ts
 msgid "{count, plural, one {{count} change since last save.} other {{count} changes since last save.}}"
@@ -520,7 +565,7 @@ msgid "{itemName} actions"
 msgstr "إجراءات {itemName}"
 
 #. Compact count in thousands, e.g. 56.8k triangles
-#: src/log/RenderStatsReadout.tsx
+#: src/i18n/format.ts
 msgid "{k}k"
 msgstr "{k}k"
 
@@ -570,8 +615,24 @@ msgstr "{lines_added, plural, zero {لم يصل أي خط من الرسم أيض
 msgid "{lines_added, plural, one {No objects were created. {lines_added} line of drawing came in.} other {No objects were created. {lines_added} lines of drawing came in.}}"
 msgstr "{lines_added, plural, zero {لم يتم إنشاء أي كائن. لم يصل أي خط من الرسم.} one {لم يتم إنشاء أي كائن. وصل {lines_added} خط من الرسم.} two {لم يتم إنشاء أي كائن. وصل خطان من الرسم.} few {لم يتم إنشاء أي كائن. وصلت {lines_added} خطوط من الرسم.} many {لم يتم إنشاء أي كائن. وصل {lines_added} خطًّا من الرسم.} other {لم يتم إنشاء أي كائن. وصل {lines_added} خط من الرسم.}}"
 
+#: src/plugins/updateMark.ts
+msgid "{list} {count, plural, one {is} other {are}} available. Update in Library > Plugins."
+msgstr "{list} {count, plural, zero {متاحة} one {متاح} two {متاحان} few {متاحة} many {متاحة} other {متاحة}}. حدّث من المكتبة > الإضافات."
+
+#: src/plugins/updateMark.ts
+msgid "{list} {count, plural, one {is} other {are}} available. Update in Settings > Plugins."
+msgstr "{list} {count, plural, zero {متاحة} one {متاح} two {متاحان} few {متاحة} many {متاحة} other {متاحة}}. حدّث من الإعدادات > الإضافات."
+
+#: src/plugins/PluginsSide.tsx
+msgid "{listed} listed · {installed} installed"
+msgstr "المدرجة: {listed} · المثبّتة: {installed}"
+
+#: src/plugins/PluginsSide.tsx
+msgid "{listed} listed · {installed} installed · Last checked {when}"
+msgstr "المدرجة: {listed} · المثبّتة: {installed} · آخر تحقق {when}"
+
 #. Compact count in millions, e.g. 1.23M triangles
-#: src/log/RenderStatsReadout.tsx
+#: src/i18n/format.ts
 msgid "{m}M"
 msgstr "{m}M"
 
@@ -692,6 +753,14 @@ msgstr "{n, plural, zero {# رسوم} one {# رسم} two {رسمان} few {# ر�
 #: src/health/healthCopy.ts
 msgid "{n, plural, one {# zero-area face} other {# zero-area faces}}"
 msgstr "{n, plural, zero {# أوجه بلا مساحة} one {# وجه بلا مساحة} two {وجهان بلا مساحة} few {# أوجه بلا مساحة} many {# وجهًا بلا مساحة} other {# وجه بلا مساحة}}"
+
+#: src/plugins/printStore.ts
+msgid "{n, plural, one {1 page} other {# pages}}"
+msgstr "{n, plural, zero {# صفحة} one {صفحة واحدة} two {صفحتان} few {# صفحات} many {# صفحةً} other {# صفحة}}"
+
+#: src/plugins/sheetModel.ts
+msgid "{n, plural, one {1 row} other {# rows}}"
+msgstr "{n, plural, zero {# صف} one {صف واحد} two {صفان} few {# صفوف} many {# صفًا} other {# صف}}"
 
 #: src/i18n/historyLabels.ts
 msgid "{n, plural, one {Close an opening} other {Close # openings}}"
@@ -821,6 +890,22 @@ msgstr "{name} · في {parentLabel}"
 msgid "{name} ({copy})"
 msgstr "{name} ({copy})"
 
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} cannot open a window in Shop Mode."
+msgstr "لا يمكن لـ {name} فتح نافذة في وضع الورشة."
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} cannot run right now. {why}"
+msgstr "لا يمكن تشغيل {name} الآن. {why}"
+
+#: src/plugins/sheetStore.ts
+msgid "{name} could not make this list"
+msgstr "تعذّر على {name} إعداد هذه القائمة"
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} did not start, so this did not run. Try again."
+msgstr "لم تبدأ {name}، لذا لم يُنفَّذ هذا. حاول مرة أخرى."
+
 #: src/library/sourceModel.ts
 msgid "{name} has {fresh} new and {changed} changed items"
 msgstr "في {name}: عناصر جديدة ({fresh}) وعناصر متغيرة ({changed})"
@@ -833,9 +918,49 @@ msgstr "لدى {name} {what}"
 msgid "{name} is added"
 msgstr "تمت إضافة {name}"
 
+#: src/plugins/DevRequestNotice.tsx
+msgid "{name} is installed."
+msgstr "تم تثبيت {name}."
+
 #: src/panels/BusyNotice.tsx
 msgid "{name} is working…"
 msgstr "{name} قيد العمل…"
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} stopped working. Reload the page to start it again."
+msgstr "توقفت {name} عن العمل. أعد تحميل الصفحة لبدئها من جديد."
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} stopped working. To start it again, turn it off and on in Library > Plugins."
+msgstr "توقفت {name} عن العمل. لتبدأ من جديد، أوقفها ثم شغّلها من المكتبة > الإضافات."
+
+#: src/plugins/hostCoreCopy.ts
+msgid "{name} was updated before this finished. Try it again."
+msgstr "حُدِّثت {name} قبل أن ينتهي هذا. حاول مرة أخرى."
+
+#: src/plugins/confirmSheets.tsx
+msgid "{name} will run in a sandbox. It will be able to:"
+msgstr "ستعمل {name} في بيئة معزولة. وسيكون بإمكانها:"
+
+#: src/plugins/PluginSheet.tsx
+msgid "{name}: {heading}"
+msgstr "{name}: {heading}"
+
+#: src/plugins/errorCopy.ts
+msgid "{name}: {text}"
+msgstr "{name}: {text}"
+
+#: src/i18n/dialogText.ts
+msgid "{name}: open a file"
+msgstr "{name}: فتح ملف"
+
+#: src/i18n/dialogText.ts
+msgid "{name}: open files"
+msgstr "{name}: فتح ملفات"
+
+#: src/i18n/dialogText.ts
+msgid "{name}: save a file"
+msgstr "{name}: حفظ ملف"
 
 #: src/tools/fillet/effectsText.ts
 msgid "{nc, plural, one {# fillet beside it becomes plain geometry} other {# fillets beside it become plain geometry}}"
@@ -973,6 +1098,10 @@ msgstr "{ok, plural, zero {تم ترميم # كائنات.} one {تم ترميم
 msgid "{ok, plural, one {Rejoined # object.} other {Rejoined # objects.}}"
 msgstr "{ok, plural, zero {تمت إعادة دمج # كائنات.} one {تمت إعادة دمج # كائن.} two {تمت إعادة دمج كائنين.} few {تمت إعادة دمج # كائنات.} many {تمت إعادة دمج # كائنًا.} other {تمت إعادة دمج # كائن.}}"
 
+#: src/plugins/PluginsSettings.tsx
+msgid "{on} turned on · {updateCount}"
+msgstr "المشغّلة: {on} · {updateCount}"
+
 #: src/health/healthCopy.ts
 msgid "{openings, plural, one {# opening} other {# openings}}"
 msgstr "{openings, plural, zero {# فتحات} one {# فتحة} two {فتحتان} few {# فتحات} many {# فتحةً} other {# فتحة}}"
@@ -1062,6 +1191,14 @@ msgstr "{placements, plural, zero {أدرج هذا في القائمة مرة أ
 #: src/health/healthCopy.ts
 msgid "{placements, plural, one {Merge nearby points, separate parts that touch at a single point, and fill small gaps in one step in all # copy} other {Merge nearby points, separate parts that touch at a single point, and fill small gaps in one step in all # copies}}"
 msgstr "{placements, plural, zero {ادمج النقاط المتقاربة، وافصل القطع التي تتلامس عند نقطة واحدة، وسدّ الفجوات الصغيرة في خطوة واحدة في جميع # نسخ} one {ادمج النقاط المتقاربة، وافصل القطع التي تتلامس عند نقطة واحدة، وسدّ الفجوات الصغيرة في خطوة واحدة في # نسخة} two {ادمج النقاط المتقاربة، وافصل القطع التي تتلامس عند نقطة واحدة، وسدّ الفجوات الصغيرة في خطوة واحدة في كلتا النسختين} few {ادمج النقاط المتقاربة، وافصل القطع التي تتلامس عند نقطة واحدة، وسدّ الفجوات الصغيرة في خطوة واحدة في جميع # نسخ} many {ادمج النقاط المتقاربة، وافصل القطع التي تتلامس عند نقطة واحدة، وسدّ الفجوات الصغيرة في خطوة واحدة في جميع # نسخةً} other {ادمج النقاط المتقاربة، وافصل القطع التي تتلامس عند نقطة واحدة، وسدّ الفجوات الصغيرة في خطوة واحدة في جميع # نسخة}}"
+
+#: src/plugins/printStore.ts
+msgid "{plugin} could not make these pages"
+msgstr "تعذّر على {plugin} إعداد هذه الصفحات"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "{pluginName}, version {pluginVersion}"
+msgstr "{pluginName}، الإصدار {pluginVersion}"
 
 #: src/App.tsx
 msgid "{purgeDefinitionCount, plural, one {# definition} other {# definitions}}: {purgeDefinitionList}"
@@ -1233,6 +1370,11 @@ msgstr "{ttlMin} دقيقة TTL"
 msgid "{unitLabel} (default)"
 msgstr "{unitLabel} (افتراضي)"
 
+#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "{updates, plural, one {# update} other {# updates}}"
+msgstr "{updates, plural, zero {# تحديث} one {# تحديث} two {تحديثان} few {# تحديثات} many {# تحديثًا} other {# تحديث}}"
+
 #: src/i18n/historyLabels.ts
 msgid "{verb} instance"
 msgstr "{verb} نسخة"
@@ -1264,6 +1406,14 @@ msgstr "{what} (+{more} أخرى)"
 #: src/i18n/historyLabels.ts
 msgid "{what} ×{n}"
 msgstr "{what} ×{n}"
+
+#: src/plugins/paneData.ts
+msgid "{windows, plural, one {Stopped in {stopped} of # window: {why}. Turn it off and on to start it again.} other {Stopped in {stopped} of # windows: {why}. Turn it off and on to start it again.}}"
+msgstr "{windows, plural, zero {متوقفة في {stopped} من # نافذة: {why}. أوقفها ثم شغّلها لتبدأ من جديد.} one {متوقفة في {stopped} من # نافذة: {why}. أوقفها ثم شغّلها لتبدأ من جديد.} two {متوقفة في {stopped} من نافذتين: {why}. أوقفها ثم شغّلها لتبدأ من جديد.} few {متوقفة في {stopped} من # نوافذ: {why}. أوقفها ثم شغّلها لتبدأ من جديد.} many {متوقفة في {stopped} من # نافذةً: {why}. أوقفها ثم شغّلها لتبدأ من جديد.} other {متوقفة في {stopped} من # نافذة: {why}. أوقفها ثم شغّلها لتبدأ من جديد.}}"
+
+#: src/plugins/paneData.ts
+msgid "{windows, plural, one {Stopped in {stopped} of # window. Turn it off and on to start it again.} other {Stopped in {stopped} of # windows. Turn it off and on to start it again.}}"
+msgstr "{windows, plural, zero {متوقفة في {stopped} من # نافذة. أوقفها ثم شغّلها لتبدأ من جديد.} one {متوقفة في {stopped} من # نافذة. أوقفها ثم شغّلها لتبدأ من جديد.} two {متوقفة في {stopped} من نافذتين. أوقفها ثم شغّلها لتبدأ من جديد.} few {متوقفة في {stopped} من # نوافذ. أوقفها ثم شغّلها لتبدأ من جديد.} many {متوقفة في {stopped} من # نافذةً. أوقفها ثم شغّلها لتبدأ من جديد.} other {متوقفة في {stopped} من # نافذة. أوقفها ثم شغّلها لتبدأ من جديد.}}"
 
 #: src/io/documentSession.ts
 msgid "• {name} — Hew"
@@ -1393,6 +1543,29 @@ msgstr "تحتاج الحافة المستديرة (Bullnose) إلى حافتي�
 msgid "A circle needs at least 24 segments — below that it stops being a circle and becomes a polygon. Use the Polygon tool for a coarser shape."
 msgstr "تحتاج الدائرة إلى 24 مقطعا على الأقل — وما دون ذلك تخرج عن كونها دائرة وتصبح مضلعا. استخدم أداة المضلع لشكل أخشن."
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "A command in this plugin has the same name as one in another plugin."
+msgstr "في هذه الإضافة أمر له اسم أمر في إضافة أخرى."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "A command in this plugin has the same name as one in another plugin.\n"
+"Command:\n"
+"{command}\n"
+"Other plugin:\n"
+"{other}"
+msgstr "في هذه الإضافة أمر له اسم أمر في إضافة أخرى.\n"
+"الأمر:\n"
+"{command}\n"
+"الإضافة الأخرى:\n"
+"{other}"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "A command in this plugin now needs different permission."
+msgstr "أحد أوامر هذه الإضافة يحتاج الآن إلى إذن مختلف."
+
 #: src/kernelErrors.ts
 msgid "A component can't be turned back into linked copies. Copy one of its parts to start a new set."
 msgstr "لا يمكن إعادة تحويل مكوّن إلى نسخ مرتبطة. انسخ إحدى قطعه لبدء نسخ مرتبطة جديدة."
@@ -1428,6 +1601,10 @@ msgstr "يحجّم مقبض الوجه محورًا واحدًا: اكتب قي�
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
 msgstr "سيتداخل وجه هنا مع جزء آخر من هذا الكائن. أغلق كل فتحات الكائن معا، أو ارسم الأوجه عبر هذه الفتحة يدويا."
+
+#: src/plugins/errorCopy.ts
+msgid "A file is too large."
+msgstr "أحد الملفات كبير جدًا."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "A fillet that runs into this one can't be rebuilt after that change. Change or remove that fillet first."
@@ -1481,6 +1658,18 @@ msgstr "يوجد إصدار أحدث من هذه القطعة في المكتب�
 msgid "A partial sweep can't cut open this shape — its profile touches the turning axis, so the pole only exists in the full revolution. Sweep the whole path, or move the profile off the axis."
 msgstr "لا يمكن لعملية كسح جزئية فتح هذا الشكل — فمقطعها يلامس محور الدوران، لذا لا يوجد القطب إلا في الدورة الكاملة. اكسح المسار كاملا، أو أبعد المقطع عن المحور."
 
+#: src/plugins/errorCopy.ts
+msgid "A PDF may be at most 64 MiB."
+msgstr "يجب ألا يزيد حجم ملف PDF على 64 MiB."
+
+#: src/plugins/errorCopy.ts
+msgid "A picked file could not be read."
+msgstr "تعذّرت قراءة أحد الملفات المختارة."
+
+#: src/plugins/pluginToast.ts
+msgid "A plugin"
+msgstr "إضافة"
+
 #: src/kernelErrors.ts
 msgid "A plugin command's answer could not be delivered. If this keeps happening, use Report Bug."
 msgstr "تعذّر تسليم ردّ أمر في إضافة. إذا استمر ذلك، فاستخدم «الإبلاغ عن خطأ»."
@@ -1497,6 +1686,10 @@ msgstr "لا تزال إضافة تعمل على هذا النموذج. انتظ
 #~ msgid "A plugin is working on the document. Editing is off until it finishes."
 #~ msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "A plugin is working on this document. Try again when it is done."
+msgstr "تعمل إضافة على هذا المستند. حاول مرة أخرى عند انتهائها."
+
 #: src/panels/BusyNotice.tsx
 msgid "A plugin is working…"
 msgstr "إضافة قيد العمل…"
@@ -1504,6 +1697,10 @@ msgstr "إضافة قيد العمل…"
 #: src/kernelErrors.ts
 msgid "A plugin's commands could not be added: its manifest declares a command Hew cannot accept. Update or reinstall the plugin."
 msgstr "تعذّر تسجيل أوامر الإضافة: يعلن ملف البيان الخاص بها عن أمر لا يستطيع Hew قبوله. حدّث الإضافة أو أعد تثبيتها."
+
+#: src/plugins/DevRequestNotice.tsx
+msgid "A program on this computer asked to load a plugin from this folder:"
+msgstr "طلب برنامج على هذا الحاسوب تحميل إضافة من هذا المجلد:"
 
 #: src/panels/WelcomeScreen.tsx
 msgid "A round table with a textured oak top, walnut cylinder legs, crossed stretchers, and a resting pen cup."
@@ -1545,6 +1742,10 @@ msgstr "يجب أن تقع نقطة التوقف أو نصف القطر على �
 msgid "A tag with that name already exists. Choose a different name."
 msgstr "يوجد وسم بهذا الاسم بالفعل. اختر اسما آخر."
 
+#: src/plugins/folderParts.tsx
+msgid "A window's page points outside the plugin's package. Windows load nothing from there."
+msgstr "تشير صفحة إحدى النوافذ إلى خارج حزمة الإضافة. لا تحمّل النوافذ شيئًا من هناك."
+
 #: src/panels/ReportBugDialog.tsx
 msgid "About {approxSize} to send, compressed."
 msgstr "نحو {approxSize} للإرسال، بعد الضغط."
@@ -1556,6 +1757,11 @@ msgstr "حول Hew"
 #: src/health/healthCopy.ts
 msgid "Accept"
 msgstr "قبول"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Act on every open document, not only the current one"
+msgstr "العمل على كل المستندات المفتوحة، وليس الحالي فقط"
 
 #: src/palette/registry.ts
 msgid "action bar"
@@ -1585,6 +1791,14 @@ msgstr "تفعيل المشهد السابق في القائمة."
 #: src/palette/registry.ts
 msgid "active cut"
 msgstr "القطع النشط"
+
+#: src/plugins/PluginDetail.tsx
+msgid "Activity"
+msgstr "النشاط"
+
+#: src/plugins/PluginDetail.tsx
+msgid "Activity, newest first"
+msgstr "النشاط، الأحدث أولاً"
 
 #: src/palette/registry.ts
 msgid "add"
@@ -1673,6 +1887,11 @@ msgstr "إضافة سماكة…"
 msgid "Add this source"
 msgstr "إضافة هذا المصدر"
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Add to and change your Library"
+msgstr "الإضافة إلى مكتبتك وتغيير محتواها"
+
 #: src/panels/library/LibraryMenu.tsx
 msgid "Add to collection"
 msgstr "إضافة إلى مجموعة"
@@ -1706,6 +1925,10 @@ msgstr "تمت إضافة \"{name}\" إلى اللوحة."
 msgid "Adding {done} of {total}…"
 msgstr "جارٍ إضافة {done} من {total}…"
 
+#: src/plugins/folderParts.tsx
+msgid "Address"
+msgstr "العنوان"
+
 #: src/panels/library/AddSourceDialog.tsx
 msgid "Address of the source"
 msgstr "عنوان المصدر"
@@ -1730,6 +1953,9 @@ msgstr "محاذاة"
 #: src/i18n/nativeMenu.ts
 #: src/panels/LibraryDialog.tsx
 #: src/panels/MenuBar.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSidebar.tsx
 msgid "All"
 msgstr "الكل"
 
@@ -1753,6 +1979,25 @@ msgstr "كل ملاحظات الإصدار ↗"
 #: src/io/webFileHost.ts
 msgid "All supported files"
 msgstr "كل الملفات المدعومة"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/ConsentSheet.tsx
+msgid "Allow"
+msgstr "سماح"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/ConsentSheet.tsx
+msgid "Allow more for this plugin?"
+msgstr "أتريد السماح بالمزيد لهذه الإضافة؟"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/ConsentSheet.tsx
+msgid "Allow this plugin's changes?"
+msgstr "أتريد السماح بتغييرات هذه الإضافة؟"
+
+#: src/plugins/PluginDetail.tsx
+msgid "Allow: {text}"
+msgstr "سماح: {text}"
 
 #: src/clipboard/drawingClipboard.ts
 #~ msgid "Already here: the pasted drawing matches what is drawn"
@@ -1790,6 +2035,10 @@ msgstr "يحجّم مقبض الحافة محورين: اكتب قيمتين ت�
 msgid "An item with the same file name is already in your Library."
 msgstr "يوجد في مكتبتك بالفعل عنصر له اسم الملف نفسه."
 
+#: src/plugins/folderParts.tsx
+msgid "And {more} more."
+msgstr "و{more} أخرى."
+
 #: src/palette/registry.ts
 msgid "angle"
 msgstr "زاوية"
@@ -1818,6 +2067,10 @@ msgstr "تعليق"
 msgid "Another change is still running. Press Enter or click again when it finishes."
 msgstr "لا يزال تغيير آخر قيد التنفيذ. اضغط Enter أو انقر مرة أخرى عندما ينتهي."
 
+#: src/plugins/errorCopy.ts
+msgid "Another confirmation is already open. Answer it first, then try again."
+msgstr "هناك تأكيد آخر مفتوح بالفعل. أجب عنه أولاً، ثم حاول مرة أخرى."
+
 #: src/kernelErrors.ts
 msgid "Another drawing step is still in progress. Finish or cancel it first."
 msgstr "لا تزال هناك خطوة رسم قيد التنفيذ. أكملها أو ألغِها أولًا."
@@ -1826,9 +2079,17 @@ msgstr "لا تزال هناك خطوة رسم قيد التنفيذ. أكمله
 msgid "Another file is still opening; try again in a moment."
 msgstr "لا يزال ملف آخر قيد الفتح؛ أعد المحاولة بعد قليل."
 
+#: src/plugins/errorCopy.ts
+msgid "Another installed plugin already has a command named \"{command}\". Rename this plugin's command."
+msgstr "توجد إضافة مثبّتة أخرى فيها أمر باسم \"{command}\". غيّر اسم الأمر في هذه الإضافة."
+
 #: src/library/sourceMessages.ts
 msgid "Another window is already working on this source."
 msgstr "هناك نافذة أخرى تعمل بالفعل على هذا المصدر."
+
+#: src/plugins/PluginDetail.tsx
+msgid "Anything this plugin saves stays on this device. It does not travel with a model file, and it is not part of Undo. Removing the plugin removes what it saved."
+msgstr "كل ما تحفظه هذه الإضافة يبقى على هذا الجهاز. لا ينتقل مع ملف النموذج، وليس جزءًا من التراجع. إزالة الإضافة تزيل ما حفظته."
 
 #: src/panels/ChangesPanel.tsx
 msgid "API"
@@ -1932,6 +2193,11 @@ msgstr "كما هو معروض"
 msgid "Ask again…"
 msgstr "اسأل مرة أخرى…"
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Ask you to pick files, and save files you choose"
+msgstr "مطالبتك باختيار ملفات، وحفظ الملفات التي تختارها"
+
 #: src/settings/ViewPane.tsx
 msgid "At the cursor"
 msgstr "عند المؤشر"
@@ -1978,6 +2244,10 @@ msgstr "تنزيل التحديثات وتثبيتها تلقائيًا"
 msgid "Automatically download and install updates in the future"
 msgstr "تنزيل التحديثات وتثبيتها تلقائيًا في المستقبل"
 
+#: src/plugins/contributionView.ts
+msgid "Available with plugin tools"
+msgstr "متاحة مع أدوات الإضافات"
+
 #: src/io/docFormat.ts
 #~ msgid "Avoid features older SketchUp versions cannot open"
 #~ msgstr "تجنّب الميزات التي لا تستطيع إصدارات SketchUp الأقدم فتحها"
@@ -1996,6 +2266,8 @@ msgid "axis"
 msgstr "محور"
 
 #: src/health/healthCopy.ts
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/PluginsSide.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "Back"
 msgstr "رجوع"
@@ -2155,6 +2427,10 @@ msgstr "تصفّح المكوّنات والمواد والنماذج المحف
 msgid "Browse the catalog"
 msgstr "تصفّح الكتالوج"
 
+#: src/plugins/InstalledView.tsx
+msgid "Browse the Hew plugin list"
+msgstr "تصفّح قائمة إضافات Hew"
+
 #: src/io/webLibraryStore.ts
 msgid "Browser storage"
 msgstr "تخزين المتصفح"
@@ -2186,6 +2462,16 @@ msgstr "مضمّن"
 #: src/panels/library/SourceBrowser.tsx
 msgid "by {author}"
 msgstr "بواسطة {author}"
+
+#: src/plugins/listedState.ts
+#: src/plugins/sideItems.ts
+msgid "By {author}"
+msgstr "من إعداد {author}"
+
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/listedState.ts
+msgid "By {author} · {license}"
+msgstr "من إعداد {author} · {license}"
 
 #: src/panels/WelcomeScreen.tsx
 msgid "Café Table"
@@ -2219,6 +2505,7 @@ msgid "cancel"
 msgstr "إلغاء"
 
 #: src/health/healthCopy.ts
+#: src/i18n/dialogText.ts
 #: src/panels/BusyNotice.tsx
 #: src/panels/ConfirmDialog.tsx
 #: src/panels/CutScopeStrip.tsx
@@ -2239,11 +2526,43 @@ msgstr "إلغاء"
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/TextDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
+#: src/plugins/AskSheet.tsx
+#: src/plugins/confirmSheets.tsx
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/OpenUrlSheet.tsx
 #: src/settings/ControlsPane.tsx
 #: src/shop/ReceiveConfirmSheet.tsx
 #: src/shop/ScanSheet.tsx
 msgid "Cancel"
 msgstr "إلغاء"
+
+#: src/plugins/folderState.ts
+msgid "Cannot accept the change: command name \"{name}\" is taken."
+msgstr "لا يمكن قبول التغيير: اسم الأمر \"{name}\" مستخدم."
+
+#: src/plugins/folderState.ts
+msgid "Cannot accept the change: needs {names}."
+msgstr "لا يمكن قبول التغيير: يتطلب {names}."
+
+#: src/plugins/folderState.ts
+msgid "Cannot accept the change: needs a newer Hew."
+msgstr "لا يمكن قبول التغيير: يتطلب إصدارًا أحدث من Hew."
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot roll back: command name \"{name}\" is taken."
+msgstr "لا يمكن الرجوع: اسم الأمر \"{name}\" مستخدم."
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot roll back: its earlier version and another plugin need each other."
+msgstr "لا يمكن الرجوع: إصدارها السابق وإضافة أخرى يحتاج كل منهما إلى الآخر."
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot roll back: needs {names}."
+msgstr "لا يمكن الرجوع: يتطلب {names}."
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot roll back: needs a newer Hew."
+msgstr "لا يمكن الرجوع: يتطلب إصدارًا أحدث من Hew."
 
 #: src/panels/ScenesPanel.tsx
 msgid "Captured Properties"
@@ -2310,10 +2629,24 @@ msgstr "تغيير سطح المادة"
 msgid "Change tags"
 msgstr "تغيير الوسوم"
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Change the model: draw, move, delete, and edit geometry"
+msgstr "تغيير النموذج: رسم الهندسة وتحريكها وحذفها وتحريرها"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Change the selection, hide and show parts, and move the camera"
+msgstr "تغيير التحديد، وإخفاء القطع وإظهارها، وتحريك الكاميرا"
+
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/FoldersPane.tsx
 msgid "Change…"
 msgstr "تغيير…"
+
+#: src/plugins/contributionView.ts
+msgid "Changed by the plugin {text} ({shownId})"
+msgstr "غيّرته الإضافة {text} ({shownId})"
 
 #: src/settings/ControlsPane.tsx
 msgid "Changed from the default"
@@ -2327,6 +2660,10 @@ msgstr "تغيّر هنا"
 #: src/library/libraryUpdates.ts
 msgid "Changed here and in the Library"
 msgstr "تغيّر هنا وفي المكتبة"
+
+#: src/plugins/paneData.ts
+msgid "Changed state"
+msgstr "تغيّرت الحالة"
 
 #: src/io/documentSession.ts
 msgid "Changed while saving"
@@ -2344,7 +2681,7 @@ msgstr "تحقق"
 
 #: src/settings/checkSources.ts
 msgid "Check for new and changed items"
-msgstr ""
+msgstr "التحقق من العناصر الجديدة والمتغيّرة"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -2353,6 +2690,7 @@ msgid "Check for Updates…"
 msgstr "التحقق من التحديثات…"
 
 #: src/panels/SentReportsDialog.tsx
+#: src/plugins/GetPlugins.tsx
 msgid "Check now"
 msgstr "تحقق الآن"
 
@@ -2422,6 +2760,10 @@ msgstr "اختيار لون"
 msgid "Choose color…"
 msgstr "اختيار لون…"
 
+#: src/plugins/DevRequestNotice.tsx
+msgid "Choose Folder…"
+msgstr "اختيار مجلد…"
+
 #: src/health/healthCopy.ts
 msgid "Choose for each item"
 msgstr "اختر لكل عنصر"
@@ -2429,6 +2771,10 @@ msgstr "اختر لكل عنصر"
 #: src/i18n/nativeMenu.ts
 msgid "Choose Library Folder"
 msgstr "اختيار مجلد المكتبة"
+
+#: src/plugins/errorCopy.ts
+msgid "Choose the plugin again with the Install button."
+msgstr "اختر الإضافة مرة أخرى بزر التثبيت."
 
 #: src/viewport/FilletOptions.tsx
 msgid "Choose the shape of the edge"
@@ -2492,6 +2838,10 @@ msgstr "مسح الحديثة"
 #: src/palette/registry.ts
 msgid "clear selection"
 msgstr "إلغاء التحديد"
+
+#: src/plugins/PluginDetail.tsx
+msgid "Clear view"
+msgstr "مسح العرض"
 
 #: src/tools/MoveTool.ts
 msgid "Click a base point to start the move."
@@ -2810,6 +3160,7 @@ msgstr "قص"
 #: src/panels/PhoneShareDialog.tsx
 #: src/panels/ReportBugDialog.tsx
 #: src/panels/SentReportsDialog.tsx
+#: src/plugins/PluginsSide.tsx
 #: src/TitleBar.tsx
 #: src/updater/UpdateWindow.tsx
 msgid "Close"
@@ -2830,6 +3181,15 @@ msgstr ""
 #: src/palette/registry.ts
 msgid "close openings"
 msgstr "إغلاق الفتحات"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Close or revert documents"
+msgstr "إغلاق المستندات أو استرجاع آخر حفظ لها"
+
+#: src/plugins/ShopPluginManager.tsx
+msgid "Close plugins"
+msgstr "إغلاق الإضافات"
 
 #: src/App.tsx
 msgid "Close settings"
@@ -3028,6 +3388,14 @@ msgstr "متحدة المركز"
 msgid "cone"
 msgstr "مخروط"
 
+#: src/plugins/PluginDetail.tsx
+msgid "Console"
+msgstr "وحدة التحكم"
+
+#: src/plugins/PluginDetail.tsx
+msgid "Console lines, newest first"
+msgstr "أسطر وحدة التحكم، الأحدث أولاً"
+
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 msgid "Contextual Dock"
@@ -3056,6 +3424,12 @@ msgstr "نظام الإحداثيات"
 #: src/updater/UpdateWindow.tsx
 msgid "Copied"
 msgstr "تم النسخ"
+
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/sideItems.ts
+msgid "Copied from a folder"
+msgstr "منسوخة من مجلد"
 
 #: src/settings/EditingPane.tsx
 msgid "Copies"
@@ -3152,6 +3526,14 @@ msgstr "تعذّر الوصول إلى {where} — تحقّق من اتصالك 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Could not reach {where} (status {status})."
 msgstr "تعذّر الوصول إلى {where} (الحالة {status})."
+
+#: src/plugins/PluginsSide.tsx
+msgid "Could not reach the plugin list. Showing the list from {staleWhen}."
+msgstr "تعذّر الوصول إلى قائمة الإضافات. تُعرض القائمة كما كانت في {staleWhen}."
+
+#: src/plugins/GetPlugins.tsx
+msgid "Could not reach the plugin list. Showing the list from {when}."
+msgstr "تعذّر الوصول إلى قائمة الإضافات. تُعرض القائمة كما كانت في {when}."
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Could not reach the report service — check your internet connection."
@@ -3769,13 +4151,51 @@ msgstr "منفصل · {text}"
 msgid "Detached applies to the next line."
 msgstr "ينطبق الفصل على الخط التالي."
 
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "Details"
+msgstr "التفاصيل"
+
 #: src/health/healthCopy.ts
 msgid "Details ({details})"
 msgstr "التفاصيل ({details})"
 
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "Details of {name}"
+msgstr "تفاصيل {name}"
+
 #: src/App.tsx
 msgid "Detected width"
 msgstr "العرض المكتشف"
+
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/sideItems.ts
+msgid "Developer folder"
+msgstr "مجلد المطوّر"
+
+#: src/i18n/dialogText.ts
+msgid "Developer folder:\n"
+"{folder}"
+msgstr "مجلد المطوّر:\n"
+"{folder}"
+
+#: src/plugins/PluginsSide.tsx
+msgid "Developer folder…"
+msgstr "مجلد المطوّر…"
+
+#: src/plugins/PluginsSidebar.tsx
+msgid "Developer folders"
+msgstr "مجلدات المطوّر"
+
+#: src/plugins/PluginsSettings.tsx
+msgid "Developer mode"
+msgstr "وضع المطوّر"
+
+#: src/plugins/errorCopy.ts
+msgid "Developer mode is off for now, but Hew could not save that, so it may be on again the next time Hew starts."
+msgstr "وضع المطوّر معطّل الآن، لكن Hew لم يتمكن من حفظ ذلك، فقد يعود مفعّلاً عند بدء Hew في المرة القادمة."
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Diagnostic log"
@@ -3869,6 +4289,7 @@ msgstr "تجاهل التغييرات"
 #: src/panels/NewerDataBar.tsx
 #: src/panels/OpenNoticeBar.tsx
 #: src/panels/SkpLossNotice.tsx
+#: src/plugins/DevRequestNotice.tsx
 #: src/viewport/Viewport.tsx
 msgid "Dismiss"
 msgstr "إخفاء"
@@ -4343,6 +4764,10 @@ msgstr "esc للإغلاق"
 msgid "Esc, Enter, Tab and the arrow keys stay with the tools (cancel, commit, axis lock), and so does the Measurements box while you type a value."
 msgstr "تبقى مفاتيح Esc وEnter وTab والأسهم مع الأدوات (إلغاء، اعتماد، تثبيت المحور)، وكذلك مربع القياسات أثناء كتابة قيمة."
 
+#: src/plugins/ShopPluginManager.tsx
+msgid "Every listed plugin is installed."
+msgstr "كل الإضافات المدرجة مثبّتة."
+
 #: src/health/healthCopy.ts
 msgid "Every object here is solid."
 msgstr "كل كائن هنا مجسّم مصمت."
@@ -4518,6 +4943,10 @@ msgstr "في مواجهة مستوى {axis} — انقر لبدء خط عليه�
 msgid "Factor"
 msgstr "المعامل"
 
+#: src/plugins/PluginDetail.tsx
+msgid "Failed commands: {failures}"
+msgstr "الأوامر التي فشلت: {failures}"
+
 #: src/panels/library/LibraryListRow.tsx
 #: src/panels/library/LibraryTile.tsx
 msgid "Failed to load"
@@ -4539,6 +4968,10 @@ msgstr "تغذية راجعة"
 #: src/viewport/MeasurementBox.tsx
 msgid "Field of View"
 msgstr "مجال الرؤية"
+
+#: src/plugins/fileRules.ts
+msgid "file"
+msgstr "ملف"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -4797,6 +5230,17 @@ msgstr "الطيران عبر النموذج دون الضغط على أي زر:
 msgid "flythrough"
 msgstr "طيران عبر"
 
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/DevRequestNotice.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "Folder"
+msgstr "المجلد"
+
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "Folder name"
+msgstr "اسم المجلد"
+
 #: src/settings/SettingsWindow.tsx
 msgid "Folders"
 msgstr "المجلدات"
@@ -4901,6 +5345,12 @@ msgstr "كاميرا حرة"
 msgid "freeze"
 msgstr "تجميد"
 
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/sideItems.ts
+msgid "From {kind}"
+msgstr "من {kind}"
+
 #: src/library/sourceModel.ts
 msgid "From {name} · {license}"
 msgstr "من {name} · {license}"
@@ -4925,6 +5375,26 @@ msgstr "من إصدار أحدث من Hew. للقراءة فقط في هذا ا�
 msgid "From a source that is not in your list"
 msgstr "من مصدر ليس في قائمتك"
 
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/sideItems.ts
+msgid "From file"
+msgstr "من ملف"
+
+#: src/i18n/dialogText.ts
+msgid "From file:\n"
+"{file}"
+msgstr "من ملف:\n"
+"{file}"
+
+#: src/plugins/PluginsSide.tsx
+msgid "From file…"
+msgstr "من ملف…"
+
+#: src/plugins/PluginsSide.tsx
+msgid "From folder…"
+msgstr "من مجلد…"
+
 #: src/lock/lockModel.ts
 msgid "From Hew {label}"
 msgstr "من Hew {label}"
@@ -4936,6 +5406,15 @@ msgstr "من Hew {label}. للقراءة فقط في هذا الإصدار."
 #: src/viewport/InferenceTooltip.tsx
 msgid "From Point"
 msgstr "من نقطة"
+
+#: src/plugins/pluginText.ts
+msgid "From the Hew plugin list. Published at {address}."
+msgstr "من قائمة إضافات Hew. منشورة على {address}."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "From the Hew plugin list. Published at:"
+msgstr "من قائمة إضافات Hew. منشورة على:"
 
 #: src/shop/ShopApp.tsx
 msgid "From your desktop…"
@@ -4972,6 +5451,20 @@ msgstr "الهندسة"
 #: src/shop/SettingsMenu.tsx
 msgid "GESTURES"
 msgstr "الإيماءات"
+
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSidebar.tsx
+msgid "Get plugins"
+msgstr "الحصول على إضافات"
+
+#: src/plugins/sheetStore.ts
+msgid "Getting list…"
+msgstr "جار جلب القائمة…"
+
+#: src/plugins/printStore.ts
+msgid "Getting pages…"
+msgstr "جار جلب الصفحات…"
 
 #: src/panels/ImportingOverlay.tsx
 msgid "Getting ready to save back to the file"
@@ -5021,9 +5514,21 @@ msgstr "نموذج glTF"
 msgid "glTF model (.glb/.gltf)"
 msgstr "نموذج glTF (.glb/.gltf)"
 
+#: src/plugins/confirmSheets.tsx
+msgid "Go back to {version}?"
+msgstr "أتريد الرجوع إلى {version}؟"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Go back to {version}? It will be able to:"
+msgstr "أتريد الرجوع إلى {version}؟ سيكون بإمكانها:"
+
 #: src/health/healthCopy.ts
 msgid "Go step by step"
 msgstr "سيرًا خطوة بخطوة"
+
+#: src/i18n/dialogText.ts
+msgid "Goes back from v{from} to v{to}."
+msgstr "الرجوع من v{from} إلى v{to}."
 
 #. Color of the Y axis in a status-bar hint, lowercase
 #: src/tools/moveInput.ts
@@ -5048,6 +5553,8 @@ msgstr "الشبكة والمحاور"
 
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
 msgid "Grid view"
 msgstr "عرض الشبكة"
 
@@ -5183,6 +5690,10 @@ msgstr "الارتفاع"
 msgid "Height ({unit})"
 msgstr "الارتفاع ({unit})"
 
+#: src/plugins/paneData.ts
+msgid "Held back by Hew"
+msgstr "علّقها Hew"
+
 #: src/panels/TagsPanel.tsx
 msgid "Held open while filtering"
 msgstr "يبقى مفتوحا أثناء التصفية"
@@ -5256,9 +5767,31 @@ msgstr "لا يستطيع Hew إضافة سماكة إلى الصفائح الم
 msgid "Hew can't close these with flat faces. Most are open on purpose, like a pipe fitting or an electrical box, and work as they are. Click one to see its open edges and why."
 msgstr "لا يستطيع Hew إغلاق هذه بأوجه مستوية. معظمها مفتوح عن قصد، مثل وصلة أنبوب أو صندوق كهربائي، ويعمل كما هو. انقر على أحدها لترى حوافه المفتوحة والسبب."
 
+#: src/plugins/folderState.ts
+#: src/plugins/pluginText.ts
+msgid "Hew can't find this plugin's folder."
+msgstr "تعذّر على Hew العثور على مجلد هذه الإضافة."
+
+#: src/plugins/folderState.ts
+#: src/plugins/pluginText.ts
+msgid "Hew can't find this plugin's main file."
+msgstr "تعذّر على Hew العثور على الملف الرئيسي لهذه الإضافة."
+
 #: src/kernelErrors.ts
 msgid "Hew can't read that picture. Save it as a PNG or JPEG and place it again."
 msgstr "لا يستطيع Hew قراءة تلك الصورة. احفظها بصيغة PNG أو JPEG ثم ضعها مرة أخرى."
+
+#: src/plugins/folderState.ts
+msgid "Hew can't read this plugin's folder: a name in it isn't allowed, or it holds a link."
+msgstr "تعذّرت على Hew قراءة مجلد هذه الإضافة: فيه اسم غير مسموح به، أو يحتوي على رابط."
+
+#: src/plugins/folderState.ts
+msgid "Hew can't read this plugin's hew-plugin.json. Fix the file and it starts again."
+msgstr "تعذّرت على Hew قراءة ملف hew-plugin.json الخاص بهذه الإضافة. أصلح الملف لتبدأ من جديد."
+
+#: src/plugins/PluginWindow.tsx
+msgid "Hew can't run this plugin right now."
+msgstr "تعذّر على Hew تشغيل هذه الإضافة الآن."
 
 #: src/App.tsx
 msgid "Hew can’t save over the original file after this recovery. Save will ask you where to put it."
@@ -5272,14 +5805,54 @@ msgstr "لا يستطيع Hew إظهار العرض ثلاثي الأبعاد"
 msgid "Hew can’t tell which one is newer. Updating would replace what is here."
 msgstr "لا يستطيع Hew تحديد أيهما أحدث. التحديث سيستبدل ما هو موجود هنا."
 
+#: src/plugins/errorCopy.ts
+msgid "Hew can't use this folder because its name, or the name of a folder it is in, has characters Hew can't use. Rename it, then choose it again."
+msgstr "لا يمكن لـ Hew استخدام هذا المجلد لأن اسمه، أو اسم مجلد يحتويه، فيه أحرف لا يستطيع Hew استخدامها. غيّر اسمه، ثم اختره مرة أخرى."
+
+#: src/plugins/folderState.ts
+msgid "Hew can't watch this plugin's folder right now."
+msgstr "تعذّرت على Hew مراقبة مجلد هذه الإضافة الآن."
+
+#: src/plugins/errorCopy.ts
+msgid "Hew cannot open the plugin's folder \"{path}\". It may have been moved or deleted."
+msgstr "تعذّر على Hew فتح مجلد الإضافة \"⁨{path}⁩\". ربما نُقل أو حُذف."
+
 #: src/App.tsx
 #: src/shop/ShopApp.tsx
 msgid "Hew cannot open this kind of file."
 msgstr "لا يستطيع Hew فتح هذا النوع من الملفات."
 
+#: src/plugins/indexList.ts
+msgid "Hew cannot read the installed copy. Remove it first."
+msgstr "تعذّرت على Hew قراءة النسخة المثبّتة. أزلها أولاً."
+
+#: src/plugins/errorCopy.ts
+msgid "Hew cannot read the record of \"{id}\" ({reason}). A newer Hew may have written it; it is left as it is."
+msgstr "تعذّرت على Hew قراءة سجل \"{id}\" ({reason}). ربما كتبه إصدار أحدث من Hew؛ وقد تُرك كما هو."
+
+#: src/plugins/cardParts.tsx
+msgid "Hew cannot read this plugin ({why}). It is left as it is. You can remove it."
+msgstr "تعذّرت على Hew قراءة هذه الإضافة ({why}). وقد تُركت كما هي. يمكنك إزالتها."
+
+#: src/i18n/dialogText.ts
+msgid "Hew cannot read this plugin's record. Removes the plugin and everything it saved."
+msgstr "تعذّرت على Hew قراءة سجل هذه الإضافة. تُزال الإضافة وكل ما حفظته."
+
+#: src/plugins/errorCopy.ts
+msgid "Hew cannot read this plugin's saved data; it is left as it is."
+msgstr "تعذّرت على Hew قراءة البيانات المحفوظة لهذه الإضافة؛ وقد تُركت كما هي."
+
+#: src/plugins/ConsentSheet.tsx
+#~ msgid "Hew checks the plugin list when it starts. You can turn that off in Settings &gt; Plugins."
+#~ msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
+msgstr "يتحقق Hew من قائمة الإضافات عند بدء تشغيله. يمكنك إيقاف ذلك من الإعدادات > الإضافات."
+
 #: src/settings/checkSources.ts
 msgid "Hew checks your Library sources and the plugin list when it starts and when you open the Library. Turn this off and Hew checks only when you press Refresh."
-msgstr ""
+msgstr "يتحقق Hew من مصادر مكتبتك ومن قائمة الإضافات عند بدء تشغيله وعند فتح المكتبة. أوقف هذا الخيار ليتحقق Hew فقط عند الضغط على «تحديث»."
 
 #: src/settings/AdvancedPane.tsx
 #: src/settings/FluentSettingsPage.tsx
@@ -5290,6 +5863,10 @@ msgstr "سحابة Hew ({cloudHost})"
 msgid "Hew could not check whether this source is in the Hew catalog."
 msgstr "تعذّر على Hew التحقق مما إذا كان هذا المصدر في كتالوج Hew."
 
+#: src/plugins/errorCopy.ts
+msgid "Hew could not find a folder to keep plugins in."
+msgstr "تعذّر على Hew العثور على مجلد لحفظ الإضافات فيه."
+
 #: src/library/sourceMessages.ts
 msgid "Hew could not find this item."
 msgstr "تعذّر على Hew العثور على هذا العنصر."
@@ -5297,6 +5874,11 @@ msgstr "تعذّر على Hew العثور على هذا العنصر."
 #: src/library/sourceMessages.ts
 msgid "Hew could not reach {host}. Check your connection and try again."
 msgstr "تعذّر على Hew الوصول إلى {host}. تحقق من اتصالك وحاول مرة أخرى."
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "Hew could not reach the server."
+msgstr "تعذّر على Hew الوصول إلى الخادم."
 
 #: src/library/sourceMessages.ts
 msgid "Hew could not reach this site. Check your connection and try again."
@@ -5310,6 +5892,19 @@ msgstr "تعذّر على Hew الوصول إلى هذا المصدر في آخ�
 msgid "Hew could not read the catalog right now."
 msgstr "تعذّر على Hew قراءة الكتالوج الآن."
 
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "Hew could not read the plugin list."
+msgstr "تعذّرت على Hew قراءة قائمة الإضافات."
+
+#: src/plugins/PluginDetail.tsx
+msgid "Hew could not read this plugin's activity."
+msgstr "تعذّرت على Hew قراءة نشاط هذه الإضافة."
+
+#: src/plugins/PluginDetail.tsx
+msgid "Hew could not read this plugin's console."
+msgstr "تعذّرت على Hew قراءة وحدة التحكم الخاصة بهذه الإضافة."
+
 #: src/library/sourceMessages.ts
 msgid "Hew could not read this site from the browser. The site may be down, or it may not allow web apps to read it. The desktop app can read it either way."
 msgstr "تعذّر على Hew قراءة هذا الموقع من المتصفح. قد يكون الموقع متوقفًا، أو قد لا يسمح لتطبيقات الويب بقراءته. يستطيع تطبيق سطح المكتب قراءته في الحالتين."
@@ -5317,6 +5912,10 @@ msgstr "تعذّر على Hew قراءة هذا الموقع من المتصفح
 #: src/library/sourceMessages.ts
 msgid "Hew could not save to your Library. Check that the folder is available and try again."
 msgstr "تعذّر على Hew الحفظ في مكتبتك. تأكد من أن المجلد متاح وحاول مرة أخرى."
+
+#: src/plugins/errorCopy.ts
+msgid "Hew could not write this plugin's saved data. The disk or browser storage may be full or unavailable."
+msgstr "تعذّرت على Hew كتابة البيانات المحفوظة لهذه الإضافة. قد يكون القرص أو تخزين المتصفح ممتلئًا أو غير متاح."
 
 #: src/App.tsx
 msgid "Hew couldn't check this drawing, so \"{replacingName}\" was left as it was. Try again; if it keeps happening, use Report Bug."
@@ -5329,6 +5928,10 @@ msgstr "تعذّر على Hew فحص هذا الرسم، لذا لم يُحفظ 
 #: src/kernelErrors.ts
 msgid "Hew couldn't complete that ({code}: {rawMsg}). If this keeps happening, use Report Bug."
 msgstr "لم يتمكن Hew من إتمام ذلك ({code}: {rawMsg}). إذا استمر هذا، فاستخدم «الإبلاغ عن خطأ»."
+
+#: src/plugins/DevRequestNotice.tsx
+msgid "Hew couldn't dismiss the request. Try again, or let it expire in a few minutes."
+msgstr "تعذّر على Hew صرف الطلب. حاول مرة أخرى، أو دعه تنتهي صلاحيته خلال دقائق."
 
 #: src/kernelErrors.ts
 msgid "Hew couldn't finish that drawing on the face, and nothing was changed. If this keeps happening, use Report Bug."
@@ -5386,6 +5989,10 @@ msgstr "عثر Hew على نسخ محفوظة تلقائيا من هذه الم�
 msgid "Hew found nothing to mend in these."
 msgstr "لم يجد Hew ما يحتاج إلى ترميم في هذه."
 
+#: src/plugins/GetPlugins.tsx
+msgid "Hew has not checked the plugin list yet."
+msgstr "لم يتحقق Hew من قائمة الإضافات بعد."
+
 #: src/library/sourceMessages.ts
 msgid "Hew has not read this source yet. Press Refresh to check it."
 msgstr "لم يقرأ Hew هذا المصدر بعد. اضغط «تحديث» للتحقق منه."
@@ -5400,13 +6007,29 @@ msgstr "مساعدة Hew"
 msgid "Hew hit an error"
 msgstr "واجه Hew خطأ"
 
+#: src/plugins/errorCopy.ts
+msgid "Hew installs plugins from .hewplugin files."
+msgstr "يثبّت Hew الإضافات من ملفات ‎.hewplugin."
+
 #: src/i18n/nativeMenu.ts
 msgid "Hew is already checking for updates."
 msgstr "يتحقق Hew بالفعل من التحديثات."
 
+#: src/plugins/pluginPaneState.ts
+msgid "Hew is holding this plugin back, so what it may ask for cannot change right now."
+msgstr "يعلّق Hew هذه الإضافة، لذا لا يمكن تغيير ما قد تطلبه الآن."
+
+#: src/plugins/paneData.ts
+msgid "Hew is not running this plugin right now."
+msgstr "لا يشغّل Hew هذه الإضافة الآن."
+
 #: src/i18n/nativeMenu.ts
 msgid "Hew is running the latest version."
 msgstr "يعمل Hew بأحدث إصدار."
+
+#: src/plugins/folderState.ts
+msgid "Hew is still checking this plugin's folder. It starts once the check is done. If this stays, the folder may be on a drive that isn't answering."
+msgstr "ما زال Hew يفحص مجلد هذه الإضافة. تبدأ بعد انتهاء الفحص. إذا استمر هذا، فقد يكون المجلد على قرص لا يستجيب."
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Hew keeps a private key for this report on this computer and checks for a reply when it starts. No account, no email. You can stop any time under Help ▸ Sent Reports."
@@ -5425,6 +6048,16 @@ msgstr "فقد Hew أثر عمل قيد التنفيذ في إضافة. لم ي�
 #: src/io/webFileHost.ts
 msgid "Hew model"
 msgstr "نموذج Hew"
+
+#: src/i18n/dialogText.ts
+msgid "Hew plugin"
+msgstr "إضافة Hew"
+
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSidebar.tsx
+#: src/plugins/sideItems.ts
+msgid "Hew plugin list"
+msgstr "قائمة إضافات Hew"
 
 #: src/App.tsx
 msgid "Hew ran out of memory opening {fileName} ({size}). Hew can use up to 4 GB of memory, and this model needs more. A lighter copy may open: in SketchUp, run Purge Unused and remove or simplify the heaviest components. Reload to keep working."
@@ -5462,13 +6095,29 @@ msgstr "حاول Hew تحويل هذا البعد أو التسمية إلى ن�
 msgid "Hew tries to stand the profile up automatically, but couldn't square it to the path here. Move the profile closer to where the sweep should start — on a drawn circle, near the rim, in line with the circle's center."
 msgstr "يحاول Hew إقامة المقطع تلقائيا، لكنه لم يتمكن من جعله متعامدا على المسار هنا. حرك المقطع أقرب إلى المكان الذي يجب أن يبدأ منه الكسح — على دائرة مرسومة، قرب الحافة، بمحاذاة مركز الدائرة."
 
+#: src/plugins/hostCoreCopy.ts
+msgid "Hew turned off {name}."
+msgstr "أوقف Hew تشغيل {name}."
+
+#: src/plugins/hostCoreCopy.ts
+msgid "Hew turned off {name}. {reason}"
+msgstr "أوقف Hew تشغيل {name}. {reason}"
+
 #: src/updater/UpdateWindow.tsx
 msgid "Hew will close to finish installing."
 msgstr "سيُغلق Hew لإنهاء التثبيت."
 
+#: src/i18n/dialogText.ts
+msgid "Hew will run plugin code straight from a folder, where the files can change at any time. Turn this on only if you are writing a plugin."
+msgstr "سيشغّل Hew شيفرة الإضافة مباشرة من مجلد يمكن أن تتغيّر ملفاته في أي وقت. لا تفعّل هذا إلا إذا كنت تكتب إضافة."
+
 #: src/panels/MakeSolidSketches.tsx
 msgid "Hew will turn the closed shapes you selected into solids."
 msgstr "سيحوّل Hew الأشكال المغلقة التي حددتها إلى مجسّمات مصمتة."
+
+#: src/plugins/folderState.ts
+msgid "Hew won't accept hew-plugin.json as it is. Fix the file and it is checked again."
+msgstr "لا يقبل Hew ملف hew-plugin.json كما هو. عدِّل الملف وسيُعاد فحصه."
 
 #: src/panels/ImportReportDialog.tsx
 msgid "Hew won’t save over the original file. Save will ask where to put this document."
@@ -5695,6 +6344,7 @@ msgid "Home view"
 msgstr "العرض الرئيسي"
 
 #: src/panels/library/SourceBrowser.tsx
+#: src/plugins/ListedPane.tsx
 msgid "Homepage"
 msgstr "الصفحة الرئيسية"
 
@@ -5725,6 +6375,15 @@ msgstr "كيفية نشر مصدر"
 #: src/palette/registry.ts
 msgid "icons only"
 msgstr "الأيقونات فقط"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "ID: {id}"
+msgstr "المعرّف: {id}"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "ID: {pluginId}"
+msgstr "المعرّف: {pluginId}"
 
 #: src/log/RenderStatsReadout.tsx
 msgid "idle"
@@ -5946,9 +6605,32 @@ msgstr "فحص"
 msgid "inspector"
 msgstr "فاحص"
 
-#: src/i18n/nativeMenu.ts
-#~ msgid "Install"
-#~ msgstr "تثبيت"
+#: src/i18n/dialogText.ts
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/ListedPane.tsx
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "Install"
+msgstr "تثبيت"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Install {pluginName} again?"
+msgstr "أتريد تثبيت {pluginName} مرة أخرى؟"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Install {pluginName}?"
+msgstr "أتريد تثبيت {pluginName}؟"
+
+#: src/plugins/indexList.ts
+#: src/plugins/listedState.ts
+#: src/plugins/sideItems.ts
+msgid "Install {version}"
+msgstr "تثبيت {version}"
+
+#: src/i18n/dialogText.ts
+msgid "Install a Plugin"
+msgstr "تثبيت إضافة"
 
 #: src/updater/UpdateReadyBar.tsx
 #: src/updater/UpdateWindow.tsx
@@ -5959,9 +6641,47 @@ msgstr "تثبيت وإعادة التشغيل"
 msgid "Install cancelled. Hew {version} is downloaded and ready when you are."
 msgstr "أُلغي التثبيت. تم تنزيل Hew {version} وهو جاهز متى شئت."
 
+#: src/i18n/dialogText.ts
+msgid "Install from a Developer Folder"
+msgstr "تثبيت من مجلد المطوّر"
+
+#: src/plugins/InstalledView.tsx
+#: src/plugins/PluginsSidebar.tsx
+msgid "Install from a file…"
+msgstr "تثبيت من ملف…"
+
+#: src/plugins/ShopPluginManager.tsx
+msgid "Install from file"
+msgstr "تثبيت من ملف"
+
+#: src/i18n/dialogText.ts
+msgid "Install this plugin again?"
+msgstr "أتريد تثبيت هذه الإضافة مرة أخرى؟"
+
+#: src/i18n/dialogText.ts
+msgid "Install this plugin?"
+msgstr "أتريد تثبيت هذه الإضافة؟"
+
 #: src/updater/UpdateWindow.tsx
 msgid "Install Update"
 msgstr "تثبيت التحديث"
+
+#: src/plugins/InstalledView.tsx
+msgid "Install…"
+msgstr "تثبيت…"
+
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSidebar.tsx
+msgid "Installed"
+msgstr "المثبّتة"
+
+#: src/plugins/indexList.ts
+msgid "Installed from a developer folder"
+msgstr "مثبّتة من مجلد المطوّر"
+
+#: src/plugins/PluginsSidebar.tsx
+msgid "Installed plugins"
+msgstr "الإضافات المثبّتة"
 
 #: src/updater/UpdateWindow.tsx
 msgid "Installing Hew {version}…"
@@ -6053,21 +6773,117 @@ msgstr "معزول"
 msgid "Isolated · {label}"
 msgstr "معزول · {label}"
 
+#: src/plugins/PluginWindow.tsx
+#~ msgid "It {notice}."
+#~ msgstr ""
+
+#: src/plugins/cardParts.tsx
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/ListedPane.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "It asks for no permissions."
+msgstr "لا تطلب أي أذونات."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It asks for nothing new."
+msgstr "لا تطلب شيئًا جديدًا."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It asks to run whenever Hew starts."
+msgstr "تطلب أن تعمل كلما بدأ Hew."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It can"
+msgstr "يمكنها"
+
+#: src/i18n/dialogText.ts
+msgid "It can:"
+msgstr "يمكنها:"
+
+#: src/plugins/paneData.ts
+msgid "it could not start"
+msgstr "تعذّر بدؤها"
+
 #: src/health/healthCopy.ts
 msgid "It is solid."
 msgstr "إنه مجسّم مصمت."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It keeps"
+msgstr "تحتفظ"
+
+#: src/i18n/dialogText.ts
+msgid "It keeps:"
+msgstr "تحتفظ بما يلي:"
 
 #: src/library/sourceModel.ts
 msgid "It matches the source."
 msgstr "يطابق المصدر."
 
+#: src/plugins/PluginDetail.tsx
+msgid "It may ask for more"
+msgstr "قد تطلب المزيد"
+
+#: src/plugins/ConsentSheet.tsx
+#: src/plugins/folderState.ts
+msgid "It now asks to start whenever Hew starts."
+msgstr "تطلب الآن أن تبدأ كلما بدأ Hew."
+
+#: src/plugins/folderState.ts
+msgid "It now needs a Hew version or other plugins that aren't here."
+msgstr "تحتاج الآن إلى إصدار من Hew أو إضافات أخرى غير موجودة هنا."
+
+#: src/plugins/paneData.ts
+msgid "it ran into an error"
+msgstr "حدث فيها خطأ"
+
+#: src/plugins/paneData.ts
+msgid "it stopped answering"
+msgstr "توقفت عن الاستجابة"
+
+#: src/plugins/pluginText.ts
+msgid "It took the keyboard while you were typing."
+msgstr "استولت على لوحة المفاتيح أثناء كتابتك."
+
+#: src/plugins/paneData.ts
+msgid "it took too long to answer"
+msgstr "استغرقت وقتًا طويلاً جدًا للاستجابة"
+
+#: src/plugins/paneData.ts
+msgid "it tried to do something it was not allowed to"
+msgstr "حاولت فعل شيء غير مسموح لها به"
+
 #: src/health/healthCopy.ts
 msgid "It was left open."
 msgstr "تُرك مفتوحًا."
 
+#: src/plugins/ConsentSheet.tsx
+msgid "It was named"
+msgstr "كان اسمها"
+
+#: src/i18n/dialogText.ts
+msgid "It was named:\n"
+"{name}"
+msgstr "كان اسمها:\n"
+"{name}"
+
+#: src/i18n/dialogText.ts
+msgid "It will also be able to:"
+msgstr "وسيكون بإمكانها أيضًا:"
+
+#: src/i18n/dialogText.ts
+msgid "It will be able to:"
+msgstr "سيكون بإمكانها:"
+
 #: src/tools/FollowMeTool.ts
 msgid "It will land at the top level, not inside the group you’re editing."
 msgstr "سيستقر في المستوى الأعلى، لا داخل المجموعة التي تحرّرها."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "It would also be able to"
+msgstr "وسيكون بإمكانها أيضًا"
 
 #: src/health/healthCopy.ts
 msgid "It's solid now."
@@ -6106,6 +6922,22 @@ msgstr "العناصر في {headName}"
 msgid "Its faces don’t close up into a solid."
 msgstr "أوجهه لا تنغلق لتشكّل مجسّمًا."
 
+#: src/plugins/folderState.ts
+msgid "Its hew-plugin.json now names a different plugin."
+msgstr "أصبح ملف hew-plugin.json الخاص بها يسمّي إضافة أخرى."
+
+#: src/plugins/folderState.ts
+msgid "Its name, or the reason it gives for starting with Hew, changed."
+msgstr "تغيّر اسمها، أو السبب الذي تذكره لبدئها مع Hew."
+
+#: src/plugins/windowWarningParts.tsx
+msgid "Its window can send what it reads to the internet without asking you."
+msgstr "يمكن لنافذتها أن ترسل ما تقرؤه إلى الإنترنت دون أن تسألك."
+
+#: src/plugins/windowWarningParts.tsx
+msgid "Its window may be able to send what it reads to the internet without asking you."
+msgstr "قد تتمكن نافذتها من إرسال ما تقرؤه إلى الإنترنت دون أن تسألك."
+
 #: src/palette/registry.ts
 msgid "join"
 msgstr "وصل"
@@ -6138,6 +6970,10 @@ msgstr "الاحتفاظ بالكل"
 msgid "Keep as is"
 msgstr "الإبقاء كما هو"
 
+#: src/plugins/confirmSheets.tsx
+msgid "Keep it"
+msgstr "الإبقاء عليها"
+
 #: src/panels/library/SourceConfirm.tsx
 #: src/panels/SourceUpdateReview.tsx
 msgid "Keep mine"
@@ -6162,6 +6998,10 @@ msgstr "أبقِ الشكل المنعّم كأوجه حقيقية. يُستبد
 #: src/palette/curveEntries.ts
 msgid "Keep the rounded surface of the selected smooth objects as real faces."
 msgstr "أبقِ السطح المنعّم للكائنات المنعّمة المحددة كأوجه حقيقية."
+
+#: src/plugins/confirmSheets.tsx
+msgid "Keep this version"
+msgstr "الإبقاء على هذا الإصدار"
 
 #: src/io/docFormat.ts
 msgid "Keeps everything Hew stores."
@@ -6203,6 +7043,10 @@ msgstr "L"
 msgid "label"
 msgstr "تسمية"
 
+#: src/plugins/printStore.ts
+msgid "landscape"
+msgstr "أفقي"
+
 #: src/panels/PrintDialog.tsx
 msgid "Landscape"
 msgstr "أفقي"
@@ -6224,6 +7068,10 @@ msgstr "أكبر مقياس رسم قياسي يتسع في صفحة واحدة"
 #: src/palette/registry.ts
 msgid "laser"
 msgstr "ليزر"
+
+#: src/plugins/GetPlugins.tsx
+msgid "Last checked <0>{when}</0>"
+msgstr "آخر تحقق <0>{when}</0>"
 
 #: src/health/healthCopy.ts
 msgid "Last import"
@@ -6488,6 +7336,8 @@ msgstr "اعرض هذا مرة أخرى"
 
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
 msgid "List view"
 msgstr "عرض القائمة"
 
@@ -6507,9 +7357,17 @@ msgstr "جار تحميل النواة…"
 msgid "Loading system fonts…"
 msgstr "جار تحميل خطوط النظام…"
 
+#: src/plugins/GetPlugins.tsx
+msgid "Loading..."
+msgstr "جار التحميل..."
+
 #: src/panels/library/CatalogView.tsx
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/PluginDetail.tsx
+#: src/plugins/PluginsSettings.tsx
+#: src/plugins/ShopPluginManager.tsx
 #: src/settings/FluentSettingsPage.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
@@ -6656,6 +7514,10 @@ msgstr "متشابه"
 msgid "Looking…"
 msgstr "جارٍ البحث…"
 
+#: src/plugins/folderState.ts
+msgid "Main file"
+msgstr "الملف الرئيسي"
+
 #: src/tools/MoveTool.ts
 #: src/tools/RotateTool.ts
 msgid "make a linked copy"
@@ -6756,6 +7618,14 @@ msgstr "إنشاء نسخة فريدة"
 msgid "Make Unique"
 msgstr "إنشاء نسخة فريدة"
 
+#: src/palette/librarySideEntries.ts
+msgid "Manage installed plugins and get new ones"
+msgstr "إدارة الإضافات المثبّتة والحصول على جديدة"
+
+#: src/plugins/PluginsSettings.tsx
+msgid "Manage plugins…"
+msgstr "إدارة الإضافات…"
+
 #: src/palette/registry.ts
 msgid "manual"
 msgstr "يدوي"
@@ -6800,6 +7670,22 @@ msgstr "مواد مضافة من المكتبة"
 #: src/TitleBar.tsx
 msgid "Maximize"
 msgstr "تكبير"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "May ask for later"
+msgstr "قد تطلب لاحقًا"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/cardParts.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/ListedPane.tsx
+msgid "May ask for later:"
+msgstr "قد تطلب لاحقًا:"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "May now ask for later:"
+msgstr "قد تطلب الآن لاحقًا:"
 
 #: src/palette/registry.ts
 msgid "measure"
@@ -7060,6 +7946,10 @@ msgstr "إفريز"
 msgid "More pages"
 msgstr ""
 
+#: src/i18n/nativeMenu.ts
+msgid "More plugin commands…"
+msgstr "المزيد من أوامر الإضافات…"
+
 #: src/palette/registry.ts
 msgid "more room"
 msgstr "مساحة أكبر"
@@ -7260,6 +8150,22 @@ msgstr "أقرب 1\""
 msgid "Nearest 1/{p}\""
 msgstr "أقرب 1/{p}\""
 
+#: src/plugins/indexList.ts
+msgid "Needs {names}. Install that first."
+msgstr "تتطلب {names}. ثبّتها أولاً."
+
+#: src/plugins/cardParts.tsx
+msgid "Needs {needed}"
+msgstr "تتطلب {needed}"
+
+#: src/plugins/cardParts.tsx
+msgid "Needs a different version of {wrongVersion}"
+msgstr "تتطلب إصدارًا مختلفًا من {wrongVersion}"
+
+#: src/plugins/indexList.ts
+msgid "Needs a newer Hew."
+msgstr "تتطلب إصدارًا أحدث من Hew."
+
 #: src/palette/CommandPalette.tsx
 msgid "needs a selection"
 msgstr "يتطلب تحديدًا"
@@ -7267,6 +8173,18 @@ msgstr "يتطلب تحديدًا"
 #: src/panels/ReportBugDialog.tsx
 msgid "Needs at least {DESCRIPTION_MIN} characters ({trimmedLength} so far)"
 msgstr "يلزم {DESCRIPTION_MIN} حرفًا على الأقل ({trimmedLength} حتى الآن)"
+
+#: src/plugins/PluginsSidebar.tsx
+msgid "Needs attention"
+msgstr "تحتاج إلى انتباه"
+
+#: src/plugins/folderState.ts
+msgid "Needs developer mode"
+msgstr "تتطلب وضع المطوّر"
+
+#: src/plugins/indexList.ts
+msgid "Needs Hew {needed}. This is Hew {running}."
+msgstr "تتطلب Hew {needed}. وهذا Hew {running}."
 
 #: src/health/healthCopy.ts
 msgid "Needs mending"
@@ -7297,6 +8215,14 @@ msgstr "مسار المجموعة الجديدة"
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "New keyword"
 msgstr "كلمة مفتاحية جديدة"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "New since {fromVersion}"
+msgstr "الجديد منذ {fromVersion}"
+
+#: src/i18n/dialogText.ts
+msgid "New since v{version}:"
+msgstr "الجديد منذ v{version}:"
 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "New tag for all selected"
@@ -7415,9 +8341,25 @@ msgstr "لا ترخيص مذكور"
 msgid "No log entries"
 msgstr "لا مدخلات سجل"
 
+#: src/plugins/ConsentSheet.tsx
+msgid "No longer asks for"
+msgstr "لم تعد تطلب"
+
+#: src/i18n/dialogText.ts
+msgid "No longer asks for:"
+msgstr "لم تعد تطلب:"
+
 #: src/panels/SentReportsDialog.tsx
 msgid "No longer available"
 msgstr "لم يعد متاحًا"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "No longer may ask for later:"
+msgstr "لم تعد قد تطلب لاحقًا:"
+
+#: src/plugins/indexList.ts
+msgid "No longer on the Hew plugin list."
+msgstr "لم تعد مدرجة في قائمة إضافات Hew."
 
 #: src/palette/CommandPalette.tsx
 #: src/settings/ControlsPane.tsx
@@ -7451,6 +8393,32 @@ msgstr "لا توجد كائنات مطابقة"
 #: src/panels/ImportReportDialog.tsx
 msgid "No objects were created."
 msgstr "لم يُنشأ أي كائن."
+
+#: src/plugins/printStore.ts
+msgid "No pages"
+msgstr "لا توجد صفحات"
+
+#: src/plugins/InstalledView.tsx
+#: src/plugins/PluginsSettings.tsx
+#: src/plugins/ShopPluginManager.tsx
+msgid "No plugins are installed."
+msgstr "لا توجد إضافات مثبّتة."
+
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/ListedView.tsx
+#: src/plugins/ShopPluginManager.tsx
+msgid "No plugins are listed yet."
+msgstr "لا توجد إضافات مدرجة بعد."
+
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "No plugins here."
+msgstr "لا توجد إضافات هنا."
+
+#: src/plugins/ListedView.tsx
+#: src/plugins/PluginsSide.tsx
+msgid "No plugins match “{query}”."
+msgstr "لا توجد إضافات تطابق “{query}”."
 
 #: src/panels/LibraryDialog.tsx
 msgid "No profiles here yet."
@@ -7543,6 +8511,18 @@ msgstr "لم يعد في المكتبة"
 msgid "Not in your Library"
 msgstr "ليس في مكتبتك"
 
+#: src/plugins/ListedView.tsx
+msgid "Not installed"
+msgstr "غير مثبّتة"
+
+#: src/plugins/paneData.ts
+msgid "Not running right now. It starts again when it is needed."
+msgstr "لا تعمل الآن. ستبدأ من جديد عند الحاجة."
+
+#: src/plugins/paneData.ts
+msgid "Not running yet"
+msgstr "لم تعمل بعد"
+
 #: src/palette/registry.ts
 msgid "note"
 msgstr "ملاحظة"
@@ -7554,6 +8534,10 @@ msgstr "لم يتغير شيء"
 #: src/health/healthCopy.ts
 msgid "Nothing has been imported yet."
 msgstr "لم يتم استيراد أي شيء بعد."
+
+#: src/plugins/PluginDetail.tsx
+msgid "Nothing has happened yet."
+msgstr "لم يحدث شيء بعد."
 
 #: src/viewport/Viewport.tsx
 msgid "Nothing here to select. Double-click empty space to leave this context."
@@ -7574,6 +8558,14 @@ msgstr "لا شيء يطابق بحثك."
 #: src/library/libraryUpdates.ts
 msgid "Nothing needed updating."
 msgstr "لم يحتج شيء إلى تحديث."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Nothing new."
+msgstr "لا جديد."
+
+#: src/plugins/PluginDetail.tsx
+msgid "Nothing printed yet."
+msgstr "لم يُطبع شيء بعد."
 
 #: src/App.tsx
 msgid "Nothing selected is smooth. Set a Smooth level first."
@@ -7642,6 +8634,7 @@ msgstr "لا شيء لمشاركته بعد — المستند فارغ"
 msgid "Nothing to share yet — the document is empty."
 msgstr "لا شيء لمشاركته بعد — المستند فارغ."
 
+#: src/plugins/sheetModel.ts
 #: src/viewer/LibraryViewer.tsx
 msgid "Nothing to show"
 msgstr "لا يوجد ما يمكن عرضه"
@@ -7658,6 +8651,10 @@ msgstr "لا شيء مرئي لطباعته."
 #: src/health/healthCopy.ts
 msgid "Nothing was changed, so there is nothing to undo."
 msgstr "لم يتغير شيء، لذا لا يوجد ما يمكن التراجع عنه."
+
+#: src/plugins/pluginRows.ts
+msgid "Nothing was changed."
+msgstr "لم يتغيّر شيء."
 
 #: src/health/healthCopy.ts
 msgid "Nothing was cleaned."
@@ -7679,6 +8676,11 @@ msgstr "لم يُقطع شيء: المجسّمات المصمتة إما تتل�
 msgid "Nothing was given a thickness."
 msgstr "لم تُعطَ أي سماكة."
 
+#: src/plugins/DevRequestNotice.tsx
+#: src/plugins/pluginRows.ts
+msgid "Nothing was installed."
+msgstr "لم يُثبَّت شيء."
+
 #: src/health/healthCopy.ts
 msgid "Nothing was kept."
 msgstr "لم يُحتفظ بأي شيء."
@@ -7699,9 +8701,21 @@ msgstr "لم تتم إعادة دمج أي شيء."
 msgid "Nothing will change. Go back to make a choice, or close this window."
 msgstr "لن يتغير شيء. ارجع لاختيار أحد الخيارات، أو أغلق هذه النافذة."
 
+#: src/plugins/confirmSheets.tsx
+msgid "Nothing. It asks for no permissions."
+msgstr "لا شيء. لا تطلب أي أذونات."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Now asks for"
+msgstr "تطلب الآن"
+
 #: src/panels/SourceUpdateReview.tsx
 msgid "Now named “{localName}”. It will take the source’s name."
 msgstr "اسمه الآن “{localName}”. سيأخذ اسم المصدر."
+
+#: src/i18n/dialogText.ts
+msgid "Now starts with Hew."
+msgstr "أصبحت تبدأ مع Hew."
 
 #: src/shop/PrintSheet.tsx
 msgid "Now: {currentScale}"
@@ -7754,6 +8768,8 @@ msgstr "كائن: {label}"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/plugins/cardParts.tsx
+#: src/plugins/InstalledView.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "Off"
 msgstr "إيقاف"
@@ -7811,6 +8827,7 @@ msgstr "أوجي"
 #: src/health/healthCopy.ts
 #: src/panels/LibraryWindow.tsx
 #: src/panels/TextDialog.tsx
+#: src/plugins/AskSheet.tsx
 msgid "OK"
 msgstr "موافق"
 
@@ -7826,6 +8843,8 @@ msgstr "موافق"
 #~ msgid "Older SketchUp versions (.skp)"
 #~ msgstr "إصدارات SketchUp أقدم (.skp)"
 
+#: src/plugins/cardParts.tsx
+#: src/plugins/InstalledView.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "On"
 msgstr "تشغيل"
@@ -7889,6 +8908,10 @@ msgstr "تقع حدود أحد الوجهين كاملة على الوجه ال�
 #: src/kernelErrors.ts
 msgid "One object's placement is scaled down to nothing, so the operation can't run."
 msgstr "تم تحجيم موضع أحد الكائنات إلى الصفر، لذا لا يمكن تنفيذ العملية."
+
+#: src/plugins/folderState.ts
+msgid "One of its commands now has the same name as another plugin's command. Rename it in hew-plugin.json."
+msgstr "أحد أوامرها صار له اسم أمر في إضافة أخرى. غيّر اسمه في hew-plugin.json."
 
 #: src/health/healthCopy.ts
 msgid "One of its faces is too complex to split into flat pieces."
@@ -7990,6 +9013,7 @@ msgstr "عتامة {selectedName}"
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
+#: src/plugins/OpenUrlSheet.tsx
 #: src/shop/ReceiveConfirmSheet.tsx
 msgid "Open"
 msgstr "فتح"
@@ -8101,6 +9125,11 @@ msgstr "فتح على خادم الهاتف"
 msgid "Open on Phone…"
 msgstr "فتح على الهاتف…"
 
+#: src/App.tsx
+#: src/shop/ShopApp.tsx
+msgid "Open Plugins"
+msgstr "فتح الإضافات"
+
 #: src/panels/ImportingOverlay.tsx
 msgid "Open progress"
 msgstr "تقدم الفتح"
@@ -8153,6 +9182,10 @@ msgstr "فتح هذا الملف؟"
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."
 msgstr "افتح هذا العنصر لتغييره. الحفظ يحدّث المكتبة."
+
+#: src/plugins/OpenUrlSheet.tsx
+msgid "Open this web page?"
+msgstr "أتريد فتح صفحة الويب هذه؟"
 
 #: src/settings/serverForm.ts
 msgid "open uploads"
@@ -8266,6 +9299,10 @@ msgstr "تداخل للإلصاق"
 #: src/viewport/Viewport.tsx
 msgid "Override (blank = computed)"
 msgstr "تجاوز (فارغ = محسوب)"
+
+#: src/plugins/PluginDetail.tsx
+msgid "Overview"
+msgstr "نظرة عامة"
 
 #: src/palette/registry.ts
 msgid "page"
@@ -8513,6 +9550,10 @@ msgstr "مصفوفة مسار"
 msgid "pdf"
 msgstr "pdf"
 
+#: src/plugins/filesWeb.ts
+msgid "PDF"
+msgstr "PDF"
+
 #: src/palette/registry.ts
 msgid "pentagon"
 msgstr "مخمس"
@@ -8520,6 +9561,10 @@ msgstr "مخمس"
 #: src/panels/TextDialog.tsx
 msgid "Permission was denied."
 msgstr "تم رفض الإذن."
+
+#: src/plugins/errorCopy.ts
+msgid "Permissions cannot be changed here."
+msgstr "لا يمكن تغيير الأذونات هنا."
 
 #: src/palette/registry.ts
 msgid "perspective"
@@ -8640,9 +9685,39 @@ msgstr "وضع هذه النسخة هنا سيجعل المكوّن يحتوي �
 msgid "plot"
 msgstr "مخطط"
 
+#: src/plugins/ConsentSheet.tsx
+msgid "Plugin"
+msgstr "الإضافة"
+
+#: src/plugins/PluginDetail.tsx
+msgid "Plugin details"
+msgstr "تفاصيل الإضافة"
+
+#: src/plugins/PluginsSide.tsx
+#: src/plugins/ShopPluginManager.tsx
+msgid "Plugin package"
+msgstr "حزمة إضافة"
+
 #: src/i18n/nativeMenu.ts
+#: src/palette/librarySideEntries.ts
+#: src/plugins/contributionView.ts
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ShopPluginManager.tsx
+#: src/preview/loaderRoots.ts
+#: src/settings/FluentSettingsPage.tsx
+#: src/settings/SettingsWindow.tsx
 msgid "Plugins"
-msgstr ""
+msgstr "الإضافات"
+
+#: src/plugins/InstalledView.tsx
+#: src/plugins/PluginsSettings.tsx
+msgid "Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it."
+msgstr "الإضافات وظائف زائدة من صنع أشخاص آخرين. تعمل الإضافة المشغّلة في بيئة معزولة، ولا تستطيع إلا ما سمحت به عند تثبيتها."
+
+#: src/App.tsx
+#: src/shop/ShopApp.tsx
+msgid "Plugins are installed from the Library."
+msgstr "تُثبَّت الإضافات من المكتبة."
 
 #: src/palette/registry.ts
 msgid "png"
@@ -8678,6 +9753,10 @@ msgstr "أنهت أداة «مضلّع» عملها بالفعل. انقر لل�
 #: src/viewport/typedValueUnused.ts
 msgid "Polygon has no value to type right now."
 msgstr "لا توجد قيمة تُكتب لأداة «مضلّع» الآن."
+
+#: src/plugins/printStore.ts
+msgid "portrait"
+msgstr "رأسي"
 
 #: src/panels/PrintDialog.tsx
 msgid "Portrait"
@@ -8786,6 +9865,10 @@ msgstr "اطبع العرض الحالي على ورق أو PDF — قياسي،
 #: src/shop/PrintSheet.tsx
 msgid "Print…"
 msgstr "طباعة…"
+
+#: src/plugins/printStore.ts
+msgid "Prints in {word}, set by {by}"
+msgstr "اتجاه الطباعة: {word}، بتحديد من {by}"
 
 #: src/library/libraryModel.ts
 msgid "Profile"
@@ -9025,6 +10108,16 @@ msgstr "يمكن الوصول إلى الخادم، لكنه يتطلب مفتا
 msgid "Reachable: {reachableHost} — {reachableDetails}"
 msgstr "يمكن الوصول: {reachableHost} — {reachableDetails}"
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Read and write the clipboard"
+msgstr "قراءة الحافظة والكتابة فيها"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Read the model: every object, component, material, tag, and attribute"
+msgstr "قراءة النموذج: كل كائن ومكوّن ومادة ووسم وسمة"
+
 #: src/panels/ImportingOverlay.tsx
 msgid "Reading placements: {done} of {total}"
 msgstr "قراءة المواضع: {done} من {total}"
@@ -9161,6 +10254,8 @@ msgid "reference"
 msgstr "مرجع"
 
 #: src/panels/library/SourceBrowser.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/PluginsSide.tsx
 msgid "Refresh"
 msgstr "تحديث"
 
@@ -9235,12 +10330,19 @@ msgstr "إعادة التحميل"
 
 #: src/App.tsx
 #: src/ErrorBoundary.tsx
+#: src/plugins/hostCoreCopy.ts
+#: src/plugins/pluginToast.ts
+#: src/plugins/PluginWindow.tsx
 msgid "Reload"
 msgstr "إعادة التحميل"
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Reload Hew"
 msgstr "إعادة تحميل Hew"
+
+#: src/plugins/paneData.ts
+msgid "Reloaded"
+msgstr "أُعيد تحميلها"
 
 #: src/updater/UpdateWindow.tsx
 msgid "Remind Me Later"
@@ -9254,6 +10356,10 @@ msgstr "إزالة"
 #: src/settings/ControlsPane.tsx
 msgid "Remove"
 msgstr "إزالة"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Remove {label} and its settings?"
+msgstr "أتريد إزالة {label} وإعداداتها؟"
 
 #: src/settings/ControlsPane.tsx
 msgid "Remove {shown} from {label}"
@@ -9305,6 +10411,10 @@ msgstr "فشلت إزالة الوسم: {errorText}"
 #: src/panels/library/SourceConfirm.tsx
 msgid "Remove this source?"
 msgstr "هل تريد إزالة هذا المصدر؟"
+
+#: src/i18n/dialogText.ts
+msgid "Removes the plugin, its earlier version, and everything it saved."
+msgstr "تُزال الإضافة وإصدارها السابق وكل ما حفظته."
 
 #: src/kernelErrors.ts
 msgid "Removing those overlaps would leave parts touching at one point. Turn on Separate parts that touch at a point too."
@@ -9415,6 +10525,28 @@ msgstr "تم استبدال المقطع \"{name}\"."
 msgid "Replaced with the source’s version"
 msgstr "استُبدل بإصدار المصدر"
 
+#: src/plugins/ConsentSheet.tsx
+msgid "Replaces {replacedName} v{replacedVersion}. Hew cannot check it is the same author."
+msgstr "تحل محل {replacedName} v{replacedVersion}. لا يستطيع Hew التحقق من أنها من المؤلف نفسه."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Replaces the installed {replacedName} v{replacedVersion} with this copy."
+msgstr "تستبدل هذه النسخة بـ {replacedName} v{replacedVersion} المثبّتة."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Replaces the installed copy of v{version}."
+msgstr "تحل محل النسخة المثبّتة من v{version}."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Replaces:\n"
+"{name} v{version}\n"
+"Hew cannot check it is the same author."
+msgstr "تحل محل:\n"
+"{name} v{version}\n"
+"لا يستطيع Hew التحقق من أنها من المؤلف نفسه."
+
 #: src/palette/registry.ts
 msgid "reply"
 msgstr "رد"
@@ -9458,6 +10590,10 @@ msgstr "الإبلاغ عن هذا العطل يرسل الخطوات التي �
 #: src/palette/registry.ts
 msgid "Reposition the drawing axes: click an origin, then the red and green directions."
 msgstr "أعد وضع محاور الرسم: انقر نقطة أصل، ثم الاتجاهين الأحمر والأخضر."
+
+#: src/plugins/DevRequestNotice.tsx
+msgid "Request to load a plugin"
+msgstr "طلب تحميل إضافة"
 
 #: src/shop/ScanSheet.tsx
 msgid "Requesting camera access…"
@@ -9513,6 +10649,7 @@ msgstr "تغيير حجم {scopeLabel}؟"
 
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/PluginsSide.tsx
 msgid "Resize detail pane"
 msgstr "تغيير حجم جزء التفاصيل"
 
@@ -9525,6 +10662,7 @@ msgid "Resize panels"
 msgstr "تغيير حجم اللوحات"
 
 #: src/panels/LibraryDialog.tsx
+#: src/plugins/PluginsSide.tsx
 msgid "Resize sidebar"
 msgstr "تغيير حجم الشريط الجانبي"
 
@@ -9566,6 +10704,8 @@ msgid "Restore"
 msgstr "استعادة"
 
 #: src/panels/library/SourceBrowser.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/PluginsSide.tsx
 msgid "Retry"
 msgstr "إعادة المحاولة"
 
@@ -9606,6 +10746,10 @@ msgstr "استرجاع المحفوظ؟"
 #: src/App.tsx
 msgid "Reverted to the saved file."
 msgstr "تم الاسترجاع إلى الملف المحفوظ."
+
+#: src/plugins/folderParts.tsx
+msgid "Review"
+msgstr "مراجعة"
 
 #: src/palette/registry.ts
 msgid "Review and send a bug report, or save it to a file."
@@ -9650,6 +10794,19 @@ msgstr "يمين"
 msgctxt "view"
 msgid "Right"
 msgstr "يمين"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "Roll back"
+msgstr "الرجوع"
+
+#: src/i18n/dialogText.ts
+msgid "Roll back this plugin?"
+msgstr "أتريد الرجوع إلى الإصدار السابق لهذه الإضافة؟"
+
+#: src/plugins/cardParts.tsx
+msgid "Roll back to {version}"
+msgstr "الرجوع إلى {version}"
 
 #: src/i18n/nativeMenu.ts
 msgid "Rotate"
@@ -9753,6 +10910,14 @@ msgstr "صفوف على امتداد {color} — اضغط مفتاح سهم لت
 #: src/tools/MoveTool.ts
 msgid "Rows cannot run along the move — pick another direction."
 msgstr "لا يمكن أن تمتد الصفوف على امتداد الحركة — اختر اتجاهًا آخر."
+
+#: src/plugins/PluginsSettings.tsx
+msgid "Run a plugin you are writing straight from its folder. Turn this on only if you write plugins."
+msgstr "شغّل إضافة تكتبها مباشرة من مجلدها. لا تفعّل هذا إلا إذا كنت تكتب إضافات."
+
+#: src/plugins/paneData.ts
+msgid "Running"
+msgstr "قيد التشغيل"
 
 #: src/viewport/Viewport.tsx
 msgid "Running without graphics acceleration — large models will be slow."
@@ -9892,6 +11057,11 @@ msgstr "حفظ العرض"
 #: src/App.tsx
 msgid "Save was canceled because the document changed. Try saving again."
 msgstr "أُلغي الحفظ لأن المستند تغيّر. حاول الحفظ مرة أخرى."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Save, export, and import files"
+msgstr "حفظ الملفات وتصديرها واستيرادها"
 
 #: src/panels/ChangesPanel.tsx
 msgid "Saved"
@@ -10092,6 +11262,10 @@ msgstr "ابحث في كل أداة وإجراء."
 msgid "Search name or keyword…"
 msgstr "ابحث بالاسم أو بكلمة مفتاحية…"
 
+#: src/preview/loaderRoots.ts
+msgid "Search plugins…"
+msgstr "بحث في الإضافات…"
+
 #: src/panels/LibraryDialog.tsx
 msgid "Search the library"
 msgstr "البحث في المكتبة"
@@ -10190,6 +11364,10 @@ msgstr "حدد خطًا أو قوسًا مفتوحًا مرسومًا أولاً
 msgid "Select a material swatch to adjust its opacity"
 msgstr "حدد عينة مادة لضبط شفافيتها"
 
+#: src/plugins/PluginsSide.tsx
+msgid "Select a plugin to see what it can do."
+msgstr "حدّد إضافة لعرض ما يمكنها فعله."
+
 #: src/tools/PositionTextureTool.ts
 msgid "Select a textured face to position its texture"
 msgstr "حدد وجهاً مكسواً بخامة لضبط موضع الخامة"
@@ -10278,6 +11456,11 @@ msgstr "حدد الحواف المراد تقويسها أولاً."
 #: src/panels/MenuBar.tsx
 msgid "Selected"
 msgstr "المحدد"
+
+#: src/plugins/PluginsSide.tsx
+#: src/plugins/pluginsSideKit.tsx
+msgid "Selected plugin"
+msgstr "الإضافة المحدّدة"
 
 #: src/health/healthCopy.ts
 #: src/panels/PrintDialog.tsx
@@ -10455,6 +11638,8 @@ msgid "Shop Mode can only open .hew and .skp files — use the full editor to im
 msgstr "يمكن لوضع الورشة فتح ملفات ‎.hew و ‎.skp فقط — استخدم المحرر الكامل لاستيراد الصيغ الأخرى."
 
 #: src/panels/ReportBugDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
 msgid "Show"
 msgstr "إظهار"
 
@@ -10476,6 +11661,10 @@ msgstr "إظهار الكل"
 #: src/i18n/nativeMenu.ts
 msgid "Show All"
 msgstr "إظهار الكل"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Show all {total}"
+msgstr "عرض الكل ({total})"
 
 #: src/panels/DocumentTree.tsx
 msgid "Show all children"
@@ -10622,6 +11811,11 @@ msgstr "عرض كائن واحد"
 #: src/panels/ObjectInfoPanel.tsx
 msgid "Shown approximately."
 msgstr "معروض بشكل تقريبي."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Shows its own windows and panels"
+msgstr "تعرض نوافذها ولوحاتها الخاصة"
 
 #: src/palette/registry.ts
 msgid "Shrink the tool rail to icons only, or bring the tool names back."
@@ -10958,9 +12152,21 @@ msgstr "بدء مستند جديد فارغ."
 msgid "Start modeling"
 msgstr "بدء النمذجة"
 
+#: src/plugins/paneData.ts
+msgid "Starting"
+msgstr "قيد البدء"
+
 #: src/panels/PhoneShareDialog.tsx
 msgid "Starting…"
 msgstr "جارٍ البدء…"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Starts with Hew"
+msgstr "تبدأ مع Hew"
+
+#: src/i18n/dialogText.ts
+msgid "Starts with Hew."
+msgstr "تبدأ مع Hew."
 
 #: src/tools/FollowMeTool.ts
 msgid "Stations set to {noteStations}."
@@ -10998,9 +12204,44 @@ msgstr "نموذج STL"
 msgid "STL model (.stl)"
 msgstr "نموذج STL (.stl)"
 
+#: src/plugins/paneData.ts
+#: src/plugins/PluginWindow.tsx
+msgid "Stopped"
+msgstr "متوقفة"
+
+#: src/plugins/paneData.ts
+msgid "Stopped because the window was closed"
+msgstr "متوقفة لأن النافذة أُغلقت"
+
+#: src/plugins/paneData.ts
+msgid "Stopped running"
+msgstr "توقفت عن العمل"
+
+#: src/plugins/paneData.ts
+msgid "Stopped: {why}"
+msgstr "متوقفة: {why}"
+
+#: src/plugins/paneData.ts
+msgid "Stopped: {why}. Turn it off and on to start it again."
+msgstr "متوقفة: {why}. أوقفها ثم شغّلها لتبدأ من جديد."
+
 #: src/panels/library/SourceBrowser.tsx
 msgid "Stopped."
 msgstr "توقف."
+
+#: src/plugins/paneData.ts
+msgid "Stopped. Turn it off and on to start it again."
+msgstr "متوقفة. أوقفها ثم شغّلها لتبدأ من جديد."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Store data under the \"{namespace}\" namespace"
+msgstr "حفظ البيانات ضمن مساحة الأسماء \"{namespace}\""
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Store its own data on parts, materials, and the document"
+msgstr "تخزين بياناتها الخاصة على القطع والمواد والمستند"
 
 #. Example tag path shown as placeholder text
 #. Example tag path shown as placeholder text
@@ -11508,6 +12749,10 @@ msgstr "ذلك المقطع ليس مدمجًا. اختر واحدًا من قا
 msgid "That radius doesn't fit here. Try a smaller one."
 msgstr "نصف القطر هذا لا يناسب هنا. جرّب نصف قطر أصغر."
 
+#: src/plugins/errorCopy.ts
+msgid "That request is no longer waiting."
+msgstr "لم يعد ذلك الطلب ينتظر."
+
 #: src/kernelErrors.ts
 msgid "That resize factor isn't valid. Pick two points that aren't on top of each other and type a positive distance."
 msgstr "معامل تغيير الحجم ذلك غير صالح. اختر نقطتين غير متطابقتين واكتب مسافة موجبة."
@@ -11588,6 +12833,11 @@ msgstr "سيؤدي ذلك إلى تداخل المكوّنات بعمق أكبر
 msgid "That would stretch a picture or texture on the object so far it couldn't stay on its face, so it was refused. Try a smaller stretch."
 msgstr "سيؤدي ذلك إلى تمديد صورة أو خامة على الكائن لدرجة لا تمكّنها من البقاء على وجهه، لذا رُفض. جرب تمديداً أصغر."
 
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The address is not https."
+msgstr "العنوان ليس https."
+
 #: src/ErrorBoundary.tsx
 msgid "The app stopped to avoid a blank window. Reload to recover — your most recent autosave will be offered."
 msgstr "توقف التطبيق لتجنب نافذة فارغة. أعد التحميل للاستعادة — سيتم عرض أحدث حفظ تلقائي لك."
@@ -11607,6 +12857,14 @@ msgstr "تحتاج الكاميرا إلى اتصال آمن (https) — افت�
 #: src/library/sourceMessages.ts
 msgid "The catalog is not available."
 msgstr "الكتالوج غير متاح."
+
+#: src/plugins/errorCopy.ts
+msgid "The clipboard could not be used."
+msgstr "تعذّر استخدام الحافظة."
+
+#: src/plugins/errorCopy.ts
+msgid "The clipboard text is over 1 MiB."
+msgstr "نص الحافظة أكبر من 1 MiB."
 
 #: src/tools/draftCommit.ts
 msgid "The closed shape is now a solid of its own. It could not be joined to the one it touches."
@@ -11645,6 +12903,15 @@ msgstr "يحتاج القطع إلى نقطتين على الأقل. انقر ع
 msgid "The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again."
 msgstr "يمرّ القطع قريبًا جدًا من زاوية أو حافة بحيث يترك قطعة أرق من أن يُحتفظ بها. حرّك أحد الكائنين قليلًا جدًا (يكفي جزء من مئة من المليمتر) وحاول مرة أخرى."
 
+#: src/plugins/errorCopy.ts
+msgid "The download did not match the plugin list. Try again later."
+msgstr "لم يطابق التنزيل قائمة الإضافات. حاول لاحقًا."
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The download is too large."
+msgstr "التنزيل كبير جدًا."
+
 #: src/kernelErrors.ts
 msgid "The drawing tools got out of step. Press Escape and try again."
 msgstr "خرجت أدوات الرسم عن التزامن. اضغط Escape وحاول مجدداً."
@@ -11661,9 +12928,18 @@ msgstr "حافة هذه الفتحة تتقاطع مع نفسها، لذا لا 
 msgid "The edges around this opening branch off in more than one direction, so Hew can't tell where a face goes. Fix those edges by hand first."
 msgstr "الحواف حول هذه الفتحة تتفرع في أكثر من اتجاه، لذا لا يمكن لـ Hew معرفة أين يوضع الوجه. أصلح تلك الحواف يدوياً أولاً."
 
+#: src/plugins/errorCopy.ts
+msgid "The file could not be saved."
+msgstr "تعذّر حفظ الملف."
+
 #: src/io/webFileHost.ts
 msgid "The file name must end in {ext}."
 msgstr "يجب أن ينتهي اسم الملف بـ {ext}."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "The files in this folder can change after you install."
+msgstr "يمكن أن تتغيّر الملفات في هذا المجلد بعد التثبيت."
 
 #: src/tools/pushPullBlendErrors.ts
 msgid "The fillet here can't be rebuilt after that move."
@@ -11676,6 +12952,10 @@ msgstr "لم يعد التقويس هنا ملائمًا بعد هذا التح�
 #: src/kernelErrorCopy/blend.ts
 msgid "The fillet would cut into other geometry."
 msgstr "سيقطع التقويس في هندسة أخرى."
+
+#: src/plugins/errorCopy.ts
+msgid "The folder's hew-plugin.json now names \"{id}\", another plugin. Change it back, or remove this plugin and install the folder again."
+msgstr "أصبح ملف hew-plugin.json في المجلد يسمّي \"{id}\"، وهي إضافة أخرى. أعده كما كان، أو أزل هذه الإضافة وثبّت المجلد مرة أخرى."
 
 #: src/viewport/Viewport.tsx
 msgid "The graphics context was lost (this can follow sleep/resume or a driver reset on Linux). Recovering automatically when it returns…"
@@ -11701,6 +12981,26 @@ msgstr "أزال كتالوج Hew هذا المصدر: {removedReason}"
 #: src/panels/library/SourcesBlock.tsx
 msgid "The Hew catalog removed this source."
 msgstr "أزال كتالوج Hew هذا المصدر."
+
+#: src/plugins/pluginPaneState.ts
+msgid "The Hew plugin list blocked this plugin, so what it may ask for cannot change."
+msgstr "حظرت قائمة إضافات Hew هذه الإضافة، لذا لا يمكن تغيير ما قد تطلبه."
+
+#: src/plugins/errorCopy.ts
+msgid "The Hew plugin list blocked this plugin: {reason}"
+msgstr "حظرت قائمة إضافات Hew هذه الإضافة: {reason}"
+
+#: src/plugins/pluginText.ts
+msgid "The Hew plugin list blocked this plugin: {why}"
+msgstr "حظرت قائمة إضافات Hew هذه الإضافة: {why}"
+
+#: src/plugins/pluginText.ts
+msgid "The Hew plugin list blocked this plugin."
+msgstr "حظرت قائمة إضافات Hew هذه الإضافة."
+
+#: src/plugins/indexList.ts
+msgid "The Hew plugin list blocked version {version}."
+msgstr "حظرت قائمة إضافات Hew الإصدار {version}."
 
 #: src/health/healthCopy.ts
 msgid "The highlighted edges are open. Several openings run together or stop short, so Hew can't tell where each one ends."
@@ -11823,9 +13123,47 @@ msgstr "المسار أقصر من أن يتسع لهذا العدد من الن
 msgid "The path turns tighter than the profile is wide, so the sweep would fold into itself. Use a smaller profile or gentler turns."
 msgstr "منحنى المسار أضيق من عرض المقطع الجانبي، لذا سيلتف الكنس على نفسه. استخدم مقطعاً جانبي أصغر أو منعطفات أكثر انسيابية."
 
+#: src/plugins/hostCoreCopy.ts
+msgid "The PDF was saved, but no program could open it. It is at {path}"
+msgstr "حُفظ ملف PDF، لكن تعذّر على أي برنامج فتحه. موقعه ⁨{path}⁩"
+
 #: src/tools/PlaceImageTool.ts
 msgid "The picture would be {w} × {h} m, and each side must be at most {max} m. Drag it out smaller or type a smaller width."
 msgstr "ستكون الصورة {w} × {h} م، ويجب أن يكون كل ضلع {max} م على الأكثر. اسحبها أصغر أو اكتب عرضاً أصغر."
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin changed while Hew was asking. Try again."
+msgstr "تغيّرت الإضافة أثناء سؤال Hew. حاول مرة أخرى."
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin folder could not be changed."
+msgstr "تعذّر تغيير مجلد الإضافات."
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin has no handler for this action. Its author needs to fix it."
+msgstr "ليس لدى الإضافة معالج لهذا الإجراء. على مؤلفها إصلاحه."
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin has too much data waiting to be handled. Try again when its earlier calls are done."
+msgstr "لدى الإضافة بيانات كثيرة جدًا تنتظر المعالجة. حاول مرة أخرى بعد انتهاء طلباتها السابقة."
+
+#: src/plugins/storeAccess.ts
+msgid "The plugin is not installed."
+msgstr "الإضافة غير مثبّتة."
+
+#: src/plugins/errorCopy.ts
+msgid "The plugin list has a mistake for this plugin. Try again later."
+msgstr "في قائمة الإضافات خطأ يخص هذه الإضافة. حاول لاحقًا."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "The plugin says"
+msgstr "تقول الإضافة"
+
+#: src/i18n/dialogText.ts
+msgid "The plugin says:\n"
+"{reason}"
+msgstr "تقول الإضافة:\n"
+"{reason}"
 
 #: src/kernelErrors.ts
 msgid "The pointer can’t set a length along this lock from here. Type one, point at something to match it, or use Orbit to change the view."
@@ -11908,6 +13246,25 @@ msgstr "تعذّرت مشاركة التحديد مع برنامج متصل. إ�
 msgid "The selection has nothing visible to transform — everything in it is hidden or empty. Unhide its contents, or select something visible."
 msgstr "التحديد لا يحتوي على أي شيء مرئي لتحويله — كل ما فيه مخفي أو فارغ. أظهر محتوياته، أو حدد شيئاً مرئياً."
 
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The server answered {status}."
+msgstr "ردّ الخادم بالرمز {status}."
+
+#: src/plugins/pluginIndex.ts
+msgid "The server answered with an error."
+msgstr "ردّ الخادم بخطأ."
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The server is limiting requests. Try again later."
+msgstr "الخادم يحدّ من الطلبات. حاول لاحقًا."
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The server redirected too many times."
+msgstr "أعاد الخادم التوجيه مرات كثيرة جدًا."
+
 #: src/panels/PhoneShareDialog.tsx
 msgid "The server rejected the upload key — check Settings ▸ Advanced."
 msgstr "رفض الخادم مفتاح الرفع — تحقق من الإعدادات ▸ خيارات متقدمة."
@@ -11915,6 +13272,11 @@ msgstr "رفض الخادم مفتاح الرفع — تحقق من الإعدا
 #: src/settings/serverForm.ts
 msgid "The server rejected the upload key."
 msgstr "رفض الخادم مفتاح الرفع."
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "The server took too long to answer."
+msgstr "استغرق الخادم وقتًا طويلاً جدًا للرد."
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "The server's certificate isn't trusted by this computer — install its certificate authority in the system keychain, then try again."
@@ -12044,6 +13406,10 @@ msgstr "الجدار سميك جدًا لهذا الشكل. جرّب جدارً�
 msgid "The walls this would create run into the object's other geometry. Try a different distance, or reshape the surrounding faces first."
 msgstr "الجدران التي سينشئها هذا التعديل تصطدم بالهندسة الأخرى للكائن. جرب مسافة مختلفة، أو أعد تشكيل الأوجه المحيطة أولاً."
 
+#: src/plugins/OpenUrlSheet.tsx
+msgid "The whole address:"
+msgstr "العنوان الكامل:"
+
 #: src/settings/SettingsWindow.tsx
 #: src/shop/SettingsMenu.tsx
 msgid "Theme"
@@ -12060,6 +13426,10 @@ msgstr "لا شيء في ذلك التحديد لقياسه."
 #: src/App.tsx
 msgid "There is nothing to revert."
 msgstr "لا يوجد شيء للرجوع عنه."
+
+#: src/plugins/PluginDetail.tsx
+msgid "These are off until you allow them. Turning one on asks you first; turning one off does not."
+msgstr "هذه معطّلة إلى أن تسمح بها. تفعيل أي منها يسألك أولاً؛ أما تعطيله فلا."
 
 #: src/health/healthCopy.ts
 msgid "These are single curved sheets, such as terrain or fabric. Hew can't add thickness to curved sheets yet, so they stay as they are."
@@ -12093,6 +13463,14 @@ msgstr "هذه الكائنات ليست مجسّمات مصمتة، لذا قد
 msgid "These pieces can't be joined into one solid. An opening may keep the result open, there may be only one piece, the pieces may sit in different groups, they may not fit together into one solid, or they may be in a group inside a component, which Hew can't rejoin yet. Use Rejoin to close each piece instead."
 msgstr "لا يمكن ضم هذه القطع في مجسّم مصمت واحد. قد تُبقي فتحة النتيجة مفتوحة، أو قد توجد قطعة واحدة فقط، أو قد تكون القطع في مجموعات مختلفة، أو قد لا تتلاءم معًا في مجسّم مصمت واحد، أو قد تكون في مجموعة داخل مكوّن، وهو ما لا يستطيع Hew إعادة ضمه بعد. استخدم «إعادة الضم» لإغلاق كل قطعة على حدة."
 
+#: src/i18n/dialogText.ts
+msgid "These plugins need it and will be turned off:"
+msgstr "هذه الإضافات تحتاج إليها وسيُوقَف تشغيلها:"
+
+#: src/plugins/confirmSheets.tsx
+msgid "These plugins need it and will be turned off: {names}."
+msgstr "هذه الإضافات تحتاج إليها وسيُوقَف تشغيلها: {names}."
+
 #: src/health/healthCopy.ts
 msgid "These shapes have open sides or gaps. Most are open on purpose, like a duct, a pipe, or a box without a lid. Closing one adds a flat face across each opening, which makes it solid."
 msgstr "تحتوي هذه الأشكال على جوانب أو فجوات مفتوحة. معظمها مفتوح عن قصد، مثل مجرى هواء أو أنبوب أو صندوق بدون غطاء. يؤدي إغلاق أحدها إلى إضافة وجه مستوٍ عبر كل فتحة، مما يجعله مجسماً مصمتاً."
@@ -12121,6 +13499,10 @@ msgstr "سماكة"
 msgid "Thickness"
 msgstr "السماكة"
 
+#: src/plugins/errorCopy.ts
+msgid "This action did not finish. Its author needs to fix the plugin."
+msgstr "لم يكتمل هذا الإجراء. على مؤلف الإضافة إصلاحها."
+
 #: src/library/sourceMessages.ts
 msgid "This address does not have a Hew source."
 msgstr "هذا العنوان لا يحتوي على مصدر Hew."
@@ -12132,6 +13514,10 @@ msgstr "يواصل هذا العنوان إعادة توجيه Hew إلى مكا
 #: src/kernelErrors.ts
 msgid "This attribute value is nested too deeply to store. Flatten it and try again."
 msgstr "قيمة هذه السمة متداخلة بعمق أكبر من اللازم لتخزينها. قم بتسويتها وحاول مجدداً."
+
+#: src/plugins/errorCopy.ts
+msgid "This browser cannot keep two tabs from changing plugins at the same time, so plugins cannot be changed here."
+msgstr "لا يستطيع هذا المتصفح منع علامتي تبويب من تغيير الإضافات في الوقت نفسه، لذا لا يمكن تغيير الإضافات هنا."
 
 #: src/viewport/gpuCapability.ts
 msgid "This browser couldn't create the 3D graphics context Hew needs (WebGL2)."
@@ -12148,6 +13534,19 @@ msgstr "هذا الإصدار لا يمكنه إرسال التقارير مبا
 #: src/panels/SentReportsDialog.tsx
 msgid "This build can’t send reports, so there is nothing to follow."
 msgstr "هذا الإصدار لا يمكنه إرسال التقارير، لذا لا يوجد شيء لمتابعته."
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "This build of Hew cannot read the plugin list."
+msgstr "لا يستطيع هذا الإصدار من Hew قراءة قائمة الإضافات."
+
+#: src/plugins/errorCopy.ts
+msgid "This build of Hew cannot say what a permission would allow."
+msgstr "لا يستطيع هذا الإصدار من Hew بيان ما سيتيحه أحد الأذونات."
+
+#: src/plugins/errorCopy.ts
+msgid "This build of Hew was not given the policy plugins need, so plugins are turned off."
+msgstr "لم يُزوَّد هذا الإصدار من Hew بالسياسة التي تحتاج إليها الإضافات، لذا فالإضافات معطّلة."
 
 #: src/panels/ImportingOverlay.tsx
 msgid "This can take a while on a large object."
@@ -12180,6 +13579,14 @@ msgstr "هذه النسخة مكوّنة من أكثر من قطعة، فلا ت
 #: src/updater/UpdateWindow.tsx
 msgid "This copy of Hew can’t update itself. Update it the same way you installed it, or get the new version from the Download page."
 msgstr "لا تستطيع نسخة Hew هذه تحديث نفسها. حدّثها بالطريقة نفسها التي ثبّتها بها، أو احصل على الإصدار الجديد من صفحة التنزيل."
+
+#: src/plugins/errorCopy.ts
+msgid "This copy of Hew cannot do what this plugin asked for."
+msgstr "لا يستطيع هذا الإصدار من Hew تنفيذ ما طلبته هذه الإضافة."
+
+#: src/plugins/GetPlugins.tsx
+msgid "This copy of Hew does not reach the plugin list. Install from a file."
+msgstr "لا يصل هذا الإصدار من Hew إلى قائمة الإضافات. ثبّت من ملف."
 
 #: src/updater/UpdateWindow.tsx
 msgid "This copy of Hew was installed with Flatpak, so Flatpak updates it. To update, run this in a terminal:"
@@ -12253,6 +13660,14 @@ msgstr "هذا الملف تالف ولا يمكن عرضه."
 msgid "This file is missing some of its data and can't be opened."
 msgstr "هذا الملف تنقصه بعض بياناته ولا يمكن فتحه."
 
+#: src/plugins/errorCopy.ts
+msgid "This file is not a plugin package Hew can read."
+msgstr "هذا الملف ليس حزمة إضافة يستطيع Hew قراءتها."
+
+#: src/plugins/errorCopy.ts
+msgid "This file is not a plugin package. Plugin packages end in .hewplugin."
+msgstr "هذا الملف ليس حزمة إضافة. تنتهي حزم الإضافات بالامتداد ‎.hewplugin."
+
 #: src/kernelErrors.ts
 msgid "This file isn't a Hew document. Pick a .hew file saved by Hew."
 msgstr "هذا الملف ليس مستند Hew. اختر ملف ‎.hew محفوظ بواسطة Hew."
@@ -12297,6 +13712,10 @@ msgstr "تغيّر هذا التقويس ولا يمكن تحريره. أصبح 
 msgid "This fillet is now plain geometry and can't be resized again. Undo brings it back."
 msgstr ""
 
+#: src/plugins/errorCopy.ts
+msgid "This folder is too large to install as a plugin: at most {files} files, {fileMb} MB in one file and {totalMb} MB in all."
+msgstr "هذا المجلد أكبر من أن يُثبَّت كإضافة: الحد الأقصى {files} ملفًا، و{fileMb} MB للملف الواحد، و{totalMb} MB إجمالاً."
+
 #: src/kernelErrors.ts
 msgid "This gap is too small or thin to fill."
 msgstr "هذه الفجوة أصغر أو أرق من أن تُسدّ."
@@ -12308,6 +13727,14 @@ msgstr "هذه المجموعة متداخلة داخل مجموعة أخرى، 
 #: src/kernelErrors.ts
 msgid "This Hew document looks incomplete or damaged. It may not have finished downloading or copying, so get a fresh copy and open that."
 msgstr "يبدو مستند Hew هذا غير مكتمل أو تالفاً. ربما لم يكتمل تنزيله أو نسخه، لذا احصل على نسخة جديدة وافتحها."
+
+#: src/plugins/errorCopy.ts
+msgid "This install is no longer waiting for an answer. Start it again."
+msgstr "لم يعد هذا التثبيت ينتظر ردًا. ابدأه من جديد."
+
+#: src/plugins/errorCopy.ts
+msgid "This install waited too long for an answer. Start it again."
+msgstr "طال انتظار هذا التثبيت للرد. ابدأه من جديد."
 
 #: src/kernelErrors.ts
 msgid "This instance has an unfinished sketch inside it, and its scale isn't even across all three axes, so the sketch's circles and arcs can't be baked exactly. Even out the instance's scale first, or finish (extrude) the sketch before exploding."
@@ -12442,6 +13869,14 @@ msgstr "يحتاج هذا إلى Hew {label} أو أحدث لتغييره. حد�
 msgid "This needs Hew {since} or later to change. Update Hew to edit it."
 msgstr "يحتاج هذا إلى Hew {since} أو أحدث لتغييره. حدّث Hew لتحريره."
 
+#: src/plugins/cardParts.tsx
+msgid "This needs other plugins first: {names}."
+msgstr "يتطلب هذا إضافات أخرى أولاً: {names}."
+
+#: src/plugins/errorCopy.ts
+msgid "This needs other plugins first: {plugins}."
+msgstr "يتطلب هذا إضافات أخرى أولاً: {plugins}."
+
 #: src/library/sourceMessages.ts
 msgid "This needs your answer first."
 msgstr "يحتاج هذا إلى إجابتك أولاً."
@@ -12470,6 +13905,10 @@ msgstr "هذا الكائن أكبر من أن يُعاين. انقر أو اض�
 msgid "This object isn't solid, so it can't be pushed or pulled. To make it solid, select it and choose Object ▸ Make Solid…"
 msgstr "هذا الكائن ليس مجسماً مصمتاً، لذا لا يمكن دفعه أو سحبه. لجعله مصمتاً، حدده واختر كائن ▸ تحويل إلى مجسّم مصمت…"
 
+#: src/plugins/PluginDetail.tsx
+msgid "This only clears what is shown here. Nothing is deleted."
+msgstr "يمسح هذا ما يُعرض هنا فقط. لا يُحذف شيء."
+
 #: src/kernelErrors.ts
 #~ msgid "This opening isn't flat, so one face can't close it. Draw faces across it by hand."
 #~ msgstr "هذه الفتحة ليست مستوية، لذا لا يمكن لوجه واحد إغلاقها. ارسم أوجهاً عبرها يدوياً."
@@ -12485,6 +13924,10 @@ msgstr "لا يمكن لهذه العملية استهداف كائن داخل �
 #: src/tools/LineTool.ts
 #~ msgid "This outline spans two planes, so it can't close into a single face — finish the shape on one plane instead."
 #~ msgstr "يمتد هذا المخطط الخارجي عبر مستويين، لذا لا يمكن إغلاقه في وجه واحد — أنهِ الشكل على مستوى واحد بدلاً من ذلك."
+
+#: src/plugins/errorCopy.ts
+msgid "This package is too large. A package may hold at most {files} files, {fileMb} MB per file and {totalMb} MB in all."
+msgstr "هذه الحزمة كبيرة جدًا. الحد الأقصى للحزمة {files} ملفًا، و{fileMb} MB للملف الواحد، و{totalMb} MB إجمالاً."
 
 #: src/library/libraryUpdates.ts
 msgid "This part"
@@ -12517,6 +13960,124 @@ msgstr "لا يمكن كنس هذا المسار في الاتجاه المعا�
 #: src/tools/FollowMeTool.ts
 msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
 msgstr "هذا المسار مغلق، لذا لا يقبل الكنس الكامل لَيًّا أو حجم نهاية. اسحب على امتداده لكنس جزئي، أو اضغط Esc لمسح الخيار."
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin can't be installed. Its package has a problem its author needs to fix."
+msgstr "لا يمكن تثبيت هذه الإضافة. في حزمتها مشكلة على مؤلفها إصلاحها."
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin changed while the install was waiting. Start the install again."
+msgstr "تغيّرت هذه الإضافة أثناء انتظار التثبيت. ابدأ التثبيت من جديد."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "This plugin changed while this was open. Choose it again."
+msgstr "تغيّرت هذه الإضافة أثناء فتح هذا. اخترها مرة أخرى."
+
+#: src/plugins/contributionView.ts
+#: src/plugins/printStore.ts
+#: src/plugins/sheetStore.ts
+msgid "This plugin is blocked and cannot run now"
+msgstr "هذه الإضافة محظورة ولا يمكن تشغيلها الآن"
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin is not running. Start it or reload it, then try again."
+msgstr "هذه الإضافة لا تعمل. شغّلها أو أعد تحميلها، ثم حاول مرة أخرى."
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin needs a newer Hew."
+msgstr "تتطلب هذه الإضافة إصدارًا أحدث من Hew."
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin needs Hew {required}, and this is Hew {running}."
+msgstr "تتطلب هذه الإضافة Hew {required}، وهذا Hew {running}."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin now needs a Hew version or other plugins that aren't here."
+msgstr "تحتاج هذه الإضافة الآن إلى إصدار من Hew أو إضافات أخرى غير موجودة هنا."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin now starts with Hew."
+msgstr "أصبحت هذه الإضافة تبدأ مع Hew."
+
+#: src/i18n/dialogText.ts
+msgid "This plugin opens a window. A plugin's window may be able to send what the plugin reads to the internet without asking you."
+msgstr "تفتح هذه الإضافة نافذة. قد تتمكن نافذة الإضافة من إرسال ما تقرؤه الإضافة إلى الإنترنت دون أن تسألك."
+
+#: src/plugins/windowWarningParts.tsx
+msgid "This plugin opens a window. A plugin's window may be able to send what the plugin reads to the internet without asking you. Go ahead only if you trust who made it."
+msgstr "تفتح هذه الإضافة نافذة. قد تتمكن نافذة الإضافة من إرسال ما تقرؤه الإضافة إلى الإنترنت دون أن تسألك. لا تتابع إلا إذا كنت تثق بمن صنعها."
+
+#: src/plugins/windowWarningParts.tsx
+msgid "This plugin opens a window. In this browser, a plugin's window can send what the plugin reads to the internet without asking you. Go ahead only if you trust who made it."
+msgstr "تفتح هذه الإضافة نافذة. في هذا المتصفح، يمكن لنافذة الإضافة أن ترسل ما تقرؤه الإضافة إلى الإنترنت دون أن تسألك. لا تتابع إلا إذا كنت تثق بمن صنعها."
+
+#: src/plugins/pluginText.ts
+msgid "This plugin runs from a folder. To run it, turn on developer mode in Settings > Plugins."
+msgstr "تعمل هذه الإضافة من مجلد. لتشغيلها، فعّل وضع المطوّر من الإعدادات > الإضافات."
+
+#: src/plugins/contributionView.ts
+#: src/plugins/printStore.ts
+#: src/plugins/sheetStore.ts
+msgid "This plugin stopped working"
+msgstr "توقفت هذه الإضافة عن العمل"
+
+#: src/plugins/OpenUrlSheet.tsx
+msgid "This plugin wants to open a page on this site in your browser:"
+msgstr "تريد هذه الإضافة فتح صفحة من هذا الموقع في متصفحك:"
+
+#: src/plugins/folderState.ts
+msgid "This plugin's folder changed in a way you need to review."
+msgstr "تغيّر مجلد هذه الإضافة بطريقة تحتاج إلى مراجعتك."
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin's folder changed in a way you need to review. Review the change in Library > Plugins."
+msgstr "تغيّر مجلد هذه الإضافة بطريقة تحتاج إلى مراجعتك. راجع التغيير من المكتبة > الإضافات."
+
+#: src/plugins/pluginPaneState.ts
+msgid "This plugin's folder changed, so what it may ask for cannot change."
+msgstr "تغيّر مجلد هذه الإضافة، لذا لا يمكن تغيير ما قد تطلبه."
+
+#: src/plugins/folderState.ts
+msgid "This plugin's folder changed."
+msgstr "تغيّر مجلد هذه الإضافة."
+
+#: src/plugins/pluginText.ts
+msgid "This plugin's folder changed. Review the change in Library > Plugins."
+msgstr "تغيّر مجلد هذه الإضافة. راجع التغيير من المكتبة > الإضافات."
+
+#: src/plugins/pluginPaneState.ts
+msgid "This plugin's folder changed. Review the change in the plugin list before changing what it may ask for."
+msgstr "تغيّر مجلد هذه الإضافة. راجع التغيير في قائمة الإضافات قبل تغيير ما قد تطلبه."
+
+#: src/plugins/folderState.ts
+msgid "This plugin's folder holds too many files, or too much data, for a plugin."
+msgstr "يحتوي مجلد هذه الإضافة على ملفات أكثر، أو بيانات أكثر، مما يُسمح به لإضافة."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin's folder now asks for different permissions."
+msgstr "أصبح مجلد هذه الإضافة يطلب أذونات مختلفة."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin's folder now names a different plugin."
+msgstr "أصبح مجلد هذه الإضافة يسمّي إضافة أخرى."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin's hew-plugin.json can't be read."
+msgstr "تعذّرت قراءة ملف hew-plugin.json الخاص بهذه الإضافة."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "This plugin's name or description changed."
+msgstr "تغيّر اسم هذه الإضافة أو وصفها."
+
+#: src/plugins/errorCopy.ts
+msgid "This plugin's saved data would pass {limit} MB, the most a plugin may keep."
+msgstr "ستتجاوز البيانات المحفوظة لهذه الإضافة {limit} MB، وهو الحد الأقصى لما يمكن لإضافة الاحتفاظ به."
 
 #: src/kernelErrors.ts
 msgid "This profile can't be extruded into a valid solid. Simplify the shape and try again."
@@ -12577,6 +14138,10 @@ msgstr "هذا التقرير لم يعد متاحاً من الخدمة. لقد
 #: src/panels/ReportBugDialog.tsx
 msgid "This report is too large to send."
 msgstr "هذا التقرير كبير جداً للإرسال."
+
+#: src/plugins/errorCopy.ts
+msgid "This save is no longer open. Start the save again."
+msgstr "لم يعد هذا الحفظ مفتوحًا. ابدأ الحفظ من جديد."
 
 #: src/kernelErrors.ts
 msgid "This shape has no circle behind it, so there's nothing to re-build. Only a circle drawn with the Circle tool has a segment count."
@@ -12665,6 +14230,11 @@ msgstr "يؤدي هذا إلى التخلص من كل ما قمت بتغييره
 #: src/viewport/typedValueUnused.ts
 msgid "This tool has no value to type right now."
 msgstr "لا توجد قيمة تُكتب لهذه الأداة الآن."
+
+#: src/plugins/errorCopy.ts
+#: src/plugins/indexList.ts
+msgid "This version is no longer available."
+msgstr "لم يعد هذا الإصدار متاحًا."
 
 #: src/App.tsx
 msgid "This window is editing a Library item. Switch to a model window to insert it."
@@ -12794,6 +14364,14 @@ msgstr "كبير جداً للإرسال؛ يُرسل اسمه وحجمه وال
 msgid "Too large to send; still included in Save to file."
 msgstr "كبير جداً للإرسال؛ لا يزال مضمناً في الحفظ إلى ملف."
 
+#: src/plugins/errorCopy.ts
+msgid "Too many files were picked."
+msgstr "اختيرت ملفات أكثر من اللازم."
+
+#: src/plugins/errorCopy.ts
+msgid "Too many installs are waiting for an answer. Finish or cancel one first."
+msgstr "هناك عمليات تثبيت كثيرة تنتظر ردًا. أنهِ إحداها أو ألغِها أولاً."
+
 #: src/panels/ReportBugDialog.tsx
 msgid "Too many reports sent recently — try again in a few minutes."
 msgstr "تم إرسال تقارير كثيرة جداً مؤخراً — حاول مجدداً بعد بضع دقائق."
@@ -12821,6 +14399,11 @@ msgstr "شريط الأدوات"
 #: src/palette/registry.ts
 msgid "toolbar"
 msgstr "شريط الأدوات"
+
+#: src/plugins/contributionView.ts
+#: src/plugins/nativeMenuPush.ts
+msgid "Toolbars"
+msgstr "أشرطة الأدوات"
 
 #: src/i18n/nativeMenu.ts
 #: src/palette/CommandPalette.tsx
@@ -12897,9 +14480,39 @@ msgstr "جرّب تشغيل Hew باستخدام متغيرات البيئة ه�
 msgid "turn"
 msgstr "خراطة"
 
+#: src/plugins/cardParts.tsx
+msgid "Turn {name} on or off"
+msgstr "تشغيل {name} أو إيقافها"
+
 #: src/palette/registry.ts
 msgid "Turn objects that are the same shape into linked copies, so editing one changes them all."
 msgstr "حوّل الكائنات ذات الشكل نفسه إلى نسخ مرتبطة، بحيث يغيّر تحرير واحدة منها جميعها."
+
+#: src/plugins/folderParts.tsx
+msgid "Turn Off"
+msgstr "إيقاف"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "Turn On"
+msgstr "تشغيل"
+
+#: src/plugins/errorCopy.ts
+msgid "Turn on developer mode in Settings > Plugins to run a plugin from a folder."
+msgstr "فعّل وضع المطوّر من الإعدادات > الإضافات لتشغيل إضافة من مجلد."
+
+#: src/plugins/pluginPaneState.ts
+msgid "Turn on developer mode to change what this plugin may ask for."
+msgstr "فعّل وضع المطوّر لتغيير ما قد تطلبه هذه الإضافة."
+
+#: src/i18n/dialogText.ts
+msgid "Turn on developer mode?"
+msgstr "أتريد تفعيل وضع المطوّر؟"
+
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "Turn on this plugin?"
+msgstr "أتريد تشغيل هذه الإضافة؟"
 
 #: src/health/healthCopy.ts
 msgid "Turn open shapes into solids so you can push, pull, combine, or 3D print them."
@@ -12921,6 +14534,14 @@ msgstr "تحويل التحديد إلى تعريف مكوّن قابل لإعا
 #: src/settings/FluentSettingsPage.tsx
 msgid "Turn this off to make copies independent; you can still choose a linked copy each time."
 msgstr "أوقف هذا الخيار لجعل النسخ مستقلة؛ ما زال بإمكانك اختيار نسخة مرتبطة في كل مرة."
+
+#: src/plugins/paneData.ts
+msgid "Turned off"
+msgstr "موقوفة"
+
+#: src/plugins/pluginRows.ts
+msgid "Turning off {name} also turned off {others}, because they need it."
+msgstr "إيقاف {name} أوقف أيضًا {others}، لأنها تحتاج إليها."
 
 #: src/palette/registry.ts
 msgid "tween"
@@ -13141,6 +14762,19 @@ msgstr "إلغاء تجميد الكل"
 msgid "Ungroup"
 msgstr "فك التجميع"
 
+#: src/i18n/dialogText.ts
+#: src/plugins/confirmSheets.tsx
+msgid "Uninstall"
+msgstr "إلغاء التثبيت"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Uninstall {label}?"
+msgstr "أتريد إلغاء تثبيت {label}؟"
+
+#: src/i18n/dialogText.ts
+msgid "Uninstall this plugin?"
+msgstr "أتريد إلغاء تثبيت هذه الإضافة؟"
+
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
@@ -13246,6 +14880,11 @@ msgstr "غير مقروء"
 msgid "Unsaved changes"
 msgstr "تغييرات غير محفوظة"
 
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Unsigned. Hew cannot tell who made this."
+msgstr "غير موقّعة. لا يستطيع Hew معرفة من صنعها."
+
 #: src/i18n/historyLabels.ts
 msgid "Untag"
 msgstr "إزالة الوسم"
@@ -13264,7 +14903,9 @@ msgctxt "arrow key"
 msgid "Up"
 msgstr "لأعلى"
 
+#: src/i18n/dialogText.ts
 #: src/i18n/nativeMenu.ts
+#: src/plugins/ConsentSheet.tsx
 msgid "Update"
 msgstr "تحديث"
 
@@ -13276,6 +14917,15 @@ msgstr "تحديث “{updateName}” في المكتبة"
 #: src/panels/SourceUpdateReview.tsx
 msgid "Update {name}"
 msgstr "تحديث {name}"
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Update {pluginName}?"
+msgstr "أتريد تحديث {pluginName}؟"
+
+#: src/plugins/listedState.ts
+#: src/plugins/sideItems.ts
+msgid "Update {version}"
+msgstr "تحديث {version}"
 
 #: src/panels/SourceUpdateBar.tsx
 msgid "Update all"
@@ -13342,6 +14992,14 @@ msgstr "تحديث المحدد"
 msgid "Update Selected"
 msgstr "تحديث المحدد"
 
+#: src/i18n/dialogText.ts
+msgid "Update this plugin?"
+msgstr "أتريد تحديث هذه الإضافة؟"
+
+#: src/plugins/indexList.ts
+msgid "Update to {version}"
+msgstr "التحديث إلى {version}"
+
 #: src/viewport/gpuCapability.ts
 msgid "Update your graphics drivers first — that fixes most cases. Then check that hardware acceleration is turned on in Firefox's Performance settings, and that webgl.disabled hasn't been switched on in about:config."
 msgstr "قم بتحديث برامج تشغيل الرسوميات أولاً — هذا يحل معظم الحالات. ثم تحقق من تشغيل تسريع العتاد في إعدادات الأداء في Firefox، ومن عدم تفعيل webgl.disabled في about:config."
@@ -13354,6 +15012,7 @@ msgstr "تم التحديث"
 msgid "Updated \"{name}\" in the Library"
 msgstr "تم تحديث \"{name}\" في المكتبة"
 
+#: src/plugins/PluginsSidebar.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "Updates"
 msgstr "التحديثات"
@@ -13441,6 +15100,27 @@ msgstr "القيمة"
 msgid "Version"
 msgstr "الإصدار"
 
+#. placeholder {0}: String(version)
+#: src/plugins/indexList.ts
+#~ msgid "Version {0} needs {names}."
+#~ msgstr ""
+
+#: src/plugins/indexList.ts
+msgid "Version {newer} needs a newer Hew."
+msgstr "يتطلب الإصدار {newer} إصدارًا أحدث من Hew."
+
+#: src/plugins/ConsentSheet.tsx
+msgid "Version {pluginVersion}"
+msgstr "الإصدار {pluginVersion}"
+
+#: src/plugins/InstalledPane.tsx
+msgid "Version {version} is on the Hew plugin list."
+msgstr "الإصدار {version} موجود في قائمة إضافات Hew."
+
+#: src/plugins/indexList.ts
+msgid "Version {version} needs {names}."
+msgstr "يتطلب الإصدار {version} {names}."
+
 #: src/palette/registry.ts
 msgid "vertex"
 msgstr "نقطة / رأس"
@@ -13457,6 +15137,8 @@ msgstr "المرجع الرأسي"
 #: src/panels/LibraryDialog.tsx
 #: src/panels/MenuBar.tsx
 #: src/panels/PrintDialog.tsx
+#: src/plugins/InstalledView.tsx
+#: src/plugins/ListedView.tsx
 #: src/settings/SettingsWindow.tsx
 msgid "View"
 msgstr "عرض"
@@ -13520,6 +15202,10 @@ msgstr "W S للأمام/للخلف · A D للتحرك جانبياً · E Q ل
 msgid "W:"
 msgstr "العرض:"
 
+#: src/plugins/printStore.ts
+msgid "Waiting for {label} from {plugin}"
+msgstr "بانتظار {label} من {plugin}"
+
 #: src/panels/busyReason.ts
 msgid "Waiting for {name} to finish"
 msgstr "في انتظار انتهاء {name}"
@@ -13557,6 +15243,10 @@ msgstr "سماكة الجدار"
 msgid "Wall thickness"
 msgstr "سماكة الجدار"
 
+#: src/plugins/windowWarningParts.tsx
+msgid "Warnings from Hew"
+msgstr "تحذيرات من Hew"
+
 #: src/palette/registry.ts
 msgid "wasd"
 msgstr "wasd"
@@ -13568,6 +15258,10 @@ msgstr "مغلق بإحكام"
 #: src/panels/WelcomeScreen.tsx
 msgid "Welcome to Hew"
 msgstr "مرحباً بك في Hew"
+
+#: src/plugins/paneData.ts
+msgid "Went to sleep after sitting idle"
+msgstr "دخلت في سكون بعد بقائها خاملة"
 
 #: src/panels/ReportBugDialog.tsx
 msgid "What did you expect instead?"
@@ -13584,6 +15278,22 @@ msgstr "تعذّرت مشاركة ما هو معزول مع برنامج متص�
 #: src/kernelErrors.ts
 msgid "What is open for editing could not be shared with a connected program. If this keeps happening, use Report Bug."
 msgstr "تعذّرت مشاركة ما هو مفتوح للتحرير مع برنامج متصل. إذا استمر ذلك، فاستخدم «الإبلاغ عن خطأ»."
+
+#: src/plugins/cardParts.tsx
+#: src/plugins/GetPlugins.tsx
+#: src/plugins/InstalledPane.tsx
+#: src/plugins/ListedPane.tsx
+#: src/plugins/PluginDetail.tsx
+msgid "What it can do"
+msgstr "ما يمكنها فعله"
+
+#: src/plugins/PluginDetail.tsx
+msgid "What it saves for one model is kept under that model's id. Two copies of the same file share it, and a SketchUp file has no place for the id, so what was saved for one is not found again when you reopen it."
+msgstr "ما تحفظه لنموذج ما يُحفظ تحت معرّف ذلك النموذج. تتشاركه نسختان من الملف نفسه، وملف SketchUp لا مكان فيه للمعرّف، لذا لا يُعثر على ما حُفظ لأحدها عند إعادة فتحه."
+
+#: src/plugins/folderState.ts
+msgid "What its commands may do, or what it adds to Hew, changed."
+msgstr "تغيّر ما يمكن لأوامرها فعله، أو ما تضيفه إلى Hew."
 
 #: src/panels/ReportBugDialog.tsx
 msgid "What’s included"
@@ -13611,6 +15321,10 @@ msgstr "عندما يتوفر إصدار أحدث لقطعة أدرجتها من
 #: src/settings/FoldersPane.tsx
 #~ msgid "When you open the Library, Hew looks at the sources you added and says when they have new or changed items. It never changes anything until you choose to. Turn this off and Hew checks only when you press Refresh on a source."
 #~ msgstr "عند فتح المكتبة، ينظر Hew في المصادر التي أضفتها ويُخبرك عندما تحتوي على عناصر جديدة أو متغيرة. ولا يغيّر شيئًا أبدًا حتى تختار ذلك. أوقف هذا الخيار فيتحقق Hew فقط عند ضغطك «تحديث» على مصدر."
+
+#: src/plugins/PluginDetail.tsx
+msgid "Where its data is kept"
+msgstr "مكان حفظ بياناتها"
 
 #: src/settings/ViewPane.tsx
 msgid "Where the box that shows the number you are typing sits. The fly speed readout moves with it."
@@ -13643,6 +15357,10 @@ msgstr "النموذج بأكمله"
 #: src/settings/units.ts
 msgid "Whole units"
 msgstr "وحدات كاملة"
+
+#: src/plugins/GetPlugins.tsx
+msgid "Why it was blocked"
+msgstr "سبب حظرها"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -13712,6 +15430,11 @@ msgstr "نعم"
 msgid "You"
 msgstr "أنت"
 
+#: src/plugins/errorCopy.ts
+#: src/plugins/pluginIndex.ts
+msgid "You are offline."
+msgstr "أنت غير متصل بالإنترنت."
+
 #: src/library/sourceMessages.ts
 msgid "You are offline. Your Library still works."
 msgstr "أنت غير متصل بالإنترنت. ما زالت مكتبتك تعمل."
@@ -13767,6 +15490,11 @@ msgstr "ستُستبدل تغييراتك هنا."
 #: src/updater/UpdateWindow.tsx
 msgid "Your computer will ask for your password to install it."
 msgstr "سيطلب جهازك كلمة المرور لتثبيته."
+
+#: src/i18n/dialogText.ts
+#: src/plugins/permissionCopy.ts
+msgid "Your folder and its files are left as they are."
+msgstr "يبقى مجلدك وملفاته كما هي."
 
 #: src/panels/library/SourceConfirm.tsx
 msgid "Your Library already has “{name}”. Replacing it with the one from the source links the two."

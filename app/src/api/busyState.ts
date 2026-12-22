@@ -31,6 +31,9 @@ const listeners = new Set<() => void>()
 /** Sets (or, with `null`, clears) the busy state and tells every
  * subscriber. */
 export function setBusy(next: BusyState | null): void {
+  // Said even when nothing changes: `null` is "the document is free", which
+  // ends a notice `announceBusy` put up.
+  setAnnounced(false)
   if (next === current) return
   current = next
   for (const listener of [...listeners]) listener()
@@ -92,6 +95,48 @@ export function subscribeBusyPulse(listener: () => void): () => void {
   pulseListeners.add(listener)
   return () => {
     pulseListeners.delete(listener)
+  }
+}
+
+let announced = false
+let announcedTimer: ReturnType<typeof setTimeout> | null = null
+const announceListeners = new Set<() => void>()
+
+/** How long `announceBusy` keeps a notice of its own up. */
+export const ANNOUNCED_BUSY_MS = 3_000
+
+function setAnnounced(next: boolean): void {
+  if (announcedTimer !== null) clearTimeout(announcedTimer)
+  announcedTimer = next ? setTimeout(() => setAnnounced(false), ANNOUNCED_BUSY_MS) : null
+  if (next === announced) return
+  announced = next
+  for (const listener of [...announceListeners]) listener()
+}
+
+/** `pulseBusy()` for a caller that knows the document is held but cannot
+ *  tell that anything is on screen to pulse (a hold this store knows nothing
+ *  of): with no busy state, the notice goes up by itself for a moment, or
+ *  until a command of this window takes the document. */
+export function announceBusy(): void {
+  pulseBusy()
+  if (current === null) setAnnounced(true)
+}
+
+/** Takes down a notice `announceBusy` put up: the window that showed it is
+ *  going. */
+export function dismissAnnouncedBusy(): void {
+  setAnnounced(false)
+}
+
+/** Whether a notice `announceBusy` put up by itself is showing. */
+export function getAnnouncedBusy(): boolean {
+  return announced
+}
+
+export function subscribeAnnouncedBusy(listener: () => void): () => void {
+  announceListeners.add(listener)
+  return () => {
+    announceListeners.delete(listener)
   }
 }
 

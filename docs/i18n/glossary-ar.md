@@ -156,6 +156,40 @@ so each gets its own word:
 | segment (of a circle's facets) | شريحة |
 | built-in / bundled | مدمج / مضمّن |
 
+## Plugins
+
+A plugin is `إضافة` and takes feminine agreement (`متوقفة`, `مثبّتة`).
+
+| English | Arabic |
+| --- | --- |
+| plugin / plugins | إضافة / الإضافات |
+| Install / Uninstall | تثبيت / إلغاء التثبيت |
+| Turn On / Turn Off (a plugin) | تشغيل / إيقاف |
+| turned on / turned off | مشغّلة / موقوفة |
+| developer mode on / off | مفعّل / معطّل |
+| Stopped / Running | متوقفة / قيد التشغيل |
+| Roll back / Go back | الرجوع |
+| Update / Review | تحديث / مراجعة |
+| permission | إذن (أذونات) |
+| Allow | سماح |
+| sandbox | بيئة معزولة |
+| developer mode / developer folder | وضع المطوّر / مجلد المطوّر |
+| Hew plugin list | قائمة إضافات Hew |
+| listed / installed (counts) | المدرجة / المثبّتة |
+| blocked (by the list) | محظورة |
+| held back | معلّقة |
+| plugin package | حزمة إضافة |
+| window / panel | نافذة / لوحة |
+| Activity / Console / Overview | النشاط / وحدة التحكم / نظرة عامة |
+| Toolbars | أشرطة الأدوات |
+| clipboard | الحافظة |
+| publisher or author | المؤلف |
+| portrait / landscape | رأسي / أفقي |
+
+A path or address inside an Arabic sentence is wrapped in the isolate
+characters U+2068 and U+2069 so it keeps its own direction, and a file
+extension with a leading dot gets U+200E before the dot.
+
 ## Command-palette keywords
 
 Lowercase entries in `registry.ts` and `curveEntries.ts` are search

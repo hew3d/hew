@@ -924,6 +924,9 @@ a production build:
 | `storage` | folders, databases and settings-key prefixes | touched only by code in the gated modules |
 | `markers` | strings that must not be in a production artifact | scanned for |
 
+A marker is never text a person reads. The catalogs are in every build, so
+a translated string marks nothing; the artifact check refuses one.
+
 `rootAllowed`, `paneAllowed` and `loaderEnabled` (`app/src/preview/`)
 answer false for an id no entry lists, the reverse of the rule for tools
 and commands: nothing they guard is public in any build. A host that

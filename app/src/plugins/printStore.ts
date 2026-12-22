@@ -1,4 +1,3 @@
-/* oxlint-disable lingui/no-unlocalized-strings -- plugin print rows and console text; English only. */
 /**
  * The per-set state of plugin print pages (docs/design/plugins/impl/M5-PLAN.md
  * D13 to D19, D29). The Print dialog and Shop's print sheet reach it through
@@ -18,6 +17,8 @@
  * saved check marks, the plugin's state and the manifest, never from what a
  * set answered, so the first view after opening is already right.
  */
+import { i18n } from '@lingui/core'
+import { msg, plural } from '@lingui/core/macro'
 import { checkPage, pngPixels } from './printItems'
 import { cleanText } from './pluginText'
 import type { CallResult } from './hostCore'
@@ -48,7 +49,10 @@ interface SetRun { state: 'idle' | 'pending' | 'ready' | 'unavailable'; gen: num
 
 /** Decoded pixels of the distinct images of one set, at most (review M04). */
 const IMAGE_BUDGET = 32_000_000
-const STOPPED_WORDS = { crashed: 'This plugin stopped working', blocked: 'This plugin is blocked and cannot run now' } as const
+const STOPPED_WORDS = { crashed: msg`This plugin stopped working`, blocked: msg`This plugin is blocked and cannot run now` } as const
+
+/** The page's word for the orientation a governing set names. */
+const orientationWord = (o: 'portrait' | 'landscape'): string => (o === 'landscape' ? i18n._(msg`landscape`) : i18n._(msg`portrait`))
 
 /** A cheap hash of bytes, to find a repeated image before comparing it whole. */
 function hashOf(b: Uint8Array): string {
@@ -93,7 +97,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
     if (now !== paperLive || !sets.some(checkedAndRunning)) { drawingChoice = null; cutListChoice = null }
     paperLive = now
   }
-  const stoppedWords = (s: PrintSetSource) => (s.state === 'running' ? null : (s.blockedLine ?? STOPPED_WORDS[s.state]))
+  const stoppedWords = (s: PrintSetSource) => (s.state === 'running' ? null : (s.blockedLine ?? i18n._(STOPPED_WORDS[s.state])))
   const dflt = (o: PrintOptionSource): Val => {
     const d = o.default
     switch (o.kind) {
@@ -181,7 +185,9 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       if (c === null) return
       if (!c.ok) return fail()
       const n = (c.value as { pages?: unknown } | null)?.pages
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- console line for the plugin author, English
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) return fail(`${s.id}: count must be an integer from 0 to 200, got ${JSON.stringify(n)}`, `${s.count}:count`)
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- console line for the plugin author, English
       if (n > 200) return fail(`${s.id}: count ${n} is over the limit of 200 pages`, `${s.count}:count`)
       const pages: PluginPage[] = []
       // The distinct images of this set by hash; one bytes object each, shared by every page that uses it.
@@ -192,8 +198,10 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
         if (res === null) return unmake()
         if (!res.ok) return fail()
         const chk = checkPage(res.value, cfg.paper)
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- console line for the plugin author, English
         if (!chk.ok) return fail(`${s.id}: page ${i}: ${chk.why}`, `${s.page}:${chk.code}`)
         // A text cut to its limit leaves the set ready; each cut is one console line.
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- console line for the plugin author, English
         for (const cut of chk.cuts) host.hostConsole(s.plugin, `${s.id}: page ${i}: ${cut}`, `${s.page}:cut:text`)
         const rgb = chk.images.map((png) => {
           const h = hashOf(png); const same = distinct.get(h) ?? []
@@ -202,7 +210,9 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
           same.push(png); distinct.set(h, same); pixels += pngPixels(png)
           return png
         })
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- console line for the plugin author, English
         if (pixels > IMAGE_BUDGET) return fail(`${s.id}: page ${i}: the images of this set are over 32,000,000 pixels in all`, `${s.page}:images`)
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- console line for the plugin author, English
         try { for (const png of chk.images) await decode(png) } catch { return fail(`${s.id}: page ${i}: image does not decode`, `${s.page}:decode`) }
         if (!live(k, gen)) return unmake()
         const images: string[] = []
@@ -215,11 +225,12 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
     } catch {
       // Something the host did not expect (a call that rejected, a URL that
       // could not be made): the set ends unavailable, never pending (review M24).
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- console line for the plugin author, English
       try { fail(`${s.id}: the host could not make these pages`, `${s.page}:host`) } catch { /* the line is lost; the state stands */ }
     }
   }
   function reaskAll(delay: number) { for (const s of sets) if (active(s)) { ask(s, delay) } ; changed() }
-  function plural(n: number) { return n === 1 ? '1 page' : `${n} pages` }
+  function pagesOf(n: number): string { return i18n._(msg`${plural(n, { one: '1 page', other: '# pages' })}`) }
 
   function build(): PluginPrintView {
     settleDrawingChoice()
@@ -234,17 +245,19 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       let status = ''
       // A stopped set says why on its row, in the title's words (review M15).
       if (s.state !== 'running') status = stoppedWords(s) ?? ''
-      else if (st === 'pending') status = 'Getting pages…'
-      else if (st === 'ready') status = r.n === 0 ? 'No pages' : plural(r.n)
-      else if (st === 'unavailable') status = `${cleanText(s.pluginName, 64)} could not make these pages`
-      if (st === 'pending' && blocking === null) blocking = `Waiting for ${cleanText(s.label, 64)} from ${cleanText(s.pluginName, 64)}`
+      else if (st === 'pending') status = i18n._(msg`Getting pages…`)
+      else if (st === 'ready') status = r.n === 0 ? i18n._(msg`No pages`) : pagesOf(r.n)
+      else if (st === 'unavailable') { const plugin = cleanText(s.pluginName, 64); status = i18n._(msg`${plugin} could not make these pages`) }
+      if (st === 'pending' && blocking === null) { const label = cleanText(s.label, 64); const plugin = cleanText(s.pluginName, 64); blocking = i18n._(msg`Waiting for ${label} from ${plugin}`) }
       if (st === 'ready') pages.push(...r.pages)
       const fields: PrintField[] = sv.on && !stopped ? s.options.map((o) => {
         const { min, max } = rangeOf(s, o)
         return { id: o.id, kind: o.kind, label: cleanText(o.label, 64), value: valueOf(s, o), ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), ...(o.step != null ? { step: o.step } : {}), ...(o.kind === 'select' ? { choices: (o.choices ?? []).map((c) => ({ value: c.value, label: cleanText(c.label, 64) })) } : {}) }
       }) : []
       const overruled = orientation !== null && sv.on && !stopped && s.orientation !== undefined && s.orientation !== orientation.value
-      const note = overruled ? `Prints in ${orientation.value}, set by ${orientation.by}` : null
+      const word = orientation === null ? '' : orientationWord(orientation.value)
+      const by = orientation?.by ?? ''
+      const note = overruled ? i18n._(msg`Prints in ${word}, set by ${by}`) : null
       rows.push({ key: k, text: nameOf(s), checked: sv.on, disabled: stopped, title: stoppedWords(s), status, spinner: st === 'pending', note, fields })
     }
     const cutListBox = !paperLive ? 'saved' : (cutListChoice ?? false) ? 'on' : 'off'
