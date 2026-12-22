@@ -3743,6 +3743,20 @@ impl DocAction {
         }
     }
 
+    /// Appends the sketches whose group changed in this action or its
+    /// compound followups (an ungroup's released drawing).
+    fn group_changed_sketches(&self, out: &mut Vec<SketchId>) {
+        match self {
+            DocAction::SketchGroupChanged { sketch, .. } => out.push(*sketch),
+            DocAction::Compound { actions, .. } => {
+                for a in actions {
+                    a.group_changed_sketches(out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The `SketchId`s this single action may have mutated the contents,
     /// extrudable regions, or visibility of — [`DocAction::touched_objects`]'s
     /// sketch analog, same dirty-tracking use. Exhaustive for the same
@@ -31032,6 +31046,30 @@ impl Document {
         {
             merge_unique(&mut change.instances_touched, self.session_placements());
         }
+        // A group's held drawing lives, dies, moves and changes hands with
+        // its group, or with a group above it: a delete, a duplicate, Make
+        // Component, or the undo or redo of one touched its sketches too.
+        // A held sketch keeps its entry after its group is deleted, so a
+        // dead one is listed as well and the host drops it.
+        if !self.group_sketches.is_empty() && !change.groups_touched.is_empty() {
+            let held: Vec<SketchId> = self
+                .group_sketches
+                .iter()
+                .filter(|&(_, &g)| self.group_or_ancestor_in(g, &change.groups_touched))
+                .map(|(&s, _)| s)
+                .collect();
+            merge_unique(&mut change.sketches_touched, held);
+        }
+        // A drawing released by an ungroup in this same step no longer has a
+        // `group_sketches` entry to find above, yet its visibility just
+        // changed (a hidden group's drawing was out of inference).
+        if !change.groups_touched.is_empty()
+            && let Some(top) = self.undo.last()
+        {
+            let mut released = Vec::new();
+            top.group_changed_sketches(&mut released);
+            merge_unique(&mut change.sketches_touched, released);
+        }
         if self.object_sketches.is_empty() || change.objects_touched.is_empty() {
             return;
         }
@@ -31042,6 +31080,24 @@ impl Document {
             .map(|(&s, _)| s)
             .collect();
         merge_unique(&mut change.sketches_touched, owned);
+    }
+
+    /// Whether `group`, or a group above it, is in `groups`. Walks the
+    /// parent links of deleted groups too (their records are kept).
+    fn group_or_ancestor_in(&self, group: GroupId, groups: &[GroupId]) -> bool {
+        let mut at = Some(group);
+        let mut steps = 0;
+        while let Some(g) = at {
+            if groups.contains(&g) {
+                return true;
+            }
+            steps += 1;
+            if steps > self.groups.len() {
+                return false;
+            }
+            at = self.groups.get(g).and_then(|r| r.parent);
+        }
+        false
     }
 
     /// How many entries on the undo stack are real changes to the

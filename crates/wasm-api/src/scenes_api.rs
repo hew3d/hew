@@ -701,9 +701,10 @@ impl Scene {
         let inner = self.doc.apply_scene(sid).map_err(doc_err)?;
         // The next event drain reports it as the active Scene.
         self.last_active_scene = Some(sid);
-        // A Scene sets tag visibility: a guide hidden or shown by its
-        // tags snaps accordingly at once.
+        // A Scene sets tag visibility and hidden nodes: a guide or a
+        // drawing hidden or shown by them snaps accordingly at once.
         self.reregister_guides();
+        self.reregister_shown_sketches();
         recording::record(recording::RecordedCall::ApplyScene { sid });
         Ok(ResolvedSceneJs { inner })
     }

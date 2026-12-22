@@ -24,6 +24,7 @@ import type { Snap } from './types'
 import type { Ray } from '../viewport/math'
 import type { NodeRef } from '../panels/treeModel'
 import type { Scene as WasmScene } from '../wasm/loader'
+import { sketchPickRadius } from './pickPolicy'
 import {
   ctxOfFace,
   ctxOfSketchUnits,
@@ -109,6 +110,7 @@ export interface SelectScene {
   ): { sketch(): bigint; region(): bigint; depth(): number; free(): void } | undefined
   pick_sketch_edge(
     ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
+    worldRadius?: number,
   ): { sketch(): bigint; edge(): bigint; depth(): number; free(): void } | undefined
   pick_sketch_region_in_instance?(
     instance: bigint,
@@ -117,6 +119,7 @@ export interface SelectScene {
   pick_sketch_edge_in_instance?(
     instance: bigint,
     ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
+    worldRadius?: number,
   ): { sketch(): bigint; edge(): bigint; depth(): number; free(): void } | undefined
   /** The lines / fills drawn inside components under the ray, ranked best
    *  first: every line of a placement the cone reaches (a placement may
@@ -125,6 +128,7 @@ export interface SelectScene {
    *  miss. Every hit must be `free()`d. */
   pick_instance_sketch_edge?(
     ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
+    worldRadius?: number,
   ): InstanceSketchHits
   pick_instance_sketch_region?(
     ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
@@ -458,7 +462,7 @@ function nearestFreeDrawingDepth(ray: Ray, deps: ResolveDeps): number {
   if (deps.context.length !== 0) return Infinity
   const args = [ray.origin[0], ray.origin[1], ray.origin[2], ray.direction[0], ray.direction[1], ray.direction[2]] as const
   let nearest = Infinity
-  for (const p of [deps.scene.pick_sketch_edge(...args), deps.scene.pick_sketch_region(...args)]) {
+  for (const p of [deps.scene.pick_sketch_edge(...args, sketchPickRadius()), deps.scene.pick_sketch_region(...args)]) {
     if (p === undefined) continue
     try {
       const depth = p.depth()
@@ -551,6 +555,7 @@ export function instanceSketchUnderRay(ray: Ray, deps: ResolveDeps): InstanceSke
   const key = [
     ...ray.origin, ...ray.direction, deps.cameraFar, deps.memoKey ?? '',
     scene.history_generation?.()?.toString() ?? '',
+    sketchPickRadius() ?? '',
   ].join(',')
   if (instanceSketchMemo.key === key && instanceSketchMemo.context === deps.context && instanceSketchMemo.scene === scene) {
     return instanceSketchMemo.value
@@ -574,7 +579,8 @@ function resolveInstanceSketch(
   let free: number | undefined
   const probes: ['edge' | 'region', typeof edges][] = [['edge', edges], ['region', regions]]
   for (const [via, probe] of probes) {
-    const hits = probe.call(deps.scene, ...args) as InstanceSketchHits | undefined
+    // Only the line probe takes the world radius; the fill probe is a plain ray.
+    const hits = (via === 'edge' ? probe.call(deps.scene, ...args, sketchPickRadius()) : probe.call(deps.scene, ...args)) as InstanceSketchHits | undefined
     if (hits === undefined) continue
     let found: Omit<InstanceSketchPick, 'via'> | null = null
     try {
@@ -634,6 +640,7 @@ export function resolveSelectableRef(
       activeInstance,
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
+      sketchPickRadius(),
     )
     if (edgePick !== undefined) {
       try {
@@ -765,6 +772,7 @@ function underRay(ray: Ray, snap: Snap | null, topLevel: boolean, deps: ResolveD
     const edgePick = deps.scene.pick_sketch_edge(
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
+      sketchPickRadius(),
     )
     if (edgePick !== undefined) {
       try {

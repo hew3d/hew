@@ -3990,7 +3990,7 @@ mod tests {
         scene.draft_end(d).unwrap();
         // Straight down onto the corner (2, 1, 0).
         let pick = scene
-            .pick_sketch_vertex(2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_vertex(2.0, 1.0, 5.0, 0.0, 0.0, -1.0, None)
             .expect("the corner is picked");
         assert!((pick.x - 2.0).abs() < 1e-9 && (pick.y - 1.0).abs() < 1e-9 && pick.z.abs() < 1e-9);
         let pts = triples(&scene.snap_owner_points(
@@ -5548,12 +5548,12 @@ mod tests {
         let mut scene = Scene::new();
         let (_, detached) = coincident_pair(&mut scene, noise);
         assert_eq!(
-            scene.pick_sketch(1.0, 0.0, 5.0, 0.0, 0.0, -1.0),
+            scene.pick_sketch(1.0, 0.0, 5.0, 0.0, 0.0, -1.0, None),
             Some(detached),
             "pick_sketch"
         );
         let e = scene
-            .pick_sketch_edge(1.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_edge(1.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
             .expect("an edge");
         assert_eq!(e.sketch(), detached, "pick_sketch_edge");
     }
@@ -5573,7 +5573,7 @@ mod tests {
         let mut scene = Scene::new();
         let (_, detached) = coincident_pair(&mut scene, noise);
         let hit = scene
-            .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
             .expect("a vertex");
         assert_eq!(hit.sketch(), detached);
     }
@@ -6011,7 +6011,7 @@ mod tests {
         let (inst, _, twin) = instance_pair(&mut scene, noise);
         for _ in 0..3 {
             let hit = scene
-                .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0, None)
                 .expect("an edge");
             assert_eq!(hit.sketch(), twin, "pick_sketch_edge_in_instance");
         }
@@ -6031,7 +6031,7 @@ mod tests {
         let mut scene = Scene::new();
         let (_, _, twin) = instance_pair(&mut scene, noise);
         for _ in 0..3 {
-            let hits = scene.pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0);
+            let hits = scene.pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0, None);
             assert!(!hits.is_empty(), "the line is under the ray");
             assert_eq!(hits.sketches()[0], twin, "pick_instance_sketch_edge");
         }
@@ -6088,10 +6088,10 @@ mod tests {
             .unwrap();
         assert_eq!(r.sketch(), near, "pick_sketch_region_in_instance");
         let e = scene
-            .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0, None)
             .unwrap();
         assert_eq!(e.sketch(), near, "pick_sketch_edge_in_instance");
-        let hits = scene.pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0);
+        let hits = scene.pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0, None);
         assert_eq!(hits.sketches()[0], near, "pick_instance_sketch_edge");
         let hits = scene.pick_instance_sketch_region(2.0, 2.0, 5.0, 0.0, 0.0, -1.0);
         assert_eq!(hits.sketches()[0], near, "pick_instance_sketch_region");
@@ -6121,11 +6121,11 @@ mod tests {
                     .unwrap()
                     .sketch(),
                 scene
-                    .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                    .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0, None)
                     .unwrap()
                     .sketch(),
                 scene
-                    .pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                    .pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0, None)
                     .sketches()[0],
                 scene
                     .pick_instance_sketch_region(2.0, 2.0, 5.0, 0.0, 0.0, -1.0)
@@ -6178,7 +6178,11 @@ mod tests {
             assert!(hit["ctx"]["sketch"].is_u64(), "{hit}");
         }
         let picks: std::collections::BTreeSet<_> = (0..4)
-            .map(|_| scene.pick_sketch(1.0, 0.0, 5.0, 0.0, 0.0, -1.0).unwrap())
+            .map(|_| {
+                scene
+                    .pick_sketch(1.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
+                    .unwrap()
+            })
             .collect();
         assert_eq!(picks.len(), 1);
         assert!(ids.contains(picks.iter().next().unwrap()));

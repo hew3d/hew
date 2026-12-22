@@ -58,6 +58,7 @@ import {
 } from './previewTint'
 import { cueColors } from './FollowMeTool'
 import { regionUnderRay, regionOfFreeProfile, regionOfSegment, type PickedRegion } from './regionPick'
+import { sketchPickRadius } from './pickPolicy'
 
 /** Snap kinds whose point is a deliberate reference for the offset distance
  * (mirrors PushPull's set). `on-face` is excluded: it fires continuously
@@ -662,6 +663,7 @@ export class OffsetTool implements Tool {
     const edgePick = this.wasmScene.pick_sketch_edge(
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
+      sketchPickRadius(),
     )
     if (edgePick === undefined) return null
     try {

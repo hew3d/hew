@@ -93,6 +93,22 @@ const STICKY_KINDS = new Set([
   'on-axis',
 ])
 
+/** Snap kinds that name one fixed point: the same target means the same point. */
+const POINT_KINDS = new Set(['endpoint', 'center', 'quadrant', 'midpoint', 'intersection', 'tangent'])
+
+/** Line kinds that come back with no id naming the line: the same target means
+ * the same line, wherever along it the cursor has slid. */
+const UNNAMED_LINE_KINDS = new Set(['on-guide', 'on-axis'])
+
+/** Kinds compared by position when they carry no id: the named points. An
+ * on-edge snap is NOT one: its point is the cursor's foot on the edge, which
+ * moves as the cursor slides, so it is compared by `sameEdge`. */
+const POSITION_KINDS = new Set(POINT_KINDS)
+
+/** How far apart (meters, or the sine of an angle) two readings of one fixed
+ * point or line may be and still be that point or line: rounding only. */
+const SAME_GEOMETRY_TOLERANCE = 1e-6
+
 /** Do two snaps refer to the same inference target? Used to decide whether a
  * held snap is still the one under (or near) the cursor after the cursor drifts
  * within the break radius. */
@@ -112,7 +128,76 @@ function sameTarget(a: Snap, b: Snap): boolean {
     // on the wall's one face, and each names that face. The line's ends tell
     // them apart — the kernel orders a pair of faces the same way at every
     // cursor position, so one line's ends are the same numbers each query.
-    sameMeetingLine(a.meetingLine, b.meetingLine)
+    sameMeetingLine(a.meetingLine, b.meetingLine) &&
+    // Plain sketch endpoints, guides, guide points, the drawing origin and
+    // the axes carry none of the ids above; only where they are tells two of
+    // them apart.
+    (!POSITION_KINDS.has(a.kind) || samePoint(a, b)) &&
+    (!UNNAMED_LINE_KINDS.has(a.kind) || sameLine(a, b)) &&
+    (a.kind !== 'on-edge' || sameEdge(a, b)) &&
+    // Under a lock every line snap is reported projected onto the locked line,
+    // so two parallel guides land on one spot and `sameLine` cannot tell them
+    // apart. Their pre-projection points (`projectedFrom`) still differ, and
+    // those decide it.
+    (!UNNAMED_LINE_KINDS.has(a.kind) ||
+      (a.projectedFrom === undefined && b.projectedFrom === undefined) ||
+      sameGuideOffset(a, b))
+  )
+}
+
+/** Two on-edge snaps name one edge. Their points are the cursor's feet on the
+ * edge and slide with it, so a position cannot decide it. An edge that names
+ * itself (`element`, already compared above) is settled; otherwise its line
+ * (direction plus perpendicular offset) decides, and only a snap with no
+ * direction falls back to the point. */
+function sameEdge(a: Snap, b: Snap): boolean {
+  if (a.element !== undefined || b.element !== undefined) return true
+  if (a.direction !== undefined && b.direction !== undefined) return sameLine(a, b)
+  return samePoint(a, b)
+}
+
+/** Under a lock a guide is reported projected onto the locked line and
+ * `projectedFrom` is the ray-nearest point on the guide itself, which moves
+ * along the guide as the cursor slides. Only its offset ACROSS the locked
+ * line tells two parallel guides apart. */
+function sameGuideOffset(a: Snap, b: Snap): boolean {
+  const u = a.direction
+  if (u === undefined || a.projectedFrom === undefined || b.projectedFrom === undefined) return samePoint(a, b)
+  const length = Math.hypot(...u)
+  const p = a.projectedFrom
+  const q = b.projectedFrom
+  return crossLength([q[0] - p[0], q[1] - p[1], q[2] - p[2]], u) <= SAME_GEOMETRY_TOLERANCE * length
+}
+
+/** Compares the targets' own positions: under a lock that is the position
+ * before projection onto the locked line. */
+function samePoint(a: Snap, b: Snap): boolean {
+  const p = a.projectedFrom ?? [a.x, a.y, a.z]
+  const q = b.projectedFrom ?? [b.x, b.y, b.z]
+  return Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) <= SAME_GEOMETRY_TOLERANCE
+}
+
+/** Whether `a` and `b` are on one line: parallel directions (either sense),
+ * and `b`'s point on the line through `a`'s. Under a lock both snaps are
+ * reported on the locked line, with its direction, so they compare as that
+ * line. */
+function sameLine(a: Snap, b: Snap): boolean {
+  const u = a.direction
+  const v = b.direction
+  if (u === undefined || v === undefined) return u === v
+  const length = Math.hypot(...u)
+  const offset: [number, number, number] = [b.x - a.x, b.y - a.y, b.z - a.z]
+  return (
+    crossLength(u, v) <= SAME_GEOMETRY_TOLERANCE * length * Math.hypot(...v) &&
+    crossLength(offset, u) <= SAME_GEOMETRY_TOLERANCE * length
+  )
+}
+
+function crossLength(u: [number, number, number], v: [number, number, number]): number {
+  return Math.hypot(
+    u[1] * v[2] - u[2] * v[1],
+    u[2] * v[0] - u[0] * v[2],
+    u[0] * v[1] - u[1] * v[0],
   )
 }
 

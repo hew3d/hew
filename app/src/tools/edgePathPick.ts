@@ -7,6 +7,7 @@
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import { chainPath, type PathSegment } from './followMeStart'
+import { sketchPickRadius } from './pickPolicy'
 
 type Vec3 = [number, number, number]
 
@@ -24,6 +25,7 @@ export function pickEdgePath(scene: WasmScene, ray: Ray): EdgePath | null {
   const pick = scene.pick_sketch_edge(
     ray.origin[0], ray.origin[1], ray.origin[2],
     ray.direction[0], ray.direction[1], ray.direction[2],
+    sketchPickRadius(),
   )
   if (pick === undefined) return null
   let sketchHandle: bigint
@@ -103,6 +105,7 @@ export function pickEdgeRun(scene: WasmScene, ray: Ray): EdgePath | null {
   const pick = scene.pick_sketch_edge(
     ray.origin[0], ray.origin[1], ray.origin[2],
     ray.direction[0], ray.direction[1], ray.direction[2],
+    sketchPickRadius(),
   )
   if (pick === undefined) return null
   let sketchHandle: bigint

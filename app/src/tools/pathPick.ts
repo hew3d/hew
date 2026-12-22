@@ -11,6 +11,7 @@
 
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
+import { sketchPickRadius } from './pickPolicy'
 
 export type PathTarget =
   | { kind: 'edges'; sketchHandle: bigint; edgeHandles: bigint[] }
@@ -29,6 +30,7 @@ export function pickPath(wasm: WasmScene, ray: Ray, faceEligible: PathFaceEligib
   const edgePick = wasm.pick_sketch_edge(
     ray.origin[0], ray.origin[1], ray.origin[2],
     ray.direction[0], ray.direction[1], ray.direction[2],
+    sketchPickRadius(),
   )
   if (edgePick !== undefined) {
     let sketchHandle: bigint

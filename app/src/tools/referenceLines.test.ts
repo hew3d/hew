@@ -16,6 +16,7 @@ import { CircleTool } from './CircleTool'
 import { PolygonTool } from './PolygonTool'
 import { ArcTool } from './ArcTool'
 import { draftMock } from './draftMock'
+import { setPickAperture, sketchPickRadius } from './pickPolicy'
 import {
   FROM_POINT_FALLBACK_TOLERANCE_M,
   MAX_OWNER_POINTS,
@@ -313,10 +314,24 @@ describe('reference lines — a plain sketch corner resolves its owner by pick (
     const pick = vi.fn(() => hit)
     const fn = vi.fn(() => new Float64Array([...A, ...B, ...C, ...D]))
     const pts = ownerPoints({ pick_sketch_vertex: pick, snap_owner_points: fn }, snap(A, 'endpoint', { instance: 11n }), A, ray)
-    expect(pick).toHaveBeenCalledWith(...ray.origin, ...ray.direction)
+    expect(pick).toHaveBeenCalledWith(...ray.origin, ...ray.direction, undefined)
     expect(fn).toHaveBeenCalledWith(7n, undefined, 4n, 'sketch-vertex', 11n)
     expect(pts).toEqual([A, B, D, C])
     expect(hit.free).toHaveBeenCalled()
+  })
+
+  it('the vertex pick passes the world pick radius in a parallel view (B1)', () => {
+    setPickAperture({ kind: 'parallel', worldPerPixel: 0.01 }, 720)
+    try {
+      const radius = sketchPickRadius()
+      expect(radius).toBeGreaterThan(0)
+      const pick = vi.fn(() => picked(A))
+      const fn = vi.fn(() => new Float64Array([...A, ...B]))
+      ownerPoints({ pick_sketch_vertex: pick, snap_owner_points: fn }, snap(A, 'endpoint', { instance: 11n }), A, ray)
+      expect(pick).toHaveBeenCalledWith(...ray.origin, ...ray.direction, radius)
+    } finally {
+      setPickAperture({ kind: 'perspective', fovYDeg: 45 }, 720)
+    }
   })
 
   it('a picked vertex elsewhere (a guide point over empty space) yields none', () => {

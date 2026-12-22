@@ -627,6 +627,20 @@ impl DefBounds {
         }
     }
 
+    /// Whether `p` lies in any of the member's boxes placed by `pose`.
+    pub(crate) fn covers(&self, pose: &Transform, p: Point3) -> bool {
+        let (pb, sb, fb) = self.placement_boxes(pose);
+        [pb, sb, fb].iter().any(|b| {
+            !b.is_empty()
+                && p.x >= b.min.x
+                && p.x <= b.max.x
+                && p.y >= b.min.y
+                && p.y <= b.max.y
+                && p.z >= b.min.z
+                && p.z <= b.max.z
+        })
+    }
+
     fn face_map<'a>(&self, pose: &'a Transform) -> impl Fn(Aabb) -> Aabb + 'a {
         let world_slack = linear_frobenius(pose) * self.face_slack;
         move |aabb| aabb.transformed(pose).inflated(world_slack)

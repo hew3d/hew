@@ -46,6 +46,7 @@ import { formatLength } from '../settings/units'
 import { displayedLength, isFreePick } from './displayedValue'
 import { runDraft } from './draftCommit'
 import { ctxOfFace, ctxOfSketchUnits, planeOfCtxIn, readPlaneUnits, type PlaneUnitsScene } from './planeUnits'
+import { sketchPickRadius } from './pickPolicy'
 
 /** Fraction of the pick depth within which the ray counts as ON a vertex
  *  (about eight pixels at the default view). */
@@ -217,6 +218,7 @@ export class EditVertexTool implements Tool {
     const pick = this.wasmScene.pick_sketch_vertex(
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
+      sketchPickRadius(),
     )
     if (pick !== undefined) {
       let sketch: bigint

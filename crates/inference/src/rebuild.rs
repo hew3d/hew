@@ -192,7 +192,8 @@ impl InferenceScene {
 
     /// Registers sketch `id`'s edges, vertices, curve rims, polygon centers
     /// and region faces, replacing what it registered before. An unknown or
-    /// gone sketch is only removed.
+    /// gone sketch, or one that is not shown ([`Document::sketch_shown`]:
+    /// hidden by its tags or by a holding group), is only removed.
     ///
     /// Returns `true` for a definition's sketch, which is also only removed:
     /// it has no world position of its own, and registering its
@@ -202,6 +203,9 @@ impl InferenceScene {
         self.remove_sketch(id);
         if doc.sketch_owner_component(id).is_some() {
             return true;
+        }
+        if !doc.sketch_shown(id) {
+            return false;
         }
         if let Some(segments) = live_sketch_segments(doc, id) {
             self.add_sketch_edges(id, &segments);
@@ -231,5 +235,16 @@ impl InferenceScene {
         for sid in doc.visible_sketch_ids() {
             self.register_sketch(doc, sid);
         }
+    }
+
+    /// Drops every sketch candidate and registers the visible sketches
+    /// again ([`InferenceScene::register_sketches`]). Run after anything
+    /// that changes which sketches are shown outside a `DocChange` (a node
+    /// hidden or shown, a tag toggled, a Scene applied). A caller that
+    /// registers a definition's sketches posed through an instance
+    /// registers those again itself.
+    pub fn reregister_sketches(&mut self, doc: &Document) {
+        self.clear_sketches();
+        self.register_sketches(doc);
     }
 }

@@ -62,6 +62,20 @@ use wasm_bindgen::prelude::*;
 /// deliberate click without competing with nearby solid geometry.
 const SKETCH_PICK_APERTURE: f64 = 0.02;
 
+/// The sketch-pick tolerance and how to read it: the fixed cone when the
+/// caller passes no `world_radius`, else a cylinder of that radius in meters
+/// around the ray. A parallel (orthographic) view needs the cylinder: its ray
+/// origin is the near-plane point, so the cone's reach grows with that
+/// depth, not with the zoom. The caller derives the radius from its pixel
+/// size (pixels x world units per pixel). A non-finite or non-positive value
+/// is treated as omitted.
+fn sketch_pick_tolerance(world_radius: Option<f64>) -> (f64, ApertureMode) {
+    match world_radius {
+        Some(r) if r.is_finite() && r > 0.0 => (r, ApertureMode::Cylinder),
+        _ => (SKETCH_PICK_APERTURE, ApertureMode::Cone),
+    }
+}
+
 /// The most hits one top-level placement contributes to
 /// [`Scene::pick_instance_sketch_edge`] and
 /// [`Scene::pick_instance_sketch_region`], its best-ranked first. Enough
@@ -613,6 +627,9 @@ pub const BUSY_EXEMPT: &[&str] = &[
     // the inference scene's guide candidates (crate-internal, run by the
     // rebuild after every compound end and abort);
     "reregister_guides",
+    // the inference scene's sketch candidates (crate-internal, run by
+    // `set_hidden` and the guarded visibility setters);
+    "reregister_shown_sketches",
     // the inference scene's view switches.
     "set_guides_snappable",
     "set_axes_snappable",
@@ -3708,6 +3725,10 @@ pub struct Scene {
     /// scoped avoids duplicate/ghost inference at sibling placements.
     active_inference_instance: Option<InstanceId>,
     active_inference_sketches: Vec<SketchId>,
+    /// How many sketches have been registered with the inference scene by
+    /// the visibility paths ([`Scene::reregister_shown_sketches`] and the
+    /// per-group refresh). Observed only by the sync specs.
+    sketch_registrations: u64,
     /// Whether the innermost open session frame's own drawing
     /// ([`Document::session_frame_sketches`]) is in the editing scope the
     /// sketch picks favor — the `frame_sketches` argument of
@@ -4070,8 +4091,14 @@ impl Scene {
     }
 
     fn refresh_active_definition_inference(&mut self) {
-        for sid in self.active_inference_sketches.drain(..) {
-            self.inference.remove_sketch(sid);
+        let drained: Vec<SketchId> = std::mem::take(&mut self.active_inference_sketches);
+        for sid in drained {
+            // A drained sketch that is a world sketch again (an undo
+            // returned it from the definition) was just registered at its
+            // world place by `reconcile`; registering it again replaces the
+            // posed candidates with those instead of leaving it unsnappable.
+            // A definition's sketch is only removed, and re-posed below.
+            self.inference.register_sketch(&self.doc, sid);
         }
         let Some(instance) = self.active_inference_instance else {
             return;
@@ -4087,6 +4114,11 @@ impl Scene {
             return;
         };
         for sid in self.doc.def_member_sketches(component).unwrap_or_default() {
+            // Same filter as `component_member_sketches`: a drawing on a
+            // hidden tag is not drawn in any placement, so it does not snap.
+            if self.doc.sketch_tags_hidden(sid) {
+                continue;
+            }
             let Some(source) = self.doc.sketch(sid) else {
                 continue;
             };
@@ -4260,6 +4292,7 @@ impl Scene {
             hidden_instances: std::collections::BTreeSet::new(),
             active_inference_instance: None,
             active_inference_sketches: Vec::new(),
+            sketch_registrations: 0,
             pick_scope_frame_sketches: false,
             api_connections: std::collections::HashMap::new(),
             api_registry: api::Registry::protocol_1(),
@@ -9621,9 +9654,14 @@ impl Scene {
     pub fn set_tag_hidden(&mut self, path: String, hidden: bool) -> Result<(), ApiError> {
         self.ensure_not_busy()?;
         let segments: Vec<String> = path.split('/').map(str::to_string).collect();
+        let changed = self.doc.tag_hidden(&segments) != hidden;
         self.doc.set_tag_hidden(segments, hidden);
-        // A guide hides with its tags: what snaps follows at once.
-        self.reregister_guides();
+        // A guide or a drawing hides with its tags: what snaps follows at
+        // once. A toggle to the value the tag already has changes nothing.
+        if changed {
+            self.reregister_guides();
+            self.reregister_shown_sketches();
+        }
         recording::record(recording::RecordedCall::SetTagHidden { path, hidden });
         Ok(())
     }
@@ -9852,7 +9890,15 @@ impl Scene {
     ) -> Result<(), ApiError> {
         self.ensure_not_busy()?;
         let node = node_id(kind, id)?;
+        let changed = self.doc.node_user_hidden(node) != hidden;
         self.doc.set_node_user_hidden(node, hidden);
+        // A hidden group's drawing stops snapping at once. Only the
+        // sketches the group (or a group inside it) holds change, and only
+        // when the flag did: a batch of toggles costs the drawings it
+        // touches, not every drawing once per toggle.
+        if kind == 1 && changed {
+            self.reregister_group_sketches(id);
+        }
         recording::record(recording::RecordedCall::SetNodeUserHidden { kind, id, hidden });
         Ok(())
     }
@@ -11888,16 +11934,28 @@ impl Scene {
     /// With an editing scope set ([`Scene::set_pick_scope`]), Shaded or
     /// X-ray, a sketch inside the scope wins over a nearer one outside it,
     /// as [`Scene::pick_face`] does for faces. Wireframe ignores the scope.
-    pub fn pick_sketch(&self, ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64) -> Option<u64> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn pick_sketch(
+        &self,
+        ox: f64,
+        oy: f64,
+        oz: f64,
+        dx: f64,
+        dy: f64,
+        dz: f64,
+        world_radius: Option<f64>,
+    ) -> Option<u64> {
+        let (aperture, mode) = sketch_pick_tolerance(world_radius);
         let ray = PickRay {
             origin: Point3::new(ox, oy, oz),
             direction: kernel::Vec3::new(dx, dy, dz),
         };
         let scope = self.sketch_pick_scope();
         self.inference
-            .pick_sketch_edge_tied(
+            .pick_sketch_edge_tied_in(
                 &ray,
-                SKETCH_PICK_APERTURE,
+                aperture,
+                mode,
                 &|s| scope.as_ref().is_some_and(|sc| sc.contains(s)),
                 &|s| self.doc.sketch(s).is_some_and(kernel::Sketch::detached),
             )
@@ -11908,6 +11966,7 @@ impl Scene {
     /// ranking as `pick_sketch`), returning both the owning sketch and the
     /// edge — the Select tool's per-edge pick. `undefined` on a miss. Scoped
     /// like [`Scene::pick_sketch`].
+    #[allow(clippy::too_many_arguments)]
     pub fn pick_sketch_edge(
         &self,
         ox: f64,
@@ -11916,16 +11975,19 @@ impl Scene {
         dx: f64,
         dy: f64,
         dz: f64,
+        world_radius: Option<f64>,
     ) -> Option<SketchEdgePickJs> {
+        let (aperture, mode) = sketch_pick_tolerance(world_radius);
         let ray = PickRay {
             origin: Point3::new(ox, oy, oz),
             direction: kernel::Vec3::new(dx, dy, dz),
         };
         let scope = self.sketch_pick_scope();
         self.inference
-            .pick_sketch_edge_tied(
+            .pick_sketch_edge_tied_in(
                 &ray,
-                SKETCH_PICK_APERTURE,
+                aperture,
+                mode,
                 &|s| scope.as_ref().is_some_and(|sc| sc.contains(s)),
                 &|s| self.doc.sketch(s).is_some_and(kernel::Sketch::detached),
             )
@@ -12058,6 +12120,14 @@ impl SketchPickScope<'_> {
 }
 
 impl Scene {
+    /// Sketches the visibility paths have registered so far (test
+    /// observation, not part of the JS surface): two reads around an
+    /// operation say how much drawing it registered again.
+    #[doc(hidden)]
+    pub fn sketch_registration_count(&self) -> u64 {
+        self.sketch_registrations
+    }
+
     /// The sketch membership test for the sketch picks, when they are
     /// scoped: wherever faces are targets ([`FacePolicy::Opaque`] and
     /// [`FacePolicy::SeeThrough`], as for [`Scene::pick_face`]) with an
@@ -12245,6 +12315,7 @@ fn ray_meets_posed_box(
     (lo, hi): (Point3, Point3),
     pose: &Transform,
     aperture: f64,
+    mode: ApertureMode,
 ) -> bool {
     let mut wlo = [f64::INFINITY; 3];
     let mut whi = [f64::NEG_INFINITY; 3];
@@ -12261,7 +12332,10 @@ fn ray_meets_posed_box(
         }
         reach = reach.max((p - origin).length());
     }
-    let margin = reach * trig::tan(aperture) + kernel::tol::POINT_MERGE;
+    let margin = match mode {
+        ApertureMode::Cone => reach * trig::tan(aperture),
+        ApertureMode::Cylinder => aperture,
+    } + kernel::tol::POINT_MERGE;
     let o = [origin.x, origin.y, origin.z];
     let d = [dir.x, dir.y, dir.z];
     let (mut t0, mut t1) = (0.0_f64, f64::INFINITY);
@@ -12390,7 +12464,9 @@ impl Scene {
         dx: f64,
         dy: f64,
         dz: f64,
+        world_radius: Option<f64>,
     ) -> Option<SketchEdgePickJs> {
+        let (aperture, mode) = sketch_pick_tolerance(world_radius);
         let iid = instance_id(instance);
         let pose = self.doc.instance_pose(iid)?;
         let component = self.doc.instance_def(iid)?;
@@ -12417,7 +12493,7 @@ impl Scene {
             local.add_sketch(sid, &segments);
         }
         local
-            .pick_sketch_edge_tied(&ray, SKETCH_PICK_APERTURE, &|_| false, &|s| {
+            .pick_sketch_edge_tied_in(&ray, aperture, mode, &|_| false, &|s| {
                 self.doc.sketch(s).is_some_and(kernel::Sketch::detached)
             })
             .and_then(|(sid, eid)| {
@@ -12467,6 +12543,7 @@ impl Scene {
     /// of the line the cone ranked it by (its smallest angle from the ray,
     /// always in front of the eye) with that point's depth along the
     /// normalized ray. Empty on a miss. Never throws. Read-only.
+    #[allow(clippy::too_many_arguments)]
     pub fn pick_instance_sketch_edge(
         &self,
         ox: f64,
@@ -12475,7 +12552,9 @@ impl Scene {
         dx: f64,
         dy: f64,
         dz: f64,
+        world_radius: Option<f64>,
     ) -> InstanceSketchHitsJs {
+        let (aperture, mode) = sketch_pick_tolerance(world_radius);
         let mut out = InstanceSketchHitsJs::default();
         if !self.doc.has_definition_drawing() {
             return out;
@@ -12489,7 +12568,7 @@ impl Scene {
         // the one in front wins (the snap ranking's rule): a bucket is an
         // integer, so the order is total and a hair of pose noise between
         // two placements never decides it.
-        let tie = SKETCH_PICK_APERTURE * inference::RANK_TIE_FRACTION;
+        let tie = aperture * inference::RANK_TIE_FRACTION;
         // (angle bucket, depth, placement, sketch, cone point): every line
         // in the cone, at the point and depth it ranks by.
         type Hit = (i64, f64, InstanceId, SketchId, Point3, f64);
@@ -12507,7 +12586,7 @@ impl Scene {
             let Some(bounds) = entry.bounds else {
                 continue;
             };
-            if !ray_meets_posed_box(origin, unit, bounds, &pose, SKETCH_PICK_APERTURE) {
+            if !ray_meets_posed_box(origin, unit, bounds, &pose, aperture, mode) {
                 continue;
             }
             let mut hits: Vec<Hit> = Vec::new();
@@ -12519,14 +12598,9 @@ impl Scene {
                 for (_, edge) in sketch.edges().iter() {
                     let a = to_world.apply_point(sketch.vertices()[edge.from].position);
                     let b = to_world.apply_point(sketch.vertices()[edge.to].position);
-                    let Some((point, ang, depth)) = inference::segment_cone_hit(
-                        origin,
-                        unit,
-                        a,
-                        b,
-                        SKETCH_PICK_APERTURE,
-                        ApertureMode::Cone,
-                    ) else {
+                    let Some((point, ang, depth)) =
+                        inference::segment_cone_hit(origin, unit, a, b, aperture, mode)
+                    else {
                         continue;
                     };
                     let bucket = inference::rank_distance_bucket(ang, tie);
@@ -12616,7 +12690,7 @@ impl Scene {
             let Some(bounds) = entry.bounds else {
                 continue;
             };
-            if !ray_meets_posed_box(origin, unit, bounds, &pose, 0.0) {
+            if !ray_meets_posed_box(origin, unit, bounds, &pose, 0.0, ApertureMode::Cone) {
                 continue;
             }
             let mut hits: Vec<Hit> = Vec::new();
@@ -12716,6 +12790,7 @@ impl Scene {
     /// would be unhittable). Returns the sketch, the vertex handle to drag, and
     /// its world position, or `undefined` if no vertex is within the aperture.
     /// Scoped like [`Scene::pick_sketch`].
+    #[allow(clippy::too_many_arguments)]
     pub fn pick_sketch_vertex(
         &self,
         ox: f64,
@@ -12724,16 +12799,19 @@ impl Scene {
         dx: f64,
         dy: f64,
         dz: f64,
+        world_radius: Option<f64>,
     ) -> Option<SketchVertexPickJs> {
+        let (aperture, mode) = sketch_pick_tolerance(world_radius);
         let ray = PickRay {
             origin: Point3::new(ox, oy, oz),
             direction: kernel::Vec3::new(dx, dy, dz),
         };
         let scope = self.sketch_pick_scope();
         self.inference
-            .pick_sketch_vertex_tied(
+            .pick_sketch_vertex_tied_in(
                 &ray,
-                SKETCH_PICK_APERTURE,
+                aperture,
+                mode,
                 &|s| scope.as_ref().is_some_and(|sc| sc.contains(s)),
                 &|s| self.doc.sketch(s).is_some_and(kernel::Sketch::detached),
             )
@@ -12777,11 +12855,53 @@ impl Scene {
         self.doc
             .set_view_hidden_objects(self.hidden_objects.iter().copied());
 
-        // Rebuild inference registration to match the new sets. Guides and
-        // sketches are unaffected by visibility sets and survive it.
+        // Rebuild inference registration to match the new sets. The app
+        // pushes the sets after every user hide, tag toggle and Scene, so
+        // the drawing a hidden group holds is re-synced here too. Guides
+        // are unaffected by visibility sets and survive it.
         self.inference
             .reregister_solids(&self.doc, &self.hidden_objects, &self.hidden_instances);
+        self.reregister_shown_sketches();
+    }
+
+    /// Snap registration for every sketch, after anything that changes
+    /// which sketches are shown outside a `DocChange` (a node hidden or
+    /// shown, a tag toggled, a Scene applied): a sketch hidden by its tags
+    /// or a holding group is not a snap target, a shown one is.
+    pub(crate) fn reregister_shown_sketches(&mut self) {
+        self.sketch_registrations += self.doc.visible_sketch_ids().len() as u64;
+        self.inference.reregister_sketches(&self.doc);
+        // The clear also dropped the active instance's posed drawing.
+        self.active_inference_sketches.clear();
         self.refresh_active_definition_inference();
+    }
+
+    /// Registers again just the sketches drawn into group `group` or a group
+    /// inside it, after its user-hidden flag changed: nothing else's
+    /// visibility moved. A group with no drawing in it costs nothing.
+    fn reregister_group_sketches(&mut self, group: u64) {
+        let Ok(NodeId::Group(root)) = node_id(1, group) else {
+            return;
+        };
+        let held: Vec<SketchId> = self
+            .doc
+            .sketch_ids()
+            .into_iter()
+            .filter(|&s| {
+                let mut at = self.doc.sketch_owner_group(s);
+                while let Some(g) = at {
+                    if g == root {
+                        return true;
+                    }
+                    at = self.doc.node_parent(NodeId::Group(g));
+                }
+                false
+            })
+            .collect();
+        for sid in held {
+            self.sketch_registrations += 1;
+            self.inference.register_sketch(&self.doc, sid);
+        }
     }
 
     // ------------------------------------------------------- materials
@@ -18946,7 +19066,9 @@ mod tests {
             "region-interior on both sides of the partition"
         );
         assert!(
-            scene.pick_sketch_edge(ox, oy, oz, dx, dy, dz).is_some(),
+            scene
+                .pick_sketch_edge(ox, oy, oz, dx, dy, dz, None)
+                .is_some(),
             "the partition edge is also under the ray"
         );
 
@@ -19555,7 +19677,7 @@ mod tests {
         // A world sketch corner.
         let (sketch, _region) = ground_unit_square_at(&mut scene, 5.0, 0.0);
         let hit = scene
-            .pick_sketch_vertex(5.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_vertex(5.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
             .expect("a vertex sits under the corner");
         let corner = scene
             .sketch_blendable_corner_at(sketch, 5.01, 0.01, 0.0, 0.1)
@@ -22176,7 +22298,7 @@ mod tests {
                 .unwrap();
         }
         let wall = scene
-            .pick_sketch_edge(1.0, 0.5, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_edge(1.0, 0.5, 5.0, 0.0, 0.0, -1.0, None)
             .expect("shared wall is pickable");
         scene.sketch_begin_gesture(s).unwrap();
         scene
@@ -22241,7 +22363,7 @@ mod tests {
 
         // Eraser: open the first square, then extrude the second.
         let edge = scene
-            .pick_sketch_edge(0.5, 0.0, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_edge(0.5, 0.0, 5.0, 0.0, 0.0, -1.0, None)
             .expect("first square's bottom edge");
         scene
             .sketch_remove_edge(edge.sketch(), edge.edge())
@@ -25457,7 +25579,7 @@ mod tests {
 
         // The shared wall survives the extrusion (the neighbor needs it).
         let wall = scene
-            .pick_sketch_edge(1.0, 0.5, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_edge(1.0, 0.5, 5.0, 0.0, 0.0, -1.0, None)
             .expect("shared wall is pickable");
         scene.sketch_begin_gesture(s).unwrap();
         scene
@@ -25626,7 +25748,7 @@ mod tests {
         let (s, _r) = ground_unit_square(&mut scene);
         // Ray straight down onto the (1,1) corner picks that exact vertex.
         let pick = scene
-            .pick_sketch_vertex(1.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_vertex(1.0, 1.0, 5.0, 0.0, 0.0, -1.0, None)
             .expect("a vertex sits under the (1,1) ray");
         assert_eq!(pick.sketch(), s);
         assert!((pick.x() - 1.0).abs() < 1e-9 && (pick.y() - 1.0).abs() < 1e-9);
@@ -25639,19 +25761,19 @@ mod tests {
         // The vertex is now pickable at its new spot, not the old one.
         assert!(
             scene
-                .pick_sketch_vertex(1.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(1.0, 1.0, 5.0, 0.0, 0.0, -1.0, None)
                 .is_none()
         );
         assert!(
             scene
-                .pick_sketch_vertex(1.4, 0.8, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(1.4, 0.8, 5.0, 0.0, 0.0, -1.0, None)
                 .is_some()
         );
 
         scene.scene_undo().unwrap();
         assert!(
             scene
-                .pick_sketch_vertex(1.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(1.0, 1.0, 5.0, 0.0, 0.0, -1.0, None)
                 .is_some()
         );
     }
@@ -25661,7 +25783,7 @@ mod tests {
         let mut scene = Scene::new();
         let (s, _r) = ground_unit_square(&mut scene);
         let pick = scene
-            .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+            .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
             .expect("a vertex sits under the (0,0) ray");
         // Drag corner (0,0) across to (2, 0.5): its edges sweep over the far
         // side. The drag now ARRANGES (lines split, regions re-derive).
@@ -25670,13 +25792,13 @@ mod tests {
             .expect("an arranging drag is accepted");
         assert!(
             scene
-                .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
                 .is_none(),
             "the corner left (0,0)"
         );
         assert!(
             scene
-                .pick_sketch_vertex(2.0, 0.5, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(2.0, 0.5, 5.0, 0.0, 0.0, -1.0, None)
                 .is_some(),
             "the corner landed at (2, 0.5)"
         );
@@ -25684,13 +25806,13 @@ mod tests {
         scene.scene_undo().unwrap();
         assert!(
             scene
-                .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
                 .is_some(),
             "undo restores the dragged corner"
         );
         assert!(
             scene
-                .pick_sketch_vertex(2.0, 0.5, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(2.0, 0.5, 5.0, 0.0, 0.0, -1.0, None)
                 .is_none()
         );
     }
@@ -25738,23 +25860,23 @@ mod tests {
         assert_eq!(scene.sketch_island_ids(s).len(), 2);
         assert!(
             scene
-                .pick_sketch_vertex(0.0, 5.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(0.0, 5.0, 5.0, 0.0, 0.0, -1.0, None)
                 .is_some()
         );
         assert!(
             scene
-                .pick_sketch_vertex(3.0, 5.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(3.0, 5.0, 5.0, 0.0, 0.0, -1.0, None)
                 .is_some()
         );
         scene.scene_undo().unwrap();
         assert!(
             scene
-                .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
                 .is_some()
         );
         assert!(
             scene
-                .pick_sketch_vertex(3.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+                .pick_sketch_vertex(3.0, 0.0, 5.0, 0.0, 0.0, -1.0, None)
                 .is_some()
         );
     }
@@ -28896,7 +29018,7 @@ mod tests {
 
     /// The best line under a straight-down ray at world (x, y) from z = 10.
     fn down_edge_pick(scene: &Scene, x: f64, y: f64) -> Option<(u64, u64, f64, Point3)> {
-        hit_rows(&scene.pick_instance_sketch_edge(x, y, 10.0, 0.0, 0.0, -1.0))
+        hit_rows(&scene.pick_instance_sketch_edge(x, y, 10.0, 0.0, 0.0, -1.0, None))
             .into_iter()
             .next()
     }
@@ -28925,7 +29047,7 @@ mod tests {
         assert!(!scene.doc.has_definition_drawing());
         assert!(
             scene
-                .pick_instance_sketch_edge(0.5, 0.0, 10.0, 0.0, 0.0, -1.0)
+                .pick_instance_sketch_edge(0.5, 0.0, 10.0, 0.0, 0.0, -1.0, None)
                 .is_empty()
         );
 
@@ -28936,7 +29058,7 @@ mod tests {
 
         assert!(
             scene
-                .pick_sketch_edge(6.3, 2.5, 10.0, 0.0, 0.0, -1.0)
+                .pick_sketch_edge(6.3, 2.5, 10.0, 0.0, 0.0, -1.0, None)
                 .is_none(),
             "the world sketch pick leaves definition sketches out"
         );
@@ -29117,7 +29239,7 @@ mod tests {
             .place_instance(comp, &kernel::Transform::IDENTITY.to_affine())
             .unwrap();
 
-        let rows = hit_rows(&scene.pick_instance_sketch_edge(1.3, 0.5, 10.0, 0.0, 0.0, -1.0));
+        let rows = hit_rows(&scene.pick_instance_sketch_edge(1.3, 0.5, 10.0, 0.0, 0.0, -1.0, None));
         assert_eq!(
             rows.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(),
             vec![(inst, h), (inst, v)],
@@ -29165,7 +29287,8 @@ mod tests {
             let inst = scene
                 .place_instance(comp, &kernel::Transform::IDENTITY.to_affine())
                 .unwrap();
-            let rows = hit_rows(&scene.pick_instance_sketch_edge(0.0, 0.0, 10.0, 0.0, 0.0, -1.0));
+            let rows =
+                hit_rows(&scene.pick_instance_sketch_edge(0.0, 0.0, 10.0, 0.0, 0.0, -1.0, None));
             assert_eq!(rows.len(), 1, "{label}: {rows:?}");
             let (i, s, depth, at) = rows[0];
             assert_eq!((i, s), (inst, sk[0]), "{label}");
@@ -29231,7 +29354,7 @@ mod tests {
         scene
             .place_instance(comp, &kernel::Transform::IDENTITY.to_affine())
             .unwrap();
-        let rows = hit_rows(&scene.pick_instance_sketch_edge(1.0, 0.5, 10.0, 0.0, 0.0, -1.0));
+        let rows = hit_rows(&scene.pick_instance_sketch_edge(1.0, 0.5, 10.0, 0.0, 0.0, -1.0, None));
         assert_eq!(rows.len(), INSTANCE_PICK_HITS_PER_PLACEMENT, "{rows:?}");
         for (k, row) in rows.iter().enumerate() {
             let z = 0.1 * (11 - k) as f64;
@@ -29283,7 +29406,8 @@ mod tests {
             )
             .unwrap();
 
-        let edges = hit_rows(&scene.pick_instance_sketch_edge(3.0, 0.5, 10.0, 0.0, 0.0, -1.0));
+        let edges =
+            hit_rows(&scene.pick_instance_sketch_edge(3.0, 0.5, 10.0, 0.0, 0.0, -1.0, None));
         assert_eq!(
             edges.iter().map(|h| h.0).collect::<Vec<_>>(),
             vec![high, low]
@@ -29334,7 +29458,7 @@ mod tests {
                 &kernel::Transform::translation(kernel::Vec3::new(0.0, 0.0, 3.0)).to_affine(),
             )
             .unwrap();
-        let rows = hit_rows(&scene.pick_instance_sketch_edge(1.3, 0.5, 10.0, 0.0, 0.0, -1.0));
+        let rows = hit_rows(&scene.pick_instance_sketch_edge(1.3, 0.5, 10.0, 0.0, 0.0, -1.0, None));
         assert_eq!(
             rows.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>(),
             vec![(near, near_line), (far, far_line)]
@@ -32829,12 +32953,12 @@ mod tests {
             region: scene
                 .pick_sketch_region(o[0], o[1], o[2], d[0], d[1], d[2])
                 .map(|p| (p.sketch(), p.region(), p.depth().to_bits())),
-            sketch: scene.pick_sketch(o[0], o[1], o[2], d[0], d[1], d[2]),
+            sketch: scene.pick_sketch(o[0], o[1], o[2], d[0], d[1], d[2], None),
             edge: scene
-                .pick_sketch_edge(o[0], o[1], o[2], d[0], d[1], d[2])
+                .pick_sketch_edge(o[0], o[1], o[2], d[0], d[1], d[2], None)
                 .map(|p| (p.sketch(), p.edge())),
             vertex: scene
-                .pick_sketch_vertex(o[0], o[1], o[2], d[0], d[1], d[2])
+                .pick_sketch_vertex(o[0], o[1], o[2], d[0], d[1], d[2], None)
                 .map(|p| (p.sketch(), p.vertex())),
         }
     }
@@ -32968,13 +33092,13 @@ mod tests {
         let (ey, ez) = (1.0, 0.4);
         let edge_sketch = |scene: &Scene| {
             scene
-                .pick_sketch_edge(RAY_X0, ey, ez, -1.0, 0.0, 0.0)
+                .pick_sketch_edge(RAY_X0, ey, ez, -1.0, 0.0, 0.0, None)
                 .map(|p| p.sketch())
         };
-        let whole = |scene: &Scene| scene.pick_sketch(RAY_X0, ey, ez, -1.0, 0.0, 0.0);
+        let whole = |scene: &Scene| scene.pick_sketch(RAY_X0, ey, ez, -1.0, 0.0, 0.0, None);
         let vertex_sketch = |scene: &Scene| {
             scene
-                .pick_sketch_vertex(RAY_X0, 0.6, 0.4, -1.0, 0.0, 0.0)
+                .pick_sketch_vertex(RAY_X0, 0.6, 0.4, -1.0, 0.0, 0.0, None)
                 .map(|p| p.sketch())
         };
         for mode in modes {
@@ -33151,7 +33275,7 @@ mod tests {
         let (y, z) = (1.0, 0.5);
         let edge_sketch = |scene: &Scene| {
             scene
-                .pick_sketch_edge(RAY_X0, 1.0, 0.4, -1.0, 0.0, 0.0)
+                .pick_sketch_edge(RAY_X0, 1.0, 0.4, -1.0, 0.0, 0.0, None)
                 .map(|p| p.sketch())
         };
 

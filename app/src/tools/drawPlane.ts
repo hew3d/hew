@@ -18,7 +18,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { DrawingAxes } from './drawingAxes'
 import { getDrawingAxes, isWorldIdentity, WORLD_DRAWING_AXES } from './drawingAxes'
 import { nextIdlePlaneLock } from './moveInput'
-import { pickPolicyGeneration } from './pickPolicy'
+import { pickPolicyGeneration, sketchPickRadius } from './pickPolicy'
 import { detachedSketchIds } from './planeUnits'
 import type { SketchTarget } from './sketchGesture'
 import type { EditContext, Snap } from './types'
@@ -337,6 +337,7 @@ export class SketchPickCache {
     const pick = wasmScene.pick_sketch(
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
+      sketchPickRadius(),
     )
     const handle = pick === undefined ? null : pick
     this.cache = { ray, gen: pickPolicyGeneration(), handle }

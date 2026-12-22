@@ -19,6 +19,7 @@ import {
   type V3,
 } from '../viewport/geoHelpers'
 import { ctxOfFace, ctxOfSketch, readPlaneUnits, type PlaneUnitsScene } from './planeUnits'
+import { sketchPickRadius } from './pickPolicy'
 
 /** How far the cursor may be from an edge or a drawn corner and still pick it,
  *  in CSS pixels. */
@@ -262,6 +263,7 @@ function pickCorner(scene: WasmScene, ray: Ray, faceHit: { object: bigint; face:
   const vp = scene.pick_sketch_vertex(
     ray.origin[0], ray.origin[1], ray.origin[2],
     ray.direction[0], ray.direction[1], ray.direction[2],
+    sketchPickRadius(),
   )
   if (vp !== undefined) {
     let sketch: bigint

@@ -93,3 +93,23 @@ export function pickNudgeRad(distanceToPoint: number): number {
   const radius = apertureForPixelRadius(aperture.basis, PICK_NUDGE_PX, aperture.viewportHeightPx)
   return radius / Math.max(distanceToPoint, 1e-6)
 }
+
+/** Screen reach (pixels) of a sketch pick — the same radius a drawn line's
+ *  click uses (`DRAFT_PICK_PX` in `snapSelection.ts`). */
+export const SKETCH_PICK_PX = 8
+
+/**
+ * The world radius to pass as the trailing `world_radius` argument of the
+ * kernel's sketch picks (`pick_sketch`, `pick_sketch_edge`,
+ * `pick_sketch_vertex`, `pick_sketch_edge_in_instance`,
+ * `pick_instance_sketch_edge`). Under parallel projection the kernel's
+ * angular cone shrinks to nothing at the near plane and its reach does not
+ * follow zoom, so the pick is a cylinder of `SKETCH_PICK_PX` screen pixels.
+ * Under perspective (or before the camera is known) it is undefined and the
+ * kernel keeps its cone.
+ */
+export function sketchPickRadius(): number | undefined {
+  if (aperture.basis.kind !== 'parallel') return undefined
+  const r = apertureForPixelRadius(aperture.basis, SKETCH_PICK_PX, aperture.viewportHeightPx)
+  return r > 0 && Number.isFinite(r) ? r : undefined
+}

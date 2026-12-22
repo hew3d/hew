@@ -18,6 +18,7 @@ import { ctxGround, ctxOfPlane, edgeKeysOf, planeOfCtx, widenCurveRef, type Plan
 import type { Snap } from './types'
 import type { Ray } from '../viewport/math'
 import type { NodeRef } from '../panels/treeModel'
+import { setPickAperture } from './pickPolicy'
 
 const base = { x: 0, y: 0, z: 0 }
 const solidSnap = (object: bigint, instance?: bigint): Snap => ({ ...base, kind: 'on-face', object, instance })
@@ -896,6 +897,14 @@ describe('resolveSelectableRef — a line drawn inside a component selects the c
     expect(calls.count).toBe(2)
     instanceSketchUnderRay(DOWN, { ...d, memoKey: 'x' })
     expect(calls.count).toBe(3)
+    // A parallel zoom can leave the ray alone and still change the pick radius.
+    setPickAperture({ kind: 'parallel', worldPerPixel: 0.01 }, 720)
+    try {
+      instanceSketchUnderRay(DOWN, { ...d, memoKey: 'x' })
+      expect(calls.count).toBe(4)
+    } finally {
+      setPickAperture({ kind: 'perspective', fovYDeg: 45 }, 720)
+    }
   })
 
   it('a host without the picks (or without resolveInstance) resolves as before', () => {

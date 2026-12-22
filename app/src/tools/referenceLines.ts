@@ -43,6 +43,7 @@ import { isNamedPointSnap } from './drawPlane'
 import { dotV3, fromPointCandidate, segmentLength, type V3 } from './lineInput'
 import type { Snap } from './types'
 import type { Ray } from '../viewport/math'
+import { sketchPickRadius } from './pickPolicy'
 
 /** Screen-pixel radius within which a reference line takes over the cursor. */
 export const FROM_POINT_SNAP_PX = 8
@@ -343,10 +344,11 @@ function pickedCorner(scene: unknown, snap: Snap, ray: Ray): { sketch: bigint; v
   if (typeof pick !== 'function') return null
   let hit: SketchVertexPick | undefined
   try {
-    hit = (pick as (...a: number[]) => SketchVertexPick | undefined).call(
+    hit = (pick as (...a: (number | undefined)[]) => SketchVertexPick | undefined).call(
       scene,
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
+      sketchPickRadius(),
     )
   } catch {
     return null

@@ -249,6 +249,188 @@ describe('SnapService — precision mode', () => {
     expect(released?.sketchCurve).toBeUndefined()
   })
 
+  describe('targets that carry no id (plain sketch endpoints, guides, axes)', () => {
+    // A plain-line sketch endpoint, a guide, a guide point, the drawing
+    // origin and the axes come back from the kernel with every id field
+    // unset, so ids alone cannot tell two of them apart. Where they are,
+    // and which line they lie on, can.
+    const idless = (kind: string, at: [number, number, number], dir?: [number, number, number]) => ({
+      x: () => at[0], y: () => at[1], z: () => at[2],
+      kind: () => kind,
+      direction: () => dir,
+      projected_from: () => undefined,
+      pierces_face: () => false,
+      meeting_line: () => undefined,
+      yielded_object: () => undefined,
+      object: () => undefined,
+      instance: () => undefined,
+      element: () => undefined,
+      element_kind: () => undefined,
+      sketch: () => undefined,
+      sketch_region: () => undefined,
+      sketch_curve: () => undefined,
+      free: () => {},
+    })
+
+    /** Holds `first` from the acquire query, then has the acquire query
+     * miss and the wider release query return `second`. */
+    function holdThenRelease(first: unknown, second: unknown) {
+      let phase: 'acquire' | 'drift' = 'acquire'
+      const snapFn = vi.fn((...args: unknown[]) => {
+        if (phase === 'acquire') return first
+        // The release query is the one that passes a soft-axis scale.
+        return args[12] === null || args[12] === undefined ? undefined : second
+      })
+      const svc = new SnapService({ snap: snapFn } as unknown as Scene)
+      svc.resolve(DOWN, 800, PERSPECTIVE_45)
+      phase = 'drift'
+      return svc.resolve(DOWN, 800, PERSPECTIVE_45).snap
+    }
+
+    it('a held plain endpoint is still held when the release query finds that same point', () => {
+      const snap = holdThenRelease(idless('endpoint', [5, 5, 0]), idless('endpoint', [5, 5, 0]))
+      expect(snap?.kind).toBe('endpoint')
+      expect(snap?.x).toBe(5)
+    })
+
+    it('a held plain endpoint does not hand over to a DIFFERENT endpoint the acquire query never found', () => {
+      // Endpoints A (5,5) and B (5.32,5) of two plain lines, 32 px apart.
+      // The cursor sits 17 px from A and 15 px from B: outside both acquire
+      // radii, inside B's release radius. B was never acquired.
+      const snap = holdThenRelease(idless('endpoint', [5, 5, 0]), idless('endpoint', [5.32, 5, 0]))
+      expect(snap?.kind).toBe('ground')
+    })
+
+    it('a held guide is still held while the cursor slides along it', () => {
+      const snap = holdThenRelease(
+        idless('on-guide', [2, 1, 0], [0, 1, 0]),
+        idless('on-guide', [2, 3, 0], [0, 1, 0]),
+      )
+      expect(snap?.kind).toBe('on-guide')
+      expect(snap?.y).toBe(3)
+    })
+
+    it('a held guide does not hand over to a crossing guide', () => {
+      const snap = holdThenRelease(
+        idless('on-guide', [2, 1, 0], [0, 1, 0]),
+        idless('on-guide', [2.1, 1.1, 0], [1, 0, 0]),
+      )
+      expect(snap?.kind).toBe('ground')
+    })
+
+    it('a held guide does not hand over to a parallel guide beside it', () => {
+      const snap = holdThenRelease(
+        idless('on-guide', [2, 1, 0], [0, 1, 0]),
+        idless('on-guide', [2.2, 1, 0], [0, 1, 0]),
+      )
+      expect(snap?.kind).toBe('ground')
+    })
+
+    it('a held drawing axis does not hand over to another axis', () => {
+      const snap = holdThenRelease(
+        idless('on-axis', [3, 0, 0], [1, 0, 0]),
+        idless('on-axis', [0, 0.2, 0], [0, 1, 0]),
+      )
+      expect(snap?.kind).toBe('ground')
+    })
+
+    it('a held on-edge snap does not hand over to a DIFFERENT on-edge snap the acquire query never found (T-F9)', () => {
+      // Transient on-edge snaps carry no id, so only their position tells two
+      // apart. Two points 50 m apart on different segments must not match.
+      const snap = holdThenRelease(idless('on-edge', [0, 0, 0]), idless('on-edge', [50, 0, 0]))
+      expect(snap?.kind).toBe('ground')
+    })
+
+    it('a held on-edge snap is still held when the release query finds that same point (T-F9)', () => {
+      const snap = holdThenRelease(idless('on-edge', [5, 5, 0]), idless('on-edge', [5, 5, 0]))
+      expect(snap?.kind).toBe('on-edge')
+      expect(snap?.x).toBe(5)
+    })
+
+    const edgeSnap = (at: [number, number, number], direction: [number, number, number]) => ({
+      ...idless('on-edge', at),
+      direction: () => new Float64Array(direction),
+    })
+
+    it('a held on-edge snap stays held while the cursor slides 1 cm along the same edge (B2)', () => {
+      const snap = holdThenRelease(edgeSnap([5, 5, 0], [1, 0, 0]), edgeSnap([5.01, 5, 0], [1, 0, 0]))
+      expect(snap?.kind).toBe('on-edge')
+    })
+
+    it('a held on-edge snap stays held while the cursor slides 2 m along the same edge (B2)', () => {
+      const snap = holdThenRelease(edgeSnap([5, 5, 0], [1, 0, 0]), edgeSnap([7, 5, 0], [1, 0, 0]))
+      expect(snap?.kind).toBe('on-edge')
+    })
+
+    it('a held on-edge snap hands over to a parallel edge at another offset (B2)', () => {
+      const snap = holdThenRelease(edgeSnap([5, 5, 0], [1, 0, 0]), edgeSnap([5, 5.2, 0], [1, 0, 0]))
+      expect(snap?.kind).toBe('ground')
+    })
+
+    const namedEdge = (at: [number, number, number], el: bigint) => ({
+      ...idless('on-edge', at),
+      element: () => el,
+      element_kind: () => 'sketch-edge',
+    })
+
+    it('a held on-edge snap that names its edge stays held while sliding along it, and hands over to another edge (B2)', () => {
+      expect(holdThenRelease(namedEdge([5, 5, 0], 3n), namedEdge([7, 5, 0], 3n))?.kind).toBe('on-edge')
+      expect(holdThenRelease(namedEdge([5, 5, 0], 3n), namedEdge([5, 5, 0], 4n))?.kind).toBe('ground')
+    })
+
+    it('a held on-edge snap hands over to a crossing edge (B2)', () => {
+      const snap = holdThenRelease(edgeSnap([5, 5, 0], [1, 0, 0]), edgeSnap([5, 5, 0], [0, 1, 0]))
+      expect(snap?.kind).toBe('ground')
+    })
+
+    /** A guide reported under a direction lock: its position is projected
+     * onto the locked line, and `projectedFrom` keeps the pre-projection
+     * point, which is what tells two parallel guides apart. */
+    const lockedGuide = (at: [number, number, number], from: [number, number, number]) => ({
+      ...idless('on-guide', at, [1, 0, 0]),
+      projected_from: () => from,
+    })
+
+    it('a held guide under a lock does not hand over to a parallel guide beside it (T-F7)', () => {
+      // Both guides run along the locked X axis. Their projected positions
+      // lie on that line, so `x/y/z` cannot separate them; the guides' own
+      // points (projectedFrom) sit 0.3 m apart ACROSS the lock line, so the
+      // guides are distinct. (A shift along the lock line is the same guide
+      // slid along: see B3.)
+      const snap = holdThenRelease(
+        lockedGuide([1, 0, 0], [1, 1, 0]),
+        lockedGuide([1, 0, 0], [1, 1.3, 0]),
+      )
+      expect(snap?.kind).toBe('ground')
+    })
+
+    it('a held guide under a lock stays held while the cursor slides along it (B3)', () => {
+      // Same guide (offset y=1 from the lock line), cursor 1 m further along.
+      const snap = holdThenRelease(
+        lockedGuide([1, 0, 0], [1, 1, 0]),
+        lockedGuide([2, 0, 0], [2, 1, 0]),
+      )
+      expect(snap?.kind).toBe('on-guide')
+    })
+
+    it('a held guide under a lock hands over to a parallel guide at another offset, wherever along it (B3)', () => {
+      const snap = holdThenRelease(
+        lockedGuide([1, 0, 0], [1, 1, 0]),
+        lockedGuide([1.3, 0, 0], [1.3, 1.3, 0]),
+      )
+      expect(snap?.kind).toBe('ground')
+    })
+
+    it('a held guide under a lock is still held when the release query finds the same guide (T-F7)', () => {
+      const snap = holdThenRelease(
+        lockedGuide([1, 0, 0], [1, 1, 0]),
+        lockedGuide([1, 0, 0], [1, 1, 0]),
+      )
+      expect(snap?.kind).toBe('on-guide')
+      expect(snap?.x).toBe(1)
+    })
+  })
+
   it('the resist-release query widens the soft-axis candidate\'s OWN aperture too, not just the pixel-derived one (finding E)', () => {
     // `on-axis` is a STICKY_KINDS member whose candidate never reads the
     // widened `aperture` the release query normally relies on (it has its
