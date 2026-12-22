@@ -109,7 +109,7 @@ test('journey: Rectangle (typed 2,2) then Push/Pull (typed 1) builds a real soli
   await page.mouse.move(px(ctx, 1.5, 1.5, 0).x, px(ctx, 1.5, 1.5, 0).y)
   await page.keyboard.type('2,2')
   // The docked VCB (MeasurementBox) mirrors the typed buffer live.
-  await expect(page.getByText('2,2 m')).toBeVisible()
+  await expect(page.getByText('2 m × 2 m')).toBeVisible()
   await page.keyboard.press('Enter')
 
   // The commit happened through the real tool: a sketch exists, no object yet.

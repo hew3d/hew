@@ -1314,6 +1314,7 @@ describeEndedWindow({
   retypeValue: '2,3',
   bufferKey: ',',
   bufferText: '2,3',
+  bufferShown: '×',
   make: () => {
     const h = draftHistoryScene(makeWasmScene())
     const { tool, onCommit, onToast, onMeasurement } = makeTool(h.scene)

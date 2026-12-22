@@ -64,6 +64,9 @@ export interface EndedSpec {
   bufferKey: string | null
   /** Text using it, for example `5mm`. Its first character is a digit. */
   bufferText: string
+  /** What the box shows for `bufferKey`, where that is not the key itself (a
+   *  rectangle's comma reads `×`). */
+  bufferShown?: string
   /** The Preview feature id a real retype of this tool needs (Follow Me's
    *  twist), so the production run skips the whole table (the window never opens without it). */
   retypeFeature?: string
@@ -320,7 +323,7 @@ export function describeEndedWindow(spec: EndedSpec): void {
         typeKeys(f.tool, spec.bufferText.slice(0, 1))
         expect(f.tool.capturesKey!(spec.bufferKey)).toBe(true)
         typeKeys(f.tool, spec.bufferText.slice(1))
-        expect(lastText(f.onMeasurement)).toContain(spec.bufferKey)
+        expect(lastText(f.onMeasurement)).toContain(spec.bufferShown ?? spec.bufferKey)
         expect(lastBlocked(f.onMeasurement)).toEqual(ENDED)
       })
 

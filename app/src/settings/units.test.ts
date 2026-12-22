@@ -8,6 +8,7 @@ import {
   getLengthUnitSuffix,
   parseLengthToMeters,
   parseDimensionsToMeters,
+  typedPairReadout,
   typedReadout,
   LENGTH_SYSTEM_OF,
   LENGTH_FORMATS_BY_SYSTEM,
@@ -617,6 +618,22 @@ describe('LengthFormat <-> LengthSystem grouping', () => {
   it('has a default format per system', () => {
     expect(DEFAULT_FORMAT_FOR_SYSTEM.metric).toBe('m')
     expect(DEFAULT_FORMAT_FOR_SYSTEM.imperial).toBe('arch')
+  })
+})
+
+describe('typedPairReadout', () => {
+  it('shows a × after the separator, each part with its unit', () => {
+    expect(typedPairReadout('4.3', 'm')).toBe('4.3 m')
+    expect(typedPairReadout('4.3,', 'm')).toBe('4.3 m × ')
+    expect(typedPairReadout('4.3,5.334', 'm')).toBe('4.3 m × 5.334 m')
+    expect(typedPairReadout('50x30', 'mm')).toBe('50 mm × 30 mm')
+    expect(typedPairReadout('10cm, 5', 'm')).toBe('10cm × 5 m')
+    expect(typedPairReadout('3\',18"', 'frac_in')).toBe('3\' × 18"')
+  })
+
+  it('leaves an entry that will not commit as typed', () => {
+    expect(typedPairReadout(',5', 'm')).toBe(typedReadout(',5', 'm'))
+    expect(typedPairReadout('2,5x3,5', 'm')).toBe('2,5x3,5')
   })
 })
 

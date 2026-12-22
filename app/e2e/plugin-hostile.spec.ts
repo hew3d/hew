@@ -1301,7 +1301,7 @@ test('R40: a plugin window takes keyboard focus only by the person’s click or 
     await canvas.click({ position: { x: 200, y: 200 } })
     await canvas.hover({ position: { x: 260, y: 250 } })
     await page.keyboard.type('2,3')
-    await expect(page.getByTestId('measurement-box')).toContainText('2,3')
+    await expect(page.getByTestId('measurement-box')).toContainText('2 m × 3 m')
     expect(await frame.locator('#field').inputValue()).toBe('')
   })
 

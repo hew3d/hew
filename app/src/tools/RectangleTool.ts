@@ -55,7 +55,7 @@ import type { V3 } from '../viewport/geoHelpers'
 import { rectangleCorners, faceRectangleCorners, facePlaneBasis, rectangleDimensionAxes, defaultGrowthSigns } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
-import { formatLength, parseDimensionsToMeters, parseLengthToMeters, typedReadout } from '../settings/units'
+import { formatLength, parseDimensionsToMeters, parseLengthToMeters, typedPairReadout } from '../settings/units'
 import { editDimsBuffer, nextIdlePlaneLock, axisLockColorName, arrowToAxis } from './moveInput'
 import { extendsEntry, isEntryKey, notPositive, refusalFor, typeDims } from './typedEntry'
 import type { SketchTarget } from './sketchGesture'
@@ -1030,7 +1030,7 @@ export class RectangleTool implements Tool {
       return
     }
     const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Rectangle already finished. Click to start again.` }
-    this.onMeasurementRaw(this.sep.decorate(typedReadout(text)), { blocked })
+    this.onMeasurementRaw(this.sep.decorate(typedPairReadout(text)), { blocked })
   }
 
 
@@ -1097,7 +1097,7 @@ export class RectangleTool implements Tool {
           return
         }
         this.retypeTyped = typeDims(this.retypeTyped, ev.key)
-        this.onMeasurementCb(this.retypeTyped === '' ? '' : typedReadout(this.retypeTyped))
+        this.onMeasurementCb(this.retypeTyped === '' ? '' : typedPairReadout(this.retypeTyped))
         return
       }
       // Idle plane lock via arrow keys (design §5.2) — consumed by neither
@@ -1188,7 +1188,7 @@ export class RectangleTool implements Tool {
     // the buffer (editDimsBuffer applies the grammar rules).
     if (isEntryKey(this.typed, ev.key, isDimsBufferKey)) {
       this.typed = typeDims(this.typed, ev.key)
-      this.onMeasurementCb(typedReadout(this.typed))
+      this.onMeasurementCb(typedPairReadout(this.typed))
     }
   }
 
@@ -1304,7 +1304,7 @@ export class RectangleTool implements Tool {
   /** Report the live W × D measurement. */
   private _reportMeasurement(width: number, depth: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(typedReadout(this.typed))
+      this.onMeasurementCb(typedPairReadout(this.typed))
       return
     }
     this.onMeasurementCb(`${formatLength(width)} × ${formatLength(depth)}`)

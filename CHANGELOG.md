@@ -40,6 +40,7 @@ files altogether says so under **Changed**.
 - A file over that limit, or one that nests components more than 64 levels deep, says so when you open it. Both used to say "This file is damaged and can't be opened." In the Library, View in 3D shows "This model is too large to show here."
 - API and `hew-cli`: loading such a file fails with `too_many_placements` or `nesting_too_deep`. Both used to fail with `malformed_manifest`.
 - A flat face drawn at an angle, with several points in a straight line along its outline, can be divided into different triangles than before. It looks the same. An STL or glTF export of it can list different triangles.
+- A rectangle size typed in the Measurements box reads as the live size does: after the comma or `x`, it shows `4.3 m × ` and the next digits follow the `×`. (@mumpelmat)
 
 ### Fixed
 
