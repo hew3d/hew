@@ -47,6 +47,7 @@ Every invocation is appended to <state>/calls.jsonl as {"argv": [...]}.
 
 Faults, from <state>/config.json:
   pull_fail   true: `pull` fails, and `run` of an absent image fails
+  pull_delay  seconds `pull` takes
   build_fail  true: `build` fails
   oom         list of job ids: a `run` whose command names
               scripts/ci/jobs/<id>.sh exits 137 without running it, and
@@ -542,6 +543,7 @@ def cmd_image(sub, args):
     if sub == "exists":
         return 0 if image_file(rest[0]).exists() else 1
     if sub == "pull":
+        time.sleep(config().get("pull_delay", 0))
         if config().get("pull_fail"):
             raise Refused(f"pulling {rest[-1]}: unauthorized")
         add_image(rest[-1])

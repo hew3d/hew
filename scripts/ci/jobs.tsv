@@ -1,19 +1,21 @@
-id	workflow	yaml_job	class	platforms	needs	matrix	reads	writes	options	checkout
-wasm	ci.yml	wasm	gate	linux	-	-	-	wasm-flavors:target/wasm-flavors	--user 1001	-
-rust	ci.yml	rust	gate	linux	-	-	-	-	--user 1001	-
-release-gate	ci.yml	release-gate	gate	linux	-	-	-	-	--user 1001	tags
-determinism-platforms	ci.yml	determinism-platforms	gate	macos,windows	-	-	-	-	-	-
-web	ci.yml	web	gate	linux	wasm	-	wasm-flavors:target/wasm-flavors	web-dist:app/dist,site-dist:site/dist	--user 1001	-
-tauri	ci.yml	tauri	gate	linux	web	-	web-dist:app/dist	-	--user 1001	-
-replay	ci.yml	replay	gate	linux	wasm	-	wasm-flavors:target/wasm-flavors	-	--user 1001	-
-e2e-chromium	ci.yml	e2e-chromium	gate	linux	wasm	build=preview,production;shard=1,2,3,4	wasm-flavors:target/wasm-flavors	-	--shm-size=2g --user 1001	-
-e2e-wall	ci.yml	e2e-wall	gate	linux	wasm	build=preview,production	wasm-flavors:target/wasm-flavors	-	--shm-size=2g --user 1001	-
-e2e-visual	ci.yml	e2e-visual	gate	linux	wasm	-	wasm-flavors:target/wasm-flavors	-	--shm-size=2g --user 1001	-
-relay-contract	ci.yml	relay-contract	gate	linux	-	-	-	-	--user 1001	-
-bug-intake-tests	ci.yml	bug-intake-tests	gate	linux	-	-	-	-	--user 1001	-
-wasm-release	ci.yml	wasm-release	gate	linux	-	-	-	wasm-web-release:app/src/wasm/pkg,wasm-viewer-release:app/src/wasm/pkg-viewer,wasm-viewer-skp-release:app/src/wasm/pkg-viewer-skp	--user 1001	-
-cargo-deny	audit.yml	cargo-deny	advisory	linux	-	name=workspace,tauri-shell	-	-	--user 1001	-
-js-audit	audit.yml	js-audit	advisory	linux	-	-	-	-	--user 1001	-
-worker-audit	audit.yml	worker-audit	advisory	linux	-	worker=bug-intake,share-relay	-	-	--user 1001	-
-desktop-e2e	desktop-e2e.yml	desktop-e2e	advisory	linux	-	-	-	plugin-realm-probe:shells/tauri/e2e/probe/results	--user 1001	-
-regen-visual-goldens	regen-visual-goldens.yml	regen	manual	linux	wasm	-	-	visual-goldens:app/e2e/visual	--user 1001	-
+id	workflow	yaml_job	class	platforms	needs	matrix	reads	writes	options	checkout	cpus
+wasm	ci.yml	wasm	gate	linux	-	-	-	wasm-flavors:target/wasm-flavors	--user 1001	-	4
+future-fixtures	ci.yml	future-fixtures	gate	linux	-	-	-	future-fixtures:app/e2e/.generated/future-fixtures	--user 1001	-	4
+wasm-release	ci.yml	wasm-release	gate	linux	-	-	-	wasm-web-release:app/src/wasm/pkg,wasm-viewer-release:app/src/wasm/pkg-viewer,wasm-viewer-skp-release:app/src/wasm/pkg-viewer-skp	--user 1001	-	6
+desktop-e2e	desktop-e2e.yml	desktop-e2e	advisory	linux	-	-	-	plugin-realm-probe:shells/tauri/e2e/probe/results	--user 1001	-	6
+rust	ci.yml	rust	gate	linux	-	part=workspace,kernel,preview,plugin-host	-	-	--user 1001	-	4
+release-gate	ci.yml	release-gate	gate	linux	-	-	-	-	--user 1001	tags	4
+determinism-platforms	ci.yml	determinism-platforms	gate	macos,windows	-	-	-	-	-	-	1
+web	ci.yml	web	gate	linux	wasm	-	wasm-flavors:target/wasm-flavors	web-dist:app/dist,site-dist:site/dist	--user 1001	-	4
+tauri	ci.yml	tauri	gate	linux	wasm	-	wasm-flavors:target/wasm-flavors	-	--user 1001	-	6
+replay	ci.yml	replay	gate	linux	wasm	-	wasm-flavors:target/wasm-flavors	-	--user 1001	-	1
+e2e-chromium-preview	ci.yml	e2e-chromium-preview	gate	linux	wasm,future-fixtures	shard=1,2,3,4,5,6,7,8	wasm-flavors:target/wasm-flavors,future-fixtures:app/e2e/.generated/future-fixtures	-	--shm-size=2g --user 1001	-	4
+e2e-chromium-production	ci.yml	e2e-chromium-production	gate	linux	wasm,future-fixtures	shard=1,2,3,4,5	wasm-flavors:target/wasm-flavors,future-fixtures:app/e2e/.generated/future-fixtures	-	--shm-size=2g --user 1001	-	4
+e2e-wall	ci.yml	e2e-wall	gate	linux	wasm	build=preview,production	wasm-flavors:target/wasm-flavors	-	--shm-size=2g --user 1001	-	2
+e2e-visual	ci.yml	e2e-visual	gate	linux	wasm	-	wasm-flavors:target/wasm-flavors	-	--shm-size=2g --user 1001	-	2
+relay-contract	ci.yml	relay-contract	gate	linux	-	-	-	-	--user 1001	-	1
+bug-intake-tests	ci.yml	bug-intake-tests	gate	linux	-	-	-	-	--user 1001	-	1
+cargo-deny	audit.yml	cargo-deny	advisory	linux	-	name=workspace,tauri-shell	-	-	--user 1001	-	1
+js-audit	audit.yml	js-audit	advisory	linux	-	-	-	-	--user 1001	-	1
+worker-audit	audit.yml	worker-audit	advisory	linux	-	worker=bug-intake,share-relay	-	-	--user 1001	-	1
+regen-visual-goldens	regen-visual-goldens.yml	regen	manual	linux	wasm	-	-	visual-goldens:app/e2e/visual	--user 1001	-	1

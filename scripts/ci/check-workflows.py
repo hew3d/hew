@@ -10,10 +10,15 @@ regen-visual-goldens.yml) and DIR/scripts/ci/provisioning-allowlist.tsv.
 
 Exit 0 when consistent and silent. Exit 1 with one stderr line per failing
 job (manifest id or YAML key). Exit 2 when an input cannot be read or parsed.
+
+Besides the manifest and the steps, it holds every gate job to
+timeout-minutes: 45 (D65), and deploy-beta's `if` to the success of every
+linux gate row (D66).
 """
 
 import argparse
 import os
+import re
 import sys
 
 try:
@@ -23,7 +28,7 @@ except ImportError:  # pragma: no cover - reported as an input problem
 
 COLUMNS = (
     "id", "workflow", "yaml_job", "class", "platforms", "needs", "matrix",
-    "reads", "writes", "options", "checkout",
+    "reads", "writes", "options", "checkout", "cpus",
 )
 COVERED = ("ci.yml", "audit.yml", "desktop-e2e.yml", "regen-visual-goldens.yml")
 EXEMPT = ("image", "land", "deploy-beta")
@@ -95,6 +100,11 @@ def load_manifest(root):
                              % (r.id, r.workflow))
         if r.cls not in CLASSES:
             raise InputError("row %s: unknown class %s" % (r.id, r.cls))
+        # The same rule as ci-local.sh expand_manifest: no leading zero.
+        if not (re.fullmatch("[1-9][0-9]?", r.cpus) and int(r.cpus) <= 64):
+            raise InputError("row %s: cpus %r is not an integer from 1 to 64"
+                             " without a leading zero"
+                             % (r.id, r.cpus))
     return rows
 
 
@@ -217,6 +227,17 @@ def check(root):
             add(job_key, "needs %s, expected the gate rows%s: %s"
                 % (sorted(found), " plus land" if job_key != "land" else "",
                    sorted(expected)))
+    # D66: deploy-beta's `if` names the success of every linux gate row. The
+    # needs list alone does not stop a new row from being needed and not
+    # required to pass.
+    if "deploy-beta" in ci and isinstance(ci["deploy-beta"], dict):
+        condition = " ".join(str(ci["deploy-beta"].get("if", "")).split())
+        for r in rows:
+            if r.cls == "gate" and r.platforms == "linux":
+                needle = "needs.%s.result == 'success'" % r.yaml_job
+                if needle not in condition:
+                    add("deploy-beta", "if does not name %s (row %s)"
+                        % (needle, r.id))
     return problems
 
 
@@ -268,6 +289,10 @@ def check_conditions(r, job, add):
         # A cross-platform row may limit the events it runs on.
         if "if" in job and r.platforms == "linux":
             add(r.id, "gate job sets if")
+        # D65: a hung gate job fails in 45 minutes, not the platform default.
+        if job.get("timeout-minutes") != 45:
+            add(r.id, "gate job timeout-minutes is %r, expected 45"
+                % job.get("timeout-minutes"))
     if "defaults" in job:
         defaults = job["defaults"]
         run = defaults.get("run") if isinstance(defaults, dict) else None

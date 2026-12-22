@@ -8,12 +8,27 @@
 #
 #   --job <id>       run a job family or one instance, and what it needs
 #                    (repeatable; no land verdict)
-#   --list           print every instance with its class and platform
+#   --list           print every instance with its class, platform and cpus
 #   --no-mac         skip the macOS instance
 #   --no-advisory    skip the advisory jobs
-#   --jobs N         instances at once, 1 to 6 (default 4)
-#   --fast           no CPU or memory limit on the containers
+#   --budget N       CPUs the Linux instances may use together, from 8 (or the
+#                    thread count, if lower) to the thread count, the default
+#   --like-runner    imitate the pipeline's runners: a few instances at once,
+#                    4 CPUs each, advisory jobs after the last gate instance
+#   --jobs N         with --like-runner: instances at once, 1 to 6 (default 4)
 #   --prune          delete the cache volumes and kept workspaces; alone
+#
+# A default run takes every thread of this machine: it is the machine's whole
+# allowance of builds, and the script does not look for other builds. Its run
+# time has not been measured with nothing else building; expect about an
+# hour then, and much longer on a busy machine, which the run names at its
+# start.
+#
+# Each instance gets the CPUs in its row's cpus column (4 if the commit's
+# manifest has none), and starts when they fit in the budget, in manifest
+# order. Advisory jobs start once every gate instance has started. One
+# instance may run for 120 minutes, on the Mac too. That limit ends a hang;
+# on a busy machine "fail (timeout)" does not mean a check failed.
 #
 # Exit: 0 passed, 1 a job failed, 2 usage or commit error, 3 no selected gate
 # instance ran, 4 another run holds the lock, 5 setup failed, 130 interrupted.
@@ -33,8 +48,6 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 ENGINE="${CONTAINER_ENGINE:-podman}"
 STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/hew/ci-local"
-# Seconds one instance may run. The override exists for the self-test.
-LIMIT_SECONDS="${HEW_CI_LIMIT_SECONDS:-7200}"
 WS_PATH=/__w/hew/hew
 # Cargo target directories a job may build into. Each instance gets a volume
 # of its own on every one of them: "<volume prefix>:<path in the checkout>".
@@ -57,10 +70,31 @@ usage_error() { die 2 "$* (see scripts/ci-local.sh --help)"; }
 # Every engine call drops the lock's descriptor: a container monitor that
 # outlives this script must not keep the lock.
 engine() { "$ENGINE" "$@" 9>&-; }
+# The host's thread count. The override exists for the self-test.
+# Counted from the process's CPU affinity, as nproc does; unlike nproc in a
+# container, it does not shrink to the container's own --cpus quota.
+host_threads() {
+  echo "${HEW_CI_THREADS:-$(python3 -c 'import os; print(len(os.sched_getaffinity(0)))')}"
+}
+# The one-minute load average, to one decimal place: HEW_CI_LOADAVG overrides
+# the first field of /proc/loadavg. Prints nothing when neither is a number,
+# and always succeeds, so a missing or odd value never ends the run.
+host_load() {
+  local value="${HEW_CI_LOADAVG:-}"
+  if [ -z "$value" ]; then
+    value="$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || true)"
+  fi
+  if [[ $value =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    printf '%.1f\n' "$value"
+  fi
+  return 0
+}
 
 # ---- arguments -------------------------------------------------------------
 
-LIST=0 NO_MAC=0 NO_ADVISORY=0 FAST=0 PRUNE=0 JOBS=4 COMMIT="" COMMIT_SET=0
+LIST=0 NO_MAC=0 NO_ADVISORY=0 PRUNE=0 COMMIT="" COMMIT_SET=0
+# An empty JOBS or BUDGET means the option was not given.
+LIKE_RUNNER=0 FAST=0 JOBS="" BUDGET=""
 NAMED=()
 ARG_COUNT=$#
 while [ $# -gt 0 ]; do
@@ -68,7 +102,13 @@ while [ $# -gt 0 ]; do
     --list) LIST=1 ;;
     --no-mac) NO_MAC=1 ;;
     --no-advisory) NO_ADVISORY=1 ;;
+    --like-runner) LIKE_RUNNER=1 ;;
     --fast) FAST=1 ;;
+    --budget)
+      [ $# -ge 2 ] && [[ $2 =~ ^[0-9]{1,9}$ ]] || usage_error "--budget takes a number of CPUs"
+      BUDGET=$((10#$2))
+      shift
+      ;;
     --prune) PRUNE=1 ;;
     --jobs)
       [ $# -ge 2 ] && [[ $2 =~ ^[1-6]$ ]] || usage_error "--jobs takes 1 to 6"
@@ -93,6 +133,35 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# Errors in the mode come before --list and --prune act.
+[ "$FAST" = 0 ] || usage_error "--fast was removed; the default run is unlimited by slots." \
+  "Use --like-runner for 4-CPU jobs"
+[ -z "$BUDGET" ] || [ "$LIKE_RUNNER" = 0 ] \
+  || usage_error "--budget and --like-runner cannot be combined"
+[ -z "$JOBS" ] || [ "$LIKE_RUNNER" = 1 ] || usage_error "--jobs needs --like-runner"
+THREADS="$(host_threads)"
+if [ -n "$BUDGET" ]; then
+  lowest=$((THREADS < 8 ? THREADS : 8))
+  [ "$BUDGET" -ge "$lowest" ] && [ "$BUDGET" -le "$THREADS" ] \
+    || usage_error "--budget takes $lowest to $THREADS on this machine"
+fi
+BUDGET="${BUDGET:-$THREADS}"
+JOBS="${JOBS:-4}"
+# Seconds one instance may run, in every mode. The override exists for the
+# self-test. A value that is not 1 to 7 digits of seconds, or is zero, warns
+# and falls back to the 120-minute default.
+LIMIT_SECONDS=7200
+case "${HEW_CI_LIMIT_SECONDS:-}" in
+  "") ;;
+  *)
+    if [[ $HEW_CI_LIMIT_SECONDS =~ ^[0-9]{1,7}$ ]] && [ $((10#$HEW_CI_LIMIT_SECONDS)) -gt 0 ]; then
+      LIMIT_SECONDS=$((10#$HEW_CI_LIMIT_SECONDS))
+    else
+      say "HEW_CI_LIMIT_SECONDS must be 1 to 9999999 seconds; using 7200"
+    fi
+    ;;
+esac
 [ "$PRUNE" = 0 ] || [ "$ARG_COUNT" = 1 ] || usage_error "--prune takes no other argument"
 
 # ---- lock ------------------------------------------------------------------
@@ -300,7 +369,7 @@ git -C "$REPO" cat-file -e "$SHA:scripts/ci/jobs.tsv" 2>/dev/null \
 
 # One line per instance, fields separated by tabs, "-" for none:
 # family, instance, class, platform, needs, arguments, reads, writes,
-# options, checkout.
+# options, checkout, cpus. A manifest with no cpus column has 4 for every row.
 expand_manifest() {
   git -C "$REPO" show "$SHA:scripts/ci/jobs.tsv" | python3 -c '
 import csv, itertools, re, sys
@@ -320,6 +389,10 @@ for row in rows:
                     or "" in parts or "." in parts or path in targets:
                 sys.exit(f"jobs.tsv: {family}: bad artifact {item!r}")
     platforms = row["platforms"].split(",")
+    cpus = row.get("cpus", "4")
+    # The same rule as check-workflows.py: 1 to 64, no leading zero.
+    if not (re.fullmatch(r"[1-9][0-9]?", cpus or "") and int(cpus) <= 64):
+        sys.exit(f"jobs.tsv: {family}: bad cpus {cpus!r}")
     for values in itertools.product(*matrix):
         for value in (family,) + values:
             if not word.match(value):
@@ -329,27 +402,34 @@ for row in rows:
             instance = family + (f"[{chr(44).join(shown)}]" if shown else "")
             print(family, instance, row["class"], platform, row["needs"],
                   " ".join(values) or "-", row["reads"], row["writes"],
-                  row["options"], row["checkout"], sep="\t")
+                  row["options"], row["checkout"], int(cpus), sep="\t")
 ' "${TARGETS[@]#*:}"
 }
 
 MANIFEST="$(expand_manifest)" || die 5 "cannot read scripts/ci/jobs.tsv of ${SHA:0:12}"
 
 FAM=() ID=() CLS=() PLAT=() NEEDS=() ARGS=() READS=() WRITES=() OPTS=() CHK=()
-SAFE=()
-while IFS=$'\t' read -r f id cls plat needs args reads writes opts chk; do
+SAFE=() CPUS=()
+while IFS=$'\t' read -r f id cls plat needs args reads writes opts chk cpus; do
   [ -n "$f" ] || continue
   FAM+=("$f") ID+=("$id") CLS+=("$cls") PLAT+=("$plat") NEEDS+=("$needs")
   ARGS+=("$args") READS+=("$reads") WRITES+=("$writes") OPTS+=("$opts") CHK+=("$chk")
+  CPUS+=("$cpus")
   # Container and volume names cannot hold the brackets and commas of an id.
   safe="${id//[^a-zA-Z0-9_.-]/_}"
   SAFE+=("${safe%_}")
 done <<<"$MANIFEST"
 COUNT=${#ID[@]}
 
+# Under --like-runner every container gets 4 CPUs, as on the runners; --list
+# shows what the run gives.
+if [ "$LIKE_RUNNER" = 1 ]; then
+  for ((i = 0; i < COUNT; i++)); do CPUS[i]=4; done
+fi
+
 if [ "$LIST" = 1 ]; then
   for ((i = 0; i < COUNT; i++)); do
-    printf '%-36s %-9s %s\n' "${ID[i]}" "${CLS[i]}" "${PLAT[i]}"
+    printf '%-36s %-9s %-8s %s\n' "${ID[i]}" "${CLS[i]}" "${PLAT[i]}" "${CPUS[i]}"
   done
   exit 0
 fi
@@ -376,7 +456,7 @@ for name in ${NAMED[@]+"${NAMED[@]}"}; do
       usage_error "--job $name is advisory, and --no-advisory skips it"
     fi
   done
-  [ "$found" = 1 ] || usage_error "no job $name in scripts/ci/jobs.tsv"
+  [ "$found" = 1 ] || usage_error "no job $name in scripts/ci/jobs.tsv; the ids are ${ID[*]}"
 done
 
 # Add what the selected rows need.
@@ -431,7 +511,7 @@ container_name() { echo "hew-ci-$RUN_ID-${SAFE[$1]}"; }
 # leave without a verdict.
 on_signal() {
   trap '' INT TERM HUP
-  local i name client tries
+  local i name client tries state
   for i in ${RUNNING[@]+"${RUNNING[@]}"}; do
     kill -TERM "${PIDS[i]}" 2>/dev/null || true
   done
@@ -458,6 +538,20 @@ on_signal() {
     fi
     remove_tree "$RUN/ws/${SAFE[i]}"
   done
+  # summary.tsv must not show a killed instance as running.
+  for i in ${RUNNING[@]+"${RUNNING[@]}"}; do
+    state=""
+    if [ -f "$RUN/inst/${SAFE[i]}/result" ]; then
+      IFS=$'\t' read -r state _ <"$RUN/inst/${SAFE[i]}/result" || true
+    fi
+    RES[i]="${state:-interrupted}"
+    ENDED[i]=$SECONDS
+  done
+  for ((i = 0; i < COUNT; i++)); do
+    [ -n "${RES[i]}" ] || RES[i]="not run (interrupted)"
+  done
+  # Not defined yet when the signal comes before the schedule starts.
+  if declare -F write_summary >/dev/null; then write_summary; fi
   say "interrupted"
   exit 130
 }
@@ -477,12 +571,25 @@ clone_commit "$TREE" 9>&- || die 5 "cannot check out ${SHA:0:12}"
 (cd "$TREE" && python3 -B scripts/ci/check-workflows.py) >&2 9>&- \
   || die 5 "scripts/ci/check-workflows.py failed on ${SHA:0:12}"
 
+# An instance larger than the budget gets the whole budget. Each one that
+# will run is named, so a run on fewer CPUs than its manifest says is plain.
+if [ "$LIKE_RUNNER" = 0 ]; then
+  for ((i = 0; i < COUNT; i++)); do
+    [ "${CPUS[i]}" -gt "$BUDGET" ] || continue
+    if [ -z "${RES[i]}" ] && [ "${PLAT[i]}" = linux ]; then
+      say "${ID[i]}: ${CPUS[i]} CPUs in the manifest, clipped to $BUDGET by the budget"
+    fi
+    CPUS[i]=$BUDGET
+  done
+fi
+
 REF=""
-NEEDS_IMAGE=0
+NEEDS_IMAGE=0 IMAGE_SECONDS=0
 for ((i = 0; i < COUNT; i++)); do
   if [ -z "${RES[i]}" ] && [ "${PLAT[i]}" = linux ]; then NEEDS_IMAGE=1; fi
 done
 if [ "$NEEDS_IMAGE" = 1 ]; then
+  image_start=$SECONDS
   REF="$(CONTAINER_ENGINE="$ENGINE" bash "$TREE/scripts/ci/image.sh" ref 9>&-)" \
     || die 5 "scripts/ci/image.sh ref failed"
   # An empty auth file: the pull is anonymous whatever this user is logged
@@ -497,7 +604,10 @@ if [ "$NEEDS_IMAGE" = 1 ]; then
     fi
     echo "image: built locally, not the published image" 2>/dev/null || :
   fi
+  IMAGE_SECONDS=$((SECONDS - image_start))
 fi
+# The run's clock starts here: the lock is held and the image is ready.
+T0=$SECONDS
 
 PREVIOUS_TAG="$(git -C "$REPO" show "$SHA:crates/release-gate/previous-release.txt" 2>/dev/null \
   | awk 'NR == 1 { print $1 }' || true)"
@@ -509,7 +619,7 @@ CARGO_LOCKS=(.package-cache .package-cache-mutate)
 mkdir -p "$STATE_ROOT/cargo-locks"
 for lock in "${CARGO_LOCKS[@]}"; do : >>"$STATE_ROOT/cargo-locks/$lock"; done
 
-# The shared caches exist before four containers ask for them at once.
+# The shared caches exist before several containers ask for them at once.
 SHARED_VOLUMES=(
   cargo-registry:/opt/cargo/registry
   cargo-git:/opt/cargo/git
@@ -622,7 +732,7 @@ run_instance() { # <index>; runs in a background subshell
 
   cmd=("$ENGINE" run --name "$name"
     --userns=keep-id:uid=1001,gid=1001 --user 1001:1001)
-  [ "$FAST" = 1 ] || cmd+=(--cpus 4 --memory 16g)
+  cmd+=(--cpus "${CPUS[i]}" --memory 16g)
   if [ "${OPTS[i]}" != - ]; then
     read -ra items <<<"${OPTS[i]}"
     cmd+=("${items[@]}")
@@ -727,18 +837,46 @@ readiness() {
       esac
     done
   fi
-  # Advisory rows start after the last gate row.
+  # Advisory rows start once every gate row has a result or has started;
+  # like the runners, only once every one has a result.
   if [ "${CLS[i]}" = advisory ]; then
     for ((j = 0; j < COUNT; j++)); do
-      if [ "${CLS[j]}" = gate ] && [ -z "${RES[j]}" ]; then waiting=1; fi
+      [ "${CLS[j]}" = gate ] && [ -z "${RES[j]}" ] || continue
+      if [ "$LIKE_RUNNER" = 1 ] || [ -z "${STARTED[j]:-}" ]; then waiting=1; fi
     done
   fi
   if [ "$waiting" = 1 ]; then echo wait; else echo ready; fi
 }
 
 DUR=() STARTED=()
-BUSY=0 # running Linux instances; the Mac leg does not count toward --jobs
+# Start and end of each instance on this shell's clock, for summary.tsv.
+BEGAN=() ENDED=()
+# Running Linux instances and the CPUs they hold. The Mac leg counts toward
+# neither --jobs nor the budget.
+BUSY=0 USED=0
 
+# One line per instance, "-" for what does not exist yet. Times are whole
+# seconds since T0.
+write_summary() {
+  local i state began ran cpus
+  {
+    printf 'instance\tclass\tstate\tstart\tduration\tcpus\n'
+    for ((i = 0; i < COUNT; i++)); do
+      state="${RES[i]}" began=- ran=- cpus=-
+      if [ -n "${BEGAN[i]:-}" ]; then
+        began=$((BEGAN[i] - T0))
+        [ -z "${ENDED[i]:-}" ] || ran=$((ENDED[i] - BEGAN[i]))
+        state="${state:-running}"
+      fi
+      [ "${PLAT[i]}" != linux ] || cpus="${CPUS[i]}"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "${ID[i]}" "${CLS[i]}" "${state:-waiting}" "$began" "$ran" "$cpus"
+    done
+  } >"$RUN/summary.tmp" && mv "$RUN/summary.tmp" "$RUN/summary.tsv" \
+    || say "could not write $RUN/summary.tsv"
+}
+
+# Instances are tried in manifest order; one that does not fit is passed over.
 start_ready() {
   local i ready progress=1
   while [ "$progress" = 1 ]; do
@@ -756,18 +894,28 @@ start_ready() {
           ;;
       esac
       if [ "${PLAT[i]}" = macos ]; then
+        BEGAN[i]=$SECONDS
         (trap : PIPE && mac_leg "$i") 9>&- &
       else
-        [ "$BUSY" -lt "$JOBS" ] || continue
+        if [ "$LIKE_RUNNER" = 1 ]; then
+          [ "$BUSY" -lt "$JOBS" ] || continue
+        else
+          [ $((USED + CPUS[i])) -le "$BUDGET" ] || continue
+        fi
         BUSY=$((BUSY + 1))
+        USED=$((USED + CPUS[i]))
+        BEGAN[i]=$SECONDS
         (trap : PIPE && run_instance "$i") 9>&- &
       fi
       PIDS[i]=$!
       STARTED[i]=1
+      # An advisory row earlier in the manifest may have waited for this one.
+      progress=1
       RUNNING+=("$i")
       say "started ${ID[i]}"
     done
   done
+  write_summary
 }
 
 harvest() {
@@ -783,8 +931,10 @@ harvest() {
     if [ -f "$result" ]; then IFS=$'\t' read -r state seconds <"$result" || true; fi
     RES[i]="$state"
     DUR[i]="$seconds"
+    ENDED[i]=$SECONDS
     if [ "${PLAT[i]}" = linux ]; then
       BUSY=$((BUSY - 1))
+      USED=$((USED - CPUS[i]))
       engine rm -f --ignore "$(container_name "$i")" >/dev/null 2>&1 || true
     fi
     # A failed instance and a manual one keep their workspace.
@@ -795,8 +945,18 @@ harvest() {
     say "${ID[i]}: $state${seconds:+ ($(duration "$seconds"))}"
   done
   RUNNING=(${still[@]+"${still[@]}"})
+  write_summary
 }
 
+LOAD_START="$(host_load)"
+if [ "$LIKE_RUNNER" = 1 ]; then
+  say "like the runners: $JOBS at once, 4 CPUs each"
+fi
+say "budget $BUDGET threads"
+if [ -n "$LOAD_START" ] \
+  && awk -v l="$LOAD_START" -v t="$THREADS" 'BEGIN { exit !(l > t / 2) }'; then
+  say "this machine is busy (load $LOAD_START on $THREADS threads); instances will run slow and may reach the $((LIMIT_SECONDS / 60))-minute limit"
+fi
 while true; do
   start_ready
   [ ${#RUNNING[@]} -gt 0 ] || break
@@ -806,6 +966,16 @@ done
 # Left over only when the manifest's needs form a cycle.
 for ((i = 0; i < COUNT; i++)); do
   [ -n "${RES[i]}" ] || RES[i]="not run (needs ${NEEDS[i]})"
+done
+write_summary
+
+# Seconds from T0 to the last end of a gate instance, and of any instance.
+GATE_SECONDS=0 TOTAL_SECONDS=0
+for ((i = 0; i < COUNT; i++)); do
+  [ -n "${ENDED[i]:-}" ] || continue
+  ran=$((ENDED[i] - T0))
+  [ "$ran" -le "$TOTAL_SECONDS" ] || TOTAL_SECONDS=$ran
+  if [ "${CLS[i]}" = gate ] && [ "$ran" -gt "$GATE_SECONDS" ]; then GATE_SECONDS=$ran; fi
 done
 
 # ---- report ----------------------------------------------------------------
@@ -851,7 +1021,7 @@ reports=()
 for ((i = 0; i < COUNT; i++)); do
   report="$RUN/inst/${SAFE[i]}/out/e2e-report.json"
   case "${FAM[i]}" in
-    e2e-chromium | e2e-wall) if [ -f "$report" ]; then reports+=("${ID[i]}" "$report"); fi ;;
+    e2e-chromium-* | e2e-wall) if [ -f "$report" ]; then reports+=("${ID[i]}" "$report"); fi ;;
   esac
 done
 python3 -c '
@@ -885,6 +1055,14 @@ for instance, path in zip(args[::2], args[1::2]):
 if not found:
     print("  none")
 ' ${reports[@]+"${reports[@]}"}
+
+LOAD_END="$(host_load)"
+if [ -n "$LOAD_START" ] && [ -n "$LOAD_END" ]; then
+  echo "load: $LOAD_START at the start, $LOAD_END at the end"
+fi
+echo "image time: $(duration "$IMAGE_SECONDS")"
+echo "gate time: $(duration "$GATE_SECONDS")"
+echo "total time: $(duration "$TOTAL_SECONDS")"
 
 if [ ${#NAMED[@]} -gt 0 ]; then
   echo "partial run: no land verdict"

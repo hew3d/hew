@@ -42,9 +42,16 @@ preview_crates() {
 # lane in order; each lane here is the single source of truth for what that
 # job checks:
 #
-#   rust    packaging tests, cargo fmt, clippy, cargo test; the production
-#           build for the workspace, then the preview build for the crates
-#           the flag changes
+#   rust    packaging tests, cargo fmt, clippy, cargo test, in four parts
+#           that the pipeline runs as separate jobs. `rust <part>` runs one;
+#           `rust` alone runs all four in this order:
+#             workspace    packaging tests, fmt, clippy, the production tests
+#                          of every crate but kernel, and wasm-viewer with
+#                          its `skp` feature
+#             kernel       kernel's tests
+#             preview      clippy and tests, preview build, for the crates
+#                          the flag changes
+#             plugin-host  plugin-host with all features, in both builds
 #   wasm    build the kernel's two WASM flavors and the model viewer's two
 #           (scripts/wasm-flavors.sh), all without wasm-opt: nothing this
 #           gate tests needs the size-optimized module, and wasm-opt is most
@@ -75,12 +82,27 @@ if [ "${1:-}" = "--changed" ]; then
   shift
   exec scripts/verify-changed.sh "$@"
 fi
+usage() {
+  echo "usage: scripts/verify.sh [rust [workspace|kernel|preview|plugin-host]|gate|wasm|web|tauri|wall] | --changed [base]" >&2
+  exit 2
+}
 LANE="${1:-all}"
 case "$LANE" in
   all|rust|gate|wasm|web|tauri|wall) ;;
-  *) echo "usage: scripts/verify.sh [rust|gate|wasm|web|tauri|wall] | --changed [base]" >&2; exit 2 ;;
+  *) usage ;;
 esac
+# Only the rust lane takes a second argument: the part to run.
+PART=""
+if [ $# -gt 1 ]; then
+  if [ "$LANE" != "rust" ] || [ $# -gt 2 ]; then usage; fi
+  PART="$2"
+  case "$PART" in
+    workspace|kernel|preview|plugin-host) ;;
+    *) usage ;;
+  esac
+fi
 lane() { [ "$LANE" = "all" ] || [ "$LANE" = "$1" ]; }
+part() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 
 # ---------------------------------------------------------------------------
 # Toolchain drift guard.
@@ -104,7 +126,7 @@ if lane wasm; then
   echo "wasm-pack $HAVE_WASM_PACK"
 fi
 
-if lane rust; then
+if lane rust && part workspace; then
   echo "=== Flatpak packaging command tests ==="
   python3 -B -m unittest discover -s packaging/tests -v
 
@@ -114,17 +136,9 @@ if lane rust; then
   echo "=== cargo clippy --workspace --all-targets -- -D warnings (production) ==="
   cargo clippy --workspace --all-targets -- -D warnings
 
-  echo "=== cargo test --workspace (production) ==="
-  cargo test --workspace
-
-  # The plugin store's filesystem half sits behind plugin-host's `fs`
-  # feature, which no workspace crate enables, so the lines above never
-  # build it. In a production build the crate is empty; this proves it.
-  echo "=== cargo clippy -p plugin-host --all-features --all-targets -- -D warnings (production) ==="
-  cargo clippy -p plugin-host --all-features --all-targets -- -D warnings
-
-  echo "=== cargo test -p plugin-host --all-features (production) ==="
-  cargo test -p plugin-host --all-features
+  # kernel's tests are the `kernel` part: they are most of the test time.
+  echo "=== cargo test --workspace --exclude kernel (production) ==="
+  cargo test --workspace --exclude kernel
 
   # The viewer's SketchUp loader sits behind wasm-viewer's `skp` feature, which
   # no workspace run enables, so the lines above never build it (the second
@@ -134,7 +148,14 @@ if lane rust; then
 
   echo "=== cargo test -p wasm-viewer --features skp (production) ==="
   cargo test -p wasm-viewer --features skp
+fi
 
+if lane rust && part kernel; then
+  echo "=== cargo test -p kernel (production) ==="
+  cargo test -p kernel
+fi
+
+if lane rust && part preview; then
   PREVIEW_CRATES="$(preview_crates)"
   echo "=== HEW_PREVIEW=1 cargo clippy $PREVIEW_CRATES--all-targets -- -D warnings (preview) ==="
   # shellcheck disable=SC2086 # one -p per crate
@@ -143,6 +164,17 @@ if lane rust; then
   echo "=== HEW_PREVIEW=1 cargo test $PREVIEW_CRATES(preview) ==="
   # shellcheck disable=SC2086
   HEW_PREVIEW=1 CARGO_TARGET_DIR="$PREVIEW_TARGET" cargo test $PREVIEW_CRATES
+fi
+
+if lane rust && part plugin-host; then
+  # The plugin store's filesystem half sits behind plugin-host's `fs`
+  # feature, which no workspace crate enables, so the other parts never
+  # build it. In a production build the crate is empty; this proves it.
+  echo "=== cargo clippy -p plugin-host --all-features --all-targets -- -D warnings (production) ==="
+  cargo clippy -p plugin-host --all-features --all-targets -- -D warnings
+
+  echo "=== cargo test -p plugin-host --all-features (production) ==="
+  cargo test -p plugin-host --all-features
 
   echo "=== HEW_PREVIEW=1 cargo clippy -p plugin-host --all-features --all-targets -- -D warnings (preview) ==="
   HEW_PREVIEW=1 CARGO_TARGET_DIR="$PREVIEW_TARGET" cargo clippy -p plugin-host --all-features --all-targets -- -D warnings

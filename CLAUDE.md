@@ -29,9 +29,10 @@ Start with these documents — they are the source of truth:
   `main:ready`; a green run fast-forwards `main`. Agents never push, to
   `ready` or anywhere.
 - `scripts/verify.sh` with no lane and `scripts/verify-full.sh` run the
-  pipeline's checks locally. Do not run either unless the maintainer
-  asks. This overrides any saved note that says to run one before a
-  commit, a merge or a push.
+  pipeline's checks locally, and `scripts/ci-local.sh` runs the
+  pipeline's Linux jobs in containers. Do not run any of them unless the
+  maintainer asks. This overrides any saved note that says to run one
+  before a commit, a merge or a push.
 - A failed check is not rerun until something has changed: a source edit,
   or an environment fix the diagnosis names. One rerun of the single
   failing test, to tell a flake from a defect, is the exception.

@@ -15,7 +15,8 @@ Interface under test
 
   Manifest columns, with a header row, in this order:
       id workflow yaml_job class platforms needs matrix reads writes
-      options checkout
+      options checkout cpus
+  `cpus` is an integer from 1 to 64 (D68).
   The `workflow` column holds the file name, for example `ci.yml`.
 
   The only accepted `run:` form, ignoring surrounding whitespace, is
@@ -53,7 +54,7 @@ CHECKER = os.path.join(
 
 COLUMNS = (
     "id", "workflow", "yaml_job", "class", "platforms", "needs", "matrix",
-    "reads", "writes", "options", "checkout",
+    "reads", "writes", "options", "checkout", "cpus",
 )
 
 USER = "--user 1001"
@@ -62,24 +63,30 @@ CHROMIUM = "--shm-size=2g --user 1001"
 
 def row(job_id, workflow="ci.yml", yaml_job=None, cls="gate",
         platforms="linux", needs="-", matrix="-", reads="-", writes="-",
-        options=USER, checkout="-"):
+        options=USER, checkout="-", cpus="1"):
     return dict(zip(COLUMNS, (
         job_id, workflow, yaml_job or job_id, cls, platforms, needs, matrix,
-        reads, writes, options, checkout)))
+        reads, writes, options, checkout, cpus)))
+
+
+# D81: one gate job writes the future-proof fixtures; the chromium rows read them.
+FUTURE_PATH = "app/e2e/.generated/future-fixtures"
+FUTURE_WRITES = "future-fixtures:" + FUTURE_PATH
 
 
 def base_rows():
     flavors = "wasm-flavors:target/wasm-flavors"
     return [
         row("wasm", writes=flavors),
-        row("rust"),
+        row("future-fixtures", writes=FUTURE_WRITES),
+        row("rust", matrix=RUST_PARTS_SPEC),
         row("release-gate", checkout="tags"),
         row("determinism-platforms", platforms="macos,windows", options="-"),
         row("web", needs="wasm", reads=flavors, writes="web-dist:app/dist"),
-        row("tauri", needs="web", reads="web-dist:app/dist"),
-        row("e2e-chromium", needs="wasm",
+        row("tauri", needs="wasm", reads=flavors),
+        row("e2e-chromium", needs="wasm,future-fixtures",
             matrix="build=preview,production;shard=1,2,3,4",
-            reads=flavors, options=CHROMIUM),
+            reads=flavors + "," + FUTURE_WRITES, options=CHROMIUM),
         row("cargo-deny", "audit.yml", cls="advisory",
             matrix="name=workspace,tauri-shell"),
         row("js-audit", "audit.yml", cls="advisory"),
@@ -90,10 +97,31 @@ def base_rows():
     ]
 
 
+# D51: the `rust` row is one matrix row, one job per part.
+RUST_PARTS = ["workspace", "kernel", "preview", "plugin-host"]
+RUST_PARTS_SPEC = "part=" + ",".join(RUST_PARTS)
+
+
+def rust_job():
+    rust = job("rust", "part")
+    rust["strategy"] = {"fail-fast": False,
+                        "matrix": {"part": list(RUST_PARTS)}}
+    return rust
+
+
 GATE = ["wasm", "rust", "release-gate", "determinism-platforms", "web",
-        "tauri", "e2e-chromium"]
+        "tauri", "e2e-chromium", "future-fixtures"]
 # The cross-platform row reaches deploy-beta through land.
 LINUX_GATE = [j for j in GATE if j != "determinism-platforms"]
+
+
+def deploy_clauses(skip=None):
+    """deploy-beta's `if` clauses; `skip` drops one linux gate row (D66)."""
+    clauses = ["!cancelled()", "github.event_name == 'push'"]
+    clauses += ["needs.%s.result == 'success'" % j
+                for j in LINUX_GATE if j != skip]
+    clauses.append("needs.land.result == 'success'")
+    return clauses
 
 
 def checkout_step():
@@ -129,7 +157,8 @@ def base_workflows():
         "defaults": {"run": {"shell": "bash"}},
     })
 
-    e2e = job("e2e-chromium", "build", "shard", needs=["image", "wasm"])
+    e2e = job("e2e-chromium", "build", "shard",
+              needs=["image", "wasm", "future-fixtures"])
     e2e["strategy"] = {"fail-fast": False,
                        "matrix": {"build": ["preview", "production"],
                                   "shard": [1, 2, 3, 4]}}
@@ -146,7 +175,7 @@ def base_workflows():
     web["steps"].insert(1, {"name": "Set up JS toolchain",
                             "uses": "./.github/actions/setup-js"})
 
-    tauri = job("tauri", needs="web")
+    tauri = job("tauri", needs="wasm")
     tauri["steps"].insert(1, {
         "name": "System libs (Tauri)",
         "run": "sudo apt-get update\nsudo apt-get install -y pkg-config\n",
@@ -163,6 +192,7 @@ def base_workflows():
     }
     deploy = {
         "needs": ["image"] + LINUX_GATE + ["land"],
+        "if": " && ".join(deploy_clauses()),
         "runs-on": "ubuntu-latest",
         "env": {"CI": "1"},
         "steps": [checkout_step(), {
@@ -187,7 +217,8 @@ def base_workflows():
         "ci.yml": {"name": "CI", "on": {"push": None}, "jobs": {
             "image": image_job(),
             "wasm": job("wasm", needs="image"),
-            "rust": job("rust"),
+            "future-fixtures": job("future-fixtures", needs="image"),
+            "rust": rust_job(),
             "release-gate": job("release-gate"),
             "determinism-platforms": determinism,
             "web": web,
@@ -224,6 +255,9 @@ class Fixture:
         self.rows = base_rows()
         self.workflows = base_workflows()
         self.allowlist = base_allowlist()
+        for r in self.rows:  # D65: every gate job has a 45-minute bound
+            if r["class"] == "gate":
+                self.job(r["yaml_job"], r["workflow"])["timeout-minutes"] = 45
 
     def row(self, job_id):
         return next(r for r in self.rows if r["id"] == job_id)
@@ -406,7 +440,7 @@ class NeedsAndMatrix(CheckerTestCase):
         self.assert_fails("rust")
 
     def test_yaml_needs_a_different_job(self):
-        self.fx.job("tauri")["needs"] = "wasm"
+        self.fx.job("tauri")["needs"] = "rust"
         self.assert_fails("tauri")
 
     def test_matrix_value_missing(self):
@@ -449,6 +483,18 @@ class RunSteps(CheckerTestCase):
 
     def set_run(self, key, run, workflow="ci.yml"):
         self.fx.script_step(key, workflow)["run"] = run
+
+    def test_rust_run_line_passes_the_part(self):
+        self.set_run("rust", "bash scripts/ci/jobs/rust.sh ${{ matrix.part }}")
+        self.assert_passes()
+
+    def test_rust_run_line_without_the_part_fails(self):
+        self.set_run("rust", "bash scripts/ci/jobs/rust.sh")
+        self.assert_fails("rust")
+
+    def test_rust_run_line_with_a_literal_part_fails(self):
+        self.set_run("rust", "bash scripts/ci/jobs/rust.sh kernel")
+        self.assert_fails("rust")
 
     def test_inline_command(self):
         self.set_run("rust", "scripts/verify.sh rust")
@@ -727,3 +773,255 @@ class CheckoutColumn(CheckerTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RustParts(CheckerTestCase):
+    """D51: the `rust` row is a matrix over part."""
+
+    def test_row_part_list_missing_a_part_fails(self):
+        self.fx.row("rust")["matrix"] = "part=workspace,kernel,preview"
+        self.assert_fails("rust")
+
+    def test_row_part_list_with_an_extra_part_fails(self):
+        self.fx.row("rust")["matrix"] = "part=workspace,kernel,preview,plugin-host,wasm"
+        self.assert_fails("rust")
+
+    def test_yaml_part_list_missing_a_part_fails(self):
+        self.fx.job("rust")["strategy"]["matrix"]["part"] = [
+            "workspace", "kernel", "preview"]
+        self.assert_fails("rust")
+
+    def test_yaml_part_list_with_a_renamed_part_fails(self):
+        self.fx.job("rust")["strategy"]["matrix"]["part"] = [
+            "workspace", "kernel", "preview", "plugin_host"]
+        self.assert_fails("rust")
+
+    def test_matrix_only_include_is_a_mismatch(self):
+        self.fx.job("rust")["strategy"] = {
+            "matrix": {"include": [{"part": p} for p in RUST_PARTS]}}
+        self.assert_fails("rust")
+
+    def test_rust_without_a_matrix_fails(self):
+        del self.fx.job("rust")["strategy"]
+        self.assert_fails("rust")
+
+    def test_rust_row_without_a_matrix_fails(self):
+        self.fx.row("rust")["matrix"] = "-"
+        self.assert_fails("rust")
+
+
+class GateTimeouts(CheckerTestCase):
+    """D65: every gate job sets timeout-minutes: 45."""
+
+    def gate_rows(self):
+        return [r for r in self.fx.rows if r["class"] == "gate"]
+
+    def gate_job(self, r):
+        return self.fx.job(r["yaml_job"], r["workflow"])
+
+    def test_gate_job_without_a_timeout_fails(self):
+        for r in self.gate_rows():
+            with self.subTest(job=r["id"]):
+                self.fx = Fixture()
+                del self.gate_job(r)["timeout-minutes"]
+                self.assert_fails(r["id"])
+
+    def test_gate_job_with_another_timeout_fails(self):
+        for r in self.gate_rows():
+            with self.subTest(job=r["id"]):
+                self.fx = Fixture()
+                self.gate_job(r)["timeout-minutes"] = 30
+                self.assert_fails(r["id"])
+
+
+class DeployBetaIf(CheckerTestCase):
+    """D66: deploy-beta's `if` names every linux gate row's success."""
+
+    def linux_gate_rows(self):
+        return [r for r in self.fx.rows
+                if r["class"] == "gate" and r["platforms"] == "linux"]
+
+    def test_linux_gate_row_missing_from_the_if_fails(self):
+        for r in self.linux_gate_rows():
+            with self.subTest(row=r["id"]):
+                self.fx = Fixture()
+                self.fx.job("deploy-beta")["if"] = " && ".join(
+                    deploy_clauses(skip=r["yaml_job"]))
+                self.assert_fails(r["id"], "deploy-beta")
+
+
+class CpusColumn(CheckerTestCase):
+    """D68: `cpus` is an integer from 1 to 64, written without a leading
+    zero, the same text ci-local.sh expand_manifest accepts."""
+
+    def test_bounds_pass(self):
+        for value in ("1", "24", "64"):
+            with self.subTest(value=value):
+                self.fx = Fixture()
+                self.fx.row("rust")["cpus"] = value
+                self.assert_passes()
+
+    def test_bad_value_fails(self):
+        for value in ("0", "65", "-1", "2.5", "four", "-", "",
+                      "08", "064", "0000000000008", "100", " 8"):
+            with self.subTest(value=value):
+                self.fx = Fixture()
+                self.fx.row("rust")["cpus"] = value
+                result = self.check()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertRegex(result.stderr, "rust|cpus")
+
+
+class FutureFixtures(CheckerTestCase):
+    """D81: both chromium rows need the future-fixtures row, land names it,
+    and deploy-beta's `if` names its success."""
+
+    def test_consistent_fixture_passes(self):
+        self.assert_passes()
+
+    def test_chromium_job_without_future_fixtures_need_fails(self):
+        self.fx.job("e2e-chromium")["needs"].remove("future-fixtures")
+        self.assert_fails("e2e-chromium", "future-fixtures", lines=None)
+
+    def test_chromium_row_without_future_fixtures_need_fails(self):
+        self.fx.row("e2e-chromium")["needs"] = "wasm"
+        self.assert_fails("e2e-chromium", "future-fixtures", lines=None)
+
+    def test_land_without_future_fixtures_fails(self):
+        self.fx.job("land")["needs"].remove("future-fixtures")
+        self.assert_fails("land", "future-fixtures", lines=None)
+
+    def test_deploy_beta_if_without_future_fixtures_fails(self):
+        self.fx.job("deploy-beta")["if"] = " && ".join(
+            deploy_clauses(skip="future-fixtures"))
+        self.assert_fails("future-fixtures", "deploy-beta", lines=None)
+
+
+class RealManifests(unittest.TestCase):
+    """D51, D64, D65, D66 and D81 on the repository's own files, not the fixture."""
+
+    ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+
+    def real_rows(self):
+        path = os.path.join(self.ROOT, "scripts", "ci", "jobs.tsv")
+        with open(path) as f:
+            lines = f.read().splitlines()
+        header = lines[0].split("\t")
+        return [dict(zip(header, ln.split("\t")))
+                for ln in lines[1:] if ln.strip()]
+
+    def real_doc(self, name):
+        path = os.path.join(self.ROOT, ".github", "workflows", name)
+        with open(path) as f:
+            return yaml.safe_load(f)
+
+    def test_real_rows_have_cpus_from_1_to_64(self):
+        for r in self.real_rows():
+            with self.subTest(job=r["id"]):
+                self.assertRegex(r.get("cpus", ""), r"^[0-9]+$")
+                self.assertIn(int(r["cpus"]), range(1, 65))
+
+    def test_real_tauri_row_needs_wasm_and_reads_wasm_flavors(self):
+        tauri = next(r for r in self.real_rows() if r["id"] == "tauri")
+        self.assertEqual(tauri["needs"], "wasm")
+        self.assertEqual(tauri["reads"], "wasm-flavors:target/wasm-flavors")
+
+    def test_real_tauri_job_needs_wasm_and_downloads_wasm_flavors(self):
+        job_doc = self.real_doc("ci.yml")["jobs"]["tauri"]
+        needs = job_doc["needs"]
+        needs = [needs] if isinstance(needs, str) else needs
+        self.assertEqual(needs, ["wasm"])
+        downloads = [s.get("with", {}).get("name") for s in job_doc["steps"]
+                     if str(s.get("uses", "")).startswith(
+                         "actions/download-artifact@")]
+        self.assertEqual(downloads, ["wasm-flavors"])
+
+    def test_real_gate_jobs_set_timeout_minutes_45(self):
+        for r in self.real_rows():
+            if r["class"] != "gate":
+                continue
+            with self.subTest(job=r["id"]):
+                doc = self.real_doc(r["workflow"])
+                job_doc = doc["jobs"][r["yaml_job"]]
+                self.assertEqual(job_doc.get("timeout-minutes"), 45)
+
+    def test_real_deploy_beta_names_every_linux_gate_row(self):
+        ci = self.real_doc("ci.yml")["jobs"]
+        condition = str(ci["deploy-beta"]["if"])
+        for r in self.real_rows():
+            if r["class"] == "gate" and r["platforms"] == "linux":
+                with self.subTest(job=r["id"]):
+                    self.assertIn(
+                        "needs.%s.result == 'success'" % r["yaml_job"],
+                        condition)
+
+    def test_real_rust_row_is_the_part_matrix(self):
+        path = os.path.join(self.ROOT, "scripts", "ci", "jobs.tsv")
+        with open(path) as f:
+            rows = [ln.split("\t") for ln in f.read().splitlines()]
+        header = rows[0]
+        rust = next(r for r in rows[1:] if r[header.index("id")] == "rust")
+        self.assertEqual(rust[header.index("matrix")], RUST_PARTS_SPEC)
+
+    def test_real_rust_job_is_the_part_matrix(self):
+        path = os.path.join(self.ROOT, ".github", "workflows", "ci.yml")
+        with open(path) as f:
+            doc = yaml.safe_load(f)
+        job_doc = doc["jobs"]["rust"]
+        matrix = job_doc["strategy"]["matrix"]
+        self.assertEqual(sorted(matrix), ["part"])
+        self.assertEqual(sorted(matrix["part"]), sorted(RUST_PARTS))
+        runs = [s.get("run", "") for s in job_doc["steps"]]
+        self.assertIn("bash scripts/ci/jobs/rust.sh ${{ matrix.part }}",
+                      [r.strip() for r in runs])
+
+    def test_real_future_fixtures_row(self):
+        rows = [r for r in self.real_rows() if r["id"] == "future-fixtures"]
+        self.assertEqual(len(rows), 1)
+        row_doc = rows[0]
+        self.assertEqual(row_doc["workflow"], "ci.yml")
+        self.assertEqual(row_doc["yaml_job"], "future-fixtures")
+        self.assertEqual(row_doc["class"], "gate")
+        self.assertEqual(row_doc["platforms"], "linux")
+        self.assertEqual(row_doc["needs"], "-")
+        self.assertEqual(row_doc["matrix"], "-")
+        self.assertEqual(row_doc["reads"], "-")
+        self.assertEqual(row_doc["writes"],
+                         "future-fixtures:app/e2e/.generated/future-fixtures")
+
+    def test_real_chromium_rows_need_and_read_future_fixtures(self):
+        for job_id in ("e2e-chromium-preview", "e2e-chromium-production"):
+            with self.subTest(job=job_id):
+                row_doc = next(r for r in self.real_rows() if r["id"] == job_id)
+                self.assertEqual(row_doc["needs"], "wasm,future-fixtures")
+                self.assertIn("future-fixtures:app/e2e/.generated/future-fixtures",
+                              row_doc["reads"].split(","))
+
+    def test_real_chromium_jobs_need_and_download_future_fixtures(self):
+        ci = self.real_doc("ci.yml")["jobs"]
+        for key in ("e2e-chromium-preview", "e2e-chromium-production"):
+            with self.subTest(job=key):
+                needs = ci[key]["needs"]
+                needs = [needs] if isinstance(needs, str) else needs
+                self.assertIn("future-fixtures", needs)
+                downloads = [
+                    (s.get("with", {}).get("name"), s.get("with", {}).get("path"))
+                    for s in ci[key]["steps"]
+                    if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+                self.assertIn(("future-fixtures",
+                               "app/e2e/.generated/future-fixtures"), downloads)
+
+    def test_real_future_fixtures_job_uploads_the_directory(self):
+        steps = self.real_doc("ci.yml")["jobs"]["future-fixtures"]["steps"]
+        uploads = [s.get("with", {}) for s in steps
+                   if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+        self.assertTrue(any(
+            u.get("name") == "future-fixtures"
+            and u.get("path") == "app/e2e/.generated/future-fixtures"
+            and u.get("if-no-files-found") == "error" for u in uploads), uploads)
+
+    def test_real_land_names_future_fixtures(self):
+        needs = self.real_doc("ci.yml")["jobs"]["land"]["needs"]
+        self.assertIn("future-fixtures", needs)

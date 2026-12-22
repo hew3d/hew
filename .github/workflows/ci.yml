@@ -36,7 +36,8 @@
 # provision the runner, call that script and move artifacts. The script sets
 # the job's environment, so no job or step here sets `env:`.
 # scripts/ci/jobs.tsv lists the jobs, and scripts/ci/check-workflows.py (run
-# first by the `rust` job) fails when this file and the manifest disagree.
+# first by the `rust` job's plugin-host part) fails when this file and the
+# manifest disagree.
 # `land` and `deploy-beta` stay inline.
 #
 # A ref update made by `land` with GITHUB_TOKEN starts no workflow run, so
@@ -55,10 +56,13 @@ on:
 # A new push to a PR supersedes the old one. Pushes to main and to ready are
 # never cancelled (every commit keeps its own signal, deploy-beta carries its
 # own group, and `land` checks that its run is still the tip of ready): their
-# group key is the unique run id.
+# group key is the unique run id. Renovate branch runs (push or pull request)
+# share one group, are never cancelled, and queue (up to 100 wait; without
+# `queue: max` GitHub keeps one pending run and cancels the rest).
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ ((github.event_name == 'pull_request' && startsWith(github.head_ref, 'renovate/')) || (github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/renovate/'))) && 'ci-renovate' || format('ci-{0}', github.event_name == 'pull_request' && github.ref || github.run_id) }}
+  cancel-in-progress: ${{ !((github.event_name == 'pull_request' && startsWith(github.head_ref, 'renovate/')) || (github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/renovate/'))) && github.event_name == 'pull_request' }}
+  queue: ${{ ((github.event_name == 'pull_request' && startsWith(github.head_ref, 'renovate/')) || (github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/renovate/'))) && 'max' || 'single' }}
 
 jobs:
   # The CI container image, published when the registry lacks the tag for this
@@ -77,6 +81,7 @@ jobs:
   # target/wasm-flavors/<production|preview>/<web|nodejs> and
   # target/wasm-flavors/viewer/web and target/wasm-flavors/viewer-skp/web.
   wasm:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -96,22 +101,61 @@ jobs:
           path: target/wasm-flavors
           if-no-files-found: error
 
-  # Rust: packaging tests, fmt, clippy -D warnings, cargo test.
-  rust:
+  # The future-proof-files fixtures (design D81): the kernel test that writes
+  # them, run once so both chromium rows download the directory instead of
+  # compiling the kernel test binary cold on every shard that holds one of the
+  # future-proof-files specs. Its output is read by the chromium rows only.
+  future-fixtures:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: future-fixtures
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ready' }}
+
+      - name: Write future-proof fixtures
+        run: bash scripts/ci/jobs/future-fixtures.sh
+
+      - name: Upload future-proof fixtures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: future-fixtures
+          path: app/e2e/.generated/future-fixtures
+          if-no-files-found: error
+
+  # Rust: packaging tests, fmt, clippy -D warnings, cargo test, one job per
+  # part (scripts/verify.sh defines them).
+  rust:
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [workspace, kernel, preview, plugin-host]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The default key holds the job id and no matrix value, so each part
+      # names its own entry. Only main and ready save: the repository's
+      # cache space is shared with other workflows.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.part }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ready' }}
       - name: Rust gate
-        run: bash scripts/ci/jobs/rust.sh
+        run: bash scripts/ci/jobs/rust.sh ${{ matrix.part }}
 
   # The previous-release gate (scripts/release-gate.sh): this tree's kernel
   # against the previous release's, extracted from its tag, so the tag must
   # be in the checkout. Its crate sits outside the workspace with its own
   # lockfile, so the cache is told where it is.
   release-gate:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -139,6 +183,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+    timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -157,6 +202,7 @@ jobs:
   # reuses the downloaded kernel package.
   web:
     needs: wasm
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -194,9 +240,12 @@ jobs:
           if-no-files-found: warn
 
   # Tauri host crate fmt + clippy. tauri's generate_context! reads app/dist
-  # at compile time, so this needs the web build's output.
+  # at compile time, so tauri.sh builds the production app from the kernel
+  # flavors downloaded here (scripts/wasm-flavors.sh use production). It does
+  # not wait for the web lane.
   tauri:
-    needs: web
+    needs: wasm
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -218,11 +267,11 @@ jobs:
 
       - name: Set up JS toolchain
         uses: ./.github/actions/setup-js
-      - name: Download built web app
+      - name: Download kernel flavors (WASM)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: web-dist
-          path: app/dist
+          name: wasm-flavors
+          path: target/wasm-flavors
 
       - name: Tauri host gate
         run: bash scripts/ci/jobs/tauri.sh
@@ -234,6 +283,7 @@ jobs:
   # `wasm` job.
   replay:
     needs: wasm
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -259,20 +309,22 @@ jobs:
   # draw -> push/pull -> save/reload lifecycle. Sharded across runners:
   # playwright.config.ts pins workers: 1 because SwiftShader is CPU-bound
   # and parallel workers on ONE machine contend; separate runners do not.
-  # fullyParallel is off, so a shard is a set of whole spec files.
+  # A shard is a set of whole spec files, chosen to balance recorded test
+  # time (scripts/ci/e2e-run-shard.sh, scripts/ci/e2e-durations.tsv).
   #
-  # Both builds (the Preview wall): `preview` is the Vite dev server with the
-  # flag on, curve specs included; `production` is `vite build` with the
-  # flag off, served as a release is, with the wall spec. The only skips
-  # allowed are the wall's own (scripts/check-e2e-skips.mjs).
-  e2e-chromium:
-    needs: wasm
+  # Both builds (the Preview wall), one job each because their shard counts
+  # differ: `preview` is the Vite dev server with the flag on, curve specs
+  # included; `production` is `vite build` with the flag off, served as a
+  # release is. The wall spec runs in e2e-wall. The only skips allowed are
+  # the wall's own (scripts/check-e2e-skips.mjs).
+  e2e-chromium-preview:
+    needs: [wasm, future-fixtures]
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        build: [preview, production]
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -283,6 +335,19 @@ jobs:
         with:
           name: wasm-flavors
           path: target/wasm-flavors
+      - name: Download future-proof fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: future-fixtures
+          path: app/e2e/.generated/future-fixtures
+      # Saves the browser download, whose time varies widely between runners.
+      # The install step still runs: it skips a complete download and installs
+      # the system packages.
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
       # app/e2e/pdf-fonts.spec.ts rasterizes the saved PDFs with pdftoppm.
@@ -291,23 +356,75 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends poppler-utils
 
-      - name: Web E2E smoke (chromium, ${{ matrix.build }} build, shard ${{ matrix.shard }}/4)
-        run: bash scripts/ci/jobs/e2e-chromium.sh ${{ matrix.build }} ${{ matrix.shard }}
+      - name: Web E2E smoke (chromium, preview build, shard ${{ matrix.shard }}/8)
+        run: bash scripts/ci/jobs/e2e-chromium-preview.sh ${{ matrix.shard }}
 
       - name: Upload Playwright report on failure
         if: failure()
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-chromium-${{ matrix.build }}-${{ matrix.shard }}
+          name: playwright-report-chromium-preview-${{ matrix.shard }}
+          path: app/playwright-report
+          if-no-files-found: ignore
+
+  e2e-chromium-production:
+    needs: [wasm, future-fixtures]
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up JS toolchain
+        uses: ./.github/actions/setup-js
+      - name: Download kernel flavors (WASM)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-flavors
+          path: target/wasm-flavors
+      - name: Download future-proof fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: future-fixtures
+          path: app/e2e/.generated/future-fixtures
+      # Saves the browser download, whose time varies widely between runners.
+      # The install step still runs: it skips a complete download and installs
+      # the system packages.
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
+      - name: Install Playwright browsers
+        run: pnpm --dir app exec playwright install --with-deps chromium
+      # app/e2e/pdf-fonts.spec.ts rasterizes the saved PDFs with pdftoppm.
+      - name: Install poppler (PDF render check)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+
+      - name: Web E2E smoke (chromium, production build, shard ${{ matrix.shard }}/5)
+        run: bash scripts/ci/jobs/e2e-chromium-production.sh ${{ matrix.shard }}
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-chromium-production-${{ matrix.shard }}
           path: app/playwright-report
           if-no-files-found: ignore
 
   # The wall spec (app/e2e/preview-wall.spec.ts) whole, in each build, with
-  # the check that it passed something there: sharding spreads files, so
-  # this is where "the wall was checked" is asserted.
+  # the check that it passed something there. No chromium shard runs it, so
+  # this is where the wall is checked.
   e2e-wall:
     needs: wasm
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -323,6 +440,14 @@ jobs:
         with:
           name: wasm-flavors
           path: target/wasm-flavors
+      # Saves the browser download, whose time varies widely between runners.
+      # The install step still runs: it skips a complete download and installs
+      # the system packages.
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
 
@@ -358,6 +483,7 @@ jobs:
   # (.claude/skills/deps-catchup/, `goldens`).
   e2e-visual:
     needs: wasm
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -369,6 +495,14 @@ jobs:
         with:
           name: wasm-flavors
           path: target/wasm-flavors
+      # Saves the browser download, whose time varies widely between runners.
+      # The install step still runs: it skips a complete download and installs
+      # the system packages.
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
 
@@ -398,6 +532,7 @@ jobs:
   # desktop, the phone app, and every self-hoster depend on the two servers
   # answering identically.
   relay-contract:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -422,6 +557,7 @@ jobs:
   # there is no second implementation of its contract to conform against,
   # so there is no black-box suite/script here, just the unit tests.
   bug-intake-tests:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -442,6 +578,7 @@ jobs:
   # deploy-beta finds it ready instead of spending ~7 minutes on it after
   # everything is green.
   wasm-release:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -483,7 +620,7 @@ jobs:
           if-no-files-found: error
 
   # Moves main to the commit of a green ready run. It needs every gate job
-  # (thirteen, determinism-platforms included) and has no status function in
+  # (fifteen, determinism-platforms included) and has no status function in
   # its `if`, so a failed, cancelled or skipped need skips it, and a skipped
   # `land` means nothing landed. It runs only for a push to refs/heads/ready
   # in hew3d/hew. It uses the run's GITHUB_TOKEN through `gh api` (no
@@ -495,13 +632,15 @@ jobs:
   land:
     needs:
       - wasm
+      - future-fixtures
       - rust
       - release-gate
       - determinism-platforms
       - web
       - tauri
       - replay
-      - e2e-chromium
+      - e2e-chromium-preview
+      - e2e-chromium-production
       - e2e-wall
       - e2e-visual
       - relay-contract
@@ -580,12 +719,12 @@ jobs:
   #
   # The `if` carries a status function because `land` is skipped on a main
   # run, and a skipped need would otherwise skip this job. It then tests each
-  # of the twelve results by hand, one by one, so a red or skipped gate job
+  # of the fourteen results by hand, one by one, so a red or skipped gate job
   # never deploys on any ref. On a ready run, `land` must have succeeded; if
   # it ended green without moving main (superseded, or already contained),
   # the freshness checks below decide.
   #
-  # It needs every gate job of the workflow (the twelve listed in `needs`)
+  # It needs every gate job of the workflow (the fourteen listed in `needs`)
   # plus `land` on a ready run: "main is green" means the entire workflow,
   # not just the app lane, and a broken relay or intake service is not
   # something to hand to testers.
@@ -604,18 +743,20 @@ jobs:
   # separate from the production deploy: release.yml's `web` job still
   # publishes app.hew3d.com at tag time and is unaffected.
   deploy-beta:
-    needs: [wasm, rust, release-gate, web, tauri, replay, e2e-chromium, e2e-wall, e2e-visual, relay-contract, bug-intake-tests, wasm-release, land]
+    needs: [wasm, future-fixtures, rust, release-gate, web, tauri, replay, e2e-chromium-preview, e2e-chromium-production, e2e-wall, e2e-visual, relay-contract, bug-intake-tests, wasm-release, land]
     if: >-
       !cancelled() &&
       github.event_name == 'push' &&
       github.repository == 'hew3d/hew' &&
       needs.wasm.result == 'success' &&
+      needs.future-fixtures.result == 'success' &&
       needs.rust.result == 'success' &&
       needs.release-gate.result == 'success' &&
       needs.web.result == 'success' &&
       needs.tauri.result == 'success' &&
       needs.replay.result == 'success' &&
-      needs.e2e-chromium.result == 'success' &&
+      needs.e2e-chromium-preview.result == 'success' &&
+      needs.e2e-chromium-production.result == 'success' &&
       needs.e2e-wall.result == 'success' &&
       needs.e2e-visual.result == 'success' &&
       needs.relay-contract.result == 'success' &&

@@ -33,7 +33,7 @@
 #
 # The browser suite. The whole chromium suite, in both builds, is CI's job:
 # it is serial by design (app/playwright.config.ts) and takes well over an
-# hour on one machine, where CI spreads it over eight runners. So this gate
+# hour on one machine, where CI spreads it over thirteen runners. So this gate
 # runs the smoke set and leaves the rest to CI, which blocks the merge on it
 # all the same. That makes the browser suite the second lane, after the
 # visual goldens, that a green run here does not fully predict. Run the whole

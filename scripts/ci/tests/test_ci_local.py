@@ -17,7 +17,21 @@ What the script is assumed to do, beyond the design's own text:
   from the commit under test.
 * It calls the engine only through $CONTAINER_ENGINE, and runs a job as a
   command naming scripts/ci/jobs/<id>.sh followed by the matrix values.
-* HEW_CI_LIMIT_SECONDS, when set, replaces the 7200 s per-instance limit.
+* HEW_CI_LIMIT_SECONDS, when set, replaces the per-instance limit in every
+  mode (120 minutes in both the default run and --like-runner).
+* HEW_CI_LOADAVG, when set, is the one-minute load average the script reads
+  at the start and at the end (else the first field of /proc/loadavg). The
+  tests set it, so the busy notice and the load line are deterministic.
+* HEW_CI_THREADS, when set, is the host's thread count (else nproc). The
+  fixture sets 24.
+* The per-instance deadline is measured with bash's SECONDS and polled with
+  `sleep`; the two tests of the default limits advance SECONDS from a `sleep`
+  function loaded through BASH_ENV.
+* $RUN/summary.tsv is tab separated: instance, class, state, start, duration,
+  cpus. Start is whole seconds since T0 and duration is the instance's end
+  offset minus its start offset, both taken from the same clock, so an
+  instance started after another finished never overlaps it. `-` stands for
+  a time that does not exist yet. A header line is optional.
 * Container names are valid podman names, so the brackets and commas of an
   instance id cannot appear in them.
 * A volume mounted at a cargo target path hides the workspace's directory, as
@@ -58,16 +72,16 @@ NOTICE = "image: built locally, not the published image"
 WS = "/__w/hew/hew"
 
 COLUMNS = ["id", "workflow", "yaml_job", "class", "platforms", "needs",
-           "matrix", "reads", "writes", "options", "checkout"]
+           "matrix", "reads", "writes", "options", "checkout", "cpus"]
 
 
 def row(job, cls="gate", needs="-", matrix="-", reads="-", writes="-",
-        platforms="linux", options="--user 1001", checkout="-"):
+        platforms="linux", options="--user 1001", checkout="-", cpus=1):
     workflow = {"cargo-deny": "audit.yml", "js-audit": "audit.yml",
                 "regen-visual-goldens": "regen-visual-goldens.yml"}.get(job, "ci.yml")
     yaml_job = "regen" if job == "regen-visual-goldens" else job
     return [job, workflow, yaml_job, cls, platforms, needs, matrix, reads,
-            writes, options, checkout]
+            writes, options, checkout, str(cpus)]
 
 
 FLAVORS = "wasm-flavors:target/wasm-flavors"
@@ -75,24 +89,26 @@ WEB_DIST = "web-dist:app/dist"
 SHM = "--shm-size=2g --user 1001"
 
 ROWS = [
-    row("wasm", writes=FLAVORS),
-    row("rust"),
-    row("release-gate", checkout="tags"),
+    row("wasm", writes=FLAVORS, cpus=8),
+    row("rust", cpus=8),
+    row("release-gate", checkout="tags", cpus=4),
     row("determinism-platforms", platforms="macos,windows", options="-"),
     row("web", needs="wasm", reads=FLAVORS,
-        writes=WEB_DIST + ",site-dist:site/dist"),
-    row("tauri", needs="web", reads=WEB_DIST),
-    row("e2e-chromium", needs="wasm", matrix="build=preview,production;shard=1,2",
-        reads=FLAVORS, options=SHM),
+        writes=WEB_DIST + ",site-dist:site/dist", cpus=4),
+    row("tauri", needs="web", reads=WEB_DIST, cpus=6),
+    row("e2e-chromium-preview", needs="wasm", matrix="shard=1,2",
+        reads=FLAVORS, options=SHM, cpus=2),
+    row("e2e-chromium-production", needs="wasm", matrix="shard=1,2",
+        reads=FLAVORS, options=SHM, cpus=2),
     row("e2e-wall", needs="wasm", matrix="build=preview,production",
-        reads=FLAVORS, options=SHM),
+        reads=FLAVORS, options=SHM, cpus=2),
     row("cargo-deny", cls="advisory", matrix="name=workspace,tauri-shell"),
     row("js-audit", cls="advisory"),
     row("regen-visual-goldens", cls="manual", needs="wasm", reads=FLAVORS),
 ]
 
-E2E = ["e2e-chromium[preview,1]", "e2e-chromium[preview,2]",
-       "e2e-chromium[production,1]", "e2e-chromium[production,2]",
+E2E = ["e2e-chromium-preview[1]", "e2e-chromium-preview[2]",
+       "e2e-chromium-production[1]", "e2e-chromium-production[2]",
        "e2e-wall[preview]", "e2e-wall[production]"]
 GATE_LINUX = ["wasm", "rust", "release-gate", "web", "tauri"] + E2E
 MAC = "determinism-platforms[macos]"
@@ -101,6 +117,9 @@ ADVISORY = ["cargo-deny[workspace]", "cargo-deny[tauri-shell]", "js-audit"]
 MANUAL = "regen-visual-goldens"
 EVERY = ["wasm", "rust", "release-gate", MAC, WINDOWS, "web", "tauri"] + E2E \
     + ADVISORY + [MANUAL]
+# The `cpus` of each Linux instance in ROWS.
+CPUS = {inst: int(r[-1]) for r in ROWS for inst in GATE_LINUX + ADVISORY + [MANUAL]
+        if inst.split("[")[0] == r[0]}
 
 BEHAVIOR = {
     "wasm": {"write": {"target/wasm-flavors/flavor.txt": "one"}},
@@ -287,7 +306,7 @@ class Fixture(unittest.TestCase):
         self.env.update(
             HOME=str(self.tmp / "home"), XDG_STATE_HOME=str(self.state_home),
             XDG_CONFIG_HOME=str(self.tmp / "xdg-config"),
-            CONTAINER_ENGINE=str(engine),
+            CONTAINER_ENGINE=str(engine), HEW_CI_THREADS="24",
             GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
             GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
             GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
@@ -505,6 +524,20 @@ def flag_values(argv, *names):
     return out
 
 
+def cpus_of(argv):
+    """The --cpus of an engine call, as a number."""
+    value, = flag_values(argv, "--cpus")
+    return float(value)
+
+
+def seconds(text):
+    """The first duration of a line, as the report writes them: 45m00s, 7s."""
+    match = re.search(r"(?<![\w.])(?:(\d+)m)?(\d+)s\b", text)
+    if not match:
+        raise AssertionError(f"no duration in {text!r}")
+    return int(match.group(1) or 0) * 60 + int(match.group(2))
+
+
 def mounts(argv):
     return {spec.split(":")[1]: spec.split(":")[0]
             for spec in flag_values(argv, "-v", "--volume") if ":" in spec}
@@ -535,7 +568,7 @@ class GreenRunTest(Fixture):
         runs = [p for p in self.root.iterdir()
                 if p.is_dir() and p.name.startswith(self.sha[:7])]
         self.assertEqual(len(runs), 1, list(self.root.iterdir()))
-        for inst in ("rust", "e2e-chromium[preview,2]"):
+        for inst in ("rust", "e2e-chromium-preview[2]"):
             line = r.lines(inst)[0]
             at = line.find(str(self.root))
             self.assertGreaterEqual(at, 0, f"no log path in {line!r}")
@@ -555,8 +588,8 @@ class GreenRunTest(Fixture):
         self.assertEqual({x["head"] for x in runs}, {self.sha})
         self.assertEqual({x["env"]["CI"] for x in runs}, {"true"})
         self.assertEqual(len({x["cwd"] for x in runs}), len(runs))
-        self.assertEqual(self.run_of("e2e-chromium[production,2]")["args"],
-                         ["production", "2"])
+        self.assertEqual(self.run_of("e2e-chromium-production[2]")["args"],
+                         ["2"])
         self.assertEqual(self.run_of("cargo-deny[tauri-shell]")["args"],
                          ["tauri-shell"])
 
@@ -594,7 +627,7 @@ class ContainerTest(Fixture):
                 self.assertEqual(flag_values(argv, "--userns"),
                                  ["keep-id:uid=1001,gid=1001"])
                 self.assertIn("1001:1001", flag_values(argv, "--user", "-u"))
-                self.assertEqual(flag_values(argv, "--cpus"), ["4"])
+                self.assertEqual(cpus_of(argv), CPUS[inst])
                 self.assertEqual(
                     [v.lower() for v in flag_values(argv, "--memory", "-m")], ["16g"])
                 env = flag_values(argv, "-e", "--env")
@@ -612,15 +645,6 @@ class ContainerTest(Fixture):
                 self.assertTrue(name.startswith("hew-ci-"), name)
                 names.append(name)
         self.assertEqual(len(set(names)), len(names), names)
-
-    def test_fast_removes_only_the_limits(self):
-        r = self.ci("--fast", "--job", "e2e-wall[preview]")
-        self.assertExit(r, 0)
-        argv = self.job_calls()["e2e-wall[preview]"]
-        self.assertEqual(flag_values(argv, "--cpus"), [])
-        self.assertEqual(flag_values(argv, "--memory", "-m"), [])
-        self.assertEqual(flag_values(argv, "--shm-size"), ["2g"])
-        self.assertIn("1001:1001", flag_values(argv, "--user", "-u"))
 
     def test_cache_volumes_persist_and_target_volumes_are_per_instance(self):
         self.assertExit(self.ci(), 0)
@@ -664,14 +688,14 @@ class FailureTest(Fixture):
                          sorted(["wasm", "rust", "release-gate"] + ADVISORY))
 
     def test_verdict_names_every_failed_gate_instance(self):
-        self.behave(**{"rust": {"exit": 1}, "e2e-chromium[production,1]": {"exit": 1},
+        self.behave(**{"rust": {"exit": 1}, "e2e-chromium-production[1]": {"exit": 1},
                        "js-audit": {"exit": 1}})
         r = self.ci()
         self.assertExit(r, 1)
         verdict = r.verdict()
         self.assertTrue(verdict.startswith("would not land:"), verdict)
         self.assertIn("rust", verdict)
-        self.assertIn("e2e-chromium[production,1]", verdict)
+        self.assertIn("e2e-chromium-production[1]", verdict)
         for inst in ("js-audit", "preview", WINDOWS, MAC, "tauri"):
             self.assertNotIn(inst, verdict)
 
@@ -724,7 +748,7 @@ class FailureTest(Fixture):
 class RetryTest(Fixture):
     def test_tests_that_passed_only_on_retry_are_named(self):
         self.behave(**{
-            "e2e-chromium[preview,2]": {"report": report(
+            "e2e-chromium-preview[2]": {"report": report(
                 ("draws a rectangle", ["passed"]),
                 ("snaps to the midpoint", ["failed", "passed"]),
                 ("is skipped", ["skipped"]))},
@@ -734,7 +758,7 @@ class RetryTest(Fixture):
         })
         r = self.ci()
         self.assertExit(r, 0)
-        self.assertStates(r, ["e2e-chromium[preview,2]", "e2e-wall[preview]"], "pass")
+        self.assertStates(r, ["e2e-chromium-preview[2]", "e2e-wall[preview]"], "pass")
         lines = r.out.splitlines()
         heads = [i for i, ln in enumerate(lines) if ln.startswith("retried:")]
         self.assertEqual(len(heads), 1, r.dump())
@@ -902,11 +926,11 @@ class SelectionTest(Fixture):
         self.assertEqual(r.verdict(), "partial run: no land verdict")
 
     def test_job_with_an_instance_id_and_repeated(self):
-        r = self.ci("--job", "e2e-chromium[production,1]", "--job", "rust")
+        r = self.ci("--job", "e2e-chromium-production[1]", "--job", "rust")
         self.assertExit(r, 0)
         self.assertEqual(self.ran(),
-                         ["e2e-chromium[production,1]", "rust", "wasm"])
-        self.assertStates(r, ["e2e-chromium[preview,1]"], "not run (not selected)")
+                         ["e2e-chromium-production[1]", "rust", "wasm"])
+        self.assertStates(r, ["e2e-chromium-preview[1]"], "not run (not selected)")
 
     def test_job_with_a_family_id(self):
         r = self.ci("--job", "e2e-wall")
@@ -958,7 +982,8 @@ class SelectionTest(Fixture):
 class SchedulingTest(Fixture):
     behavior = {k: {**BEHAVIOR.get(k, {}), "sleep": 0.8}
                 for k in ("wasm", "rust", "release-gate", "web", "tauri",
-                          "e2e-chromium", "e2e-wall", "cargo-deny", "js-audit")}
+                          "e2e-chromium-preview", "e2e-chromium-production",
+                          "e2e-wall", "cargo-deny", "js-audit")}
 
     def peak(self):
         events = []
@@ -977,28 +1002,681 @@ class SchedulingTest(Fixture):
             if x["inst"] in ADVISORY:
                 self.assertGreaterEqual(x["start"], last_gate, x["inst"])
 
-    def test_four_at_once_by_default_and_advisory_after_gates(self):
-        self.assertExit(self.ci(), 0)
+    def test_like_runner_is_four_at_once_with_advisory_after_gates(self):
+        self.assertExit(self.ci("--like-runner"), 0)
         self.assertEqual(self.peak(), 4)
         self.assert_advisory_last()
+        calls = self.job_calls()
+        self.assertEqual(sorted(calls), sorted(GATE_LINUX + ADVISORY))
+        for inst, argv in calls.items():
+            with self.subTest(inst=inst):
+                self.assertEqual(flag_values(argv, "--cpus"), ["4"])
+                self.assertEqual(
+                    [v.lower() for v in flag_values(argv, "--memory", "-m")], ["16g"])
 
-    def test_jobs_1_starts_in_manifest_order(self):
-        self.assertExit(self.ci("--jobs", "1"), 0)
+    def test_like_runner_jobs_1_starts_in_manifest_order(self):
+        self.assertExit(self.ci("--like-runner", "--jobs", "1"), 0)
         self.assertEqual(self.peak(), 1)
         self.assertEqual([x["inst"] for x in self.runs()], GATE_LINUX + ADVISORY)
 
-    def test_jobs_6(self):
-        self.assertExit(self.ci("--jobs", "6"), 0)
+    def test_like_runner_jobs_6_before_the_mode_flag(self):
+        self.assertExit(self.ci("--jobs", "6", "--like-runner"), 0)
         self.assertGreater(self.peak(), 4)
         self.assertLessEqual(self.peak(), 6)
+
+
+class Stage(Fixture):
+    """Helpers for the stage S schedule."""
+
+    def use_rows(self, rows, columns=COLUMNS):
+        self.write("scripts/ci/jobs.tsv", "".join(
+            "\t".join(r[:len(columns)]) + "\n" for r in [columns] + rows))
+        self.sha = self.commit()
+
+    def hold(self, *ids):
+        self.behave(**{i: {"hold": True} for i in ids})
+
+    def release(self):
+        (self.records / "release").touch()
+
+    def started(self, *ids):
+        return set(ids) <= set(self.ran())
+
+    def summary(self):
+        """instance -> (class, state, start, duration, cpus); None for `-`."""
+        found = self.files_named("summary.tsv")
+        self.assertEqual(len(found), 1, found)
+        rows = {}
+        for n, line in enumerate(found[0].read_text().splitlines()):
+            fields = line.split("\t")
+            self.assertEqual(len(fields), 6, f"summary.tsv line {line!r}")
+            if n == 0 and not fields[5].isdigit() and fields[5] != "-":
+                continue  # header
+            inst, cls, state, start, dur, cpus = fields
+            self.assertNotIn(inst, rows, "one line per instance")
+            rows[inst] = (cls, state,
+                          None if start == "-" else float(start),
+                          None if dur == "-" else float(dur),
+                          None if cpus == "-" else float(cpus))
+        return rows
+
+    def replay_peak(self):
+        """The highest CPU sum of Linux instances running at once, from
+        summary.tsv. An instance covers [start, start + duration)."""
+        spans = [(start, start + dur, cpus)
+                 for inst, (_, _, start, dur, cpus) in self.summary().items()
+                 if inst not in (MAC, WINDOWS) and start is not None]
+        return max(sum(c for a, b, c in spans if a <= at < b)
+                   for at, _, _ in spans)
+
+    def engine_peak(self):
+        """The same from the job processes' own times and the --cpus given."""
+        calls = self.job_calls()
+        spans = [(r["start"], r["end"], cpus_of(calls[r["inst"]]))
+                 for r in self.runs()]
+        return max(sum(c for a, b, c in spans if a <= at < b)
+                   for at, _, _ in spans)
+
+
+SLOW = {k: {**BEHAVIOR.get(k, {}), "sleep": 2.2}
+        for k in ("wasm", "rust", "release-gate", "web", "tauri",
+                  "e2e-chromium-preview", "e2e-chromium-production",
+                  "e2e-wall", "cargo-deny", "js-audit")}
+
+
+class BudgetReplayTest(Stage):
+    behavior = SLOW
+
+    def check(self, budget, *args, **env):
+        r = self.ci(*args, **env)
+        self.assertExit(r, 0)
+        summary = self.summary()
+        for inst in GATE_LINUX + ADVISORY:
+            with self.subTest(inst=inst):
+                cls, state, start, dur, cpus = summary[inst]
+                self.assertEqual(cls, "advisory" if inst in ADVISORY else "gate")
+                self.assertEqual(state, "pass")
+                self.assertIsNotNone(start)
+                self.assertGreaterEqual(dur, 1)
+                self.assertEqual(cpus, min(CPUS[inst], budget))
+                self.assertEqual(cpus_of(self.job_calls()[inst]), cpus)
+        self.assertLessEqual(self.replay_peak(), budget)
+        self.assertLessEqual(self.engine_peak(), budget)
+
+    def test_the_running_cpu_sum_never_exceeds_the_budget(self):
+        self.check(12, "--budget", "12")
+        # A budget, not a slot count: the sum is used, not left at one job.
+        self.assertGreater(self.replay_peak(), 8)
+
+    def test_the_default_budget_is_the_thread_count(self):
+        self.check(24)
+        self.assertGreater(self.replay_peak(), 16)
+
+    def test_more_than_four_instances_run_at_once(self):
+        self.check(24)
+        spans = [(r["start"], r["end"]) for r in self.runs()]
+        self.assertGreater(
+            max(sum(a <= at < b for a, b in spans) for at, _ in spans), 4)
+
+
+class BudgetScheduleTest(Stage):
+    # Three gate rows without needs: 6, 4 and 2 CPUs.
+    THREE = [row("wasm", cpus=6), row("rust", cpus=4), row("release-gate", cpus=2)]
+
+    def settle(self):
+        """Time for anything that is going to start to do so."""
+        time.sleep(2)
+
+    def test_an_instance_that_does_not_fit_is_passed_over_and_tried_again(self):
+        self.use_rows(self.THREE)
+        self.hold("wasm", "rust", "release-gate")
+        proc = self.start("--budget", "8")
+        self.wait_until(lambda: self.started("wasm", "release-gate"),
+                        "the two that fit", proc)
+        self.settle()
+        self.assertNotIn("rust", self.ran())
+        self.release()
+        self.assertExit(self.finish(proc), 0)
+        self.assertIn("rust", self.ran())
+
+    def test_manifest_order_is_start_priority(self):
+        self.use_rows([row("release-gate", cpus=8), row("wasm", cpus=8),
+                       row("rust", cpus=8)])
+        self.assertExit(self.ci("--budget", "8"), 0)
+        self.assertEqual([x["inst"] for x in self.runs()],
+                         ["release-gate", "wasm", "rust"])
+
+    def test_the_budget_defaults_to_hew_ci_threads(self):
+        self.use_rows([row("wasm", cpus=6), row("rust", cpus=6),
+                       row("release-gate", cpus=6)])
+        self.hold("wasm", "rust", "release-gate")
+        proc = self.start(HEW_CI_THREADS="12")
+        self.wait_until(lambda: self.started("wasm", "rust"), "two jobs", proc)
+        self.settle()
+        self.assertEqual(sorted(self.ran()), ["rust", "wasm"])
+        self.release()
+        self.assertExit(self.finish(proc), 0)
+
+    def test_the_thread_count_is_the_affinity_without_the_hook(self):
+        # Narrow this process's affinity, which the script inherits, to fewer
+        # CPUs than the host has: only an affinity count gives that number.
+        mine = os.sched_getaffinity(0)
+        if len(mine) < 3:
+            self.skipTest(f"needs 3 or more CPUs in the affinity, has {len(mine)}")
+        narrow = set(sorted(mine)[:2])
+        del self.env["HEW_CI_THREADS"]
+        os.sched_setaffinity(0, narrow)
+        try:
+            r = self.ci("--budget", "100000")
+        finally:
+            os.sched_setaffinity(0, mine)
+        self.assertExit(r, 2)
+        self.assertRegex(r.err, rf"\bto {len(narrow)} on this machine\b")
+
+    def test_a_host_with_fewer_than_8_threads_clips_larger_instances(self):
+        r = self.ci("--job", "rust", "--job", "wasm", HEW_CI_THREADS="4")
+        self.assertExit(r, 0)
+        calls = self.job_calls()
+        self.assertEqual(cpus_of(calls["wasm"]), 4)
+        self.assertEqual(cpus_of(calls["rust"]), 4)
+        runs = self.runs()
+        self.assertGreaterEqual(runs[1]["start"], runs[0]["end"])
+
+    def test_an_instance_larger_than_the_budget_is_clipped_to_it(self):
+        self.use_rows([row("rust", cpus=16)])
+        self.assertExit(self.ci("--budget", "8"), 0)
+        self.assertEqual(cpus_of(self.job_calls()["rust"]), 8)
+
+    def test_a_clipped_instance_is_named_once_with_both_counts(self):
+        self.use_rows([row("rust", cpus=16), row("wasm", cpus=8),
+                       row("release-gate", cpus=4)])
+        r = self.ci("--budget", "8")
+        self.assertExit(r, 0)
+        clipped = [ln for ln in r.err.splitlines() if "clipped" in ln]
+        self.assertEqual(len(clipped), 1, r.dump())
+        self.assertRegex(clipped[0], r"\brust\b.*\b16\b.*\b8\b")
+        r = self.ci("--like-runner")
+        self.assertExit(r, 0)
+        self.assertNotIn("clipped", r.err)
+
+    def test_budget_bounds_are_accepted(self):
+        for budget, env in (("8", {}), ("24", {}),
+                            ("4", {"HEW_CI_THREADS": "4"})):
+            with self.subTest(budget=budget):
+                self.assertExit(
+                    self.ci("--budget", budget, "--job", "release-gate", **env), 0)
+
+    def test_the_run_names_the_budget_at_the_start(self):
+        for args, budget in (((), 24), (("--budget", "12"), 12)):
+            with self.subTest(args=args):
+                r = self.ci(*args, "--job", "rust")
+                self.assertExit(r, 0)
+                self.assertRegex(r.both, rf"(?i)budget\b[^\n]*\b{budget}\b")
+                self.assertIn("started rust", r.err)
+                self.assertRegex(r.err, r"(?i)budget")
+                self.assertLess(r.err.lower().index("budget"),
+                                r.err.index("started rust"))
+
+
+class AdvisoryStartTest(Stage):
+    """D72: advisory instances start once every selected gate instance has
+    started or has a result, when the budget has room."""
+
+    def test_advisory_runs_while_a_gate_is_still_running(self):
+        self.hold("rust")
+        proc = self.start()
+        self.wait_until(lambda: self.started(*ADVISORY), "the advisory jobs", proc)
+        self.assertIsNone(self.run_of("rust")["end"])
+        self.release()
+        self.assertExit(self.finish(proc), 0)
+
+    def test_advisory_waits_for_a_gate_that_has_not_started(self):
+        self.hold("wasm")
+        proc = self.start()
+        self.wait_until(lambda: self.started("wasm", "rust"), "the gates", proc)
+        time.sleep(2)
+        self.assertFalse(set(ADVISORY) & set(self.ran()), self.ran())
+        self.release()
+        self.assertExit(self.finish(proc), 0)
+        self.assertTrue(self.started(*ADVISORY))
+
+    def test_advisory_does_not_jump_a_gate_that_waits_for_the_budget(self):
+        self.use_rows([row("rust", cpus=8), row("release-gate", cpus=8),
+                       row("js-audit", cls="advisory", cpus=1)])
+        self.hold("rust", "release-gate")
+        proc = self.start("--budget", "10")
+        self.wait_until(lambda: self.started("rust"), "rust", proc)
+        time.sleep(2)
+        self.assertEqual(self.ran(), ["rust"])
+        self.release()
+        self.assertExit(self.finish(proc), 0)
+
+    def test_running_advisory_and_gate_cpus_share_the_budget(self):
+        self.use_rows([row("rust", cpus=6),
+                       row("js-audit", cls="advisory", cpus=4),
+                       row("cargo-deny", cls="advisory", cpus=2)])
+        self.hold("rust", "cargo-deny")
+        proc = self.start("--budget", "8")
+        self.wait_until(lambda: self.started("rust", "cargo-deny"),
+                        "the two that fit", proc)
+        time.sleep(2)
+        self.assertNotIn("js-audit", self.ran())
+        self.release()
+        self.assertExit(self.finish(proc), 0)
+        self.assertIn("js-audit", self.ran())
+
+    def test_advisory_still_starts_after_a_failed_need(self):
+        self.behave(wasm={"exit": 1})
+        self.hold("rust")
+        proc = self.start()
+        self.wait_until(lambda: self.started(*ADVISORY), "the advisory jobs", proc)
+        self.assertIsNone(self.run_of("rust")["end"])
+        self.release()
+        r = self.finish(proc)
+        self.assertExit(r, 1)
+        self.assertStates(r, ["web"] + E2E, "not run (needs wasm)")
+        summary = self.summary()
+        for inst in ["web"] + E2E:
+            self.assertEqual(summary.get(inst, ("", "", None, None))[2:4],
+                             (None, None), inst)
+
+    def test_a_named_advisory_job_alone_starts_at_once(self):
+        for args in ((), ("--like-runner",)):
+            with self.subTest(args=args):
+                self.clear_records()
+                self.assertExit(self.ci(*args, "--job", "js-audit"), 0)
+                self.assertEqual(self.ran(), ["js-audit"])
+
+
+class ModeTest(Stage):
+    def assert_refused(self, args, *needles, **env):
+        r = self.ci(*args, **env)
+        self.assertExit(r, 2)
+        for needle in needles:
+            self.assertRegex(r.err, needle)
+        self.assertNotIn("unknown option", r.err)
+        self.assertEqual(self.ran(), [])
+        self.assertFalse([c for c in self.calls() if c[:1] == ["run"]])
+        return r
+
+    def test_jobs_needs_like_runner(self):
+        # 4 is the default number, and naming it is still an error.
+        for n in ("4", "6"):
+            with self.subTest(n=n):
+                self.assert_refused(["--jobs", n], "--jobs", "--like-runner")
+
+    def test_budget_out_of_range_names_the_range(self):
+        for value in ("7", "25"):
+            with self.subTest(value=value):
+                self.assert_refused(["--budget", value], "--budget",
+                                    r"\b8\b", r"\b24\b")
+
+    def test_budget_range_on_a_small_host(self):
+        for value in ("3", "8"):
+            with self.subTest(value=value):
+                self.assert_refused(["--budget", value], "--budget", r"\b4\b",
+                                    HEW_CI_THREADS="4")
+
+    def test_budget_and_like_runner(self):
+        for args in (["--budget", "12", "--like-runner"],
+                     ["--like-runner", "--budget", "12"]):
+            with self.subTest(args=args):
+                self.assert_refused(args, "--budget", "--like-runner")
+
+    def test_fast_was_removed(self):
+        self.assert_refused(["--fast"], "--fast", "removed", "--like-runner")
+
+    def test_a_mode_error_wins_over_list(self):
+        for args, needle in ((["--jobs", "2"], "--like-runner"),
+                             (["--fast"], "removed"),
+                             (["--budget", "99"], r"\b24\b"),
+                             (["--budget", "12", "--like-runner"], "--budget")):
+            for order in ([*args, "--list"], ["--list", *args]):
+                with self.subTest(args=order):
+                    r = self.assert_refused(order, needle)
+                    self.assertNotIn("release-gate", r.out)
+
+    def test_a_mode_error_wins_over_prune(self):
+        self.assertExit(self.ci("--job", "rust"), 0)
+        before = self.volumes()
+        self.assertTrue(before)
+        for args in (["--jobs", "2"], ["--fast"], ["--budget", "99"],
+                     ["--budget", "12", "--like-runner"]):
+            with self.subTest(args=args):
+                r = self.ci("--prune", *args)
+                self.assertExit(r, 2)
+                self.assertEqual(self.volumes(), before)
+
+    def test_help_names_the_modes(self):
+        r = self.ci("--help")
+        self.assertExit(r, 0)
+        for needle in ("--budget", "--like-runner"):
+            self.assertIn(needle, r.out)
+        self.assertRegex(r.out, "(?i)thread")
+
+    def test_list_has_a_cpus_column_in_both_modes(self):
+        # The column shows what the run gives: the manifest's cpus, or 4
+        # each under --like-runner.
+        self.assertNotEqual(set(CPUS.values()), {4})
+        for args in (["--list"], ["--list", "--like-runner"]):
+            r = self.ci(*args)
+            self.assertExit(r, 0)
+            for inst in GATE_LINUX + ADVISORY:
+                with self.subTest(args=args, inst=inst):
+                    lines = r.lines(inst)
+                    self.assertEqual(len(lines), 1, r.dump())
+                    cpus = 4 if "--like-runner" in args else CPUS[inst]
+                    self.assertRegex(lines[0][len(inst):],
+                                     rf"(?<!\S){cpus}(?!\S)")
+        self.assertEqual(self.ran(), [])
+
+    def test_an_unknown_job_lists_the_valid_ids(self):
+        r = self.ci("--job", "e2e-chromium")
+        self.assertExit(r, 2)
+        for name in ("e2e-chromium-preview", "e2e-chromium-production"):
+            self.assertIn(name, r.err)
+        self.assertEqual(self.ran(), [])
+
+    def test_named_rows_and_their_needs_under_each_mode(self):
+        for args, cpus in (((), (2, 8)), (("--like-runner",), (4, 4))):
+            with self.subTest(args=args):
+                self.clear_records()
+                r = self.ci(*args, "--job", "e2e-chromium-preview[1]")
+                self.assertExit(r, 0)
+                self.assertEqual(self.ran(), ["e2e-chromium-preview[1]", "wasm"])
+                calls = self.job_calls()
+                self.assertEqual((cpus_of(calls["e2e-chromium-preview[1]"]),
+                                  cpus_of(calls["wasm"])), cpus)
+                self.assertEqual(r.verdict(), "partial run: no land verdict")
+
+    def test_no_advisory_no_mac_and_commit_work_like_runner(self):
+        first = self.sha
+        self.write("tracked.txt", "later\n")
+        self.commit()
+        r = self.ci("--like-runner", "--no-advisory", "--no-mac", first)
+        self.assertExit(r, 0)
+        self.assertStates(r, ADVISORY, "not run (--no-advisory)")
+        self.assertStates(r, [MAC], "not run (--no-mac)")
+        self.assertEqual({x["head"] for x in self.runs()}, {first})
+
+
+class OldManifestTest(Stage):
+    """A commit before stage S has no cpus column: 4 for every row."""
+
+    def setUp(self):
+        super().setUp()
+        self.use_rows(ROWS, COLUMNS[:-1])
+
+    def test_it_runs_with_4_cpus_each(self):
+        for args in ((), ("--like-runner",)):
+            with self.subTest(args=args):
+                (self.engine_state / "calls.jsonl").unlink(missing_ok=True)
+                self.assertExit(self.ci(*args), 0)
+                calls = self.job_calls()
+                self.assertEqual(sorted(calls), sorted(GATE_LINUX + ADVISORY))
+                self.assertEqual({cpus_of(a) for a in calls.values()}, {4})
+
+    def test_the_budget_counts_4_each(self):
+        self.hold("wasm", "rust", "release-gate")
+        proc = self.start("--budget", "8")
+        self.wait_until(lambda: self.started("wasm", "rust"), "two jobs", proc)
+        time.sleep(2)
+        self.assertEqual(sorted(self.ran()), ["rust", "wasm"])
+        self.release()
+        self.assertExit(self.finish(proc), 0)
+
+    def test_list_shows_4(self):
+        r = self.ci("--list")
+        self.assertExit(r, 0)
+        self.assertRegex(r.lines("rust")[0][len("rust"):], r"(?<!\S)4(?!\S)")
+
+
+class TimeReportTest(Stage):
+    """D74."""
+
+    def time_lines(self, r):
+        """The image, gate and total lines above the verdict, in seconds."""
+        lines = [ln for ln in r.out.splitlines() if ln.strip()]
+        self.assertEqual(lines[-1], r.verdict(), "the verdict stays last")
+        found = lines[-4:-1]
+        for line, word in zip(found, ("image", "gate", "total")):
+            self.assertRegex(line, rf"(?i)^\W*{word}\b")
+        return [seconds(line) for line in found]
+
+    def test_gate_time_and_total(self):
+        self.behave(**{"js-audit": {"sleep": 5}})
+        for args in ((), ("--like-runner",)):
+            with self.subTest(args=args):
+                shutil.rmtree(self.root, ignore_errors=True)
+                r = self.ci(*args)
+                self.assertExit(r, 0)
+                _, gate, total = self.time_lines(r)
+                self.assertGreaterEqual(total, 5)
+                if args:
+                    # Advisory after the gates: the total holds its 5 s more.
+                    self.assertGreaterEqual(total - gate, 4)
+                else:
+                    self.assertGreater(total, gate)
+                summary = self.summary()
+                ends = {inst: (start + dur, cls) for inst, (cls, _, start, dur, _)
+                        in summary.items() if start is not None}
+                self.assertAlmostEqual(
+                    total, max(e for e, _ in ends.values()), delta=1)
+                self.assertAlmostEqual(
+                    gate, max(e for e, c in ends.values() if c == "gate"), delta=1)
+
+    def test_the_image_time_is_not_in_the_run_time(self):
+        self.faults(pull_delay=8)
+        r = self.ci("--job", "rust")
+        self.assertExit(r, 0)
+        image, gate, total = self.time_lines(r)
+        self.assertGreaterEqual(image, 7)
+        self.assertLess(total, 8)
+        self.assertLess(self.summary()["rust"][2], 4, "offsets count from T0")
+
+    def test_summary_is_rewritten_at_every_start_and_finish(self):
+        self.hold("wasm")
+        proc = self.start()
+
+        def state():
+            if not self.files_named("summary.tsv"):
+                return False
+            s = self.summary()
+            return ("wasm" in s and s["wasm"][2] is not None
+                    and s.get("rust", (0, 0, 0, None))[3] is not None)
+
+        self.wait_until(state, "wasm running and rust finished in summary.tsv",
+                        proc)
+        summary = self.summary()
+        for inst in ["web", "tauri"] + E2E:
+            self.assertEqual(summary[inst][2:4], (None, None), inst)
+        self.assertEqual(summary["rust"][1], "pass")
+        self.release()
+        self.assertExit(self.finish(proc), 0)
+        self.assertIsNotNone(self.summary()["wasm"][3])
+
+
+class CpusTextTest(Stage):
+    """The cpus text expand_manifest accepts is the one check-workflows.py
+    accepts: 1 to 64, digits only, no leading zero."""
+
+    def test_bad_cpus_text_is_refused_by_name(self):
+        for value in ("0", "65", "08", "064", "-1", "2.5", "four", ""):
+            with self.subTest(value=value):
+                self.clear_records()
+                self.use_rows([row("rust", cpus=value)])
+                r = self.ci("--job", "rust")
+                self.assertExit(r, 5)
+                self.assertIn(f"bad cpus {value!r}", r.err)
+                self.assertEqual(self.ran(), [])
+
+    def test_bounds_are_accepted(self):
+        for value in ("1", "64"):
+            with self.subTest(value=value):
+                self.use_rows([row("rust", cpus=value)])
+                self.assertExit(self.ci("--list"), 0)
+
+
+class InterruptSummaryTest(Stage):
+    def test_an_interrupt_leaves_nothing_running_in_the_summary(self):
+        self.hold("wasm")
+        proc = self.start()
+        self.wait_until(lambda: self.started("wasm"), "wasm starts", proc)
+        os.killpg(proc.pid, signal.SIGINT)
+        r = self.finish(proc, timeout=20)
+        self.assertIn(r.code, (130, -signal.SIGINT), r.dump())
+        summary = self.summary()
+        self.assertEqual(summary["wasm"][1], "interrupted")
+        self.assertIsNotNone(summary["wasm"][3], "a killed instance has an end")
+        for inst, (_, state, _, _, _) in summary.items():
+            with self.subTest(inst=inst):
+                self.assertNotIn(state, ("running", "waiting"))
+        self.assertEqual(summary["web"][1], "not run (interrupted)")
+
+
+class InstanceLimitTest(Stage):
+    """D75. A `sleep` function, loaded into ci-local.sh through BASH_ENV, makes
+    every poll of the deadline advance bash's clock by 200 s."""
+
+    def fast_clock(self):
+        path = self.tmp / "clock.sh"
+        path.write_text('sleep() { SECONDS=$((SECONDS + 200)); command sleep "$@"; }\n')
+        return {"BASH_ENV": str(path)}
+
+    def limited(self, inst, r):
+        self.assertExit(r, 1)
+        self.assertStates(r, [inst], "fail (timeout)")
+        line = r.lines(inst)[0]
+        return seconds(line.split("fail (timeout)", 1)[1])
+
+    def test_default_limit_is_120_minutes(self):
+        self.behave(rust={"sleep": 50})
+        took = self.limited("rust", self.ci("--job", "rust", **self.fast_clock()))
+        self.assertGreaterEqual(took, 120 * 60)
+        self.assertLess(took, 135 * 60)
+
+    def test_the_override_applies_by_default(self):
+        self.behave(rust={"sleep": 30})
+        r = self.ci("--job", "rust", HEW_CI_LIMIT_SECONDS="3")
+        self.assertLess(self.limited("rust", r), 60)
+
+    def test_a_bad_limit_falls_back_to_120_minutes_with_a_warning(self):
+        for value in ("0", "12345678", "9223372036854775808", "abc"):
+            with self.subTest(value=value):
+                r = self.ci("--job", "rust", HEW_CI_LIMIT_SECONDS=value)
+                self.assertExit(r, 0)
+                self.assertStates(r, ["rust"], "pass")
+                self.assertRegex(r.err, r"HEW_CI_LIMIT_SECONDS.*7200", r.dump())
+
+    def test_no_load_source_prints_no_busy_notice_and_no_load_line(self):
+        r = self.ci("--job", "rust", HEW_CI_LOADAVG="abc", HEW_CI_THREADS="24")
+        self.assertExit(r, 0)
+        self.assertNotIn("this machine is busy", r.both, r.dump())
+        self.assertFalse([ln for ln in r.out.splitlines() if ln.startswith("load:")],
+                         r.dump())
+        lines = [ln for ln in r.out.splitlines() if ln.strip()]
+        self.assertEqual(lines[-1], r.verdict(), r.dump())
+
+    def test_busy_notice_text_is_exact(self):
+        for load, shown in (("20", "20.0"), ("12.5", "12.5")):
+            with self.subTest(load=load):
+                r = self.ci("--job", "rust", HEW_CI_LOADAVG=load, HEW_CI_THREADS="24")
+                self.assertExit(r, 0)
+                expected = ("ci-local: this machine is busy (load " + shown +
+                            " on 24 threads); instances will run slow and may reach "
+                            "the 120-minute limit")
+                self.assertIn(expected, r.err.splitlines(), r.dump())
+
+    def test_busy_host_prints_the_notice_after_the_budget_line(self):
+        for args in ((), ("--like-runner",)):
+            with self.subTest(args=args):
+                r = self.ci(*args, "--job", "rust", HEW_CI_LOADAVG="20",
+                            HEW_CI_THREADS="24")
+                self.assertExit(r, 0)
+                notices = [ln for ln in r.err.splitlines() if "this machine is busy" in ln]
+                self.assertEqual(len(notices), 1, r.dump())
+                notice = notices[0]
+                self.assertRegex(notice, r"load 20(\.0)? on 24 threads")
+                self.assertRegex(notice, r"\b120-minute limit\b")
+                self.assertRegex(r.err, r"(?i)budget")
+                self.assertLess(r.err.lower().index("budget"), r.err.index(notice))
+                self.assertLess(r.err.index(notice), r.err.index("started rust"))
+
+    def test_half_the_threads_of_load_prints_no_notice(self):
+        r = self.ci("--job", "rust", HEW_CI_LOADAVG="12", HEW_CI_THREADS="24")
+        self.assertExit(r, 0)
+        self.assertNotIn("this machine is busy", r.both, r.dump())
+
+    def test_report_has_the_load_line_above_the_verdict(self):
+        r = self.ci(HEW_CI_LOADAVG="20")
+        self.assertExit(r, 0)
+        load = [ln for ln in r.out.splitlines()
+                if re.search(r"load: 20\.0 at the start, 20\.0 at the end", ln)]
+        self.assertEqual(len(load), 1, r.dump())
+        verdict = r.verdict()
+        lines = r.out.splitlines()
+        self.assertLess(lines.index(load[0]), lines.index(verdict), r.dump())
+        self.assertEqual([ln for ln in lines if ln.strip()][-1], verdict, r.dump())
+
+    def test_like_runner_limit_is_120_minutes(self):
+        self.behave(rust={"sleep": 50})
+        took = self.limited("rust", self.ci("--like-runner", "--job", "rust",
+                                            **self.fast_clock()))
+        self.assertGreaterEqual(took, 120 * 60)
+        self.assertLess(took, 135 * 60)
+
+    def test_the_override_applies_under_like_runner(self):
+        self.behave(rust={"sleep": 30})
+        r = self.ci("--like-runner", "--job", "rust", HEW_CI_LIMIT_SECONDS="3")
+        self.assertLess(self.limited("rust", r), 60)
+
+    def test_the_mac_leg_keeps_120_minutes(self):
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        ssh = bin_dir / "ssh"
+        # The job's connection hangs; the call that stops the job returns.
+        ssh.write_text('#!/bin/sh\ncase "$*" in *ci-local-started*) '
+                       'echo ci-local-started; exec sleep 50 ;; esac\n')
+        ssh.chmod(0o755)
+        env = {"PATH": f"{bin_dir}:{self.env['PATH']}", "HEW_CI_MAC": "mac",
+               **self.fast_clock()}
+        for args in ((), ("--like-runner",)):
+            with self.subTest(args=args):
+                took = self.limited(MAC, self.ci(
+                    *args, "--job", "determinism-platforms", **env))
+                self.assertGreaterEqual(took, 120 * 60)
+                self.assertLess(took, 135 * 60)
+
+    def test_the_mac_leg_takes_no_budget(self):
+        ssh_dir = self.tmp / "bin"
+        ssh_dir.mkdir()
+        ssh = ssh_dir / "ssh"
+        ssh.write_text('#!/bin/sh\ncase "$*" in *ci-local-started*) '
+                       'cat >/dev/null; echo ci-local-started; '
+                       f'while [ ! -e "{self.records}/release" ]; do sleep 0.1; done; '
+                       'echo ci-local-exit:0 ;; esac\n')
+        ssh.chmod(0o755)
+        self.use_rows([row("determinism-platforms", platforms="macos,windows",
+                           options="-", cpus=8),
+                       row("rust", cpus=8)])
+        proc = self.start("--budget", "8", PATH=f"{ssh_dir}:{self.env['PATH']}",
+                          HEW_CI_MAC="mac")
+        self.wait_until(lambda: self.started("rust"),
+                        "rust, beside the Mac leg", proc)
+        self.release()
+        r = self.finish(proc)
+        self.assertExit(r, 0)
+        self.assertStates(r, [MAC, "rust"], "pass")
 
 
 class UsageTest(Fixture):
     def test_usage_errors(self):
         cases = [
             ["--no-such-flag"],
-            ["--jobs", "0"], ["--jobs", "7"], ["--jobs", "two"], ["--jobs"],
-            ["--job"], ["--job", "no-such-job"], ["--job", "e2e-chromium[preview,9]"],
+            ["--like-runner", "--jobs", "0"], ["--like-runner", "--jobs", "7"],
+            ["--like-runner", "--jobs", "two"], ["--like-runner", "--jobs"],
+            ["--budget"], ["--budget", "twelve"], ["--budget", "0"],
+            ["--job"], ["--job", "no-such-job"], ["--job", "e2e-chromium-preview[9]"],
             ["--job", "js-audit", "--no-advisory"],
             ["--job", "cargo-deny[workspace]", "--no-advisory"],
             ["--prune", "--fast"], ["--prune", "HEAD"], ["--no-mac", "--prune"],

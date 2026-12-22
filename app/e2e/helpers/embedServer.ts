@@ -111,7 +111,7 @@ export function requireBundle(): void {
   if (!files.every((name) => existsSync(`${BUNDLE}${name}`))) {
     throw new Error(
       `the viewer bundle is missing from ${BUNDLE}: run \`pnpm --dir app build:viewer\` first. ` +
-        '(CI builds it in the e2e-chromium job before the specs run.)',
+        '(CI builds it in the e2e-chromium jobs before the specs run.)',
     )
   }
 }

@@ -4,9 +4,12 @@ web	Set up JS toolchain
 tauri	System libs (Tauri)
 tauri	Set up JS toolchain
 replay	Setup Node
-e2e-chromium	Set up JS toolchain
-e2e-chromium	Install Playwright browsers
-e2e-chromium	Install poppler (PDF render check)
+e2e-chromium-preview	Set up JS toolchain
+e2e-chromium-preview	Install Playwright browsers
+e2e-chromium-preview	Install poppler (PDF render check)
+e2e-chromium-production	Set up JS toolchain
+e2e-chromium-production	Install Playwright browsers
+e2e-chromium-production	Install poppler (PDF render check)
 e2e-wall	Set up JS toolchain
 e2e-wall	Install Playwright browsers
 e2e-visual	Set up JS toolchain

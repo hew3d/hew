@@ -138,6 +138,30 @@ test('a sceneless .skp saved with the axes hidden opens with them hidden', async
   expect(await axesMenuItemText(page)).not.toContain('\u2713')
 })
 
+/** The camera once it has stopped. An orbit coasts on under inertia for a
+ * number of rendered frames, not for a fixed time, and the app renders only
+ * while something is moving, so wait until no frame has been drawn over
+ * several animation frames. */
+async function restingCamera(page: Page) {
+  return page.evaluate(() => new Promise<ReturnType<NonNullable<typeof window.__hew_test>['getCameraState']>>((done, fail) => {
+    let drawn = -1
+    let idle = 0
+    const tick = (): void => {
+      try {
+        const now = window.__hew_test!.frameCount()
+        idle = now === drawn ? idle + 1 : 0
+        drawn = now
+        if (idle >= 5) done(window.__hew_test!.getCameraState())
+        else requestAnimationFrame(tick)
+      } catch (err) {
+        // A throw inside a frame callback would otherwise leave the promise pending forever.
+        fail(err)
+      }
+    }
+    requestAnimationFrame(tick)
+  }))
+}
+
 test('a sceneless .skp opens at the view saved in the file, and stays clean', async ({ page }) => {
   await boot(page)
   await openViaMenu(page, 'box.skp', fixture(BOX))
@@ -150,8 +174,7 @@ test('a sceneless .skp opens at the view saved in the file, and stays clean', as
   await page.mouse.move(cx + 160, cy + 60, { steps: 8 })
   await page.mouse.up({ button: 'middle' })
   for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 240)
-  await page.waitForTimeout(800)
-  const left = await page.evaluate(() => window.__hew_test!.getCameraState()!)
+  const left = (await restingCamera(page))!
   await page.keyboard.press('ControlOrMeta+s')
   const saveAnyway = page.getByRole('button', { name: /^save( anyway)?$/i })
   await page.waitForTimeout(500)

@@ -3291,6 +3291,13 @@ describe('App — unified Open dialog', () => {
             vi.useRealTimers()
             await land()
           }
+          // The revert's recovery clears run after its toast. Let them finish before arming the
+          // fake clock: a clear that starts after the next change cancels that change's tick.
+          for (let stable = 0; stable < 2; ) {
+            const seen = recoveryState.clear.mock.calls.length
+            await settleAWhile()
+            stable = recoveryState.clear.mock.calls.length === seen ? stable + 1 : 0
+          }
           // The same change, once the open has landed, is autosaved.
           vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
           dirtyIt()

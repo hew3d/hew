@@ -31,9 +31,23 @@ const OUT_DIR = fileURLToPath(new URL('../.generated/future-fixtures/', import.m
 
 let generated = false
 
-/** Writes the fixtures if they are not all on disk; returns the directory. */
+/**
+ * Writes the fixtures if they are not all on disk; returns the directory. With
+ * HEW_FUTURE_FIXTURES=prebuilt (set by scripts/ci/e2e-run-shard.sh, where the
+ * fixture job wrote them) it never runs cargo: it only checks that the files
+ * are there, and throws naming any that are missing.
+ */
 export function ensureFutureFixtures(): string {
   const complete = FUTURE_FIXTURES.every((name) => existsSync(resolve(OUT_DIR, `${name}.hew`)))
+  if (process.env.HEW_FUTURE_FIXTURES === 'prebuilt') {
+    const missing = FUTURE_FIXTURES.filter((name) => !existsSync(resolve(OUT_DIR, `${name}.hew`)))
+    if (missing.length > 0) {
+      throw new Error(
+        `HEW_FUTURE_FIXTURES=prebuilt, but ${OUT_DIR} lacks ${missing.map((n) => `${n}.hew`).join(', ')}`,
+      )
+    }
+    return OUT_DIR
+  }
   if (generated && complete) return OUT_DIR
   const run = spawnSync(
     'cargo',

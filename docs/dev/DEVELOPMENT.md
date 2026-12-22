@@ -63,7 +63,9 @@ run the app.
 
 While you work, run the tests for what you touched. One lane of
 `scripts/verify.sh` (`rust`, `web`, `tauri`, `wasm`, `gate`, `wall`)
-counts as such a test.
+counts as such a test. The `rust` lane takes a part as a second argument
+(`workspace`, `kernel`, `preview`, `plugin-host`) and then runs only that
+part; the pipeline runs the four as separate jobs.
 
 Before a change merges, run the quick check once, on the change's branch:
 
@@ -77,10 +79,14 @@ finds nothing to check.
 
 The pipeline is the full gate. It runs the checks in `scripts/verify.sh`,
 the replay corpus, the whole browser suite and the cross-platform
-determinism checks, in about half an hour. `scripts/verify.sh` with no
-lane and `scripts/verify-full.sh` run most of that locally in one
-sitting; `verify-full.sh` runs a smoke set of browser specs unless given
-`--full-e2e`. Nothing requires either. Run one when you want the whole
+determinism checks. Each job runs on its own runner, so a run takes as
+long as its longest chain of jobs: the kernel build, then one shard of the
+browser suite. `scripts/verify.sh` with no lane and
+`scripts/verify-full.sh` run most of that locally in one sitting;
+`verify-full.sh` runs a smoke set of browser specs unless given
+`--full-e2e`. `scripts/ci-local.sh` runs the pipeline's own Linux jobs in
+containers on a Linux machine (see "The pipeline on a Linux machine"
+below). Nothing requires any of the three. Run one when you want the whole
 answer before the pipeline gives it.
 
 If a check fails, find out why before running it again. Rerun the one
@@ -103,7 +109,7 @@ builds: the specs listed in `scripts/e2e-smoke-specs.txt`, the Preview wall
 spec, and every spec file the branch changed.
 
 The whole chromium suite is CI's job. It is serial by design and takes well
-over an hour on one machine; CI spreads it over eight runners and blocks the
+over an hour on one machine; CI spreads it over thirteen runners and blocks the
 merge on it. The maintainer may run it locally when they want the whole
 answer before the pipeline gives it, which is worth the wait for a wide
 change (the input pipeline, the tool state machines, the test harness, a
@@ -122,6 +128,60 @@ three.js or Playwright — CI has the last word. The gate also skips the
 non-blocking webkit run (nightly in CI) and the Desktop E2E workflow
 (tauri-driver cannot drive the macOS WKWebView). The header of
 `scripts/verify-full.sh` carries the full rationale.
+
+### The pipeline on a Linux machine
+
+`scripts/ci-local.sh` runs the pipeline's Linux jobs for one commit and
+says whether that commit would land:
+
+```sh
+scripts/ci-local.sh            # HEAD
+scripts/ci-local.sh 3b870bd5   # any commit
+```
+
+It tests a shallow clone of the commit, never the working tree. Each job
+runs in its own container from the image in `scripts/ci/Containerfile`,
+and calls the same script the workflow calls, `scripts/ci/jobs/<job>.sh`.
+`scripts/ci/jobs.tsv` lists the jobs, what each needs and how many CPUs it
+gets; `scripts/ci/check-workflows.py` fails when that file and the
+workflows disagree. The run covers every Linux gate job, the visual
+goldens included, and the advisory jobs (the audits and Desktop E2E),
+which never change the verdict. It needs podman, bash 5, git, `flock` and
+python3 with PyYAML.
+
+The output is one line per job instance (`pass`, `fail`, or `not run` with
+the reason), the tests that passed only on a retry, the image, gate and
+total times, the load at the start and the end, and one verdict line:
+`would land`, `would land, unverified: ...` or `would not land: ...`. Logs
+and reports go under `~/.local/state/hew/ci-local/`.
+
+The macOS half of the determinism check runs on a Mac over ssh when
+`HEW_CI_MAC` names one, in the environment or in
+`~/.config/hew/ci-local.env`. Without it that instance is `not run` and
+the verdict lists it as unverified. The Windows half always prints
+`not run (no Windows machine)`.
+
+A default run takes every thread of the machine. Jobs start when their
+CPUs fit in a budget equal to the thread count, in the order of the
+manifest. Its run time has not been measured on a machine with nothing
+else building; the work measures at roughly 1,100 to 1,250 thread-minutes,
+which is close to an hour on 24 threads. On a machine that is building
+other things it takes much longer, and the run says so at the start. An
+instance that runs for 120 minutes is stopped and reported
+`fail (timeout)`: that is a limit on hangs, and on a busy machine it does
+not mean a check failed.
+
+| Option | Effect |
+|---|---|
+| `--job <id>` | Run one job or one instance, such as `rust` or `'e2e-chromium-preview[3]'`, and what it needs. Repeatable. Prints no verdict. |
+| `--list` | Print every instance with its class, platform and CPUs. |
+| `--budget N` | Use N CPUs in place of the thread count. |
+| `--like-runner` | Imitate the hosted runners: four instances at once, 4 CPUs each. `--jobs N` changes four to 1 through 6. |
+| `--no-mac`, `--no-advisory` | Skip the Mac instance, or the advisory jobs. |
+| `--prune` | Delete the build-cache volumes and kept workspaces. |
+
+Only the maintainer starts a run; agents run it when asked. A failed
+instance keeps its workspace, and its path is printed.
 
 ## 2. Repository layout
 
@@ -184,6 +244,9 @@ docs/                 architecture, file format spec, roadmap, this guide
 scripts/              verify.sh (the pipeline's checks, runnable locally),
                       verify-changed.sh (the check to run before a change
                       merges), verify-full.sh (the fullest local run),
+                      ci-local.sh (the pipeline's Linux jobs in containers),
+                      ci/ (the job scripts, the job manifest and its
+                      checker, the runner image),
                       check-catalogs.sh (message catalogs in sync),
                       relay-contract.sh (relay conformance, both servers)
 brand/                logo, mark, and icon assets
@@ -292,8 +355,9 @@ is on `ready`, so a list filtered to `main` does not show it.
 `hew-app-beta`, separate from the release app at app.hew3d.com. The
 `deploy-beta` job in `.github/workflows/ci.yml` deploys it on a direct push
 to `main`, and on a push to `ready` once `land` has moved `main`, after the
-twelve gate jobs (`wasm`, `rust`, `release-gate`, `web`, `tauri`, `replay`,
-`e2e-chromium`, `e2e-wall`, `e2e-visual`, `relay-contract`,
+fourteen gate jobs (`wasm`, `future-fixtures`, `rust`, `release-gate`,
+`web`, `tauri`, `replay`, `e2e-chromium-preview`,
+`e2e-chromium-production`, `e2e-wall`, `e2e-visual`, `relay-contract`,
 `bug-intake-tests`, `wasm-release`) are green. Builds that deploy there set `HEW_BETA_SHA`, which switches on the in-app beta cues and
 the "Hew Beta" PWA name. Releases, local builds, E2E builds and the
 self-hosting tarball never set it. It does not change the version: the
