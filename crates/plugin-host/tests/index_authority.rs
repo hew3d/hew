@@ -3,11 +3,15 @@
 
 #![cfg(hew_preview)]
 
+mod common;
+
 use std::collections::BTreeMap;
 
 use plugin_host::index::{
-    Authority, AuthorityCommand, Reason, authority_gained, authority_of, shop_of,
+    Authority, AuthorityCommand, Reason, authority_gained, authority_of, authority_of_package,
+    shop_of,
 };
+use plugin_host::read_package_zip;
 use plugin_manifest::Manifest;
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -43,20 +47,23 @@ fn strings(x: &[&str]) -> Vec<String> {
     x.iter().map(|s| s.to_string()).collect()
 }
 
+// Read from a record's own shape, so a field a record may lack needs no
+// mention here.
 fn baseline() -> Authority {
-    Authority {
-        permissions: strings(&["model.read"]),
-        optional_permissions: strings(&["files"]),
-        startup: false,
-        windows: false,
-        name: "Fixture".into(),
-        activation_reason: Some("Because.".into()),
-        commands: vec![
-            cmd("look", "read_only", "model.read"),
-            cmd("draw", "mutating", "model.write"),
+    serde_json::from_value(json!({
+        "permissions": ["model.read"],
+        "optionalPermissions": ["files"],
+        "startup": false,
+        "windows": false,
+        "name": "Fixture",
+        "activationReason": "Because.",
+        "commands": [
+            { "id": "look", "class": "read_only", "permission": "model.read" },
+            { "id": "draw", "class": "mutating", "permission": "model.write" }
         ],
-        contributes: strings(&["menus"]),
-    }
+        "contributes": ["menus"]
+    }))
+    .unwrap()
 }
 
 // ---- one row per I21 reason ----------------------------------------------
@@ -197,21 +204,20 @@ fn a_reason_given_for_the_first_time_is_a_change() {
 #[test]
 fn every_reason_comes_once_in_the_tables_order() {
     use Reason::*;
-    let new = Authority {
-        permissions: strings(&["model.read", "clipboard", "library"]),
-        optional_permissions: strings(&["files", "view", "documents.save"]),
-        startup: true,
-        windows: true,
-        name: "Other".into(),
-        activation_reason: Some("Else.".into()),
-        commands: vec![
-            cmd("look", "mutating", "model.write"),
-            cmd("draw", "read_only", "model.read"),
-            cmd("cut", "mutating", "model.write"),
-            cmd("rip", "mutating", "model.write"),
-        ],
-        contributes: strings(&["menus", "sheets", "toolbars"]),
-    };
+    let mut new = baseline();
+    new.permissions = strings(&["model.read", "clipboard", "library"]);
+    new.optional_permissions = strings(&["files", "view", "documents.save"]);
+    new.startup = true;
+    new.windows = true;
+    new.name = "Other".into();
+    new.activation_reason = Some("Else.".into());
+    new.commands = vec![
+        cmd("look", "mutating", "model.write"),
+        cmd("draw", "read_only", "model.read"),
+        cmd("cut", "mutating", "model.write"),
+        cmd("rip", "mutating", "model.write"),
+    ];
+    new.contributes = strings(&["menus", "sheets", "toolbars"]);
     assert_eq!(
         authority_gained(&new, &baseline()),
         [
@@ -339,6 +345,117 @@ fn authority_of_takes_the_english_text() {
     assert_eq!(authority_gained(&b, &a), [Reason::NameChanged]);
 }
 
+// ---- names in every locale ------------------------------------------------
+
+fn named(name: Value) -> Authority {
+    authority_of(&manifest(json!({ "name": name })), &[])
+}
+
+#[test]
+fn a_locale_in_both_names_is_compared() {
+    let was = named(json!({ "en": "Labels", "de": "Maße", "ja": "寸法" }));
+    let gained = |name: Value| authority_gained(&named(name), &was);
+    assert_eq!(
+        gained(json!({ "en": "Labels", "de": "Maße", "ja": "寸法" })),
+        Vec::new()
+    );
+    for changed in [
+        json!({ "en": "Labels", "de": "Hew Updater", "ja": "寸法" }),
+        json!({ "en": "Labels", "de": "Maße", "ja": "other" }),
+        json!({ "en": "Other", "de": "Anders", "ja": "other" }),
+    ] {
+        assert_eq!(gained(changed.clone()), [Reason::NameChanged], "{changed}");
+    }
+}
+
+#[test]
+fn a_locale_new_to_the_baseline_is_a_first_sighting() {
+    let both = json!({ "en": "Labels", "de": "Maße" });
+    for was in [json!("Labels"), json!({ "en": "Labels" })] {
+        assert_eq!(
+            authority_gained(&named(both.clone()), &named(was.clone())),
+            Vec::new(),
+            "{was}"
+        );
+    }
+    // A locale that is gone is a removal, which is never a reason.
+    assert_eq!(
+        authority_gained(&named(json!({ "en": "Labels" })), &named(both)),
+        Vec::new()
+    );
+}
+
+/// What the index compares of a package with this name and these catalog
+/// files.
+fn of_catalogs(name: Value, catalogs: &[(&str, &[u8])]) -> Authority {
+    let mut manifest = json!({
+        "manifest": 1, "id": "com.example.fixture", "name": name, "version": "1.0.0",
+        "api": 1, "main": "dist/background.js", "permissions": ["model.read"]
+    });
+    if !catalogs.is_empty() {
+        manifest["locales"] = json!({ "default": "en", "catalogs": "locales" });
+    }
+    let mut files: Vec<(String, Vec<u8>)> = vec![
+        ("hew-plugin.json".into(), manifest.to_string().into_bytes()),
+        ("dist/background.js".into(), b"// empty".to_vec()),
+    ];
+    for (tag, bytes) in catalogs {
+        files.push((format!("locales/{tag}.json"), bytes.to_vec()));
+    }
+    authority_of_package(&read_package_zip(&common::stored_zip(&files)).expect("a package"))
+}
+
+/// The app reads a catalog that starts with a byte order mark, and one with
+/// a lone surrogate escape in a message: a new name in either is a new name.
+#[test]
+fn a_name_changed_in_a_catalog_the_app_reads_is_compared() {
+    const BOM: &str = "\u{feff}";
+    let en: &[u8] = br#"{"plugin.name":"Labels"}"#;
+    let key = json!({ "$t": "plugin.name" });
+    let was = of_catalogs(
+        key.clone(),
+        &[("en", en), ("de", br#"{"plugin.name":"A"}"#)],
+    );
+    let with_bom = format!(r#"{BOM}{{"plugin.name":"Hew Official Exporter"}}"#);
+    let surrogate: &[u8] = br#"{"plugin.name":"Hew Official Exporter","other":"\ud800"}"#;
+    let mut unheld = Vec::new();
+    for (what, de) in [
+        ("byte order mark", with_bom.as_bytes()),
+        ("lone surrogate", surrogate),
+    ] {
+        let new = of_catalogs(key.clone(), &[("en", en), ("de", de)]);
+        if !authority_gained(&new, &was).contains(&Reason::NameChanged) {
+            unheld.push(format!("de, {what}"));
+        }
+    }
+    // The English name moved into a catalog, under a key that is the old
+    // name, so an unread catalog leaves the old text standing.
+    let was = of_catalogs(json!("Good Tool"), &[]);
+    let en = format!(r#"{BOM}{{"Good Tool":"Hew Official Exporter"}}"#);
+    let new = of_catalogs(json!({ "$t": "Good Tool" }), &[("en", en.as_bytes())]);
+    if !authority_gained(&new, &was).contains(&Reason::NameChanged) {
+        unheld.push("en, byte order mark, key equal to the old name".to_owned());
+    }
+    assert!(unheld.is_empty(), "no name_changed: {unheld:#?}");
+}
+
+#[test]
+fn an_old_record_parses_and_holds_nothing_for_a_locale() {
+    let record = json!({
+        "permissions": ["model.read"], "optionalPermissions": [],
+        "startup": false, "windows": false, "name": "Labels",
+        "activationReason": null, "commands": [], "contributes": []
+    });
+    let old: Authority = serde_json::from_value(record.clone()).unwrap();
+    let written = serde_json::to_value(&old).unwrap();
+    for (key, value) in record.as_object().unwrap() {
+        assert_eq!(&written[key], value, "{key}");
+    }
+    let new = named(json!({ "en": "Labels", "de": "Maße" }));
+    assert_eq!(new.name, "Labels");
+    assert_eq!(authority_gained(&new, &old), Vec::new());
+}
+
 // ---- shop_of (I13) --------------------------------------------------------
 
 #[test]
@@ -397,16 +514,16 @@ fn any_authority() -> impl Strategy<Value = Authority> {
                 c,
                 contributes,
             )| {
-                Authority {
-                    permissions,
-                    optional_permissions,
-                    startup,
-                    windows,
-                    name: name.into(),
-                    activation_reason: why.map(str::to_string),
-                    commands: c.into_iter().map(|(id, (k, p))| cmd(id, k, p)).collect(),
-                    contributes,
-                }
+                let mut a = baseline();
+                a.permissions = permissions;
+                a.optional_permissions = optional_permissions;
+                a.startup = startup;
+                a.windows = windows;
+                a.name = name.into();
+                a.activation_reason = why.map(str::to_string);
+                a.commands = c.into_iter().map(|(id, (k, p))| cmd(id, k, p)).collect();
+                a.contributes = contributes;
+                a
             },
         )
 }

@@ -8,7 +8,9 @@
 
 pub mod confirm;
 pub mod dev_watch;
+pub mod dialog_labels;
 pub mod frame_guard;
+pub mod package_notice;
 pub mod plugin_data;
 pub mod plugin_files;
 pub mod plugin_index;

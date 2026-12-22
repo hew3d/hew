@@ -21,7 +21,11 @@ use std::sync::{Mutex, PoisonError};
 use plugin_manifest::EXECUTABLE_EXTENSIONS;
 use tauri::Manager;
 
-use super::plugins::{check_id, check_window, now_ms, refusal};
+use super::dialog_labels::DialogLabels;
+use super::plugins::{
+    check_id, check_window, now_ms, refusal, window_words, PluginState, ShellError,
+};
+use plugin_host::Words;
 
 /// How long a pick may be written to.
 pub const PICK_TTL_MS: u64 = 5 * 60 * 1000;
@@ -78,22 +82,22 @@ impl SavePicks {
     }
 }
 
-fn save_failed() -> String {
+fn save_failed() -> ShellError {
     refusal("save_failed", "The file could not be saved.")
 }
 
-fn too_large() -> String {
+fn too_large() -> ShellError {
     refusal("files_too_large", "A file is too large.")
 }
 
-fn extension_refused() -> String {
+fn extension_refused() -> ShellError {
     refusal(
         "files_extension_refused",
         "That kind of file is not one of the named formats.",
     )
 }
 
-fn read_failed() -> String {
+fn read_failed() -> ShellError {
     refusal("files_read_failed", "A picked file could not be read.")
 }
 
@@ -110,7 +114,7 @@ pub fn write_picked(
     id: &str,
     bytes: &[u8],
     now_ms: u64,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     write_picked_with(label, picks, id, bytes, now_ms, write_export)
 }
 
@@ -122,7 +126,7 @@ fn write_picked_with(
     bytes: &[u8],
     now_ms: u64,
     write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_window(label)?;
     let path = picks
         .lock()
@@ -278,7 +282,7 @@ pub(super) fn sanitize_name(given: &str) -> String {
 pub fn read_picked(
     paths: &[PathBuf],
     extensions: &[String],
-) -> Result<Vec<(String, Vec<u8>)>, String> {
+) -> Result<Vec<(String, Vec<u8>)>, ShellError> {
     if paths.len() > MAX_OPEN_FILES {
         return Err(refusal("files_too_many", "Too many files were picked."));
     }
@@ -369,14 +373,43 @@ pub struct SavePicked {
     name: String,
 }
 
-/// A panel's title as shown: cleaned, or the plugin's id.
-fn panel_title(title: &str, id: &str) -> String {
-    let cleaned = plugin_host::clean_text(title, MAX_TITLE_CHARS);
-    if cleaned.is_empty() {
-        id.to_string()
-    } else {
-        cleaned
-    }
+/// Which panel the page asks for. The page names a kind and never words.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelKind {
+    Save,
+    Open,
+    OpenMany,
+}
+
+/// A panel's title: the shell's words for `kind` in `locale`, with the name
+/// the store holds for plugin `id` (its id when there is no record to
+/// read), cleaned.
+pub(super) fn panel_title(state: &PluginState, locale: &str, kind: PanelKind, id: &str) -> String {
+    let name = state
+        .dir()
+        .ok()
+        .and_then(|dir| {
+            let _store = state.store_lock();
+            plugin_host::store::installed(dir, id).ok()
+        })
+        .map_or_else(
+            || id.to_string(),
+            |(_, manifest)| plugin_host::display_name(&manifest),
+        );
+    let key = match kind {
+        PanelKind::Save => "panel.save",
+        PanelKind::Open => "panel.open",
+        PanelKind::OpenMany => "panel.open_many",
+    };
+    let title = DialogLabels::for_locale(locale).say(key, &[("name", &name)]);
+    plugin_host::clean_text(&title, MAX_TITLE_CHARS)
+}
+
+/// [`panel_title`] for the panel over `window`.
+fn window_title(window: &tauri::WebviewWindow, kind: PanelKind, id: &str) -> String {
+    let (locale, _) = window_words(window);
+    panel_title(&window.state::<PluginState>(), &locale, kind, id)
 }
 
 /// Shows the save panel for plugin `id` and records the path the person
@@ -385,10 +418,10 @@ fn panel_title(title: &str, id: &str) -> String {
 pub async fn plugin_pick_save(
     window: tauri::WebviewWindow,
     id: String,
-    title: String,
+    kind: PanelKind,
     suggested_name: String,
     formats: Vec<SaveFormat>,
-) -> Result<Option<SavePicked>, String> {
+) -> Result<Option<SavePicked>, ShellError> {
     check_window(window.label())?;
     check_id(&id)?;
     if !(1..=MAX_SAVE_FORMATS).contains(&formats.len()) {
@@ -398,7 +431,7 @@ pub async fn plugin_pick_save(
         return Err(extension_refused());
     }
     let request = crate::save_panel::PanelRequest {
-        title: panel_title(&title, &id),
+        title: window_title(&window, kind, &id),
         default_name: sanitize_name(&suggested_name),
         formats: formats
             .into_iter()
@@ -453,7 +486,7 @@ pub async fn plugin_pick_save(
 pub async fn plugin_write_picked(
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_window(window.label())?;
     let id = request
         .headers()
@@ -482,10 +515,9 @@ pub async fn plugin_write_picked(
 pub async fn plugin_pick_open(
     window: tauri::WebviewWindow,
     id: String,
-    title: String,
+    kind: PanelKind,
     formats: Vec<OpenFormat>,
-    multiple: bool,
-) -> Result<tauri::ipc::Response, String> {
+) -> Result<tauri::ipc::Response, ShellError> {
     use tauri_plugin_dialog::DialogExt;
     check_window(window.label())?;
     check_id(&id)?;
@@ -510,10 +542,10 @@ pub async fn plugin_pick_open(
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title(panel_title(&title, &id))
+        .set_title(window_title(&window, kind, &id))
         .add_filter(filter, &shown);
     let reply = tauri::async_runtime::spawn_blocking(move || {
-        let picked = if multiple {
+        let picked = if matches!(kind, PanelKind::OpenMany) {
             dialog.blocking_pick_files()
         } else {
             dialog.blocking_pick_file().map(|file| vec![file])
@@ -532,11 +564,11 @@ pub async fn plugin_pick_open(
     Ok(tauri::ipc::Response::new(reply))
 }
 
-fn clipboard_unavailable() -> String {
+fn clipboard_unavailable() -> ShellError {
     refusal("clipboard_unavailable", "The clipboard could not be used.")
 }
 
-fn clipboard_too_large() -> String {
+fn clipboard_too_large() -> ShellError {
     refusal("clipboard_too_large", "The clipboard text is over 1 MiB.")
 }
 
@@ -546,7 +578,7 @@ fn clipboard_too_large() -> String {
 pub async fn plugin_clipboard_read(
     window: tauri::WebviewWindow,
     id: String,
-) -> Result<String, String> {
+) -> Result<String, ShellError> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     check_window(window.label())?;
     check_id(&id)?;
@@ -570,7 +602,7 @@ pub async fn plugin_clipboard_write(
     window: tauri::WebviewWindow,
     id: String,
     text: String,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     check_window(window.label())?;
     check_id(&id)?;
@@ -641,7 +673,7 @@ mod tests {
     }
 
     /// That a refusal is `name`, and tells the plugin nothing of the disk.
-    fn assert_refused<T: std::fmt::Debug>(result: Result<T, String>, name: &str) {
+    fn assert_refused<T: std::fmt::Debug>(result: Result<T, ShellError>, name: &str) {
         let error = result.expect_err(name);
         assert!(
             error.starts_with(&format!("{name}: ")),

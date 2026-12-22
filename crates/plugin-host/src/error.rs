@@ -1,6 +1,16 @@
 //! Why an install, or an operation on an installed plugin, was refused.
 
 use plugin_manifest::ManifestError;
+use serde_json::{Value, json};
+
+/// A refusal as it crosses to the page: the name, the values its message
+/// needs, and today's English. The app words it from the first two.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ErrorReport {
+    pub name: &'static str,
+    pub args: Value,
+    pub detail: String,
+}
 
 /// Why an install, or an operation on an installed plugin, was refused.
 /// [`InstallError::name`] is the snake_case refusal name every host
@@ -136,6 +146,52 @@ impl InstallError {
         }
     }
 
+    /// The refusal as the page receives it.
+    pub fn report(&self) -> ErrorReport {
+        ErrorReport {
+            name: self.name(),
+            args: self.args(),
+            detail: self.explanation(),
+        }
+    }
+
+    /// The values the app's message for this refusal needs.
+    pub fn args(&self) -> Value {
+        use InstallError as E;
+        match self {
+            E::Manifest(ManifestError::UnsupportedApi(api)) => {
+                json!({ "api": api, "supported": plugin_manifest::SUPPORTED_API })
+            }
+            E::Manifest(ManifestError::UnsupportedManifestVersion(version)) => {
+                json!({ "version": version, "supported": plugin_manifest::MANIFEST_VERSION })
+            }
+            E::HewVersionUnsupported { required, running } => {
+                json!({ "required": required, "running": running })
+            }
+            E::DependencyMissing(names) | E::DependencyCycle(names) => json!({ "names": names }),
+            E::NotInstalled(id)
+            | E::NoPreviousVersion(id)
+            | E::NoReviewPending(id)
+            | E::FolderIdChanged(id)
+            | E::ReservedId(id) => json!({ "id": id }),
+            E::InstalledUnreadable { id, reason } => json!({ "id": id, "reason": reason }),
+            E::CommandNameTaken(name) => json!({ "command": crate::clean_text(name, 256) }),
+            E::FolderMissing(path) => json!({ "path": crate::clean_text(path, 512) }),
+            E::PackagePathInvalid(path) | E::ManifestFileMissing(path) => json!({ "path": path }),
+            E::Blocked(reason) => json!({ "reason": crate::clean_text(reason, 500) }),
+            E::Io(why) => json!({ "why": why }),
+            E::PackageUnreadable(_) => json!({ "why": "unreadable" }),
+            E::PackageTooLarge => json!({
+                "files": crate::MAX_PACKAGE_ENTRIES,
+                "file_mb": crate::MAX_ENTRY_BYTES >> 20,
+                "total_mb": crate::MAX_PACKAGE_BYTES >> 20,
+            }),
+            E::StorageQuota => json!({ "limit_mb": MAX_STORAGE_BYTES >> 20 }),
+            E::DataQuota => json!({ "limit_mb": MAX_PLUGIN_DATA_BYTES >> 20 }),
+            _ => json!({}),
+        }
+    }
+
     /// [`InstallError::explanation`] for a failure while reading a folder
     /// Hew watches. Where the plain text tells the person to install again
     /// or says "package", this says what is true of a folder: fixing the
@@ -186,7 +242,7 @@ impl InstallError {
                 "This plugin needs Hew {required}, and this is Hew {running}."
             ),
             InstallError::DependencyMissing(ids) => format!(
-                "This needs other plugins first, or other plugins still need it: {}.",
+                "This needs other plugins first: {}.",
                 ids.join(", ")
             ),
             InstallError::DependencyCycle(ids) => format!(

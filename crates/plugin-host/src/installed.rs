@@ -2,7 +2,7 @@
 //! the checks an install makes against what is already installed.
 
 use crate::InstallError;
-use plugin_manifest::{Manifest, PermissionName};
+use plugin_manifest::{Manifest, PermissionName, Requirement};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The `installed.json` format this build writes and reads. A record with
@@ -88,10 +88,20 @@ impl Installed {
             Some(s) => return Err(unreadable(format!("record format {s}"))),
             None => return Err(unreadable("no record format".to_string())),
         }
-        let installed: Installed =
+        let mut installed: Installed =
             serde_json::from_value(value).map_err(|e| unreadable(e.to_string()))?;
         if installed.id != id {
             return Err(unreadable(format!("it names \"{}\"", installed.id)));
+        }
+        // An earlier build granted `network:` permissions, which Hew does
+        // not have.
+        let held = installed.grant.len() + installed.optional_granted.len();
+        installed.grant.retain(|p| !crate::consent::is_network(p));
+        installed
+            .optional_granted
+            .retain(|p| !crate::consent::is_network(p));
+        if held != installed.grant.len() + installed.optional_granted.len() {
+            eprintln!("plugin {id}: dropped a stored network permission grant");
         }
         Ok(installed)
     }
@@ -119,6 +129,14 @@ pub fn check_source_id(manifest: &Manifest, source: &InstallSource) -> Result<()
     Ok(())
 }
 
+/// Whether one of `installed` is the plugin `required` names, at a version
+/// its range admits.
+pub(crate) fn requirement_met(required: &Requirement, installed: &[(Installed, Manifest)]) -> bool {
+    installed
+        .iter()
+        .any(|(i, _)| i.id == required.id && required.range.matches(&i.version))
+}
+
 /// The install's `requires` against what is installed: every required id
 /// must be installed in a version its range admits (`dependency_missing`,
 /// listing each as `id range`), and the `requires` graph over the
@@ -132,11 +150,7 @@ pub fn check_requires(
     let missing: Vec<String> = manifest
         .requires
         .iter()
-        .filter(|r| {
-            !installed
-                .iter()
-                .any(|(i, _)| i.id == r.id && r.range.matches(&i.version))
-        })
+        .filter(|r| !requirement_met(r, installed))
         .map(|r| format!("{} {}", r.id, r.range))
         .collect();
     if !missing.is_empty() {

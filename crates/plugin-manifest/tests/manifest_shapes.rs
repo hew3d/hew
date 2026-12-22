@@ -220,3 +220,12 @@ fn too_many_actions_fixture_is_one_over_the_limit() {
         .pop();
     plugin_manifest::parse(&trimmed.to_string()).expect("one fewer action parses");
 }
+
+/// Nothing starts a plugin because a document holds its data, so a manifest
+/// that names no activation does not get that event either.
+#[test]
+fn the_default_activation_has_no_document_namespace_event() {
+    use plugin_manifest::Activation;
+    assert!(!Activation::default_set().contains(&Activation::OnDocumentHasNamespace));
+    assert_eq!(Activation::default_set().len(), 4);
+}

@@ -244,6 +244,51 @@ fn reinstalling_rotates_previous_and_drops_the_older_one() {
     assert_eq!(tree(&dir.root().join(".staging")), Vec::<String>::new());
 }
 
+/// The version Roll back would name, as the installed row says it.
+fn roll_back_offer(dir: &PluginDir) -> Option<String> {
+    match store::list(dir).into_iter().next() {
+        Some(Listed::Installed {
+            previous_version, ..
+        }) => previous_version,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_rolled_back_plugin_is_not_offered_a_roll_back_to_the_newer_version() {
+    let scratch = Scratch::new("rollback-newer");
+    let dir = scratch.store();
+    for v in ["0.1.0", "0.1.1", "0.1.2"] {
+        install(&dir, package(ID, v, json!({}), &[]));
+    }
+    assert_eq!(roll_back_offer(&dir).as_deref(), Some("0.1.1"));
+    let back = store::rollback(&dir, ID, &running()).unwrap();
+    assert_eq!(back.version.to_string(), "0.1.1");
+    assert_eq!(
+        roll_back_offer(&dir),
+        None,
+        "0.1.2 is not earlier than 0.1.1"
+    );
+}
+
+#[test]
+fn an_older_package_installed_over_a_newer_one_offers_no_roll_back() {
+    let scratch = Scratch::new("rollback-downgrade");
+    let dir = scratch.store();
+    install(&dir, package(ID, "0.1.2", json!({}), &[]));
+    install(&dir, package(ID, "0.1.1", json!({}), &[]));
+    assert_eq!(roll_back_offer(&dir), None);
+}
+
+#[test]
+fn the_same_version_installed_again_offers_no_roll_back() {
+    let scratch = Scratch::new("rollback-same");
+    let dir = scratch.store();
+    install(&dir, package(ID, "0.1.2", json!({}), &[]));
+    install(&dir, package(ID, "0.1.2", json!({}), &[]));
+    assert_eq!(roll_back_offer(&dir), None);
+}
+
 #[test]
 fn an_update_shows_what_changed_and_keeps_the_users_choices() {
     let scratch = Scratch::new("update");
@@ -400,12 +445,6 @@ fn disabling_cascades_to_dependents() {
         store::dependents_of(&dir, "com.example.base"),
         ["com.example.mid"]
     );
-    assert_eq!(
-        store::uninstall(&dir, "com.example.base"),
-        Err(InstallError::DependencyMissing(vec![
-            "com.example.mid".into()
-        ]))
-    );
     let (base, also) = store::set_enabled(&dir, "com.example.base", false).unwrap();
     assert!(!base.enabled);
     assert_eq!(also, ["com.example.mid", "com.example.top"]);
@@ -419,7 +458,7 @@ fn disabling_cascades_to_dependents() {
             .enabled
     );
     assert!(store::dependents_of(&dir, "com.example.base").is_empty());
-    store::uninstall(&dir, "com.example.base").expect("no enabled dependents now");
+    store::uninstall(&dir, "com.example.base").expect("removes it");
 }
 
 #[test]
@@ -845,7 +884,7 @@ fn hew_plugin_dir_overrides_the_store_location() {
 
 /// The example at `plugins/examples/manifest-only` (what the install flow
 /// is tried with by hand) is a valid package, as a folder and zipped, and
-/// its consent shows the model-reading line and the network warning.
+/// its consent shows the model-reading line and no warning.
 #[test]
 fn the_manifest_only_example_installs() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/manifest-only");
@@ -867,10 +906,7 @@ fn the_manifest_only_example_installs() {
         consent.permissions[0].text,
         "Read the model: every object, component, material, tag, and attribute"
     );
-    assert_eq!(
-        consent.warnings,
-        ["Can send what it reads from your model to api.example.com."]
-    );
+    assert!(consent.warnings.is_empty(), "{:?}", consent.warnings);
     let scratch = Scratch::new("example");
     let record = install(&scratch.store(), package);
     assert!(record.enabled);
@@ -1073,7 +1109,7 @@ fn too_many_permissions_are_refused_in_a_folder() {
     let src = scratch.0.join("src");
     std::fs::create_dir_all(src.join("dist")).unwrap();
     let permissions: Vec<String> = (0..=plugin_host::MAX_PERMISSIONS)
-        .map(|i| format!("network:h{i}.example.com"))
+        .map(|i| format!("attributes.write:com.example.h{i}"))
         .collect();
     let refs: Vec<&str> = permissions.iter().map(String::as_str).collect();
     std::fs::write(src.join("hew-plugin.json"), manifest_json(ID, &refs)).unwrap();

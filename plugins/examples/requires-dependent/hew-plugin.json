@@ -1,0 +1,27 @@
+{
+  "manifest": 1,
+  "id": "com.example.requires-dependent",
+  "name": "Requires Dependent",
+  "version": "0.1.0",
+  "description": "A test fixture that requires com.example.requires-base. Installing it without that plugin is refused.",
+  "api": 1,
+  "main": "dist/background.js",
+  "requires": [{ "id": "com.example.requires-base", "range": "^0.1" }],
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "ask",
+        "class": "read_only",
+        "summary": "Asks the required plugin for its ping.",
+        "result": {
+          "type": "object",
+          "properties": { "base": { "type": "string" } },
+          "required": ["base"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

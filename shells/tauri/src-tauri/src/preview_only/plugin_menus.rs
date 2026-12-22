@@ -99,6 +99,10 @@ pub struct MenuSpec {
     pub plugin_menus: Vec<SpecPluginMenu>,
     pub toolbars: Vec<SpecToolbar>,
     pub toolbars_title: String,
+    /// The page left plugins out to fit: the Window menu gets "More plugin
+    /// commands…", which opens the command palette.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
 
 /// One native entry to create.
@@ -165,6 +169,12 @@ const ROOTS: [(&str, &str); 9] = [
     ("window", "submenu:window"),
     ("help", "submenu:help"),
 ];
+
+/// The item that stands for the plugins left out (`MenuSpec::more`),
+/// built in `main.rs`. It is
+/// labeled from the menu labels when placed, and is greyed with Window >
+/// Plugins (`sync_menu_state`).
+const MORE_ID: &str = "win-more-plugin-commands";
 
 /// The longest text shown, in characters, before its `&` are doubled.
 const MAX_TEXT_CHARS: usize = 64;
@@ -319,10 +329,23 @@ pub fn plan(spec: &MenuSpec) -> Result<MenuPlan, PlanError> {
             list.extend(entries(nodes)?);
         }
         let list = tidy(list);
+        let mut appended = Vec::new();
+        // First, so that it sits directly after Window > Plugins.
+        if name == "window" && spec.more {
+            appended.push(Entry::Item {
+                id: MORE_ID.to_string(),
+                label: String::new(),
+                enabled: true,
+            });
+        }
         if !list.is_empty() {
+            appended.push(Entry::Separator);
+            appended.extend(list);
+        }
+        if !appended.is_empty() {
             roots.push(RootPlan {
                 submenu,
-                entries: std::iter::once(Entry::Separator).chain(list).collect(),
+                entries: appended,
             });
         }
     }
@@ -395,7 +418,7 @@ pub fn plugin_set_menus(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     spec: MenuSpec,
-) -> Result<(), String> {
+) -> Result<(), super::plugins::ShellError> {
     let label = window.label();
     if !caller_allowed(label) || app.get_webview_window(label).is_none() {
         return Err(super::plugins::refusal(
@@ -540,9 +563,26 @@ fn window_list_len(app: &tauri::AppHandle) -> usize {
         })
 }
 
+/// The shell's own "More plugin commands…" item, labeled in the menu's
+/// language now (it is not in the menu bar to be relabeled while unused).
+fn more_item(app: &tauri::AppHandle) -> tauri::Result<MenuItemKind<Wry>> {
+    let item = app
+        .try_state::<Mutex<crate::MenuHandles>>()
+        .and_then(|state| {
+            state
+                .lock()
+                .ok()
+                .and_then(|handles| handles.items.get(MORE_ID).cloned())
+        })
+        .ok_or_else(|| tauri::Error::AssetNotFound(MORE_ID.to_string()))?;
+    item.set_text(crate::current_menu_labels(app).get(MORE_ID))?;
+    Ok(MenuItemKind::MenuItem(item))
+}
+
 /// One native entry.
 fn build(app: &tauri::AppHandle, entry: &Entry) -> tauri::Result<MenuItemKind<Wry>> {
     Ok(match entry {
+        Entry::Item { id, .. } if id == MORE_ID => more_item(app)?,
         Entry::Item { id, label, enabled } => MenuItemKind::MenuItem(
             MenuItemBuilder::with_id(id.as_str(), label)
                 .enabled(*enabled)

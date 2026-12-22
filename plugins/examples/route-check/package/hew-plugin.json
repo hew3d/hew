@@ -1,0 +1,19 @@
+{
+  "manifest": 1,
+  "id": "com.example.route-check",
+  "name": "Route Check",
+  "version": "0.1.0",
+  "description": "Tries every way a plugin could reach the network, against a host and port you type in, so a listener there can show what got out.",
+  "api": 1,
+  "main": "dist/background.js",
+  "activation": ["on_command", "on_surface_open"],
+  "contributes": {
+    "actions": [
+      { "id": "open", "label": "Route Check", "description": "Opens the route check window.", "command": "ui.open:check" }
+    ],
+    "menus": { "plugin": ["open"], "window": ["open"] },
+    "windows": [
+      { "id": "check", "title": "Route Check", "html": "ui/index.html", "min": [320, 240], "default": [520, 620] }
+    ]
+  }
+}

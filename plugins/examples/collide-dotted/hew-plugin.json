@@ -1,0 +1,26 @@
+{
+  "manifest": 1,
+  "id": "com.example.collide",
+  "name": "Collide Dotted",
+  "version": "0.1.0",
+  "description": "A test fixture whose command name is com.example.collide.tool.run. Installing com.example.collide.tool beside it is refused.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "tool.run",
+        "class": "read_only",
+        "summary": "Says it ran.",
+        "result": {
+          "type": "object",
+          "properties": { "ran": { "type": "boolean" } },
+          "required": ["ran"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

@@ -583,7 +583,7 @@ fn spans_locate_exactly_the_bytes_that_were_read() {
 fn too_many_permissions_are_refused() {
     let hosts = |n: usize| -> Vec<String> {
         (0..n)
-            .map(|i| format!("network:h{i}.example.com"))
+            .map(|i| format!("attributes.write:com.example.h{i}"))
             .collect()
     };
     let manifest = |required: Vec<String>, optional: Vec<String>| {

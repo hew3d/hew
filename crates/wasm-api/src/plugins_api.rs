@@ -11,37 +11,91 @@
 //! `cfg(hew_preview)`); each export is listed in the "plugins" entry's
 //! `loader.kernelExports`, and a production kernel has none of them.
 //!
-//! Errors are `"CODE: explanation"`: `MANIFEST_<NAME>` for a manifest
-//! refusal (`NAME` is the manifest error's refusal name, uppercased),
-//! `INSTALL_<NAME>` for any other install refusal, and `PLUGIN_BAD_INPUT`
-//! when an argument is not the JSON or version text it should be.
+//! An export throws a plain object `{name, args, detail}`
+//! ([`PluginThrow`]): the refusal name the page sees, the values its message
+//! needs, and today's English. In Rust the same error reads
+//! `"CODE: explanation"`: `MANIFEST_<NAME>` for a manifest refusal (`NAME`
+//! is the manifest error's refusal name, uppercased), `INSTALL_<NAME>` for
+//! any other install refusal, and `PLUGIN_BAD_INPUT` when an argument is not
+//! the JSON or version text it should be.
 
 use crate::{ApiError, Scene};
 use plugin_host::index::{self, InstalledState};
 use plugin_host::{InstallError, InstallSource, Installed, semver};
 use wasm_bindgen::prelude::*;
 
-fn install_error(e: &InstallError) -> ApiError {
-    match e {
-        InstallError::Manifest(m) => ApiError::new(
-            &format!("MANIFEST_{}", m.name().to_uppercase()),
-            &m.explanation(),
-        ),
-        other => ApiError::new(
-            &format!("INSTALL_{}", other.name().to_uppercase()),
-            &other.explanation(),
-        ),
+/// What a plugin export throws. JavaScript receives `{name, args, detail}`.
+#[derive(Debug)]
+pub struct PluginThrow {
+    code: String,
+    args: serde_json::Value,
+    detail: String,
+}
+
+impl PluginThrow {
+    /// The name the page sees: the code without its `INSTALL_` or
+    /// `MANIFEST_` prefix, in lower case.
+    fn name(&self) -> String {
+        let code = self.code.as_str();
+        if code.chars().any(|c| c.is_ascii_lowercase()) {
+            return code.to_string();
+        }
+        code.strip_prefix("INSTALL_")
+            .or_else(|| code.strip_prefix("MANIFEST_"))
+            .unwrap_or(code)
+            .to_ascii_lowercase()
     }
 }
 
-fn bad_input(what: &str, why: impl std::fmt::Display) -> ApiError {
-    ApiError::new("PLUGIN_BAD_INPUT", &format!("{what}: {why}"))
+impl std::fmt::Display for PluginThrow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::error::Error for PluginThrow {}
+
+/// A `"CODE: explanation"` error, which needs no arguments.
+impl From<ApiError> for PluginThrow {
+    fn from(e: ApiError) -> PluginThrow {
+        let text = e.to_string();
+        let (code, detail) = text.split_once(": ").unwrap_or(("unknown", &text));
+        PluginThrow {
+            code: code.to_string(),
+            args: serde_json::json!({}),
+            detail: detail.to_string(),
+        }
+    }
+}
+
+impl From<PluginThrow> for JsValue {
+    fn from(e: PluginThrow) -> JsValue {
+        let object = serde_json::json!({ "name": e.name(), "args": e.args, "detail": e.detail });
+        js_sys::JSON::parse(&object.to_string()).unwrap_or_else(|_| JsValue::from_str(&e.detail))
+    }
+}
+
+fn install_error(e: &InstallError) -> PluginThrow {
+    let prefix = match e {
+        InstallError::Manifest(_) => "MANIFEST",
+        _ => "INSTALL",
+    };
+    let report = e.report();
+    PluginThrow {
+        code: format!("{prefix}_{}", report.name.to_uppercase()),
+        args: report.args,
+        detail: report.detail,
+    }
+}
+
+fn bad_input(what: &str, why: impl std::fmt::Display) -> PluginThrow {
+    ApiError::new("PLUGIN_BAD_INPUT", &format!("{what}: {why}")).into()
 }
 
 /// A manifest from JSON, through the same validating parser a package's
 /// `hew-plugin.json` goes through, so a manifest the page hands back in is
 /// checked again rather than trusted.
-fn manifest(text: &str) -> Result<plugin_manifest::Manifest, ApiError> {
+fn manifest(text: &str) -> Result<plugin_manifest::Manifest, PluginThrow> {
     plugin_manifest::parse(text).map_err(|e| install_error(&InstallError::Manifest(e)))
 }
 
@@ -58,7 +112,7 @@ fn to_json(value: &impl serde::Serialize) -> String {
 /// checked, so the caller stores those slices and never reads the zip a
 /// second time.
 #[wasm_bindgen]
-pub fn plugin_package_from_zip(bytes: &[u8]) -> Result<String, ApiError> {
+pub fn plugin_package_from_zip(bytes: &[u8]) -> Result<String, PluginThrow> {
     let (package, spans) =
         plugin_host::read_package_zip_spans(bytes).map_err(|e| install_error(&e))?;
     let files: Vec<serde_json::Value> = spans
@@ -89,7 +143,7 @@ pub fn plugin_consent(
     previous_manifest_json: Option<String>,
     signer: Option<String>,
     catalogs_json: Option<String>,
-) -> Result<String, ApiError> {
+) -> Result<String, PluginThrow> {
     let manifest = manifest(manifest_json)?;
     let source: InstallSource =
         serde_json::from_str(source_json).map_err(|e| bad_input("source", e))?;
@@ -134,14 +188,14 @@ fn consent_catalogs(text: Option<&str>) -> Vec<std::collections::BTreeMap<String
 /// `Manifest`. A refusal is `MANIFEST_<NAME>` with the manifest's own
 /// explanation.
 #[wasm_bindgen]
-pub fn plugin_manifest_parse(text: &str) -> Result<String, ApiError> {
+pub fn plugin_manifest_parse(text: &str) -> Result<String, PluginThrow> {
     Ok(to_json(&manifest(text)?))
 }
 
 /// Whether the manifest's `hew` range admits `running`
 /// (`plugin_host::hew_version_ok`).
 #[wasm_bindgen]
-pub fn plugin_hew_version_ok(manifest_json: &str, running: &str) -> Result<bool, ApiError> {
+pub fn plugin_hew_version_ok(manifest_json: &str, running: &str) -> Result<bool, PluginThrow> {
     let manifest = manifest(manifest_json)?;
     let running = semver::Version::parse(running).map_err(|e| bad_input("running", e))?;
     Ok(plugin_host::hew_version_ok(&manifest, &running))
@@ -163,7 +217,7 @@ pub fn plugin_install_check(
     source_json: &str,
     running: &str,
     installed_json: &str,
-) -> Result<(), ApiError> {
+) -> Result<(), PluginThrow> {
     let manifest = manifest(manifest_json)?;
     let source: InstallSource =
         serde_json::from_str(source_json).map_err(|e| bad_input("source", e))?;
@@ -202,7 +256,7 @@ pub fn plugin_install_check(
 /// The installed plugins as the list exports take them (`InstalledState`,
 /// a JSON array). A version that is not a version is left out of its row,
 /// so one damaged record cannot fail the whole list.
-fn installed_states(text: &str) -> Result<Vec<InstalledState>, ApiError> {
+fn installed_states(text: &str) -> Result<Vec<InstalledState>, PluginThrow> {
     let mut rows: Vec<serde_json::Value> =
         serde_json::from_str(text).map_err(|e| bad_input("installed", e))?;
     for row in &mut rows {
@@ -219,9 +273,9 @@ fn installed_states(text: &str) -> Result<Vec<InstalledState>, ApiError> {
     serde_json::from_value(serde_json::Value::Array(rows)).map_err(|e| bad_input("installed", e))
 }
 
-fn plugin_list(text: &str) -> Result<index::PluginList, ApiError> {
+fn plugin_list(text: &str) -> Result<index::PluginList, PluginThrow> {
     index::parse_list(text.as_bytes())
-        .map_err(|e| ApiError::new(e.name(), "Hew could not read the plugin list."))
+        .map_err(|e| ApiError::new(e.name(), "Hew could not read the plugin list.").into())
 }
 
 /// What the plugin list offers (`plugin_host::index::build_view`) as JSON:
@@ -233,7 +287,7 @@ pub fn plugin_list_view(
     list_json: Option<String>,
     installed_json: &str,
     running: &str,
-) -> Result<String, ApiError> {
+) -> Result<String, PluginThrow> {
     let list = list_json.as_deref().map(plugin_list).transpose()?;
     let installed = installed_states(installed_json)?;
     let running = semver::Version::parse(running).map_err(|e| bad_input("running", e))?;
@@ -255,7 +309,7 @@ pub fn plugin_list_stage(
     running: &str,
     id: &str,
     version: &str,
-) -> Result<String, ApiError> {
+) -> Result<String, PluginThrow> {
     let list = plugin_list(list_json)?;
     let installed = installed_states(installed_json)?;
     let running = semver::Version::parse(running).map_err(|e| bad_input("running", e))?;
@@ -267,7 +321,7 @@ pub fn plugin_list_stage(
                 }
                 index::StageError::NotOnList => "This version is no longer available.".to_string(),
             };
-            ApiError::new(e.name(), &text)
+            PluginThrow::from(ApiError::new(e.name(), &text))
         })?;
     let mut target = serde_json::json!({
         "id": plugin.id,
@@ -313,7 +367,7 @@ pub fn plugin_grant_json(
     document: &str,
     names_json: &str,
     viewer: bool,
-) -> Result<String, ApiError> {
+) -> Result<String, PluginThrow> {
     plugin_manifest::validate_plugin_id(id)
         .map_err(|e| install_error(&InstallError::Manifest(e)))?;
     let document_ok = !document.is_empty()
@@ -375,7 +429,7 @@ fn viewer_permissions(
 /// `optional_json` (from its `optionalPermissions`). Answers `{ "added":
 /// [{ "name", "text" }, ...], "warnings": [text, ...] }`: a line for each
 /// permission the change adds (none when it only takes away, which asks
-/// nothing), and the warnings the resulting grant triggers. A name the
+/// nothing); `warnings` is empty at present. A name the
 /// manifest does not declare where it is given is refused
 /// `MANIFEST_UNKNOWN_PERMISSION`, as the desktop refuses it; names that
 /// are not lists of permission names are `PLUGIN_BAD_INPUT` or the
@@ -386,12 +440,12 @@ pub fn plugin_grant_lines(
     installed_json: &str,
     grant_json: &str,
     optional_json: &str,
-) -> Result<String, ApiError> {
+) -> Result<String, PluginThrow> {
     let manifest = manifest(manifest_json)?;
     let current = Installed::from_json(&manifest.id, installed_json.as_bytes())
         .map_err(|e| install_error(&e))?;
     let names =
-        |what: &str, text: &str| -> Result<Vec<plugin_manifest::PermissionName>, ApiError> {
+        |what: &str, text: &str| -> Result<Vec<plugin_manifest::PermissionName>, PluginThrow> {
             let raw: Vec<String> = serde_json::from_str(text).map_err(|e| bad_input(what, e))?;
             if raw.len() > MAX_GRANT_NAMES {
                 return Err(bad_input(what, format!("more than {MAX_GRANT_NAMES}")));
@@ -428,13 +482,11 @@ pub fn plugin_grant_lines(
             added.push(p.clone());
         }
     }
-    let resulting: Vec<plugin_manifest::PermissionName> =
-        grant.iter().chain(&optional).cloned().collect();
     let lines: Vec<plugin_host::PermissionLine> =
         added.iter().map(plugin_host::permission_line).collect();
     Ok(to_json(&serde_json::json!({
         "added": lines,
-        "warnings": plugin_host::permission_warnings(&resulting),
+        "warnings": plugin_host::window_warnings(&manifest),
     })))
 }
 
@@ -527,7 +579,7 @@ impl Scene {
         id: &str,
         state: &str,
         detail: Option<String>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), PluginThrow> {
         plugin_manifest::validate_plugin_id(id)
             .map_err(|e| install_error(&InstallError::Manifest(e)))?;
         if !PLUGIN_STATES.contains(&state) {
@@ -568,7 +620,7 @@ impl Scene {
         event: &str,
         window: &str,
         reason: Option<String>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), PluginThrow> {
         plugin_manifest::validate_plugin_id(plugin)
             .map_err(|e| install_error(&InstallError::Manifest(e)))?;
         if !plugin_manifest::contribution_id_ok(window) {
@@ -611,14 +663,20 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    fn code(e: ApiError) -> String {
+    /// [`MANIFEST`] as a package may hold it: no `network:` permission.
+    fn package_manifest() -> String {
+        MANIFEST.replace("network:api.example.com", "view")
+    }
+
+    fn code(e: impl std::fmt::Display) -> String {
         e.to_string().split(':').next().unwrap().to_string()
     }
 
     #[test]
     fn a_package_answers_its_manifest_and_file_list() {
+        let manifest = package_manifest();
         let bytes = zip(&[
-            ("hew-plugin.json", MANIFEST.as_bytes()),
+            ("hew-plugin.json", manifest.as_bytes()),
             ("main.js", b"// main"),
             ("assets/icon.svg", b"<svg/>"),
         ]);
@@ -630,7 +688,7 @@ mod tests {
         // Each span is the file's bytes in the archive given.
         for (f, expected) in files.iter().zip([
             b"<svg/>".as_slice(),
-            MANIFEST.as_bytes(),
+            manifest.as_bytes(),
             b"// main".as_slice(),
         ]) {
             let offset = f["offset"].as_u64().unwrap() as usize;
@@ -647,13 +705,14 @@ mod tests {
 
     #[test]
     fn package_refusals_carry_their_names() {
+        let manifest = package_manifest();
         assert_eq!(
             code(plugin_package_from_zip(&zip(&[("main.js", b"x")])).unwrap_err()),
             "INSTALL_MANIFEST_MISSING"
         );
         assert_eq!(
             code(
-                plugin_package_from_zip(&zip(&[("hew-plugin.json", MANIFEST.as_bytes())]))
+                plugin_package_from_zip(&zip(&[("hew-plugin.json", manifest.as_bytes())]))
                     .unwrap_err()
             ),
             "INSTALL_MANIFEST_FILE_MISSING"
@@ -667,7 +726,7 @@ mod tests {
             "INSTALL_PACKAGE_UNREADABLE"
         );
         let bad = zip(&[
-            ("hew-plugin.json", MANIFEST.as_bytes()),
+            ("hew-plugin.json", manifest.as_bytes()),
             ("main.js", b"x"),
             ("CON.js", b"x"),
         ]);
@@ -690,7 +749,7 @@ mod tests {
         assert!(e_text(plugin_manifest_parse(&unknown)).contains("everything"));
     }
 
-    fn e_text(r: Result<String, ApiError>) -> String {
+    fn e_text(r: Result<String, PluginThrow>) -> String {
         r.unwrap_err().to_string()
     }
 
@@ -703,10 +762,7 @@ mod tests {
         .unwrap();
         assert_eq!(v["name"], "Web");
         assert_eq!(v["unsigned"], true);
-        assert_eq!(
-            v["warnings"],
-            json!(["Can send what it reads from your model to api.example.com."])
-        );
+        assert_eq!(v["warnings"], json!([]));
         assert_eq!(
             v["source"],
             json!({ "kind": "file", "name": "web.hewplugin" })
@@ -734,6 +790,37 @@ mod tests {
         assert_eq!(v["update"]["from_version"], "1.0.0");
         assert_eq!(v["update"]["added"][0]["name"], "network:api.example.com");
         assert_eq!(v["replaces"], json!({ "name": "Web", "version": "1.0.0" }));
+    }
+
+    /// Both exports say only that the manifest declares a window; the page
+    /// words it.
+    #[test]
+    fn a_declared_window_is_reported_as_window_can_send() {
+        let windowed = MANIFEST.replacen(
+            '{',
+            r#"{"contributes":{"windows":[{"id":"main","title":"Main","html":"window.html"}]},"#,
+            1,
+        );
+        let source = r#"{"kind":"file","name":"web.hewplugin"}"#;
+        let v: Value = serde_json::from_str(
+            &plugin_consent(&windowed, source, None, None, None, None).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["warnings"], json!(["window_can_send"]));
+
+        let installed = json!({
+            "schema": 1, "id": "com.example.web", "version": "1.2.0",
+            "source": { "kind": "file", "name": "web.hewplugin" }, "installed_at_ms": 1,
+            "grant": [], "enabled": true, "data_version": 1
+        })
+        .to_string();
+        let v: Value = serde_json::from_str(
+            &plugin_grant_lines(&windowed, &installed, &names(&["model.read"]), &names(&[]))
+                .map_err(code)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["warnings"], json!(["window_can_send"]));
     }
 
     #[test]
@@ -1299,10 +1386,7 @@ mod tests {
             )
             .text
         );
-        assert_eq!(
-            v["warnings"],
-            json!(["Can send what it reads from your model to api.example.com."])
-        );
+        assert_eq!(v["warnings"], json!([]));
         // Taking one back adds nothing.
         let v = lines(&["model.read"], &[]).unwrap();
         assert_eq!(v["added"], json!([]));

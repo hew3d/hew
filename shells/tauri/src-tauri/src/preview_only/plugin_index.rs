@@ -4,7 +4,8 @@
 //! passes an id and a version and nothing else.
 
 use super::plugins::{
-    self, check_id, check_manage_window, install_error, lock, refusal, PendingView, PluginState, Ui,
+    self, check_id, check_manage_window, install_error, lock, refusal, PendingView, PluginState,
+    ShellError, Ui,
 };
 use crate::remote_fetch::{fetch_bytes, FetchOpts, RemoteFetchError};
 use plugin_host::index::{self as list, IndexView, InstalledState, PluginList, SourceKind};
@@ -120,7 +121,7 @@ fn read_capped(path: &Path, cap: usize) -> Option<Vec<u8>> {
 }
 
 /// Writes `bytes` to `path` through a temporary file and a rename.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ShellError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let io = |e: std::io::Error| install_error(InstallError::Io(e.to_string()));
     if let Some(parent) = path.parent() {
@@ -139,7 +140,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         })
 }
 
-fn cached_list(dir: &PluginDir) -> Option<PluginList> {
+pub(super) fn cached_list(dir: &PluginDir) -> Option<PluginList> {
     let bytes = read_capped(&cache_dir(dir).join(LIST_FILE), list::MAX_LIST_BYTES)?;
     list::parse_list(&bytes).ok()
 }
@@ -238,22 +239,26 @@ pub(super) fn check_listed_block(
     dir: &PluginDir,
     id: &str,
     version: &plugin_host::semver::Version,
-) -> Result<(), String> {
-    let Some(list) = cached_list(dir) else {
-        return Ok(());
-    };
-    match list::blocks_for(&list, id, Some(version)) {
-        Some(block) => Err(install_error(InstallError::Blocked(
-            block.to_record().reason,
-        ))),
+) -> Result<(), ShellError> {
+    match listed_block(cached_list(dir).as_ref(), id, version) {
+        Some(reason) => Err(install_error(InstallError::Blocked(reason))),
         None => Ok(()),
     }
+}
+
+/// The reason `list` blocks `id` at `version`, when it does.
+pub(super) fn listed_block(
+    list: Option<&PluginList>,
+    id: &str,
+    version: &plugin_host::semver::Version,
+) -> Option<String> {
+    list::blocks_for(list?, id, Some(version)).map(|block| block.to_record().reason)
 }
 
 // ---- fetching -------------------------------------------------------------
 
 /// A fetch failure under the Library's code for it.
-fn fetch_error(e: RemoteFetchError) -> String {
+fn fetch_error(e: RemoteFetchError) -> ShellError {
     match e {
         RemoteFetchError::NotHttps => refusal("not_https", "The address is not https."),
         RemoteFetchError::TooLarge => refusal("too_large", "The download is too large."),
@@ -268,30 +273,31 @@ fn fetch_error(e: RemoteFetchError) -> String {
         ),
         RemoteFetchError::HttpStatus { code } => {
             refusal("http_status", &format!("The server answered {code}."))
+                .with(serde_json::json!({ "status": code }))
         }
         RemoteFetchError::Network => refusal("network", "Hew could not reach the server."),
     }
 }
 
-fn list_invalid() -> String {
+fn list_invalid() -> ShellError {
     refusal("plugin_list_invalid", "Hew could not read the plugin list.")
 }
 
-fn not_on_list() -> String {
+fn not_on_list() -> ShellError {
     refusal(
         "install_not_on_list",
         "This version is no longer available.",
     )
 }
 
-fn hash_mismatch() -> String {
+fn hash_mismatch() -> ShellError {
     refusal(
         "install_hash_mismatch",
         "The download did not match the plugin list. Try again later.",
     )
 }
 
-fn entry_mismatch() -> String {
+fn entry_mismatch() -> ShellError {
     refusal(
         "install_entry_mismatch",
         "The plugin list has a mistake for this plugin. Try again later.",
@@ -321,7 +327,7 @@ fn fetch_list(
     _fetching: &MutexGuard<'_, ()>,
     now_ms: u64,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     let dir = state.dir()?;
     let bytes = match index.fetcher.fetch(&index.url, list::MAX_LIST_BYTES) {
         Ok(bytes) => bytes,
@@ -347,7 +353,7 @@ fn fetch_list(
 }
 
 /// The view of the cached list (I40).
-fn cached_view(state: &PluginState, index: &PluginIndex) -> Result<IndexView, String> {
+fn cached_view(state: &PluginState, index: &PluginIndex) -> Result<IndexView, ShellError> {
     let dir = state.dir()?;
     let _store = state.store_lock();
     let cached = cached_list(dir);
@@ -366,7 +372,11 @@ fn cached_view(state: &PluginState, index: &PluginIndex) -> Result<IndexView, St
 // ---- the commands' functions ----------------------------------------------
 
 /// `plugin_index_view`: the view of the cached list; no request.
-pub fn view(label: &str, state: &PluginState, index: &PluginIndex) -> Result<IndexView, String> {
+pub fn view(
+    label: &str,
+    state: &PluginState,
+    index: &PluginIndex,
+) -> Result<IndexView, ShellError> {
     check_manage_window(label)?;
     if index.off() {
         return Ok(IndexView::off());
@@ -384,7 +394,7 @@ pub fn refresh(
     index: &PluginIndex,
     now_ms: u64,
     ui: &dyn Ui,
-) -> Result<IndexView, String> {
+) -> Result<IndexView, ShellError> {
     check_manage_window(label)?;
     if index.off() {
         return Ok(IndexView::off());
@@ -403,7 +413,7 @@ pub fn start_check(
     state: &PluginState,
     index: &PluginIndex,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_manage_window(label)?;
     if index.off() {
         return Ok(());
@@ -470,7 +480,7 @@ pub fn icon(
     index: &PluginIndex,
     id: &str,
     fetch: bool,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Vec<u8>>, ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -524,7 +534,7 @@ pub fn stage_index(
     id: &str,
     version: &str,
     now_ms: u64,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -578,7 +588,7 @@ pub fn stage_index(
 // ---- the commands (I38) ---------------------------------------------------
 
 #[tauri::command]
-pub async fn plugin_index_view(window: tauri::WebviewWindow) -> Result<IndexView, String> {
+pub async fn plugin_index_view(window: tauri::WebviewWindow) -> Result<IndexView, ShellError> {
     let app = window.app_handle().clone();
     plugins::off_main(window, move |label, state, _| {
         view(label, state, &app.state::<PluginIndex>())
@@ -587,7 +597,7 @@ pub async fn plugin_index_view(window: tauri::WebviewWindow) -> Result<IndexView
 }
 
 #[tauri::command]
-pub async fn plugin_index_refresh(window: tauri::WebviewWindow) -> Result<IndexView, String> {
+pub async fn plugin_index_refresh(window: tauri::WebviewWindow) -> Result<IndexView, ShellError> {
     let app = window.app_handle().clone();
     let now = plugins::now_ms();
     plugins::off_main(window, move |label, state, ui| {
@@ -601,7 +611,7 @@ pub async fn plugin_index_refresh(window: tauri::WebviewWindow) -> Result<IndexV
 pub async fn plugin_index_start_check(
     window: tauri::WebviewWindow,
     allowed: bool,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     let app = window.app_handle().clone();
     let first = app.clone();
     plugins::off_main(window, move |label, state, ui| {
@@ -626,7 +636,7 @@ pub async fn plugin_index_icon(
     window: tauri::WebviewWindow,
     id: String,
     fetch: bool,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Vec<u8>>, ShellError> {
     let app = window.app_handle().clone();
     plugins::off_main(window, move |label, state, _| {
         icon(label, state, &app.state::<PluginIndex>(), &id, fetch)
@@ -639,18 +649,20 @@ pub async fn plugin_stage_index(
     window: tauri::WebviewWindow,
     id: String,
     version: String,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     let app = window.app_handle().clone();
     let now = plugins::now_ms();
-    plugins::off_main(window, move |label, state, _| {
-        stage_index(
+    plugins::off_main(window, move |label, state, ui| {
+        let view = stage_index(
             label,
             state,
             &app.state::<PluginIndex>(),
             &id,
             &version,
             now,
-        )
+        );
+        plugins::tell_dropped(state, ui);
+        view
     })
     .await
 }

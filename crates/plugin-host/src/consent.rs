@@ -25,27 +25,190 @@ pub const UNSIGNED_LINE: &str = "Unsigned. Hew cannot tell who made this.";
 /// The fixed line for a plugin whose manifest declares a window.
 pub const WINDOWS_LINE: &str = "Shows its own windows and panels";
 
+/// The warning code for a manifest that declares a window: such a window
+/// may be able to send what the plugin reads. It says only that the window
+/// is declared; the app and the shell decide by build whether and how to
+/// word it.
+pub const WINDOW_SEND_CODE: &str = "window_can_send";
+
+/// The sentence a native confirmation words for [`WINDOW_SEND_CODE`].
+const WINDOW_SEND_LINE: &str = "This plugin opens a window. A plugin's window may be able to send what the plugin reads to the internet without asking you.";
+
 /// The fixed line for a plugin from the plugin list, in place of
 /// [`UNSIGNED_LINE`]; the source reference follows on its own line.
 const LISTED_LINE: &str = "From the Hew plugin list. Published at:";
 
+/// Where a native confirmation's words come from: each of Hew's sentences
+/// is asked for by code, with the values its places take. The builders
+/// ending `_in` take one; the others speak [`English`].
+pub trait Words {
+    /// The sentence coded `code`, its `{name}` places filled from `args`.
+    fn say(&self, code: &str, args: &[(&str, &str)]) -> String;
+    /// The line that says `count` more lines were left out of a list.
+    fn more(&self, count: usize) -> String;
+}
+
+/// Hew's own English.
+pub struct English;
+
+impl Words for English {
+    fn say(&self, code: &str, args: &[(&str, &str)]) -> String {
+        match english_template(code) {
+            Some(template) => fill(template, args),
+            None => code.to_string(),
+        }
+    }
+
+    fn more(&self, count: usize) -> String {
+        format!("…and {count} more")
+    }
+}
+
+/// `template` with each `{name}` that `args` holds replaced, in one pass: a
+/// value that itself contains braces stays as it is.
+pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        rest = &rest[open..];
+        let found = args.iter().find_map(|(name, value)| {
+            rest[1..]
+                .strip_prefix(name)
+                .and_then(|after| after.strip_prefix('}'))
+                .map(|after| (after, value))
+        });
+        match found {
+            Some((after, value)) => {
+                out.push_str(value);
+                rest = after;
+            }
+            None => {
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The English sentence for `code`, for those the builders here use.
+pub fn english_template(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "title.install" => "Install this plugin?",
+        "title.install_again" => "Install this plugin again?",
+        "title.update" => "Update this plugin?",
+        "title.review" => "Allow this plugin's changes?",
+        "accept.install" => "Install",
+        "accept.update" => "Update",
+        "accept.allow" => "Allow",
+        "unsigned" => UNSIGNED_LINE,
+        "shows_windows" => WINDOWS_LINE,
+        "warning.window_can_send" => WINDOW_SEND_LINE,
+        "listed_at" => LISTED_LINE,
+        "folder_can_change" => FOLDER_LINE,
+        "folder_kept" => FOLDER_KEPT_LINE,
+        "replaces" => "Replaces:\n{name} v{version}\nHew cannot check it is the same author.",
+        "reinstall" => "Replaces the installed copy of v{version}.",
+        "review_permissions" => REVIEW_LINE,
+        "review_startup_added" => "This plugin now starts with Hew.",
+        "review_consent_text_changed" => "This plugin's name or description changed.",
+        "review_authority_changed" => "A command in this plugin now needs different permission.",
+        "review_command_name_taken" => {
+            "A command in this plugin has the same name as one in another plugin."
+        }
+        "review_command_name_taken_clash" => {
+            "A command in this plugin has the same name as one in another plugin.\nCommand:\n{command}\nOther plugin:\n{other}"
+        }
+        "review_id_changed" => "This plugin's folder now names a different plugin.",
+        "review_manifest_unreadable" => "This plugin's hew-plugin.json can't be read.",
+        "review_requirements_unmet" => {
+            "This plugin now needs a Hew version or other plugins that aren't here."
+        }
+        "permission.model.read" => {
+            "Read the model: every object, component, material, tag, and attribute"
+        }
+        "permission.model.write" => "Change the model: draw, move, delete, and edit geometry",
+        "permission.attributes.write" => "Store its own data on parts, materials, and the document",
+        "permission.attributes.write.namespace" => "Store data under the \"{namespace}\" namespace",
+        "permission.view" => "Change the selection, hide and show parts, and move the camera",
+        "permission.documents.save" => "Save, export, and import files",
+        "permission.documents.discard" => "Close or revert documents",
+        "permission.documents.other" => "Act on every open document, not only the current one",
+        "permission.files" => "Ask you to pick files, and save files you choose",
+        "permission.clipboard" => "Read and write the clipboard",
+        "permission.library" => "Add to and change your Library",
+        "summary.id" => "ID: {id}",
+        "summary.from_file" => "From file:\n{file}",
+        "summary.dev_folder" => "Developer folder:\n{folder}",
+        "summary.was_named" => "It was named:\n{name}",
+        "summary.new_since" => "New since v{version}:",
+        "summary.no_longer" => "No longer asks for:",
+        "summary.starts" => "Starts with Hew.",
+        "summary.now_starts" => "Now starts with Hew.",
+        "summary.it_can" => "It can:",
+        "summary.keeps" => "It keeps:",
+        "summary.later" => "May ask for later:",
+        "summary.plugin_says" => "The plugin says:\n{reason}",
+        "summary.goes_back" => "Goes back from v{from} to v{to}.",
+        "summary.will_be_able" => "It will be able to:",
+        "summary.also_able" => "It will also be able to:",
+        "summary.removes" => "Removes the plugin, its earlier version, and everything it saved.",
+        "summary.turned_off" => "These plugins need it and will be turned off:",
+        _ => return None,
+    })
+}
+
+/// The sentence and values for the permission the manifest names `name`;
+/// `None` for a name Hew has no words for.
+fn permission_code(name: &str) -> Option<(String, Vec<(&'static str, &str)>)> {
+    if let Some(namespace) = name.strip_prefix("attributes.write:") {
+        return Some((
+            "permission.attributes.write.namespace".to_string(),
+            vec![("namespace", namespace)],
+        ));
+    }
+    let code = format!("permission.{name}");
+    english_template(&code).map(|_| (code, Vec::new()))
+}
+
 /// Appends [`LISTED_LINE`] and `reference`.
-fn push_listed_line(out: &mut String, reference: &str) {
+fn push_listed_line(words: &dyn Words, out: &mut String, reference: &str) {
     out.push_str(&format!(
-        "{LISTED_LINE}\n{}\n",
+        "{}\n{}\n",
+        words.say("listed_at", &[]),
         value_line(reference, MAX_VALUE_LINE_CHARS)
     ));
 }
 
 /// Appends [`WINDOWS_LINE`] when `manifest` declares a window.
-fn push_windows_line(out: &mut String, shows_windows: bool) {
+fn push_windows_line(words: &dyn Words, out: &mut String, shows_windows: bool) {
     if shows_windows {
-        out.push_str(&format!("\n{WINDOWS_LINE}\n"));
+        out.push_str(&format!("\n{}\n", words.say("shows_windows", &[])));
     }
 }
 
 fn shows_windows(manifest: &Manifest) -> bool {
     !manifest.contributes.windows.is_empty()
+}
+
+/// The warning codes `manifest` gets: [`WINDOW_SEND_CODE`] when it declares
+/// a window, whatever its permissions.
+pub fn window_warnings(manifest: &Manifest) -> Vec<String> {
+    if shows_windows(manifest) {
+        vec![WINDOW_SEND_CODE.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Appends the window warning, after a blank line.
+pub fn push_window_send_line(words: &dyn Words, out: &mut String) {
+    out.push_str(&format!(
+        "\n{}\n",
+        words.say("warning.window_can_send", &[])
+    ));
 }
 
 /// One permission, with Hew's English copy for it.
@@ -81,7 +244,66 @@ pub struct UpdateDiff {
     pub removed_optional: Vec<PermissionLine>,
     /// `on_startup` is declared now and was not before.
     pub startup_newly: bool,
+    /// The installed version had no window and this one declares one.
+    pub windows_newly: bool,
     pub from_version: String,
+}
+
+/// The lines consent shows in Hew's own words, by code. The app words each
+/// from the code and its arguments; the permission lines are coded by the
+/// permission's manifest name ([`PermissionLine::name`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentCode {
+    Unsigned,
+    ShowsWindows,
+    ListedAt,
+    FolderCanChange,
+    FolderKept,
+    Replaces,
+    Reinstall,
+    ReviewPermissions,
+    ReviewStartupAdded,
+    ReviewConsentTextChanged,
+    ReviewAuthorityChanged,
+    ReviewCommandNameTaken,
+    ReviewIdChanged,
+    ReviewManifestUnreadable,
+    ReviewRequirementsUnmet,
+}
+
+impl ConsentCode {
+    pub fn name(self) -> &'static str {
+        match self {
+            ConsentCode::Unsigned => "unsigned",
+            ConsentCode::ShowsWindows => "shows_windows",
+            ConsentCode::ListedAt => "listed_at",
+            ConsentCode::FolderCanChange => "folder_can_change",
+            ConsentCode::FolderKept => "folder_kept",
+            ConsentCode::Replaces => "replaces",
+            ConsentCode::Reinstall => "reinstall",
+            ConsentCode::ReviewPermissions => "review_permissions",
+            ConsentCode::ReviewStartupAdded => "review_startup_added",
+            ConsentCode::ReviewConsentTextChanged => "review_consent_text_changed",
+            ConsentCode::ReviewAuthorityChanged => "review_authority_changed",
+            ConsentCode::ReviewCommandNameTaken => "review_command_name_taken",
+            ConsentCode::ReviewIdChanged => "review_id_changed",
+            ConsentCode::ReviewManifestUnreadable => "review_manifest_unreadable",
+            ConsentCode::ReviewRequirementsUnmet => "review_requirements_unmet",
+        }
+    }
+}
+
+impl serde::Serialize for ConsentCode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+/// One of Hew's lines: a code and the values its message needs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ConsentLine {
+    pub code: ConsentCode,
+    pub args: BTreeMap<&'static str, String>,
 }
 
 /// Everything the consent sheet shows.
@@ -93,7 +315,8 @@ pub struct ConsentPayload {
     pub version: String,
     pub permissions: Vec<PermissionLine>,
     pub optional: Vec<PermissionLine>,
-    /// Hew's warnings about combinations of permissions.
+    /// Hew's warnings: [`WINDOW_SEND_CODE`] for a manifest that declares a
+    /// window. No combination of permissions warns at present.
     pub warnings: Vec<String>,
     /// Whether the plugin asks to start with Hew (`on_startup`).
     pub on_startup: bool,
@@ -124,10 +347,10 @@ pub struct ConsentPayload {
     /// [`review_confirmation`]) instead of to install. Set only by the
     /// host that staged the review, never from anything the page sends.
     pub review: bool,
-    /// For a review: the one sentence that says why, in Hew's words
-    /// ([`review_line`]). The sheet and [`consent_summary`] both show it,
-    /// so the two never differ. `None` outside a review.
-    pub review_line: Option<String>,
+    /// For a review: why ([`review_line`]). The sheet and
+    /// [`consent_summary`] both word it, from the same code. `None` outside
+    /// a review.
+    pub review_line: Option<ConsentLine>,
 }
 
 /// Characters [`clean_text`] removes, as inclusive code point ranges:
@@ -272,8 +495,9 @@ pub fn value_line(text: &str, max_chars: usize) -> String {
 
 /// The plugin's id as the second line of a native confirmation, after the
 /// name: Hew's own line, so a name the plugin chose cannot pass for an id.
-fn id_line(id: &str) -> String {
-    format!("ID: {}\n", value_line(id, MAX_VALUE_LINE_CHARS))
+fn id_line(words: &dyn Words, id: &str) -> String {
+    let id = value_line(id, MAX_VALUE_LINE_CHARS);
+    format!("{}\n", words.say("summary.id", &[("id", &id)]))
 }
 
 /// The English form of a localizable manifest string: the plain text, the
@@ -319,89 +543,29 @@ pub fn display_name_in(manifest: &Manifest, catalogs: &[BTreeMap<String, String>
 
 /// Hew's English copy for one permission.
 pub fn permission_line(p: &PermissionName) -> PermissionLine {
-    let text = match p.split() {
-        ("model.read", None) => {
-            "Read the model: every object, component, material, tag, and attribute".to_string()
-        }
-        ("model.write", None) => {
-            "Change the model: draw, move, delete, and edit geometry".to_string()
-        }
-        ("attributes.write", None) => {
-            "Store its own data on parts, materials, and the document".to_string()
-        }
-        ("attributes.write", Some(ns)) => format!("Store data under the \"{ns}\" namespace"),
-        ("view", None) => {
-            "Change the selection, hide and show parts, and move the camera".to_string()
-        }
-        ("documents.save", None) => "Save, export, and import files".to_string(),
-        ("documents.discard", None) => "Close or revert documents".to_string(),
-        ("documents.other", None) => {
-            "Act on every open document, not only the current one".to_string()
-        }
-        ("files", None) => "Ask you to pick files, and save files you choose".to_string(),
-        ("clipboard", None) => "Read and write the clipboard".to_string(),
-        ("library", None) => "Add to and change your Library".to_string(),
-        ("network", Some(host)) => format!("Connect to {host} (checked by Hew)"),
-        // A manifest obtained through `plugin_manifest::parse` holds only
-        // the names above; anything else is shown as itself.
-        (other, _) => clean_text(other, MAX_REASON_CHARS),
-    };
-    PermissionLine {
-        name: p.as_str().to_string(),
-        text,
+    let name = p.as_str().to_string();
+    // A manifest obtained through `plugin_manifest::parse` holds only names
+    // with words; anything else is shown as itself.
+    let text = permission_words(&English, &name, &clean_text(&name, MAX_REASON_CHARS));
+    PermissionLine { name, text }
+}
+
+/// `words`' line for the permission `name`, else `fallback`.
+fn permission_words(words: &dyn Words, name: &str, fallback: &str) -> String {
+    match permission_code(name) {
+        Some((code, args)) => words.say(&code, &args),
+        None => fallback.to_string(),
     }
 }
 
-/// The hosts of every `network:` permission, required first, in manifest
-/// order.
-fn network_hosts<'a>(all: impl Iterator<Item = &'a PermissionName>) -> Vec<&'a str> {
-    let mut hosts = Vec::new();
-    for p in all {
-        if let ("network", Some(host)) = p.split()
-            && !hosts.contains(&host)
-        {
-            hosts.push(host);
-        }
-    }
-    hosts
+/// Whether `p` is a `network:` permission. Hew has no such permission:
+/// one an earlier build stored is never shown, offered or granted.
+pub(crate) fn is_network(p: &PermissionName) -> bool {
+    p.split().0 == "network"
 }
 
-/// Most hosts a warning names before "and N more".
-pub const MAX_WARNING_HOSTS: usize = 5;
 /// Most permission lines a summary lists before "…and N more".
 pub const MAX_SUMMARY_LINES: usize = 12;
-
-/// Hew's warnings about a set of permissions: when `model.read` and any
-/// `network:` permission are both in it, "Can send what it reads from
-/// your model to <hosts>."; when `files` and any `network:`, "Can send
-/// files you choose to <hosts>.". Hosts are listed in order, the first
-/// [`MAX_WARNING_HOSTS`] by name and the rest as ", and N more".
-pub fn permission_warnings(permissions: &[PermissionName]) -> Vec<String> {
-    let hosts = network_hosts(permissions.iter());
-    if hosts.is_empty() {
-        return Vec::new();
-    }
-    let mut named = hosts
-        .iter()
-        .take(MAX_WARNING_HOSTS)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if hosts.len() > MAX_WARNING_HOSTS {
-        named.push_str(&format!(", and {} more", hosts.len() - MAX_WARNING_HOSTS));
-    }
-    let has = |name: &str| permissions.iter().any(|p| p.as_str() == name);
-    let mut warnings = Vec::new();
-    if has("model.read") {
-        warnings.push(format!(
-            "Can send what it reads from your model to {named}."
-        ));
-    }
-    if has("files") {
-        warnings.push(format!("Can send files you choose to {named}."));
-    }
-    warnings
-}
 
 /// Whether `range` admits `running`, with the one pre-release rule every
 /// host follows. A preview build of X.Y.Z counts as X.Y.Z: the range is
@@ -447,10 +611,14 @@ pub fn hew_version_ok(manifest: &Manifest, running: &semver::Version) -> bool {
 /// The fixed line for a replacement: Hew cannot tell whether the new
 /// package comes from whoever made the installed one.
 pub fn replaces_line(replaces: &Replaces) -> String {
-    format!(
-        "Replaces:\n{} v{}\nHew cannot check it is the same author.",
-        value_line(&replaces.name, MAX_NAME_CHARS),
-        replaces.version
+    replaces_words(&English, replaces)
+}
+
+fn replaces_words(words: &dyn Words, replaces: &Replaces) -> String {
+    let name = value_line(&replaces.name, MAX_NAME_CHARS);
+    words.say(
+        "replaces",
+        &[("name", &name), ("version", &replaces.version)],
     )
 }
 
@@ -466,20 +634,36 @@ pub fn is_reinstall(payload: &ConsentPayload) -> bool {
 /// The fixed line for a reinstall of the installed version, in place of
 /// [`replaces_line`].
 pub fn reinstall_line(version: &str) -> String {
-    format!("Replaces the installed copy of v{version}.")
+    English.say("reinstall", &[("version", version)])
 }
 
 /// The title and accept label of the confirmation before an install: a
 /// fresh install, an update, or a reinstall of the installed version
 /// ([`is_reinstall`]). Hew's own words; nothing from the package.
 pub fn install_confirmation(payload: &ConsentPayload) -> (&'static str, &'static str) {
+    let (title, accept) = install_codes(payload);
+    (own_english(title), own_english(accept))
+}
+
+/// [`install_confirmation`] in `words`.
+pub fn install_confirmation_in(words: &dyn Words, payload: &ConsentPayload) -> (String, String) {
+    let (title, accept) = install_codes(payload);
+    (words.say(title, &[]), words.say(accept, &[]))
+}
+
+fn install_codes(payload: &ConsentPayload) -> (&'static str, &'static str) {
     if is_reinstall(payload) {
-        ("Install this plugin again?", "Install")
+        ("title.install_again", "accept.install")
     } else if payload.replaces.is_some() {
-        ("Update this plugin?", "Update")
+        ("title.update", "accept.update")
     } else {
-        ("Install this plugin?", "Install")
+        ("title.install", "accept.install")
     }
+}
+
+/// The English of a code this module names.
+fn own_english(code: &'static str) -> &'static str {
+    english_template(code).unwrap_or(code)
 }
 
 fn cleaned_source(source: &InstallSource) -> InstallSource {
@@ -496,9 +680,6 @@ fn cleaned_source(source: &InstallSource) -> InstallSource {
 }
 
 /// The consent payload for installing `manifest` from `source`.
-///
-/// Warnings are [`permission_warnings`] of `permissions` and
-/// `optionalPermissions` together.
 ///
 /// `previous` is the installed record of the same id and
 /// `previous_manifest` its stored `hew-plugin.json`. With `previous`,
@@ -534,13 +715,6 @@ pub fn consent_in(
         .iter()
         .map(permission_line)
         .collect();
-    let declared: Vec<PermissionName> = manifest
-        .permissions
-        .iter()
-        .chain(&manifest.optional_permissions)
-        .cloned()
-        .collect();
-    let warnings = permission_warnings(&declared);
     let on_startup = manifest.activation.contains(&Activation::OnStartup);
     let activation_reason = manifest
         .activation_reason
@@ -596,6 +770,8 @@ pub fn consent_in(
             removed,
             removed_optional,
             startup_newly: on_startup && !was_startup,
+            windows_newly: shows_windows(manifest)
+                && previous_manifest.is_none_or(|m| !shows_windows(m)),
             from_version: p.version.to_string(),
         }
     });
@@ -613,7 +789,7 @@ pub fn consent_in(
         version: manifest.version.to_string(),
         permissions,
         optional,
-        warnings,
+        warnings: window_warnings(manifest),
         on_startup,
         shows_windows: shows_windows(manifest),
         activation_reason,
@@ -639,48 +815,67 @@ pub const FOLDER_KEPT_LINE: &str = "Your folder and its files are left as they a
 /// changed, in place of the replacement line.
 pub const REVIEW_LINE: &str = "This plugin's folder now asks for different permissions.";
 
-/// The sentence that says why a folder plugin waits for review, from the
-/// reason its record carries (`needs_consent_reason`; `None` for a record
-/// that carries none, which reads as the permissions line). `clash` is, for
-/// `command_name_taken`, the command's namespaced name and the display
-/// name of the plugin that already has it; each follows the sentence on a
-/// line of its own after a fixed label line ([`value_line`]), never inside
-/// the sentence or in quotes, so plugin text cannot pass for Hew's.
-pub fn review_line(reason: Option<&str>, clash: Option<(&str, &str)>) -> String {
-    match reason {
-        Some("startup_added") => "This plugin now starts with Hew.".to_string(),
-        Some("consent_text_changed") => "This plugin's name or description changed.".to_string(),
-        Some("authority_changed") => {
-            "A command in this plugin now needs different permission.".to_string()
-        }
-        Some("command_name_taken") => match clash {
-            Some((command, other)) => format!(
-                "A command in this plugin has the same name as one in another plugin.\nCommand:\n{}\nOther plugin:\n{}",
-                value_line(command, MAX_NAME_CHARS * 2),
-                value_line(other, MAX_NAME_CHARS)
-            ),
-            None => {
-                "A command in this plugin has the same name as one in another plugin.".to_string()
+/// Why a folder plugin waits for review, from the reason its record carries
+/// (`needs_consent_reason`; `None` for a record that carries none, which
+/// reads as the permissions line). `clash` is, for `command_name_taken`,
+/// the command's namespaced name and the display name of the plugin that
+/// already has it, carried as the `command` and `other` arguments.
+pub fn review_line(reason: Option<&str>, clash: Option<(&str, &str)>) -> ConsentLine {
+    let mut args = BTreeMap::new();
+    let code = match reason {
+        Some("startup_added") => ConsentCode::ReviewStartupAdded,
+        Some("consent_text_changed") => ConsentCode::ReviewConsentTextChanged,
+        Some("authority_changed") => ConsentCode::ReviewAuthorityChanged,
+        Some("command_name_taken") => {
+            if let Some((command, other)) = clash {
+                args.insert("command", value_line(command, MAX_NAME_CHARS * 2));
+                args.insert("other", value_line(other, MAX_NAME_CHARS));
             }
-        },
-        Some("id_changed") => "This plugin's folder now names a different plugin.".to_string(),
-        Some("manifest_unreadable") => "This plugin's hew-plugin.json can't be read.".to_string(),
-        Some("requirements_unmet") => {
-            "This plugin now needs a Hew version or other plugins that aren't here.".to_string()
+            ConsentCode::ReviewCommandNameTaken
         }
-        _ => REVIEW_LINE.to_string(),
+        Some("id_changed") => ConsentCode::ReviewIdChanged,
+        Some("manifest_unreadable") => ConsentCode::ReviewManifestUnreadable,
+        Some("requirements_unmet") => ConsentCode::ReviewRequirementsUnmet,
+        _ => ConsentCode::ReviewPermissions,
+    };
+    ConsentLine { code, args }
+}
+
+/// The native dialog's words for a review line. A clash's values each
+/// follow the sentence on a line of their own after a fixed label line,
+/// never inside the sentence or in quotes, so plugin text cannot pass for
+/// Hew's.
+fn review_words(words: &dyn Words, line: Option<&ConsentLine>) -> String {
+    let code = line.map_or(ConsentCode::ReviewPermissions, |l| l.code);
+    if code == ConsentCode::ReviewCommandNameTaken
+        && let Some((command, other)) =
+            line.and_then(|l| l.args.get("command").zip(l.args.get("other")))
+    {
+        return words.say(
+            "review_command_name_taken_clash",
+            &[("command", command), ("other", other)],
+        );
     }
+    words.say(code.name(), &[])
 }
 
 /// The title and accept label of the confirmation before a review's
 /// changes are allowed. Hew's own words; nothing from the folder.
 pub fn review_confirmation() -> (&'static str, &'static str) {
-    ("Allow this plugin's changes?", "Allow")
+    (own_english("title.review"), own_english("accept.allow"))
+}
+
+/// [`review_confirmation`] in `words`.
+pub fn review_confirmation_in(words: &dyn Words) -> (String, String) {
+    (
+        words.say("title.review", &[]),
+        words.say("accept.allow", &[]),
+    )
 }
 
 /// Appends `heading` and one bullet per line, at most
 /// [`MAX_SUMMARY_LINES`] then "…and N more"; nothing for no lines.
-fn push_list(out: &mut String, heading: &str, lines: &[&str]) {
+fn push_list(words: &dyn Words, out: &mut String, heading: &str, lines: &[&str]) {
     if lines.is_empty() {
         return;
     }
@@ -689,22 +884,22 @@ fn push_list(out: &mut String, heading: &str, lines: &[&str]) {
         out.push_str(&format!("• {line}\n"));
     }
     if lines.len() > MAX_SUMMARY_LINES {
-        out.push_str(&format!("…and {} more\n", lines.len() - MAX_SUMMARY_LINES));
+        out.push_str(&words.more(lines.len() - MAX_SUMMARY_LINES));
+        out.push('\n');
     }
 }
 
-fn push_warnings(out: &mut String, warnings: &[String]) {
-    if warnings.is_empty() {
-        return;
-    }
-    out.push('\n');
-    for w in warnings {
-        out.push_str(&format!("⚠ {w}\n"));
-    }
+fn texts(words: &dyn Words, lines: &[PermissionLine]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|l| permission_words(words, &l.name, &l.text))
+        .collect()
 }
 
-fn texts(lines: &[PermissionLine]) -> Vec<&str> {
-    lines.iter().map(|l| l.text.as_str()).collect()
+/// [`push_list`] under the heading coded `heading`.
+fn push_lines(words: &dyn Words, out: &mut String, heading: &str, lines: &[String]) {
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    push_list(words, out, &words.say(heading, &[]), &lines);
 }
 
 /// The payload as plain text, for a confirmation a host builds itself (the
@@ -715,112 +910,122 @@ fn texts(lines: &[PermissionLine]) -> Vec<&str> {
 /// [`FOLDER_LINE`]; [`UNSIGNED_LINE`], or for a plugin from the plugin list
 /// the line that says so and where it is published; the replacement line
 /// ([`reinstall_line`] for the installed version again, [`REVIEW_LINE`]
-/// for a review); the warnings; on an update, "New since vX:" with the
+/// for a review); on an update, "New since vX:" with the
 /// added and newly optional permissions, then "No longer asks for:" with
 /// the removed ones; "Starts with Hew." (or "Now starts with Hew." when the
 /// update adds it); [`WINDOWS_LINE`] for a manifest with a window; "It can:" with the permissions; "May ask for later:"
 /// with the optional ones; and last the plugin's own words under "The
 /// plugin says:". Each list shows at most [`MAX_SUMMARY_LINES`] lines.
 pub fn consent_summary(payload: &ConsentPayload) -> String {
+    consent_summary_in(&English, payload)
+}
+
+/// [`consent_summary`] in `words`.
+pub fn consent_summary_in(words: &dyn Words, payload: &ConsentPayload) -> String {
     let mut out = format!("{} {}\n", payload.name, payload.version);
-    out.push_str(&id_line(&payload.id));
+    out.push_str(&id_line(words, &payload.id));
+    let line = |out: &mut String, text: String| {
+        out.push_str(&text);
+        out.push('\n');
+    };
     match &payload.source {
-        InstallSource::File { name } => out.push_str(&format!(
-            "From file:\n{}\n",
-            value_line(name, MAX_VALUE_LINE_CHARS)
-        )),
+        InstallSource::File { name } => {
+            let file = value_line(name, MAX_VALUE_LINE_CHARS);
+            line(&mut out, words.say("summary.from_file", &[("file", &file)]));
+        }
         InstallSource::Dir { path } => {
-            out.push_str(&format!(
-                "Developer folder:\n{}\n",
-                value_line(path, MAX_VALUE_LINE_CHARS)
-            ));
-            out.push_str(FOLDER_LINE);
-            out.push('\n');
+            let folder = value_line(path, MAX_VALUE_LINE_CHARS);
+            line(
+                &mut out,
+                words.say("summary.dev_folder", &[("folder", &folder)]),
+            );
+            line(&mut out, words.say("folder_can_change", &[]));
         }
         _ => {}
     }
     if let Some(reference) = &payload.listed {
-        push_listed_line(&mut out, reference);
+        push_listed_line(words, &mut out, reference);
     }
     if payload.unsigned {
-        out.push_str(UNSIGNED_LINE);
-        out.push('\n');
+        line(&mut out, words.say("unsigned", &[]));
     }
     if payload.review {
-        out.push_str(payload.review_line.as_deref().unwrap_or(REVIEW_LINE));
-        out.push('\n');
+        line(&mut out, review_words(words, payload.review_line.as_ref()));
         // A review of a new name says what it was called, so a rename to
         // look like another plugin is plain.
         if let Some(r) = payload.replaces.as_ref().filter(|r| r.name != payload.name) {
-            out.push_str(&format!(
-                "It was named:\n{}\n",
-                value_line(&r.name, MAX_NAME_CHARS)
-            ));
+            let name = value_line(&r.name, MAX_NAME_CHARS);
+            line(&mut out, words.say("summary.was_named", &[("name", &name)]));
         }
     } else if let Some(r) = &payload.replaces {
         if is_reinstall(payload) {
-            out.push_str(&reinstall_line(&payload.version));
+            line(
+                &mut out,
+                words.say("reinstall", &[("version", &payload.version)]),
+            );
         } else {
-            out.push_str(&replaces_line(r));
+            line(&mut out, replaces_words(words, r));
         }
-        out.push('\n');
     }
-    push_warnings(&mut out, &payload.warnings);
     if let Some(update) = &payload.update {
-        let mut new: Vec<&str> = texts(&update.added);
-        new.extend(texts(&update.new_optional));
-        push_list(
-            &mut out,
-            &format!("New since v{}:", update.from_version),
-            &new,
-        );
-        let mut gone: Vec<&str> = texts(&update.removed);
-        gone.extend(texts(&update.removed_optional));
-        push_list(&mut out, "No longer asks for:", &gone);
+        let mut new = texts(words, &update.added);
+        new.extend(texts(words, &update.new_optional));
+        let heading = words.say("summary.new_since", &[("version", &update.from_version)]);
+        let new: Vec<&str> = new.iter().map(String::as_str).collect();
+        push_list(words, &mut out, &heading, &new);
+        let mut gone = texts(words, &update.removed);
+        gone.extend(texts(words, &update.removed_optional));
+        push_lines(words, &mut out, "summary.no_longer", &gone);
     }
     if payload.on_startup {
         let newly = payload.update.as_ref().is_some_and(|u| u.startup_newly);
-        out.push_str(if newly {
-            "\nNow starts with Hew.\n"
+        let code = if newly {
+            "summary.now_starts"
         } else {
-            "\nStarts with Hew.\n"
-        });
+            "summary.starts"
+        };
+        out.push_str(&format!("\n{}\n", words.say(code, &[])));
     }
-    push_windows_line(&mut out, payload.shows_windows);
+    push_windows_line(words, &mut out, payload.shows_windows);
     // A review lists what changed above, so the full list would say the
     // new permissions twice: it lists only what the plugin keeps.
     let changes = payload.update.as_ref().filter(|_| payload.review);
-    let unchanged = |lines: &[PermissionLine], new: &[PermissionLine]| -> Vec<String> {
+    let unchanged = |lines: &[PermissionLine], new: &[PermissionLine]| -> Vec<PermissionLine> {
         lines
             .iter()
             .filter(|l| !new.iter().any(|n| n.name == l.name))
-            .map(|l| l.text.clone())
+            .cloned()
             .collect()
     };
     match changes {
         Some(update) => {
-            let keeps = unchanged(&payload.permissions, &update.added);
-            let keeps: Vec<&str> = keeps.iter().map(String::as_str).collect();
-            push_list(&mut out, "It keeps:", &keeps);
-            let later = unchanged(&payload.optional, &update.new_optional);
-            let later: Vec<&str> = later.iter().map(String::as_str).collect();
-            push_list(&mut out, "May ask for later:", &later);
+            let keeps = texts(words, &unchanged(&payload.permissions, &update.added));
+            push_lines(words, &mut out, "summary.keeps", &keeps);
+            let later = texts(words, &unchanged(&payload.optional, &update.new_optional));
+            push_lines(words, &mut out, "summary.later", &later);
         }
         None => {
-            push_list(&mut out, "It can:", &texts(&payload.permissions));
-            push_list(&mut out, "May ask for later:", &texts(&payload.optional));
+            let can = texts(words, &payload.permissions);
+            push_lines(words, &mut out, "summary.it_can", &can);
+            let later = texts(words, &payload.optional);
+            push_lines(words, &mut out, "summary.later", &later);
         }
     }
+    // A folder review warns only when the change brings the first window.
+    let warned = payload.warnings.iter().any(|w| w == WINDOW_SEND_CODE)
+        && (!payload.review || payload.update.as_ref().is_some_and(|u| u.windows_newly));
+    if warned {
+        push_window_send_line(words, &mut out);
+    }
     if let Some(reason) = &payload.activation_reason {
-        out.push_str(&format!("\nThe plugin says:\n{reason}\n"));
+        let says = words.say("summary.plugin_says", &[("reason", reason)]);
+        out.push_str(&format!("\n{says}\n"));
     }
     out
 }
 
 /// What a rollback brings back, as plain text for a confirmation the host
-/// builds itself: "NAME vCURRENT goes back to vPREVIOUS.", the warnings of
-/// the previous manifest ([`permission_warnings`] of its permissions and
-/// optional permissions, as [`consent`] computes them), [`WINDOWS_LINE`]
+/// builds itself: "NAME vCURRENT goes back to vPREVIOUS.", [`WINDOWS_LINE`]
 /// when it declares a window, then "It will be
 /// able to:" with one line of Hew's copy per permission the previous
 /// record holds (its grant, then its optional grants), at most
@@ -830,29 +1035,42 @@ pub fn rollback_summary(
     previous: &Installed,
     previous_manifest: &Manifest,
 ) -> String {
-    let mut out = format!(
-        "{}\n{}Goes back from v{} to v{}.\n",
-        value_line(&display_name(previous_manifest), MAX_NAME_CHARS),
-        id_line(&current.id),
-        current.version,
-        previous.version
+    rollback_summary_in(&English, current, previous, previous_manifest)
+}
+
+/// [`rollback_summary`] in `words`.
+pub fn rollback_summary_in(
+    words: &dyn Words,
+    current: &Installed,
+    previous: &Installed,
+    previous_manifest: &Manifest,
+) -> String {
+    let goes_back = words.say(
+        "summary.goes_back",
+        &[
+            ("from", &current.version.to_string()),
+            ("to", &previous.version.to_string()),
+        ],
     );
-    let declared: Vec<PermissionName> = previous_manifest
-        .permissions
-        .iter()
-        .chain(&previous_manifest.optional_permissions)
-        .cloned()
-        .collect();
-    push_warnings(&mut out, &permission_warnings(&declared));
-    push_windows_line(&mut out, shows_windows(previous_manifest));
+    let mut out = format!(
+        "{}\n{}{goes_back}\n",
+        value_line(&display_name(previous_manifest), MAX_NAME_CHARS),
+        id_line(words, &current.id),
+    );
+    push_windows_line(words, &mut out, shows_windows(previous_manifest));
     let lines: Vec<String> = previous
         .grant
         .iter()
         .chain(&previous.optional_granted)
-        .map(|p| clean_text(&permission_line(p).text, MAX_REASON_CHARS))
+        .map(|p| {
+            let line = permission_line(p);
+            clean_text(
+                &permission_words(words, &line.name, &line.text),
+                MAX_REASON_CHARS,
+            )
+        })
         .collect();
-    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    push_list(&mut out, "It will be able to:", &lines);
+    push_lines(words, &mut out, "summary.will_be_able", &lines);
     out
 }
 
@@ -860,20 +1078,30 @@ pub fn rollback_summary(
 /// `id` (the plugin's id, on the second line), `name_version` (the host
 /// passes the plugin's cleaned name and version), then "It will also be
 /// able to:" with a line per permission in `added`
-/// (at most [`MAX_SUMMARY_LINES`]), then the warnings the `resulting`
-/// grant triggers ([`permission_warnings`]).
+/// (at most [`MAX_SUMMARY_LINES`]). `resulting`, the whole grant after the
+/// change, is what a warning would be drawn from; there is none at present.
 pub fn grant_change_summary(
     id: &str,
     name_version: &str,
     added: &[PermissionName],
     resulting: &[PermissionName],
 ) -> String {
+    grant_change_summary_in(&English, id, name_version, added, resulting)
+}
+
+/// [`grant_change_summary`] in `words`.
+pub fn grant_change_summary_in(
+    words: &dyn Words,
+    id: &str,
+    name_version: &str,
+    added: &[PermissionName],
+    _resulting: &[PermissionName],
+) -> String {
     let mut out = format!("{}\n", clean_text(name_version, MAX_REASON_CHARS));
-    out.push_str(&id_line(id));
-    let lines: Vec<String> = added.iter().map(|p| permission_line(p).text).collect();
-    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    push_list(&mut out, "It will also be able to:", &lines);
-    push_warnings(&mut out, &permission_warnings(resulting));
+    out.push_str(&id_line(words, id));
+    let added: Vec<PermissionLine> = added.iter().map(permission_line).collect();
+    let lines = texts(words, &added);
+    push_lines(words, &mut out, "summary.also_able", &lines);
     out
 }
 
@@ -887,53 +1115,79 @@ fn name_version(installed: &Installed, manifest: &Manifest) -> String {
 /// about what goes with it, and for a plugin read from a folder that the
 /// folder itself is not touched.
 pub fn uninstall_summary(installed: &Installed, manifest: &Manifest) -> String {
+    uninstall_summary_in(&English, installed, manifest)
+}
+
+/// [`uninstall_summary`] in `words`.
+pub fn uninstall_summary_in(
+    words: &dyn Words,
+    installed: &Installed,
+    manifest: &Manifest,
+) -> String {
     let mut out = format!(
-        "{}\n{}Removes the plugin, its earlier version, and everything it saved.\n",
+        "{}\n{}{}\n",
         name_version(installed, manifest),
-        id_line(&installed.id)
+        id_line(words, &installed.id),
+        words.say("summary.removes", &[]),
     );
     if matches!(installed.source, InstallSource::Dir { .. }) {
-        out.push_str(FOLDER_KEPT_LINE);
+        out.push_str(&words.say("folder_kept", &[]));
         out.push('\n');
     }
+    out
+}
+
+/// The part of the uninstall confirmation that names the plugins it turns
+/// off, by their cleaned names; empty for none.
+pub fn turned_off_lines(names: &[String]) -> String {
+    turned_off_lines_in(&English, names)
+}
+
+/// [`turned_off_lines`] in `words`.
+pub fn turned_off_lines_in(words: &dyn Words, names: &[String]) -> String {
+    let mut out = String::new();
+    push_lines(words, &mut out, "summary.turned_off", names);
     out
 }
 
 /// What turning a plugin on allows, as plain text for the host's own
 /// confirmation: the cleaned name and version; for a plugin from the plugin
 /// list the line that says so, else [`UNSIGNED_LINE`] when no signer is
-/// recorded; the warnings of what it holds; "Starts with Hew."
+/// recorded; "Starts with Hew."
 /// when its manifest asks to; [`WINDOWS_LINE`] when it declares a window;
 /// then "It can:" with a line per permission
 /// the record holds (its grant, then its optional grants), at most
 /// [`MAX_SUMMARY_LINES`].
 pub fn enable_summary(installed: &Installed, manifest: &Manifest) -> String {
+    enable_summary_in(&English, installed, manifest)
+}
+
+/// [`enable_summary`] in `words`.
+pub fn enable_summary_in(words: &dyn Words, installed: &Installed, manifest: &Manifest) -> String {
     let mut out = format!(
         "{}\n{}",
         name_version(installed, manifest),
-        id_line(&installed.id)
+        id_line(words, &installed.id)
     );
     match &installed.source {
-        InstallSource::Index { url, .. } => push_listed_line(&mut out, url),
+        InstallSource::Index { url, .. } => push_listed_line(words, &mut out, url),
         _ if installed.signer.is_none() => {
-            out.push_str(UNSIGNED_LINE);
+            out.push_str(&words.say("unsigned", &[]));
             out.push('\n');
         }
         _ => {}
     }
-    let held: Vec<PermissionName> = installed
+    let held: Vec<PermissionLine> = installed
         .grant
         .iter()
         .chain(&installed.optional_granted)
-        .cloned()
+        .map(permission_line)
         .collect();
-    push_warnings(&mut out, &permission_warnings(&held));
     if manifest.activation.contains(&Activation::OnStartup) {
-        out.push_str("\nStarts with Hew.\n");
+        out.push_str(&format!("\n{}\n", words.say("summary.starts", &[])));
     }
-    push_windows_line(&mut out, shows_windows(manifest));
-    let lines: Vec<String> = held.iter().map(|p| permission_line(p).text).collect();
-    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    push_list(&mut out, "It can:", &lines);
+    push_windows_line(words, &mut out, shows_windows(manifest));
+    let lines = texts(words, &held);
+    push_lines(words, &mut out, "summary.it_can", &lines);
     out
 }

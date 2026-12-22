@@ -331,7 +331,7 @@ impl World {
         url
     }
 
-    fn stage(&self, id: &str, version: &str) -> Result<PendingView, String> {
+    fn stage(&self, id: &str, version: &str) -> Result<PendingView, ShellError> {
         stage_index("main", &self.state, &self.index, id, version, NOW)
     }
 
@@ -407,8 +407,8 @@ fn offer_kind(view: &IndexView, id: &str) -> Option<OfferKind> {
         .map(|p| p.offer.kind)
 }
 
-fn refused<T: std::fmt::Debug>(result: Result<T, String>) -> String {
-    result.expect_err("refused")
+fn refused<T: std::fmt::Debug>(result: Result<T, ShellError>) -> String {
+    result.expect_err("refused").to_string()
 }
 
 // ---- registration and address ---------------------------------------------
@@ -976,6 +976,23 @@ fn a_roll_back_to_a_blocked_version_is_refused_before_asking() {
 }
 
 #[test]
+fn a_row_says_the_version_a_roll_back_would_bring_is_blocked() {
+    let w = World::new("rollback-row-blocked");
+    w.install_file(A, "1.0.0");
+    w.install_file(A, "1.1.0");
+    let reason =
+        || list_rows("main", &w.state, &Stub::new()).expect("lists")[0]["rollback_block"].clone();
+    assert!(reason().is_null());
+    w.publish(vec![], vec![block_version(A, "1.0.0")]);
+    w.refresh(NOW);
+    assert_eq!(reason(), json!({ "reason": "blocked" }));
+    // The block is lifted.
+    w.publish(vec![], vec![]);
+    w.refresh(NOW + 1);
+    assert!(reason().is_null());
+}
+
+#[test]
 fn a_blocked_plugin_rolls_back_to_a_version_that_is_not() {
     let w = World::new("rollback-clean");
     w.install_file(A, "1.0.0");
@@ -1399,4 +1416,17 @@ fn a_second_stage_replaces_the_one_waiting() {
     ));
     assert_eq!(name_of(&e), "pending_unknown", "{e}");
     w.accept(&second.token);
+}
+
+#[test]
+fn a_fetch_refusal_carries_the_status() {
+    let v = serde_json::to_value(fetch_error(RemoteFetchError::HttpStatus { code: 503 })).unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "name": "http_status",
+            "args": { "status": 503 },
+            "detail": "The server answered 503.",
+        })
+    );
 }

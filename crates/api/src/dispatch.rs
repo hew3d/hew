@@ -1016,7 +1016,7 @@ impl Connection {
             ForwardReply::Failed(ForwardFailure::Crashed) => Response::err_with(
                 id,
                 codes::INTERNAL_FAULT,
-                "the plugin stopped while handling this command",
+                "the plugin could not finish this command",
                 serde_json::json!({ "plugin": plugin, "method": method, "reason": "crashed" }),
             ),
             ForwardReply::Failed(ForwardFailure::Cancelled) => refused(Refusal::api(
@@ -2184,7 +2184,7 @@ mod tests {
         );
         assert_eq!(
             run(&mut conn, serde_json::json!({"failed": "crashed"}))["error"],
-            serde_json::json!({"code": -32003, "message": "the plugin stopped while handling this command", "data": {"plugin": base, "method": method, "reason": "crashed"}})
+            serde_json::json!({"code": -32003, "message": "the plugin could not finish this command", "data": {"plugin": base, "method": method, "reason": "crashed"}})
         );
         assert_eq!(
             run(&mut conn, serde_json::json!({"failed": "cancelled"}))["error"],

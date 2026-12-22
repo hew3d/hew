@@ -1,4 +1,4 @@
-//! The consent payload: every permission line, both warnings, the update
+//! The consent payload: every permission line, the update
 //! diff, the unsigned and replacement lines, how plugin text is cleaned,
 //! and the checks an install makes against what is installed.
 
@@ -74,10 +74,6 @@ fn every_permission_line_reads_exactly() {
         ("files", "Ask you to pick files, and save files you choose"),
         ("clipboard", "Read and write the clipboard"),
         ("library", "Add to and change your Library"),
-        (
-            "network:api.example.com",
-            "Connect to api.example.com (checked by Hew)",
-        ),
     ];
     for (name, text) in table {
         let line = permission_line(&p(name));
@@ -90,45 +86,38 @@ fn every_permission_line_reads_exactly() {
     }
 }
 
+/// The network permission does not exist until a proxy does, so nothing Hew
+/// shows may say a plugin connects or sends anywhere, even for a manifest an
+/// earlier build installed.
 #[test]
-fn the_model_and_network_warning() {
-    let m = manifest(
-        json!({ "permissions": ["model.read", "network:a.example.com", "network:b.example.com"] }),
-    );
-    let c = consent(&m, &file(), None, None, None);
-    assert_eq!(
-        c.warnings,
-        ["Can send what it reads from your model to a.example.com, b.example.com."]
-    );
-}
-
-#[test]
-fn the_files_and_network_warning() {
-    let m = manifest(json!({ "permissions": ["files", "network:up.example.com"] }));
-    let c = consent(&m, &file(), None, None, None);
-    assert_eq!(c.warnings, ["Can send files you choose to up.example.com."]);
-}
-
-#[test]
-fn both_warnings_and_optional_permissions_count() {
-    // The host only among optional permissions, model.read only among
-    // required ones: still warned, because the plugin may ask later.
+fn nothing_shown_mentions_the_network() {
     let m = manifest(json!({
-        "permissions": ["model.read", "files"],
-        "optionalPermissions": ["network:x.example.com"]
+        "permissions": ["model.read", "files", "network:a.example.com"],
+        "optionalPermissions": ["network:x.example.com"],
+        "activation": ["on_startup"],
+        "activationReason": "Because."
     }));
-    let c = consent(&m, &file(), None, None, None);
-    assert_eq!(
-        c.warnings,
-        [
-            "Can send what it reads from your model to x.example.com.",
-            "Can send files you choose to x.example.com."
-        ]
+    let record = installed(
+        "com.example.fixture",
+        "2.0.0",
+        &["model.read", "files", "network:a.example.com"],
     );
-    assert_eq!(c.optional.len(), 1);
-    // No network, no warning.
-    let m = manifest(json!({ "permissions": ["model.read", "files"] }));
-    assert!(consent(&m, &file(), None, None, None).warnings.is_empty());
+    let added = [p("network:a.example.com")];
+    let resulting = [p("model.read"), p("files"), p("network:a.example.com")];
+    let c = consent(&m, &file(), None, None, None);
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    for line in c.permissions.iter().chain(&c.optional) {
+        assert!(!line.text.contains("Connect to"), "{line:?}");
+    }
+    for text in [
+        consent_summary(&c),
+        enable_summary(&record, &m),
+        plugin_host::rollback_summary(&record, &record, &m),
+        plugin_host::grant_change_summary("com.example.fixture", "Fixture", &added, &resulting),
+    ] {
+        assert!(!text.contains("Can send"), "{text}");
+        assert!(!text.contains("checked by Hew"), "{text}");
+    }
 }
 
 #[test]
@@ -279,7 +268,7 @@ fn the_source_shown_is_cleaned() {
 #[test]
 fn the_payload_serializes_with_hew_lines_and_plugin_text_in_separate_fields() {
     let m = manifest(json!({
-        "permissions": ["model.read", "network:api.example.com"],
+        "permissions": ["model.read", "files"],
         "activation": ["on_startup"],
         "activationReason": "Because."
     }));
@@ -313,7 +302,6 @@ fn the_payload_serializes_with_hew_lines_and_plugin_text_in_separate_fields() {
     let summary = consent_summary(&c);
     assert!(summary.contains(UNSIGNED_LINE));
     assert!(summary.contains("Read the model"));
-    assert!(summary.contains("Can send what it reads"));
     assert!(summary.trim_end().ends_with("The plugin says:\nBecause."));
 }
 
@@ -519,7 +507,7 @@ fn the_consent_summary_carries_the_sheet_in_order() {
         "permissions": ["model.read"]
     }));
     let new = manifest(json!({
-        "permissions": ["model.read", "files", "network:a.example.com"],
+        "permissions": ["model.read", "files", "view"],
         "optionalPermissions": ["clipboard"],
         "activation": ["on_startup"],
         "activationReason": "Syncs the cut list."
@@ -538,12 +526,9 @@ fn the_consent_summary_carries_the_sheet_in_order() {
          Unsigned. Hew cannot tell who made this.\n\
          Replaces:\nFixture v1.0.0\nHew cannot check it is the same author.\n\
          \n\
-         ⚠ Can send what it reads from your model to a.example.com.\n\
-         ⚠ Can send files you choose to a.example.com.\n\
-         \n\
          New since v1.0.0:\n\
          • Ask you to pick files, and save files you choose\n\
-         • Connect to a.example.com (checked by Hew)\n\
+         • Change the selection, hide and show parts, and move the camera\n\
          • Read and write the clipboard\n\
          \n\
          Now starts with Hew.\n\
@@ -551,7 +536,7 @@ fn the_consent_summary_carries_the_sheet_in_order() {
          It can:\n\
          • Read the model: every object, component, material, tag, and attribute\n\
          • Ask you to pick files, and save files you choose\n\
-         • Connect to a.example.com (checked by Hew)\n\
+         • Change the selection, hide and show parts, and move the camera\n\
          \n\
          May ask for later:\n\
          • Read and write the clipboard\n\
@@ -572,52 +557,39 @@ fn the_consent_summary_carries_the_sheet_in_order() {
 #[test]
 fn summaries_stay_bounded() {
     let many: Vec<String> = (0..20)
-        .map(|i| format!("network:h{i}.example.com"))
+        .map(|i| format!("attributes.write:com.example.h{i}"))
         .collect();
     let mut permissions = vec!["model.read".to_string()];
     permissions.extend(many.iter().cloned());
     let m = manifest(json!({ "permissions": permissions }));
     let c = consent(&m, &file(), None, None, None);
-    assert_eq!(
-        c.warnings,
-        [
-            "Can send what it reads from your model to h0.example.com, h1.example.com, \
-          h2.example.com, h3.example.com, h4.example.com, and 15 more."
-        ]
-    );
     let text = consent_summary(&c);
     assert_eq!(text.matches("\n• ").count(), 12, "{text}");
     assert!(text.contains("…and 9 more\n"), "{text}");
 }
 
 #[test]
-fn the_rollback_summary_warns_from_the_previous_manifest() {
+fn the_rollback_summary_lists_the_previous_grant() {
     let current = installed("com.example.fixture", "2.0.0", &["model.read"]);
-    let previous = installed(
-        "com.example.fixture",
-        "1.0.0",
-        &["model.read", "network:x.example.com"],
-    );
+    let previous = installed("com.example.fixture", "1.0.0", &["model.read", "view"]);
     let m = manifest(json!({
         "version": "1.0.0",
-        "permissions": ["model.read", "network:x.example.com"]
+        "permissions": ["model.read", "view"]
     }));
     assert_eq!(
         plugin_host::rollback_summary(&current, &previous, &m),
         "Fixture\nID: com.example.fixture\nGoes back from v2.0.0 to v1.0.0.\n\
          \n\
-         ⚠ Can send what it reads from your model to x.example.com.\n\
-         \n\
          It will be able to:\n\
          • Read the model: every object, component, material, tag, and attribute\n\
-         • Connect to x.example.com (checked by Hew)\n"
+         • Change the selection, hide and show parts, and move the camera\n"
     );
 }
 
 #[test]
-fn the_grant_change_summary_lists_what_is_added_and_warns_on_the_result() {
-    let added = [p("network:up.example.com")];
-    let resulting = [p("files"), p("network:up.example.com")];
+fn the_grant_change_summary_lists_what_is_added() {
+    let added = [p("clipboard")];
+    let resulting = [p("files"), p("clipboard")];
     assert_eq!(
         plugin_host::grant_change_summary(
             "com.example.fixture",
@@ -629,11 +601,8 @@ fn the_grant_change_summary_lists_what_is_added_and_warns_on_the_result() {
          ID: com.example.fixture\n\
          \n\
          It will also be able to:\n\
-         • Connect to up.example.com (checked by Hew)\n\
-         \n\
-         ⚠ Can send files you choose to up.example.com.\n"
+         • Read and write the clipboard\n"
     );
-    // Nothing that warns, no warning.
     assert_eq!(
         plugin_host::grant_change_summary(
             "com.example.fixture",
@@ -694,16 +663,12 @@ fn the_confirmation_names_a_fresh_install_an_update_and_a_reinstall() {
 fn the_uninstall_and_turn_on_summaries() {
     let m = manifest(json!({
         "name": "Fixture\u{202e}gnp.exe",
-        "permissions": ["model.read", "network:a.example.com"],
+        "permissions": ["model.read", "view"],
         "optionalPermissions": ["clipboard"],
         "activation": ["on_startup"],
         "activationReason": "Not shown here."
     }));
-    let mut record = installed(
-        "com.example.fixture",
-        "2.0.0",
-        &["model.read", "network:a.example.com"],
-    );
+    let mut record = installed("com.example.fixture", "2.0.0", &["model.read", "view"]);
     record.optional_granted = vec![p("clipboard")];
     assert_eq!(
         uninstall_summary(&record, &m),
@@ -717,13 +682,11 @@ fn the_uninstall_and_turn_on_summaries() {
          ID: com.example.fixture\n\
          Unsigned. Hew cannot tell who made this.\n\
          \n\
-         ⚠ Can send what it reads from your model to a.example.com.\n\
-         \n\
          Starts with Hew.\n\
          \n\
          It can:\n\
          • Read the model: every object, component, material, tag, and attribute\n\
-         • Connect to a.example.com (checked by Hew)\n\
+         • Change the selection, hide and show parts, and move the camera\n\
          • Read and write the clipboard\n"
     );
     // The plugin's own words never reach either.
@@ -732,7 +695,7 @@ fn the_uninstall_and_turn_on_summaries() {
     record.grant = vec![p("model.read")];
     record.optional_granted.clear();
     let text = enable_summary(&record, &m);
-    assert!(!text.contains("a.example.com"), "{text}");
+    assert!(!text.contains("move the camera"), "{text}");
 }
 
 /// The derived line a manifest with a window adds (P2-2).
@@ -932,29 +895,8 @@ fn values_from_outside_hew_stay_on_their_own_lines_in_a_native_confirmation() {
 }
 
 #[test]
-fn the_review_line_says_why_in_plain_words() {
+fn the_summary_words_the_review_line_from_its_code() {
     use plugin_host::{REVIEW_LINE, review_line};
-    assert_eq!(review_line(Some("permissions_changed"), None), REVIEW_LINE);
-    assert_eq!(review_line(None, None), REVIEW_LINE);
-    assert_eq!(
-        review_line(Some("startup_added"), None),
-        "This plugin now starts with Hew."
-    );
-    assert_eq!(
-        review_line(Some("consent_text_changed"), None),
-        "This plugin's name or description changed."
-    );
-    assert_eq!(
-        review_line(Some("authority_changed"), None),
-        "A command in this plugin now needs different permission."
-    );
-    assert_eq!(
-        review_line(
-            Some("command_name_taken"),
-            Some(("com.a.run\u{202E}", "Other\u{7}\nTool"))
-        ),
-        "A command in this plugin has the same name as one in another plugin.\nCommand:\ncom.a.run\nOther plugin:\nOther Tool"
-    );
     // The summary shows the payload's own line, and the permissions line
     // when it carries none.
     let new = manifest(json!({}));
@@ -1108,4 +1050,42 @@ fn every_native_confirmation_has_the_id_on_its_second_line() {
             "{what}:\n{text}"
         );
     }
+}
+
+// ------------------------------------------- the window warning's code
+
+#[test]
+fn a_declared_window_is_reported_as_window_can_send_whatever_the_permissions() {
+    for permissions in [json!([]), json!(["model.read"])] {
+        let mut extra = with_window();
+        extra["permissions"] = permissions;
+        let c = consent(&manifest(extra), &file(), None, None, None);
+        assert_eq!(c.warnings, ["window_can_send"]);
+    }
+    let c = consent(
+        &manifest(json!({ "permissions": ["model.read"] })),
+        &file(),
+        None,
+        None,
+        None,
+    );
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+}
+
+/// The sheet lists the warning as new only where the installed version had
+/// no window, and a folder review shows it only then.
+#[test]
+fn an_update_says_whether_the_window_is_the_plugins_first() {
+    let windowed = manifest(with_window());
+    let mut old = with_window();
+    old["version"] = json!("1.0.0");
+    let previous = installed("com.example.fixture", "1.0.0", &[]);
+    let newly = |new: &Manifest, old: &Manifest| {
+        let c = consent(new, &file(), Some(&previous), Some(old), None);
+        serde_json::to_value(&c).unwrap()["update"]["windows_newly"].clone()
+    };
+    let windowless = manifest(json!({ "version": "1.0.0" }));
+    assert_eq!(newly(&windowed, &windowless), json!(true));
+    assert_eq!(newly(&windowed, &manifest(old)), json!(false));
+    assert_eq!(newly(&manifest(json!({})), &windowless), json!(false));
 }

@@ -17,10 +17,10 @@
 //! - `const MAX_PDF_BYTES: u64`, 64 MiB;
 //! - `fn pdf_file_name(given: &str) -> String`: the cleaned name, ending in
 //!   `.pdf`;
-//! - `fn pdf_dir_in(base: &Path) -> Result<PathBuf, String>`: the per-user
+//! - `fn pdf_dir_in(base: &Path) -> Result<PathBuf, ShellError>`: the per-user
 //!   folder under `base` (the command passes `std::env::temp_dir()`),
 //!   created private (0700 on Unix), refused when something else is there;
-//! - `fn write_pdf_in(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String>`
+//! - `fn write_pdf_in(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, ShellError>`
 //!   and `fn write_pdf_in_with(dir, name, bytes, token: &str)`, the first
 //!   passing a fresh random token: it checks the bytes, then creates the
 //!   file with `create_new`, mode 0600 on Unix, and writes them.
@@ -70,7 +70,7 @@ impl Drop for Dir {
 const PDF: &[u8] = b"%PDF-1.7\nbody";
 
 /// That a refusal is `name`, and tells the plugin nothing of the disk.
-fn assert_refused<T: std::fmt::Debug>(result: Result<T, String>, name: &str) {
+fn assert_refused<T: std::fmt::Debug>(result: Result<T, ShellError>, name: &str) {
     let error = result.expect_err(name);
     assert!(
         error.starts_with(&format!("{name}: ")),
@@ -469,7 +469,7 @@ fn the_webview_gains_no_capability_to_open_a_file() {
 // - `const MAX_PDF_AGE: std::time::Duration`, 24 hours;
 // - `fn sweep_old_pdfs_in(dir: &Path, now: SystemTime)`, which answers
 //   nothing and cannot fail;
-// - `fn view_pdf_in(base: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String>`:
+// - `fn view_pdf_in(base: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, ShellError>`:
 //   what the command does short of opening the file: `pdf_dir_in(base)`,
 //   then the sweep at the current time, then `write_pdf_in`.
 

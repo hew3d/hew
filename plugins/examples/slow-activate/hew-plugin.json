@@ -1,0 +1,58 @@
+{
+  "manifest": 1,
+  "id": "com.example.slow-activate",
+  "name": "Slow Activate",
+  "version": "0.1.0",
+  "description": "A test fixture whose background takes two seconds to start. Each action counts how many times it ran.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "greet",
+        "label": "Greet Slowly",
+        "description": "Says hello once the plugin has started.",
+        "command": "greet"
+      },
+      {
+        "id": "wave",
+        "label": "Wave Slowly",
+        "description": "Waves once the plugin has started.",
+        "command": "wave"
+      }
+    ],
+    "toolbars": [
+      {
+        "id": "slow",
+        "label": "Slow",
+        "items": ["greet", "wave"]
+      }
+    ],
+    "commands": [
+      {
+        "id": "greet",
+        "class": "read_only",
+        "summary": "Says hello, and says how many times it ran.",
+        "result": {
+          "type": "object",
+          "properties": { "greeting": { "type": "string" }, "times": { "type": "integer" } },
+          "required": ["greeting", "times"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "wave",
+        "class": "read_only",
+        "summary": "Waves, and says how many times it ran.",
+        "result": {
+          "type": "object",
+          "properties": { "greeting": { "type": "string" }, "times": { "type": "integer" } },
+          "required": ["greeting", "times"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

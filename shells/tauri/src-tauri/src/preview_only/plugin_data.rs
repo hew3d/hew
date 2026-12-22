@@ -27,7 +27,7 @@
 
 use super::plugins::{
     bus_refusal, check_id, check_manage_window, check_window, install_error, lock, refusal,
-    BusRefusal, DevChanged, PluginState, Ui,
+    BusRefusal, DevChanged, PluginState, ShellError, Ui,
 };
 use plugin_host::data::{
     self, ActivityEntry, ConsoleLine, CONSOLE_LEVELS, MAX_ACTIVITY_ENTRIES, PLUGIN_STATES,
@@ -139,6 +139,9 @@ pub struct Activity {
     reports: Mutex<HashMap<(String, String), Budget>>,
     /// Activity entries waiting for the writer, by plugin id.
     queue: Mutex<BTreeMap<String, Queued>>,
+    /// How many commands each window's host counted as failed, by plugin
+    /// id and then window label. Kept in memory only.
+    failures: Mutex<BTreeMap<String, BTreeMap<String, u64>>>,
     /// Console bytes counted per plugin.
     console: Mutex<HashMap<String, Budget>>,
     /// When each plugin was last reloaded from the live API.
@@ -214,6 +217,10 @@ pub fn aggregate(state: &PluginState, id: &str, window_open: &dyn Fn(&str) -> bo
 /// counts from the start and the clock may have stepped back.
 pub fn window_registered(state: &PluginState, label: &str) {
     let _store = state.store_lock();
+    // A new page's host counts failed commands from none.
+    for windows in lock(&state.activity.failures).values_mut() {
+        windows.remove(label);
+    }
     for windows in lock(&state.activity.latest).values_mut() {
         if let Some(r) = windows.get_mut(label) {
             r.seq = None;
@@ -237,6 +244,9 @@ pub fn window_closed(state: &PluginState, label: &str, ui: &dyn Ui) {
         ids
     };
     lock(&state.activity.reports).retain(|(_, window), _| window != label);
+    for windows in lock(&state.activity.failures).values_mut() {
+        windows.remove(label);
+    }
     drop(_store);
     for id in changed {
         ui.state_changed(&id);
@@ -248,6 +258,7 @@ pub fn window_closed(state: &PluginState, label: &str, ui: &dyn Ui) {
 /// lock, after the plugin's files are gone.
 pub fn forget(state: &PluginState, id: &str) {
     lock(&state.activity.latest).remove(id);
+    lock(&state.activity.failures).remove(id);
     lock(&state.activity.queue).remove(id);
     lock(&state.activity.reports).retain(|(plugin, _), _| plugin != id);
     lock(&state.activity.console).remove(id);
@@ -256,7 +267,7 @@ pub fn forget(state: &PluginState, id: &str) {
 
 /// Refuses `not_installed` unless the plugin has a record. The caller holds
 /// the store lock.
-fn require_installed(dir: &store::PluginDir, id: &str) -> Result<(), String> {
+fn require_installed(dir: &store::PluginDir, id: &str) -> Result<(), ShellError> {
     store::require_record(dir, id).map_err(install_error)
 }
 
@@ -277,7 +288,7 @@ fn cut(text: &str, max: usize) -> &str {
 // Per-document storage
 // ---------------------------------------------------------------------------
 
-fn check_document(doc: &str) -> Result<(), String> {
+fn check_document(doc: &str) -> Result<(), ShellError> {
     data::checked_document_id(doc).map_err(install_error)
 }
 
@@ -291,7 +302,7 @@ pub fn doc_storage_get(
     id: &str,
     doc: &str,
     key: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ShellError> {
     check_window(label)?;
     check_id(id)?;
     check_document(doc)?;
@@ -307,7 +318,7 @@ pub fn doc_storage_list(
     state: &PluginState,
     id: &str,
     doc: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ShellError> {
     check_window(label)?;
     check_id(id)?;
     check_document(doc)?;
@@ -329,7 +340,7 @@ pub fn doc_storage_set(
     key: &str,
     value: &str,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_window(label)?;
     check_id(id)?;
     check_document(doc)?;
@@ -356,7 +367,7 @@ pub fn doc_storage_delete(
     doc: &str,
     key: &str,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_window(label)?;
     check_id(id)?;
     check_document(doc)?;
@@ -380,7 +391,7 @@ pub fn doc_storage_delete(
 // State reports and activity
 // ---------------------------------------------------------------------------
 
-fn invalid_state() -> String {
+fn invalid_state() -> ShellError {
     refusal(
         "invalid_state",
         "A plugin's state is one of enabled, activating, activated, crashed, blocked, idle or unloaded.",
@@ -429,7 +440,7 @@ pub fn report_state_from(
     now: u64,
     window_open: &dyn Fn(&str) -> bool,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_window(label)?;
     check_id(id)?;
     let reported = PLUGIN_STATES
@@ -523,7 +534,7 @@ pub fn report_state(
     reason: Option<&str>,
     now: u64,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     report_state_from(label, state, id, reported, reason, None, now, &|_| true, ui)
 }
 
@@ -610,7 +621,7 @@ pub fn activity_read(
     label: &str,
     state: &PluginState,
     id: &str,
-) -> Result<Vec<ActivityEntry>, String> {
+) -> Result<Vec<ActivityEntry>, ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -647,6 +658,64 @@ pub fn stop_activity_writer(app: &tauri::AppHandle) {
         state.activity.stopped.store(true, Ordering::Release);
         flush_activity(&state, super::plugins::now_ms(), true);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Failed commands
+// ---------------------------------------------------------------------------
+
+/// `plugin_report_failures`: the calling window's host says how many of
+/// plugin `id`'s commands have failed there since its page started. The
+/// count replaces the window's last one; one that changes it is told to
+/// every window ([`STATE_EVENT`]). A window that is not open is ignored, as
+/// in [`report_state_from`]. Refused in order: `window_not_allowed`, the id
+/// grammar, `plugins_disabled` / `no_plugin_dir`, `not_installed`.
+pub fn report_failures(
+    label: &str,
+    state: &PluginState,
+    id: &str,
+    count: u64,
+    window_open: &dyn Fn(&str) -> bool,
+    ui: &dyn Ui,
+) -> Result<(), ShellError> {
+    check_window(label)?;
+    check_id(id)?;
+    let dir = state.dir()?;
+    let changed = {
+        let _store = state.store_lock();
+        require_installed(dir, id)?;
+        if !window_open(label) {
+            return Ok(());
+        }
+        lock(&state.activity.failures)
+            .entry(id.to_string())
+            .or_default()
+            .insert(label.to_string(), count)
+            != Some(count)
+    };
+    if changed {
+        ui.state_changed(id);
+    }
+    Ok(())
+}
+
+/// `plugin_failures_read`: how many of plugin `id`'s commands have failed,
+/// summed over the windows `window_open` says are open.
+pub fn failures_read(
+    label: &str,
+    state: &PluginState,
+    id: &str,
+    window_open: &dyn Fn(&str) -> bool,
+) -> Result<u64, ShellError> {
+    check_manage_window(label)?;
+    check_id(id)?;
+    state.dir()?;
+    Ok(lock(&state.activity.failures)
+        .get(id)
+        .into_iter()
+        .flatten()
+        .filter(|(window, _)| window_open(window))
+        .fold(0, |sum, (_, n)| sum.saturating_add(*n)))
 }
 
 // ---------------------------------------------------------------------------
@@ -689,7 +758,7 @@ pub fn console_append(
     lines: &[ConsoleLineIn],
     now: u64,
     ui: &dyn Ui,
-) -> Result<ConsoleAppended, String> {
+) -> Result<ConsoleAppended, ShellError> {
     check_window(label)?;
     check_id(id)?;
     if lines.len() > MAX_CONSOLE_LINES_PER_CALL {
@@ -780,7 +849,7 @@ pub fn console_read(
     state: &PluginState,
     id: &str,
     limit: Option<usize>,
-) -> Result<Vec<ConsoleLine>, String> {
+) -> Result<Vec<ConsoleLine>, ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -996,7 +1065,7 @@ pub async fn plugin_doc_storage_get(
     id: String,
     doc_id: String,
     key: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ShellError> {
     off_main(window, move |label, state, _| {
         doc_storage_get(label, state, &id, &doc_id, &key)
     })
@@ -1010,7 +1079,7 @@ pub async fn plugin_doc_storage_set(
     doc_id: String,
     key: String,
     value: String,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     off_main(window, move |label, state, ui| {
         doc_storage_set(label, state, &id, &doc_id, &key, &value, ui)
     })
@@ -1023,7 +1092,7 @@ pub async fn plugin_doc_storage_delete(
     id: String,
     doc_id: String,
     key: String,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     off_main(window, move |label, state, ui| {
         doc_storage_delete(label, state, &id, &doc_id, &key, ui)
     })
@@ -1035,7 +1104,7 @@ pub async fn plugin_doc_storage_list(
     window: tauri::WebviewWindow,
     id: String,
     doc_id: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ShellError> {
     off_main(window, move |label, state, _| {
         doc_storage_list(label, state, &id, &doc_id)
     })
@@ -1052,7 +1121,7 @@ pub async fn plugin_report_state(
     state: String,
     reason: Option<String>,
     seq: Option<u64>,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     use tauri::Manager;
     let now = super::plugins::now_ms();
     let app = window.app_handle().clone();
@@ -1077,9 +1146,38 @@ pub async fn plugin_report_state(
 pub async fn plugin_activity_read(
     window: tauri::WebviewWindow,
     id: String,
-) -> Result<Vec<ActivityEntry>, String> {
+) -> Result<Vec<ActivityEntry>, ShellError> {
     off_main(window, move |label, state, _| {
         activity_read(label, state, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_report_failures(
+    window: tauri::WebviewWindow,
+    id: String,
+    count: u64,
+) -> Result<(), ShellError> {
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    off_main(window, move |label, plugins, ui| {
+        let open = |l: &str| app.get_webview_window(l).is_some();
+        report_failures(label, plugins, &id, count, &open, ui)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_failures_read(
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<u64, ShellError> {
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    off_main(window, move |label, state, _| {
+        let open = |l: &str| app.get_webview_window(l).is_some();
+        failures_read(label, state, &id, &open)
     })
     .await
 }
@@ -1089,7 +1187,7 @@ pub async fn plugin_console_append(
     window: tauri::WebviewWindow,
     id: String,
     lines: Vec<ConsoleLineIn>,
-) -> Result<ConsoleAppended, String> {
+) -> Result<ConsoleAppended, ShellError> {
     let now = super::plugins::now_ms();
     off_main(window, move |label, state, ui| {
         console_append(label, state, &id, &lines, now, ui)
@@ -1102,7 +1200,7 @@ pub async fn plugin_console_read(
     window: tauri::WebviewWindow,
     id: String,
     limit: Option<usize>,
-) -> Result<Vec<ConsoleLine>, String> {
+) -> Result<Vec<ConsoleLine>, ShellError> {
     off_main(window, move |label, state, _| {
         console_read(label, state, &id, limit)
     })

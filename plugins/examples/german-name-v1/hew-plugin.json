@@ -1,0 +1,27 @@
+{
+  "manifest": 1,
+  "id": "com.example.german-name",
+  "name": { "en": "Dimension Labels", "de": "Maßbeschriftung" },
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "A test fixture. Its two versions differ only in the German name, to see that the held check compares every locale.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "name",
+        "class": "read_only",
+        "summary": "Says the plugin's name.",
+        "result": {
+          "type": "object",
+          "properties": { "name": { "type": "string" } },
+          "required": ["name"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

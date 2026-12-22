@@ -4,9 +4,8 @@
 
 use crate::consent::{
     MAX_REASON_CHARS, PermissionLine, clean_text, english, hew_range_ok, permission_line,
-    permission_warnings,
 };
-use crate::package::{Package, package_sha256};
+use crate::package::{Package, catalogs_by_tag, english_catalogs, package_sha256};
 use plugin_manifest::{
     Activation, CommandContribution, CommandContributionClass, LocalizableString, Manifest,
     PermissionName, validate_plugin_id,
@@ -137,6 +136,11 @@ pub struct Authority {
     pub startup: bool,
     pub windows: bool,
     pub name: String,
+    /// The name in each locale that has its own text, from the manifest's
+    /// locale map or the package's catalogs. Absent from a record written
+    /// without it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, String>,
     pub activation_reason: Option<String>,
     pub commands: Vec<AuthorityCommand>,
     pub contributes: Vec<String>,
@@ -373,6 +377,10 @@ pub enum Reason {
     ContributionAdded,
     NameChanged,
     ActivationReasonChanged,
+    /// Not authority gained over an earlier version, so [`authority_gained`]
+    /// never gives it: the catalog build holds every version that declares a
+    /// window until a maintainer has accepted it.
+    DeclaresWindow,
 }
 
 /// The authority summary of a manifest. `catalogs` is the chain
@@ -380,7 +388,8 @@ pub enum Reason {
 /// its text. `class` is written as the manifest writes it (`read_only`,
 /// `mutating`), `permission` is the resolved one, and `contributes` holds
 /// the manifest's keys of the non-empty kinds other than `commands`,
-/// sorted.
+/// sorted. `names` holds the manifest's locale map; the names a `$t` key
+/// has in each catalog need the package ([`authority_of_package`]).
 pub fn authority_of(manifest: &Manifest, catalogs: &[BTreeMap<String, String>]) -> Authority {
     // A key no catalog answers stands for itself, so a new key still reads
     // as a new text.
@@ -398,6 +407,10 @@ pub fn authority_of(manifest: &Manifest, catalogs: &[BTreeMap<String, String>]) 
         startup: manifest.activation.contains(&Activation::OnStartup),
         windows: !manifest.contributes.windows.is_empty(),
         name: text(&manifest.name),
+        names: match &manifest.name {
+            LocalizableString::ByLocale(map) => map.clone(),
+            _ => BTreeMap::new(),
+        },
         activation_reason: manifest.activation_reason.as_ref().map(text),
         commands: manifest
             .contributes
@@ -411,6 +424,20 @@ pub fn authority_of(manifest: &Manifest, catalogs: &[BTreeMap<String, String>]) 
             .collect(),
         contributes: contribution_kinds(manifest),
     }
+}
+
+/// [`authority_of`] a package, with a `$t` name's text in every catalog
+/// that answers it.
+pub fn authority_of_package(package: &Package) -> Authority {
+    let manifest = &package.manifest;
+    let mut authority = authority_of(manifest, &english_catalogs(package));
+    if let LocalizableString::Key { key } = &manifest.name {
+        authority.names = catalogs_by_tag(package)
+            .into_iter()
+            .filter_map(|(tag, mut messages)| Some((tag, messages.remove(key)?)))
+            .collect();
+    }
+    authority
 }
 
 const READ_ONLY: &str = "read_only";
@@ -504,7 +531,13 @@ pub fn authority_gained(new: &Authority, baseline: &Authority) -> Vec<Reason> {
                 .iter()
                 .any(|k| !baseline.contributes.contains(k)),
         ),
-        (Reason::NameChanged, new.name != baseline.name),
+        (
+            Reason::NameChanged,
+            new.name != baseline.name
+                || new.names.iter().any(|(locale, name)| {
+                    baseline.names.get(locale).is_some_and(|old| old != name)
+                }),
+        ),
         (
             Reason::ActivationReasonChanged,
             new.activation_reason.is_some() && new.activation_reason != baseline.activation_reason,
@@ -1079,22 +1112,24 @@ fn view_plugin(plugin: &ListedPlugin, decision: Decision<'_>) -> ViewPlugin {
     let version = record.map_or(plugin.highest.as_str(), |x| x.version.as_str());
     // `highest` may name a version the list no longer holds.
     let record = record.or_else(|| plugin.versions.iter().find(|x| x.version == version));
-    let lines = |names: &[String]| names.iter().map(|n| listed_line(n)).collect();
+    let lines = |names: &[String]| {
+        names
+            .iter()
+            .filter(|n| !n.starts_with("network:"))
+            .map(|n| listed_line(n))
+            .collect()
+    };
     let (permissions, optional, warnings, requires) = match record {
-        Some(x) => {
-            let declared: Vec<PermissionName> = x
-                .permissions
-                .iter()
-                .chain(&x.optional_permissions)
-                .filter_map(|n| PermissionName::parse(n).ok())
-                .collect();
-            (
-                lines(&x.permissions),
-                lines(&x.optional_permissions),
-                permission_warnings(&declared),
-                x.requires.iter().map(|r| r.id.clone()).collect(),
-            )
-        }
+        Some(x) => (
+            lines(&x.permissions),
+            lines(&x.optional_permissions),
+            if x.windows {
+                vec![crate::consent::WINDOW_SEND_CODE.to_string()]
+            } else {
+                Vec::new()
+            },
+            x.requires.iter().map(|r| r.id.clone()).collect(),
+        ),
         None => Default::default(),
     };
     let name = clean_text(&plugin.name, MAX_NAME_CHARS);

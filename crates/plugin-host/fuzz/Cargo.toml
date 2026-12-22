@@ -1,0 +1,35 @@
+[package]
+name = "plugin-host-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Its own workspace root, in the layout cargo-fuzz uses: libFuzzer is built
+# only here, never by a build or test of the repository workspace. Run it
+# with scripts/fuzz-plugin-package.sh.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+crc32fast = "1"
+libfuzzer-sys = "0.4"
+plugin-host = { path = ".." }
+# Writes the seed packages; the workspace's pin and features.
+zip = { version = "~9.9.0", default-features = false }
+
+[[bin]]
+name = "package_zip"
+path = "fuzz_targets/package_zip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seeds"
+path = "src/bin/seeds.rs"
+test = false
+doc = false
+bench = false

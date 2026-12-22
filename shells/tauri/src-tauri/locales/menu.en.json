@@ -163,6 +163,7 @@
   "win-changes": "Changes",
   "win-library": "Library",
   "win-plugins": "Plugins",
+  "win-more-plugin-commands": "More plugin commands…",
   "win-debug-log": "Debug Log",
   "help-guide": "Hew Help",
   "help-report-bug": "Report Bug…",

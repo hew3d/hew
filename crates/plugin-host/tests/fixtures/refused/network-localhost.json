@@ -1,0 +1,12 @@
+{
+  "manifest": 1,
+  "id": "com.example.fixture",
+  "name": "Fixture",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": [
+    "model.read",
+    "network:localhost"
+  ]
+}

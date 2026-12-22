@@ -32,7 +32,8 @@
 //! accept is ignored by the caller.
 
 /// Shows a modal confirmation over `window` and blocks until it is
-/// answered. True only when the button labeled `accept` was activated.
+/// answered. True only when the button labeled `accept` was activated;
+/// `refuse` labels the Cancel button, in Hew's language.
 /// Must not be called on the main thread, which shows the dialog; called
 /// there it answers false without showing anything.
 pub fn confirm_native(
@@ -40,8 +41,9 @@ pub fn confirm_native(
     title: &str,
     body: &str,
     accept: &str,
+    refuse: &str,
 ) -> bool {
-    platform::confirm(window, title, body, accept)
+    platform::confirm(window, title, body, accept, refuse)
 }
 
 /// A way to withdraw a confirmation that is showing. The command asking
@@ -112,12 +114,13 @@ pub fn confirm_native_cancellable(
     title: &str,
     body: &str,
     accept: &str,
+    refuse: &str,
     cancel: &ConfirmCancel,
 ) -> bool {
     if cancel.is_cancelled() {
         return false;
     }
-    platform::confirm_cancellable(window, title, body, accept, cancel)
+    platform::confirm_cancellable(window, title, body, accept, refuse, cancel)
 }
 
 /// The answer from the main thread; a dialog that went away without
@@ -132,8 +135,14 @@ mod platform {
     use std::cell::Cell;
     use std::sync::mpsc;
 
-    pub fn confirm(window: &tauri::WebviewWindow, title: &str, body: &str, accept: &str) -> bool {
-        confirm_with(window, title, body, accept, None)
+    pub fn confirm(
+        window: &tauri::WebviewWindow,
+        title: &str,
+        body: &str,
+        accept: &str,
+        refuse: &str,
+    ) -> bool {
+        confirm_with(window, title, body, accept, refuse, None)
     }
 
     pub fn confirm_cancellable(
@@ -141,9 +150,10 @@ mod platform {
         title: &str,
         body: &str,
         accept: &str,
+        refuse: &str,
         cancel: &super::ConfirmCancel,
     ) -> bool {
-        confirm_with(window, title, body, accept, Some(cancel.clone()))
+        confirm_with(window, title, body, accept, refuse, Some(cancel.clone()))
     }
 
     fn confirm_with(
@@ -151,6 +161,7 @@ mod platform {
         title: &str,
         body: &str,
         accept: &str,
+        refuse: &str,
         cancel: Option<super::ConfirmCancel>,
     ) -> bool {
         // The dialog runs on the main thread while this one waits, so on
@@ -161,11 +172,12 @@ mod platform {
         let (tx, rx) = mpsc::channel::<bool>();
         let parent = window.clone();
         let (title, body, accept) = (title.to_owned(), body.to_owned(), accept.to_owned());
+        let refuse = refuse.to_owned();
         let shown = window.run_on_main_thread(move || {
             // GTK objects live on the main thread only.
             let app_window = parent.gtk_window().ok();
             let parent = app_window.as_ref().map(|w| w.upcast_ref::<gtk::Window>());
-            let dialog = show(parent, &title, &body, &accept, tx);
+            let dialog = show(parent, &title, &body, &accept, &refuse, tx);
             if let Some(cancel) = cancel {
                 close_on_cancel(dialog, &cancel);
             }
@@ -209,6 +221,7 @@ mod platform {
         title: &str,
         body: &str,
         accept: &str,
+        refuse: &str,
         tx: mpsc::Sender<bool>,
     ) -> gtk::MessageDialog {
         // Plain text only: neither label reads markup.
@@ -226,7 +239,7 @@ mod platform {
         if let Some(parent) = parent {
             dialog.set_transient_for(Some(parent));
         }
-        let cancel = dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        let cancel = dialog.add_button(refuse, gtk::ResponseType::Cancel);
         dialog.add_button(accept, gtk::ResponseType::Accept);
         dialog.set_default_response(gtk::ResponseType::Cancel);
         let answer = Cell::new(Some(tx));
@@ -253,8 +266,8 @@ mod platform {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::Foundation::{LPARAM, WPARAM};
     use windows_sys::Win32::UI::Controls::{
-        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_CANCEL_BUTTON,
-        TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW, TD_WARNING_ICON,
+        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
+        TDF_POSITION_RELATIVE_TO_WINDOW, TD_WARNING_ICON,
     };
     use windows_sys::Win32::UI::Controls::{TDM_CLICK_BUTTON, TDN_CREATED, TDN_DESTROYED};
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, IDCANCEL};
@@ -263,8 +276,14 @@ mod platform {
     /// produce it.
     const ACCEPT_ID: i32 = 1000;
 
-    pub fn confirm(window: &tauri::WebviewWindow, title: &str, body: &str, accept: &str) -> bool {
-        confirm_with(window, title, body, accept, None)
+    pub fn confirm(
+        window: &tauri::WebviewWindow,
+        title: &str,
+        body: &str,
+        accept: &str,
+        refuse: &str,
+    ) -> bool {
+        confirm_with(window, title, body, accept, refuse, None)
     }
 
     pub fn confirm_cancellable(
@@ -272,9 +291,10 @@ mod platform {
         title: &str,
         body: &str,
         accept: &str,
+        refuse: &str,
         cancel: &super::ConfirmCancel,
     ) -> bool {
-        confirm_with(window, title, body, accept, Some(cancel.clone()))
+        confirm_with(window, title, body, accept, refuse, Some(cancel.clone()))
     }
 
     fn confirm_with(
@@ -282,6 +302,7 @@ mod platform {
         title: &str,
         body: &str,
         accept: &str,
+        refuse: &str,
         cancel: Option<super::ConfirmCancel>,
     ) -> bool {
         let Ok(owner) = window.hwnd() else {
@@ -291,8 +312,9 @@ mod platform {
         let owner = owner.0 as isize;
         let (tx, rx) = mpsc::channel::<bool>();
         let (title, body, accept) = (wide(title), wide(body), wide(accept));
+        let refuse = wide(refuse);
         let shown = window.run_on_main_thread(move || {
-            let _ = tx.send(show(owner as HWND, &title, &body, &accept, cancel));
+            let _ = tx.send(show(owner as HWND, &title, &body, &accept, &refuse, cancel));
         });
         if shown.is_err() {
             return false;
@@ -354,21 +376,29 @@ mod platform {
         title: &[u16],
         body: &[u16],
         accept: &[u16],
+        refuse: &[u16],
         cancel: Option<super::ConfirmCancel>,
     ) -> bool {
         let closing = cancel.map(|cancel| Closing {
             cancel,
             hwnd: Arc::new(Mutex::new(None)),
         });
-        let buttons = [TASKDIALOG_BUTTON {
-            nButtonID: ACCEPT_ID,
-            pszButtonText: accept.as_ptr(),
-        }];
+        // Cancel is a button of our own, under the common button's id, so it
+        // speaks Hew's language; Escape and the close box still answer it.
+        let buttons = [
+            TASKDIALOG_BUTTON {
+                nButtonID: ACCEPT_ID,
+                pszButtonText: accept.as_ptr(),
+            },
+            TASKDIALOG_BUTTON {
+                nButtonID: IDCANCEL,
+                pszButtonText: refuse.as_ptr(),
+            },
+        ];
         let mut config = TASKDIALOGCONFIG {
             cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
             hwndParent: owner,
             dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
-            dwCommonButtons: TDCBF_CANCEL_BUTTON,
             pszWindowTitle: title.as_ptr(),
             pszMainInstruction: title.as_ptr(),
             pszContent: body.as_ptr(),
@@ -415,12 +445,19 @@ mod platform {
         title: &str,
         body: &str,
         accept: &str,
+        refuse: &str,
         _cancel: &super::ConfirmCancel,
     ) -> bool {
-        confirm(window, title, body, accept)
+        confirm(window, title, body, accept, refuse)
     }
 
-    pub fn confirm(window: &tauri::WebviewWindow, title: &str, body: &str, accept: &str) -> bool {
+    pub fn confirm(
+        window: &tauri::WebviewWindow,
+        title: &str,
+        body: &str,
+        accept: &str,
+        refuse: &str,
+    ) -> bool {
         // The alert runs on the main thread while this one waits, so on the
         // main thread itself it could never answer.
         if MainThreadMarker::new().is_some() {
@@ -428,9 +465,10 @@ mod platform {
         }
         let (tx, rx) = mpsc::channel::<bool>();
         let (title, body, accept) = (title.to_owned(), body.to_owned(), accept.to_owned());
+        let refuse = refuse.to_owned();
         let shown = window.run_on_main_thread(move || {
-            let answer =
-                MainThreadMarker::new().is_some_and(|mtm| show(mtm, &title, &body, &accept));
+            let answer = MainThreadMarker::new()
+                .is_some_and(|mtm| show(mtm, &title, &body, &accept, &refuse));
             let _ = tx.send(answer);
         });
         if shown.is_err() {
@@ -445,13 +483,13 @@ mod platform {
     /// zero-size, transparent button in the accessory view that clicks
     /// Cancel. The accept button has no key at all: only pressing it
     /// answers yes, and any other way the modal session ends answers no.
-    fn show(mtm: MainThreadMarker, title: &str, body: &str, accept: &str) -> bool {
+    fn show(mtm: MainThreadMarker, title: &str, body: &str, accept: &str, refuse: &str) -> bool {
         let alert = NSAlert::new(mtm);
         alert.setAlertStyle(NSAlertStyle::Warning);
         // Plain text: neither field reads markup.
         alert.setMessageText(&NSString::from_str(title));
         alert.setInformativeText(&NSString::from_str(body));
-        let cancel = alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+        let cancel = alert.addButtonWithTitle(&NSString::from_str(refuse));
         let yes = alert.addButtonWithTitle(&NSString::from_str(accept));
         cancel.setKeyEquivalent(&NSString::from_str("\r"));
         yes.setKeyEquivalent(&NSString::from_str(""));
@@ -512,6 +550,7 @@ mod tests {
             "Install this plugin?",
             "Fixture 1.0.0\nUnsigned. Hew cannot tell who made this.",
             "Install",
+            "Cancel",
             tx,
         );
         // Report where the two buttons are once the dialog is laid out.
@@ -586,8 +625,14 @@ mod tests {
         }
         gtk::init().expect("a display");
         let (tx, rx) = mpsc::channel::<bool>();
-        let dialog =
-            super::platform::show(None, "Allow more for this plugin?", "Fixture", "Allow", tx);
+        let dialog = super::platform::show(
+            None,
+            "Allow more for this plugin?",
+            "Fixture",
+            "Allow",
+            "Cancel",
+            tx,
+        );
         let cancel = super::ConfirmCancel::default();
         super::platform::close_on_cancel(dialog.clone(), &cancel);
         let mapped = || {

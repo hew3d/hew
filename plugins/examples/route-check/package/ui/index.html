@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 10px; box-sizing: border-box; overflow: auto; font: var(--hew-font-size, 13px)/1.4 var(--hew-font, system-ui, sans-serif); color: var(--hew-text); background: var(--hew-surface) }
+  p { margin: 0 0 8px }
+  label { display: block; margin: 0 0 4px }
+  button { margin: 0 4px 4px 0 }
+  #log { height: 220px; overflow: auto; margin: 0; padding: 4px; border: 1px solid; white-space: pre-wrap; word-break: break-all; user-select: text }
+</style>
+</head>
+<body>
+<p>Tries to reach the network every way a plugin could. A listener on the other end shows what got out; this window only shows what was tried.</p>
+<label>Listener host <input id="host" value="127.0.0.1" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>First port <input id="port" type="number" value="8700"></label>
+<label>Address as <select id="scheme"><option value="https">https</option><option value="http">http</option></select></label>
+<label>Name suffix for lookups <input id="suffix" value="hew-probe.test" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<p><button id="window">1. Window routes</button><button id="background">2. Background routes</button><button id="names">3. Name lookups</button></p>
+<p id="closing">4. One at a time, each closes or breaks this window:<br></p>
+<pre id="log"></pre>
+<script src="page.js"></script>
+</body>
+</html>

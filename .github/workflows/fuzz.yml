@@ -58,3 +58,29 @@ jobs:
           name: session-fuzz-regressions
           path: crates/kernel/tests/session_fuzz.proptest-regressions
           if-no-files-found: ignore
+
+  # Coverage-guided (libFuzzer) fuzzing of the plugin package reader
+  # (crates/plugin-host/fuzz). A failure uploads the input; replay it as
+  # scripts/fuzz-plugin-package.sh describes.
+  plugin-package-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/plugin-host/fuzz
+
+      - name: Plugin package fuzz
+        run: scripts/fuzz-plugin-package.sh 600
+
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-package-fuzz-artifacts
+          path: crates/plugin-host/fuzz/artifacts/
+          if-no-files-found: ignore

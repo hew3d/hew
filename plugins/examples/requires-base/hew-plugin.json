@@ -1,0 +1,26 @@
+{
+  "manifest": 1,
+  "id": "com.example.requires-base",
+  "name": "Requires Base",
+  "version": "0.1.0",
+  "description": "A test fixture that another test fixture requires.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "ping",
+        "class": "read_only",
+        "summary": "Says the base plugin is there.",
+        "result": {
+          "type": "object",
+          "properties": { "base": { "type": "string" } },
+          "required": ["base"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

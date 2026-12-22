@@ -528,6 +528,21 @@ fn a_requirement_nobody_lists_is_plugin_requires_unlisted() {
     assert_not_recorded("plugin_requires_unlisted", requiring("com.example.nowhere"));
 }
 
+/// A requirement whose only version is gone (its pin answers 404) has
+/// nothing to install, so a plugin that needs it is refused as unlisted.
+#[test]
+fn a_requirement_whose_only_version_is_gone_is_plugin_requires_unlisted() {
+    let (a, b) = (PluginSource::web(), PluginSource::web());
+    let dep = Package::new(OTHER, "1.0.0");
+    a.publish(std::slice::from_ref(&dep));
+    let mut world = World::new(&[&a, &b]);
+    world.build().assert_clean();
+    a.server.set_status(&a.path(&dep.path), 404);
+    assert_eq!(world.build().status(OTHER, "1.0.0"), "gone");
+    b.publish(&[requiring(OTHER)]);
+    world.build().assert_refused("plugin_requires_unlisted", ID);
+}
+
 #[test]
 fn a_requirement_listed_by_another_source_is_recorded_in_either_order() {
     let (a, b) = (PluginSource::web(), PluginSource::web());
@@ -817,7 +832,139 @@ fn held_for_windows_added() {
     let window = json!({ "contributes": { "windows": [
         { "id": "main", "title": "Main", "html": "window.html" } ] } });
     // `windows` is also a contribution kind of its own.
-    assert_held(json!({}), window, &["windows_added", "contribution_added"]);
+    assert_held(
+        json!({}),
+        window,
+        &["windows_added", "contribution_added", "declares_window"],
+    );
+}
+
+// ------------------------------------------- held: declares a window
+
+fn windowed() -> Value {
+    json!({ "contributes": { "windows": [
+        { "id": "main", "title": "Main", "html": "window.html" } ] } })
+}
+
+/// A source whose only version has a window, built once.
+fn first_with_window() -> (PluginSource, World, Run) {
+    let source = PluginSource::web();
+    source.publish(&[Package::with(ID, "1.0.0", windowed())]);
+    let mut world = World::new(&[&source]);
+    let run = world.build();
+    run.assert_clean();
+    (source, world, run)
+}
+
+fn accept(world: &World, run: &Run, version: &str) {
+    accept_of(world, run, ID, version);
+}
+
+fn accept_of(world: &World, run: &Run, id: &str, version: &str) {
+    let sha = run.version(id, version).unwrap()["sha256"].clone();
+    world.write(
+        "accepted.json",
+        json!([ { "id": id, "version": version, "sha256": sha } ]),
+    );
+}
+
+#[test]
+fn a_first_version_with_a_window_is_held() {
+    let (_source, mut world, run) = first_with_window();
+    assert_eq!(run.status(ID, "1.0.0"), "held");
+    let v = run.version(ID, "1.0.0").unwrap();
+    assert_eq!(v["heldFor"], "declares_window");
+    assert_eq!(
+        run.held(),
+        json!([ { "id": ID, "version": "1.0.0", "sha256": v["sha256"],
+            "heldFor": ["declares_window"] } ])
+    );
+    // It stays held.
+    assert_eq!(world.build().status(ID, "1.0.0"), "held");
+}
+
+#[test]
+fn a_first_version_without_a_window_is_not_held() {
+    let (_source, mut world) = listed(base());
+    let run = world.build();
+    assert_eq!(run.status(ID, "1.0.0"), "ok");
+    assert_eq!(run.held(), json!([]));
+}
+
+/// A held version installs nothing, so a plugin that requires one with no
+/// other version is not offered: submitted in the same build, or later.
+#[test]
+fn a_plugin_requiring_one_that_is_only_held_is_not_offered() {
+    let (a, b) = (PluginSource::web(), PluginSource::web());
+    a.publish(&[Package::with(OTHER, "1.0.0", windowed())]);
+    b.publish(&[requiring(OTHER)]);
+    let mut world = World::new(&[&a, &b]);
+    let together = world.build();
+    assert_eq!(together.status(OTHER, "1.0.0"), "held");
+    let later = world.build();
+    let offered: Vec<&str> = [("same build", &together), ("next build", &later)]
+        .into_iter()
+        .filter(|(_, run)| {
+            run.version(ID, "1.0.0")
+                .is_some_and(|v| v["status"] == "ok")
+        })
+        .map(|(when, _)| when)
+        .collect();
+    assert!(
+        offered.is_empty(),
+        "offered with nothing to install: {offered:?}"
+    );
+    // Once the required version is accepted, both are offered.
+    accept_of(&world, &later, OTHER, "1.0.0");
+    let run = world.build();
+    assert_eq!(run.status(OTHER, "1.0.0"), "ok");
+    assert_eq!(run.status(ID, "1.0.0"), "ok");
+}
+
+#[test]
+fn accepting_a_held_first_version_lists_it() {
+    let (_source, mut world, held) = first_with_window();
+    accept(&world, &held, "1.0.0");
+    let run = world.build();
+    assert_eq!(run.status(ID, "1.0.0"), "ok");
+    assert_eq!(run.held(), json!([]));
+    let p = run.plugin(ID).unwrap();
+    assert_eq!(p["highest"], "1.0.0");
+    // The row carries the package's own name, as any listed plugin's does.
+    assert!(p["name"].as_str().is_some_and(|n| !n.is_empty()), "{p}");
+}
+
+#[test]
+fn a_later_version_with_a_window_is_held_though_nothing_changed() {
+    let (source, mut world, held) = first_with_window();
+    accept(&world, &held, "1.0.0");
+    world.build();
+    source.publish(&[Package::with(ID, "1.1.0", windowed())]);
+    let run = world.build();
+    run.assert_clean();
+    assert_eq!(run.status(ID, "1.0.0"), "ok");
+    assert_eq!(run.status(ID, "1.1.0"), "held");
+    assert_eq!(
+        run.version(ID, "1.1.0").unwrap()["heldFor"],
+        "declares_window"
+    );
+    assert_eq!(run.plugin(ID).unwrap()["highest"], "1.0.0");
+}
+
+/// The rule is for versions not yet accepted: the first build after it
+/// does not pull a listed plugin off the list.
+#[test]
+fn a_version_already_on_the_list_with_a_window_stays_listed() {
+    let (_source, mut world, held) = first_with_window();
+    accept(&world, &held, "1.0.0");
+    world.build();
+    let kept = world.build();
+    assert_eq!(kept.status(ID, "1.0.0"), "ok");
+    // Listed before the rule, so with no line in accepted.json.
+    world.write("accepted.json", json!([]));
+    let run = world.build();
+    assert_eq!(run.status(ID, "1.0.0"), "ok");
+    assert_eq!(run.held(), json!([]));
 }
 
 #[test]
@@ -1335,4 +1482,178 @@ fn the_ten_newest_and_the_baseline_are_kept_when_ten_newer_versions_are_held() {
     assert_eq!(run.versions(ID), expected, "{}", run.list);
     assert_eq!(run.status(ID, "1.0.0"), "ok");
     assert_eq!(run.status(ID, "1.0.10"), "held");
+}
+
+#[test]
+fn a_contribution_key_hew_never_reads_is_plugin_invalid() {
+    assert_not_recorded(
+        "plugin_invalid",
+        Package::with(
+            ID,
+            "1.0.0",
+            json!({ "contributes": { "settings": { "units": { "type": "string" } } } }),
+        ),
+    );
+}
+
+// ------------------------------------------- the name in every locale
+
+fn name(value: Value) -> Value {
+    json!({ "name": value })
+}
+
+#[test]
+fn held_for_a_name_changed_in_one_locale_only() {
+    for locale in ["de", "ja"] {
+        assert_held(
+            name(json!({ "en": "Labels", locale: "Before" })),
+            name(json!({ "en": "Labels", locale: "After" })),
+            &["name_changed"],
+        );
+    }
+}
+
+#[test]
+fn a_locale_new_to_the_baseline_does_not_hold_and_is_compared_afterwards() {
+    let (source, mut world, run) = update(
+        name(json!("Labels")),
+        name(json!({ "en": "Labels", "de": "Maße" })),
+    );
+    run.assert_clean();
+    assert_eq!(run.status(ID, "1.1.0"), "ok");
+    assert_eq!(run.held(), json!([]));
+    source.publish(&[Package::with(
+        ID,
+        "1.2.0",
+        name(json!({ "en": "Labels", "de": "Anders" })),
+    )]);
+    let run = world.build();
+    run.assert_clean();
+    assert_eq!(run.status(ID, "1.2.0"), "held");
+    assert_eq!(run.version(ID, "1.2.0").unwrap()["heldFor"], "name_changed");
+}
+
+/// A package whose name is the catalog key `name`, with one catalog per
+/// `(locale, name)`.
+fn translated(version: &str, names: &[(&str, &str)]) -> Package {
+    let manifest = common::plugin_manifest_json(
+        ID,
+        version,
+        json!({
+            "name": { "$t": "name" },
+            "locales": { "default": "en", "catalogs": "locales/" },
+        }),
+    );
+    let paths: Vec<String> = names
+        .iter()
+        .map(|(tag, _)| format!("locales/{tag}.json"))
+        .collect();
+    let mut files = vec![
+        ("hew-plugin.json", serde_json::to_vec(&manifest).unwrap()),
+        ("main.js", b"// plugin".to_vec()),
+    ];
+    for (path, (_, text)) in paths.iter().zip(names) {
+        files.push((path, serde_json::to_vec(&json!({ "name": text })).unwrap()));
+    }
+    Package::from_bytes(ID, version, common::stored_zip(&files))
+}
+
+#[test]
+fn a_name_from_the_catalogs_is_compared_in_every_locale() {
+    let (source, mut world) = listed(translated("1.0.0", &[("en", "Labels"), ("de", "Maße")]));
+    // The same names, and a locale the baseline has not seen.
+    source.publish(&[translated(
+        "1.1.0",
+        &[("en", "Labels"), ("de", "Maße"), ("ja", "寸法")],
+    )]);
+    let run = world.build();
+    run.assert_clean();
+    assert_eq!(run.status(ID, "1.1.0"), "ok");
+    source.publish(&[translated(
+        "1.2.0",
+        &[("en", "Labels"), ("de", "Anders"), ("ja", "寸法")],
+    )]);
+    let run = world.build();
+    run.assert_clean();
+    assert_eq!(run.status(ID, "1.2.0"), "held");
+    assert_eq!(run.version(ID, "1.2.0").unwrap()["heldFor"], "name_changed");
+    assert_eq!(run.plugin(ID).unwrap()["name"], "Labels");
+}
+
+#[test]
+fn a_record_written_without_locale_names_holds_nothing_for_them() {
+    let (source, mut world) = listed(Package::with(
+        ID,
+        "1.0.0",
+        name(json!({ "en": "Labels", "de": "Maße" })),
+    ));
+    // The list as an earlier build wrote it.
+    let path = world.data.as_ref().unwrap().join("plugin-list.json");
+    let mut list = read(&path);
+    list["plugins"][0]["versions"][0]["authority"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| {
+            [
+                "permissions",
+                "optionalPermissions",
+                "startup",
+                "windows",
+                "name",
+                "activationReason",
+                "commands",
+                "contributes",
+            ]
+            .contains(&key.as_str())
+        });
+    std::fs::write(&path, serde_json::to_vec(&list).unwrap()).unwrap();
+    source.publish(&[Package::with(
+        ID,
+        "1.1.0",
+        name(json!({ "en": "Labels", "de": "Anders" })),
+    )]);
+    let run = world.build();
+    run.assert_clean();
+    assert_eq!(run.status(ID, "1.1.0"), "ok");
+}
+
+/// `plugins/examples/<folder>`, packed as it is published.
+fn example(folder: &str, version: &str) -> Package {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins/examples")
+        .join(folder);
+    let files: Vec<(&str, Vec<u8>)> = ["hew-plugin.json", "dist/background.js"]
+        .into_iter()
+        .map(|f| (f, std::fs::read(root.join(f)).unwrap()))
+        .collect();
+    Package::from_bytes(
+        "com.example.german-name",
+        version,
+        common::stored_zip(&files),
+    )
+}
+
+#[test]
+fn the_german_name_examples_hold_the_second_version() {
+    let id = "com.example.german-name";
+    let (source, mut world) = listed(example("german-name-v1", "0.1.0"));
+    source.publish(&[example("german-name-v2", "0.2.0")]);
+    let run = world.build();
+    run.assert_clean();
+    assert_eq!(run.status(id, "0.1.0"), "ok");
+    assert_eq!(run.status(id, "0.2.0"), "held");
+    let v = run.version(id, "0.2.0").unwrap();
+    assert_eq!(v["heldFor"], "name_changed");
+    assert_eq!(v["authority"]["name"], "Dimension Labels");
+    assert_eq!(run.plugin(id).unwrap()["name"], "Dimension Labels");
+
+    // `accepted.json` keeps its three fields.
+    world.write(
+        "accepted.json",
+        json!([ { "id": id, "version": "0.2.0", "sha256": v["sha256"] } ]),
+    );
+    let run = world.build();
+    run.assert_clean();
+    assert_eq!(run.status(id, "0.2.0"), "ok");
+    assert_eq!(run.plugin(id).unwrap()["name"], "Dimension Labels");
 }

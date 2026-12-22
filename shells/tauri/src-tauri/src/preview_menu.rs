@@ -565,6 +565,18 @@ mod tests {
             );
             sources(&gated_dir, &mut gated_source);
         }
+        // And the other way round: a command main.rs registers from that
+        // module is listed, or nothing scans a production build for it.
+        let unlisted: Vec<&str> = list
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("preview_only::"))
+            .filter_map(|path| path.trim_end_matches(',').rsplit("::").next())
+            .filter(|command| !names.iter().any(|n| n == command))
+            .collect();
+        assert!(
+            unlisted.is_empty(),
+            "registered from src/preview_only but not in loader.shellCommands: {unlisted:?}"
+        );
         // The whole of main.rs must register every name somewhere (under the
         // cfg), or the command is written but answers nobody.
         for name in &names {

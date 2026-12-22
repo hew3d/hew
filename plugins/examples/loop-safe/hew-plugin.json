@@ -1,0 +1,26 @@
+{
+  "manifest": 1,
+  "id": "com.example.loop-safe",
+  "name": "Loop Safe",
+  "version": "0.1.0",
+  "description": "A test fixture with one read-only command that is safe to call in a loop.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "tick",
+        "class": "read_only",
+        "summary": "Counts the objects in the model. Calling it again changes nothing.",
+        "result": {
+          "type": "object",
+          "properties": { "objects": { "type": "integer" } },
+          "required": ["objects"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

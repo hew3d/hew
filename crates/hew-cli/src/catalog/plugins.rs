@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use plugin_host::index::{
-    Authority, BlockedEntry, ListedAuthor, ListedIcon, ListedPlugin, ListedRequirement,
-    ListedVersion, MAX_DESCRIPTION_CHARS, MAX_LICENSE_CHARS, MAX_LIST_BYTES, MAX_NAME_CHARS,
-    PluginList, Status, authority_gained, authority_of, https, parse_list, shop_of,
+    BlockedEntry, ListedAuthor, ListedIcon, ListedPlugin, ListedRequirement, ListedVersion,
+    MAX_DESCRIPTION_CHARS, MAX_LICENSE_CHARS, MAX_LIST_BYTES, MAX_NAME_CHARS, PluginList, Reason,
+    Status, authority_gained, authority_of_package, https, parse_list, shop_of,
 };
 use plugin_host::semver::Version;
 use plugin_host::{InstallError, Package, clean_text, consent::english};
@@ -218,8 +218,10 @@ fn get(
     }
 }
 
+/// The package as an install would read it, except that a `network:`
+/// permission is left for [`examine`] to report as `plugin_network`.
 fn read_package(bytes: &[u8]) -> Result<Package, (Stage, String)> {
-    match std::panic::catch_unwind(|| plugin_host::read_package_zip(bytes)) {
+    match std::panic::catch_unwind(|| plugin_host::read_package_zip_for_listing(bytes)) {
         Ok(Ok(package)) => Ok(package),
         Ok(Err(e)) => {
             let stage = match &e {
@@ -355,13 +357,6 @@ fn duplicates(entries: &[PluginEntry]) -> BTreeSet<&str> {
         .collect()
 }
 
-fn authority(package: &Package) -> Authority {
-    authority_of(
-        &package.manifest,
-        &plugin_host::package::english_catalogs(package),
-    )
-}
-
 // ---- check (I20) ---------------------------------------------------------
 
 /// What `catalog check` found for a source's plugins.
@@ -422,7 +417,7 @@ fn listed(out: &mut String, label: &str, items: impl IntoIterator<Item = String>
 /// untrusted, so each line is cleaned.
 fn describe(out: &mut String, f: &Fetched) {
     let manifest = &f.package.manifest;
-    let a = authority(&f.package);
+    let a = authority_of_package(&f.package);
     let field = |out: &mut String, label: &str, value: &str| {
         out.push_str(&format!("  {}\n", whole(&format!("{label}: {value}"))));
     };
@@ -621,7 +616,7 @@ fn newest(plugin: &ListedPlugin, of: impl Fn(Status) -> bool) -> Option<&ListedV
 fn set_metadata(plugin: &mut ListedPlugin, package: &Package) {
     let manifest = &package.manifest;
     let catalogs = plugin_host::package::english_catalogs(package);
-    plugin.name = clean_text(&authority(package).name, MAX_NAME_CHARS);
+    plugin.name = clean_text(&authority_of_package(package).name, MAX_NAME_CHARS);
     let description = manifest
         .description
         .as_ref()
@@ -822,10 +817,15 @@ fn candidates(listed: &[Listed], record: &[ListedPlugin], fetcher: &dyn Fetcher)
     out
 }
 
-/// `plugin_requires_unlisted`: a required id is listed already or is being
-/// recorded by this run. Sources may require each other in any order, so
-/// this runs after all of them, until nothing else falls out.
-fn check_requirements(candidates: &mut [Candidate], listed: &BTreeSet<String>) {
+/// `plugin_requires_unlisted`: a required id is listed already with a
+/// version to install, or this run records one that is not held. Sources may
+/// require each other in any order, so this runs after all of them, until
+/// nothing else falls out.
+fn check_requirements(
+    candidates: &mut [Candidate],
+    listed: &BTreeSet<String>,
+    installable: &[bool],
+) {
     let mut passing: BTreeSet<usize> = (0..candidates.len())
         .filter(|&i| candidates[i].fails.is_empty())
         .collect();
@@ -833,7 +833,12 @@ fn check_requirements(candidates: &mut [Candidate], listed: &BTreeSet<String>) {
         let known: BTreeSet<&str> = listed
             .iter()
             .map(String::as_str)
-            .chain(passing.iter().map(|&i| candidates[i].id.as_str()))
+            .chain(
+                passing
+                    .iter()
+                    .filter(|&&i| installable[i])
+                    .map(|&i| candidates[i].id.as_str()),
+            )
             .collect();
         let fallen: Vec<usize> = passing
             .iter()
@@ -850,14 +855,19 @@ fn check_requirements(candidates: &mut [Candidate], listed: &BTreeSet<String>) {
     let known: BTreeSet<String> = listed
         .iter()
         .cloned()
-        .chain(passing.iter().map(|&i| candidates[i].id.clone()))
+        .chain(
+            passing
+                .iter()
+                .filter(|&&i| installable[i])
+                .map(|&i| candidates[i].id.clone()),
+        )
         .collect();
     let known: BTreeSet<&str> = known.iter().map(String::as_str).collect();
     for c in candidates {
         if let Some(id) = missing(c, &known) {
             c.fail(
                 Stage::RequiresUnlisted,
-                format!("it requires {id}, which is not a listed plugin"),
+                format!("it requires {id}, which is not a listed plugin with a version to install"),
             );
         }
     }
@@ -873,13 +883,43 @@ fn missing(c: &Candidate, known: &BTreeSet<&str>) -> Option<String> {
         .map(|r| r.id.clone())
 }
 
-/// Adds a version that passed every check to the record, `held` when it
-/// gains authority over the newest `ok` or `gone` one (I21).
+/// Why a candidate would be recorded `held`: it gains authority over the
+/// newest `ok` or `gone` version (I21) or declares a window, and
+/// `accepted.json` does not name it. `None` when it is recorded `ok`, or was
+/// never fetched.
+fn held_for(record: &[ListedPlugin], c: &Candidate, inputs: &Accepted) -> Option<String> {
+    let f = c.fetched.as_ref()?;
+    let version = f.package.manifest.version.to_string();
+    let authority = authority_of_package(&f.package);
+    let mut gained = record
+        .iter()
+        .find(|p| p.id == c.id)
+        .and_then(|p| newest(p, |s| s != Status::Held))
+        .map(|b| authority_gained(&authority, &b.authority))
+        .unwrap_or_default();
+    // A window's script can send what the plugin reads in some engines, so a
+    // maintainer reads every version that declares one, first or not.
+    if authority.windows {
+        gained.push(Reason::DeclaresWindow);
+    }
+    let accepted = inputs.contains(&(c.id.clone(), version, f.sha256.clone()));
+    (!gained.is_empty() && !accepted).then(|| {
+        gained
+            .iter()
+            .filter_map(|r| serde_json::to_value(r).ok()?.as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
+/// Adds a version that passed every check to the record, `held` when
+/// [`held_for`] names a reason.
 fn add_version(record: &mut Vec<ListedPlugin>, c: Candidate, inputs: &Accepted, built: &str) {
+    let held_for = held_for(record, &c, inputs);
     let Some(f) = c.fetched else { return };
     let manifest = &f.package.manifest;
     let version = manifest.version.to_string();
-    let authority = authority(&f.package);
+    let authority = authority_of_package(&f.package);
     let at = match record.iter().position(|p| p.id == c.id) {
         Some(at) => at,
         None => {
@@ -904,17 +944,6 @@ fn add_version(record: &mut Vec<ListedPlugin>, c: Candidate, inputs: &Accepted, 
         }
     };
     let plugin = &mut record[at];
-    let gained = newest(plugin, |s| s != Status::Held)
-        .map(|b| authority_gained(&authority, &b.authority))
-        .unwrap_or_default();
-    let accepted = inputs.contains(&(c.id, version.clone(), f.sha256.clone()));
-    let held_for = (!gained.is_empty() && !accepted).then(|| {
-        gained
-            .iter()
-            .filter_map(|r| serde_json::to_value(r).ok()?.as_str().map(str::to_owned))
-            .collect::<Vec<_>>()
-            .join(", ")
-    });
     let status = if held_for.is_some() {
         Status::Held
     } else {
@@ -1058,12 +1087,18 @@ pub(super) fn build(
     }
 
     let mut new = candidates(&listed, &record, fetcher);
+    // A plugin with no installable version (held or gone) has nothing to
+    // install, so a plugin that requires it is refused as unlisted.
     let listed_ids: BTreeSet<String> = record
         .iter()
-        .filter(|p| p.listed)
+        .filter(|p| p.listed && p.versions.iter().any(|v| v.status == Status::Ok))
         .map(|p| p.id.clone())
         .collect();
-    check_requirements(&mut new, &listed_ids);
+    let installable: Vec<bool> = new
+        .iter()
+        .map(|c| held_for(&record, c, &accepted).is_none())
+        .collect();
+    check_requirements(&mut new, &listed_ids, &installable);
     let mut failures = Vec::new();
     for c in new {
         match c.failure() {

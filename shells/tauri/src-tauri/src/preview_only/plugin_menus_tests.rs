@@ -128,6 +128,7 @@ fn the_push_reads_the_page_field_names() {
             plugin_menus: vec![own_menu(A, "Alpha", vec![])],
             toolbars: vec![toolbar(A, "main", "Alpha", "Bar", false)],
             toolbars_title: "Toolbars".to_string(),
+            more: false,
         }
     );
     assert!(serde_json::from_str::<MenuSpec>(
@@ -565,4 +566,97 @@ fn the_native_plugins_item_is_built_greyed() {
     assert!(built.contains("\"win-plugins\""));
     assert!(built.contains("enabled(false)"), "{built}");
     assert!(built.contains("gated"), "{built}");
+}
+
+/// The page asks for the "More plugin commands…" item when it had to leave
+/// plugins out; the planner must take the field rather than refuse the push.
+#[test]
+fn a_push_may_ask_for_the_more_commands_item() {
+    let spec: Result<MenuSpec, _> = serde_json::from_str(
+        r#"{"roots":{},"pluginMenus":[],"toolbars":[],"toolbarsTitle":"Toolbars","more":true}"#,
+    );
+    let plan = plan(&spec.expect("a spec with `more`")).expect("planned");
+    assert!(
+        format!("{plan:?}").contains("win-more-plugin-commands"),
+        "{plan:?}"
+    );
+}
+
+/// A push that left plugins out, with `window` pushed to the Window menu.
+fn with_more(window: Vec<SpecNode>, more: bool) -> MenuPlan {
+    let spec = serde_json::json!({
+        "roots": if window.is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::json!({ "window": window })
+        },
+        "pluginMenus": [],
+        "toolbars": [],
+        "toolbarsTitle": "Toolbars",
+        "more": more,
+    });
+    planned(&serde_json::from_value(spec).expect("a spec with `more`"))
+}
+
+fn is_more(e: &Entry) -> bool {
+    matches!(e, Entry::Item { id, enabled: true, .. } if id == "win-more-plugin-commands")
+}
+
+/// The Window menu's own last item is Plugins, and what a push appends
+/// follows it. So "directly after Plugins" is the first appended entry,
+/// ahead of the separator that sets the plugins' own items apart.
+#[test]
+fn the_more_commands_item_sits_directly_after_window_plugins() {
+    let from = MAIN_RS.find("let window_menu =").expect("the Window menu");
+    let built = &MAIN_RS[from..];
+    let built = &built[..built.find(".build()?").expect("it is built")];
+    assert!(
+        built.trim_end().ends_with(".item(&win_plugins)"),
+        "Plugins is no longer the last item: {built}"
+    );
+
+    let alone = with_more(vec![], true);
+    let window = appended(&alone, "submenu:window");
+    assert_eq!(window.len(), 1, "{window:?}");
+    assert!(is_more(&window[0]), "{window:?}");
+
+    let beside = with_more(vec![mark()], true);
+    let window = appended(&beside, "submenu:window");
+    assert_eq!(window.len(), 3, "{window:?}");
+    assert!(is_more(&window[0]), "{window:?}");
+    assert_eq!(window[1..], [Entry::Separator, mark_entry()]);
+}
+
+#[test]
+fn the_more_commands_item_is_there_only_when_plugins_were_left_out() {
+    assert_eq!(with_more(vec![], false), MenuPlan::default());
+    assert_eq!(
+        appended(&with_more(vec![mark()], false), "submenu:window"),
+        [Entry::Separator, mark_entry()]
+    );
+}
+
+/// It is enabled whenever Plugins is: greying Plugins greys it too, by
+/// whichever of the two places changes a menu item's state.
+#[test]
+fn the_more_commands_item_is_enabled_with_window_plugins() {
+    let sync = function(MAIN_RS, "\nfn sync_menu_state(");
+    assert!(
+        sync.contains("win-more-plugin-commands") || THIS_MODULE.contains("\"win-plugins\""),
+        "nothing ties the item's enabled state to win-plugins"
+    );
+}
+
+/// The label comes from the app's label table, in the menu's language.
+#[test]
+fn the_more_commands_item_is_labeled_through_the_menu_labels() {
+    let labels = crate::menu_labels::MenuLabels::for_locale("en");
+    assert_eq!(
+        labels.get("win-more-plugin-commands"),
+        "More plugin commands\u{2026}"
+    );
+    assert!(
+        THIS_MODULE.contains("current_menu_labels("),
+        "the applier does not take the item's label from the menu labels"
+    );
 }

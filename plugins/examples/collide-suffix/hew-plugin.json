@@ -1,0 +1,26 @@
+{
+  "manifest": 1,
+  "id": "com.example.collide.tool",
+  "name": "Collide Suffix",
+  "version": "0.1.0",
+  "description": "A test fixture whose command name is com.example.collide.tool.run, the same name as com.example.collide's tool.run.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "run",
+        "class": "read_only",
+        "summary": "Says it ran.",
+        "result": {
+          "type": "object",
+          "properties": { "ran": { "type": "boolean" } },
+          "required": ["ran"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

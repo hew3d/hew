@@ -284,7 +284,6 @@ impl Activation {
             Activation::OnTool,
             Activation::OnSurfaceOpen,
             Activation::OnEvent,
-            Activation::OnDocumentHasNamespace,
         ]
     }
 }

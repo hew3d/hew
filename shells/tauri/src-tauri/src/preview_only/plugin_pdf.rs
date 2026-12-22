@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::plugin_files::sanitize_name;
-use super::plugins::{check_window, refusal};
+use super::plugins::{check_window, refusal, ShellError};
 
 /// The most bytes of one PDF.
 pub const MAX_PDF_BYTES: u64 = 64 << 20;
@@ -29,19 +29,20 @@ const MAGIC: &[u8] = b"%PDF-";
 /// How long a PDF stays in the folder before the next call removes it.
 pub const MAX_PDF_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
-fn save_failed() -> String {
+fn save_failed() -> ShellError {
     refusal("save_failed", "The PDF could not be saved.")
 }
 
-fn not_a_pdf() -> String {
+fn not_a_pdf() -> ShellError {
     refusal(
         "not_a_pdf",
         "The bytes are not a PDF: a PDF starts with %PDF-.",
     )
 }
 
-fn too_large() -> String {
+fn too_large() -> ShellError {
     refusal("files_too_large", "A PDF may be at most 64 MiB.")
+        .with(serde_json::json!({ "what": "pdf" }))
 }
 
 /// `name` cleaned like any suggested name and ending in `.pdf` (any case),
@@ -75,13 +76,13 @@ fn cut(text: &str, max: usize) -> String {
 /// refused. A folder there that another user owns is passed over for a
 /// fresh private one beside it, under a name nobody can guess.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn pdf_dir_in(base: &Path) -> Result<PathBuf, String> {
+pub fn pdf_dir_in(base: &Path) -> Result<PathBuf, ShellError> {
     pdf_dir_in_as(base, None)
 }
 
 /// [`pdf_dir_in`] for the user `uid` (Unix), or for the user running Hew
 /// when `None`, learned from a folder it has just made.
-pub fn pdf_dir_in_as(base: &Path, uid: Option<u32>) -> Result<PathBuf, String> {
+pub fn pdf_dir_in_as(base: &Path, uid: Option<u32>) -> Result<PathBuf, ShellError> {
     let user: String = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_default()
@@ -109,7 +110,7 @@ fn fresh_token() -> String {
 /// A new private folder beside `dir`, under `dir`'s name, a dash and a
 /// fresh token: made here, so it is this user's.
 #[cfg(unix)]
-fn fresh_private_sibling(dir: &Path) -> Result<PathBuf, String> {
+fn fresh_private_sibling(dir: &Path) -> Result<PathBuf, ShellError> {
     use std::os::unix::fs::DirBuilderExt;
     let mut name = dir.file_name().ok_or_else(save_failed)?.to_owned();
     name.push(format!("-{}", fresh_token()));
@@ -122,7 +123,7 @@ fn fresh_private_sibling(dir: &Path) -> Result<PathBuf, String> {
 }
 
 #[cfg(unix)]
-fn make_private_dir(dir: &Path, uid: Option<u32>) -> Result<PathBuf, String> {
+fn make_private_dir(dir: &Path, uid: Option<u32>) -> Result<PathBuf, ShellError> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     let made = match std::fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => true,
@@ -165,7 +166,7 @@ fn make_private_dir(dir: &Path, uid: Option<u32>) -> Result<PathBuf, String> {
 
 /// Windows' temporary folder is already the user's own.
 #[cfg(not(unix))]
-fn make_private_dir(dir: &Path, _uid: Option<u32>) -> Result<PathBuf, String> {
+fn make_private_dir(dir: &Path, _uid: Option<u32>) -> Result<PathBuf, ShellError> {
     match std::fs::create_dir(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -180,7 +181,7 @@ fn make_private_dir(dir: &Path, _uid: Option<u32>) -> Result<PathBuf, String> {
 }
 
 /// [`write_pdf_in_with`] under a fresh token nothing can guess.
-pub fn write_pdf_in(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+pub fn write_pdf_in(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, ShellError> {
     write_pdf_in_with(dir, name, bytes, &fresh_token())
 }
 
@@ -193,7 +194,7 @@ pub fn write_pdf_in_with(
     name: &str,
     bytes: &[u8],
     token: &str,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, ShellError> {
     if bytes.len() as u64 > MAX_PDF_BYTES {
         return Err(too_large());
     }
@@ -270,7 +271,7 @@ pub fn sweep_old_pdfs_in(dir: &Path, now: SystemTime) {
 /// The command's work under `base`: the bytes are judged first (a refused
 /// call sweeps nothing), then the folder is made, old PDFs are swept, and the
 /// new file is written.
-pub fn view_pdf_in(base: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+pub fn view_pdf_in(base: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, ShellError> {
     view_pdf_in_as(base, name, bytes, None)
 }
 
@@ -280,7 +281,7 @@ pub fn view_pdf_in_as(
     name: &str,
     bytes: &[u8],
     uid: Option<u32>,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, ShellError> {
     if bytes.len() as u64 > MAX_PDF_BYTES {
         return Err(too_large());
     }
@@ -354,7 +355,7 @@ pub fn view_and_open_in(
     name: &str,
     bytes: &[u8],
     open: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, ShellError> {
     let path = view_pdf_in(base, name, bytes)?;
     match open(&path) {
         Ok(()) => Ok(None),
@@ -395,7 +396,7 @@ fn percent_decode(text: &str) -> String {
 pub async fn plugin_view_pdf(
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ShellError> {
     use tauri_plugin_opener::OpenerExt;
     check_window(window.label())?;
     let name = request

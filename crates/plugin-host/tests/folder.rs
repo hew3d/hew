@@ -403,8 +403,8 @@ fn a_review_is_accepted_in_place() {
     let pending = store::stage_review(&dir, package, source, &running(), 3_000).unwrap();
     assert!(pending.consent.review);
     assert_eq!(
-        pending.consent.review_line.as_deref(),
-        Some(plugin_host::REVIEW_LINE),
+        pending.consent.review_line,
+        Some(plugin_host::review_line(None, None)),
         "a permissions change is the permissions line"
     );
     let update = pending.consent.update.clone().unwrap();
@@ -741,5 +741,113 @@ fn the_folder_refusals_name_where_to_act() {
     assert_eq!(
         InstallError::DevConsentPending(ID.to_string()).explanation(),
         "This plugin's folder changed in a way you need to review. Review the change in Library > Plugins."
+    );
+}
+
+/// `manifest_unreadable` tells the author the file cannot be read, and
+/// offers no review to say otherwise. A file Hew reads, holding a key Hew
+/// does not act on, is not that.
+#[test]
+fn a_readable_manifest_is_not_marked_unreadable_for_a_key_hew_does_not_use() {
+    let unread = [
+        json!({ "data": { "version": 2, "migrate": "lib/deep/main.js" } }),
+        json!({ "activation": ["on_document_has_namespace"] }),
+    ];
+    let mut wrong = Vec::new();
+    for (n, extra) in unread.iter().enumerate() {
+        let scratch = Scratch::new(&format!("unread-added-{n}"));
+        let dir = scratch.store();
+        let src = folder(&scratch.0, "src");
+        install(&dir, &src);
+        std::fs::write(src.join("hew-plugin.json"), manifest(extra.clone())).unwrap();
+        let outcome =
+            store::apply_folder_manifest(&dir, ID, folder_manifest(&src), &running()).unwrap();
+        if outcome == FolderOutcome::Marked("manifest_unreadable") {
+            wrong.push(format!("added: {extra}"));
+        }
+    }
+    // A folder installed before such a key was refused: the stored copy
+    // holds it too, and only the version changes.
+    for (n, extra) in unread.iter().enumerate() {
+        let scratch = Scratch::new(&format!("unread-kept-{n}"));
+        let dir = scratch.store();
+        let src = folder(&scratch.0, "src");
+        install(&dir, &src);
+        std::fs::write(
+            dir.root().join(ID).join("hew-plugin.json"),
+            manifest(extra.clone()),
+        )
+        .unwrap();
+        let mut edited = extra.clone();
+        edited["version"] = json!("1.0.1");
+        std::fs::write(src.join("hew-plugin.json"), manifest(edited)).unwrap();
+        let outcome =
+            store::apply_folder_manifest(&dir, ID, folder_manifest(&src), &running()).unwrap();
+        if outcome == FolderOutcome::Marked("manifest_unreadable") {
+            wrong.push(format!("kept: {extra}"));
+        }
+    }
+    assert!(wrong.is_empty(), "marked manifest_unreadable: {wrong:#?}");
+}
+
+/// A review is offered only when accepting it can work: whatever reading
+/// the marked folder refuses, `review_block` names beforehand.
+#[test]
+fn a_review_that_would_refuse_is_blocked_before_the_press() {
+    let cases = [
+        (
+            "network",
+            json!({ "permissions": ["model.read", "network:https://example.com"] }),
+        ),
+        (
+            "unread-key",
+            json!({ "permissions": ["model.read", "view"], "contributes": { "presave": true } }),
+        ),
+        (
+            "cycle",
+            json!({
+                "permissions": ["model.read", "view"],
+                "requires": [ { "id": "com.example.other", "range": "^1" } ]
+            }),
+        ),
+    ];
+    let mut offered = Vec::new();
+    for (what, extra) in cases {
+        let scratch = Scratch::new(&format!("refusing-{what}"));
+        let dir = scratch.store();
+        let src = folder(&scratch.0, "src");
+        install(&dir, &src);
+        if what == "cycle" {
+            let other = folder(&scratch.0, "other");
+            std::fs::write(
+                other.join("hew-plugin.json"),
+                manifest(json!({
+                    "id": "com.example.other", "name": "Other",
+                    "requires": [ { "id": ID, "range": "^1" } ]
+                })),
+            )
+            .unwrap();
+            install(&dir, &other);
+        }
+        std::fs::write(src.join("hew-plugin.json"), manifest(extra)).unwrap();
+        let outcome =
+            store::apply_folder_manifest(&dir, ID, folder_manifest(&src), &running()).unwrap();
+        assert!(
+            matches!(outcome, FolderOutcome::Marked(_)),
+            "{what}: {outcome:?}"
+        );
+        // The press: reading the review, then staging it.
+        let press = store::read_review(&dir, ID, DevMode::On).and_then(|(package, source)| {
+            store::stage_review(&dir, package, source, &running(), 2_000)
+        });
+        assert!(press.is_err(), "{what}: the review is accepted");
+        let found = folder_manifest(&src).unwrap();
+        if store::review_block(&dir, ID, &found, &running()).is_none() {
+            offered.push(format!("{what}: {:?}", press.err()));
+        }
+    }
+    assert!(
+        offered.is_empty(),
+        "Review is offered and then refuses: {offered:#?}"
     );
 }

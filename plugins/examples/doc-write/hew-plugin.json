@@ -1,0 +1,25 @@
+{
+  "manifest": 1,
+  "id": "com.example.doc-write",
+  "name": "Document Write",
+  "version": "0.1.0",
+  "description": "A test fixture whose window page calls document.write, with a button that reaches the host.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "actions": [
+      { "id": "open-page", "label": "Document Write Page", "description": "Opens the document.write window.", "command": "ui.open:page" }
+    ],
+    "windows": [
+      {
+        "id": "page",
+        "title": "Document Write",
+        "html": "ui/index.html",
+        "min": [200, 120],
+        "default": [320, 200]
+      }
+    ]
+  }
+}

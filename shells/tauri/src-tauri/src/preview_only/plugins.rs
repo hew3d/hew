@@ -65,10 +65,11 @@
 //! and the change event), so the rules are tested without a running app.
 
 use super::dev_watch::{DevWatch, WatchEvent, Watching};
+use super::dialog_labels::DialogLabels;
 use plugin_host::store::{
     self, DevMode, FolderOutcome, Listed, Pending, PluginDir, PENDING_TTL_MS,
 };
-use plugin_host::{ConsentPayload, InstallError, InstallSource, Installed};
+use plugin_host::{ConsentPayload, InstallError, InstallSource, Installed, Words};
 use plugin_manifest::PermissionName;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::Read;
@@ -127,14 +128,22 @@ pub struct PluginState {
     /// Paths the user picked in a native picker and has not yet staged,
     /// oldest first.
     picked: Mutex<VecDeque<Pick>>,
-    /// Set while a native confirmation is open, so a page cannot stack
+    /// While a native confirmation or picker is open, the label of the
+    /// window it is over (empty when unknown), so a page cannot stack
     /// dialogs behind the one the user is reading.
-    asking: AtomicBool,
+    asking: Mutex<Option<String>>,
     /// Grant confirmations that can be withdrawn, by window and request
     /// token ([`set_grant_cancellable`], [`cancel_confirm`]).
     confirm_requests: Mutex<ConfirmRequests>,
     /// Staged installs waiting for the user's answer, by token.
     pending: Mutex<HashMap<String, Pending>>,
+    /// The pending installs a consent sheet holds, by token, with the
+    /// window that holds each: they never expire. Locked only while
+    /// `pending` is.
+    held: Mutex<HashMap<String, String>>,
+    /// A stage evicted or replaced a waiting install and the windows have
+    /// not been told yet ([`tell_dropped`]).
+    dropped: AtomicBool,
     /// Staged installs that came from a live API request's picker, by
     /// token: when staged, and whether the person's native answer is being
     /// asked now (the install has then left `pending`). While one is
@@ -204,6 +213,12 @@ struct DevRequest {
     created_at_ms: u64,
 }
 
+impl DevRequest {
+    fn expires_at_ms(&self) -> u64 {
+        self.created_at_ms.saturating_add(PENDING_TTL_MS)
+    }
+}
+
 /// The waiting request, and until when the live API is refused after the
 /// person dismissed one.
 #[derive(Debug, Default)]
@@ -232,9 +247,11 @@ impl PluginState {
         PluginState {
             dir,
             picked: Mutex::new(VecDeque::new()),
-            asking: AtomicBool::new(false),
+            asking: Mutex::new(None),
             confirm_requests: Mutex::new(ConfirmRequests::default()),
             pending: Mutex::new(HashMap::new()),
+            held: Mutex::new(HashMap::new()),
+            dropped: AtomicBool::new(false),
             request_flows: Mutex::new(HashMap::new()),
             store: Mutex::new(()),
             disabled: None,
@@ -301,7 +318,7 @@ impl PluginState {
         state
     }
 
-    pub(crate) fn dir(&self) -> Result<&PluginDir, String> {
+    pub(crate) fn dir(&self) -> Result<&PluginDir, ShellError> {
         if let Some(why) = self.disabled {
             return Err(refusal("plugins_disabled", why));
         }
@@ -363,13 +380,15 @@ pub struct DevChanged {
 
 /// [`DEV_REQUEST_EVENT`]'s payload and `plugin_dev_request`'s answer: the
 /// request's id (the page hands it back to open the picker for it or to
-/// dismiss it) and the requested path, cleaned and cut to
+/// dismiss it), when it expires, and the requested path, cleaned and cut to
 /// [`MAX_REQUEST_PATH_CHARS`]. The path is for the page to show, nothing
 /// more.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct DevRequested {
     pub id: String,
     pub path: String,
+    /// When the request is dropped, in milliseconds since the epoch.
+    pub expires_at_ms: u64,
 }
 
 /// [`STORAGE_CHANGED_EVENT`]'s payload: the plugin and the keys that
@@ -384,6 +403,10 @@ pub struct StorageChanged {
 /// events. The app implements it with [`super::confirm::confirm_native`]
 /// and global events; tests stub it.
 pub trait Ui {
+    /// The locale the dialogs are worded in: the one the menus persist.
+    fn locale(&self) -> String {
+        "en".to_string()
+    }
     /// Shows a native confirmation and blocks until it is answered. True
     /// only when the user activated the button labeled `accept`.
     fn confirm(&self, title: &str, body: &str, accept: &str) -> bool;
@@ -401,8 +424,16 @@ pub trait Ui {
         let _ = cancel;
         self.confirm(title, body, accept)
     }
+    /// Whether this build warns that a plugin's window can send. The app
+    /// decides from its own target platform and nothing the page says.
+    fn warns_window_send(&self) -> bool {
+        window_send_warned(std::env::consts::OS)
+    }
     /// Tells every window the store changed.
     fn changed(&self);
+    /// Brings forward window `window`, whose question is open, when
+    /// another action is refused `confirmation_open`.
+    fn focus_question(&self, _window: &str) {}
     /// Tells every window a plugin's saved data changed.
     fn storage_changed(&self, change: StorageChanged);
     /// Tells every window a folder plugin's folder changed.
@@ -418,19 +449,132 @@ pub trait Ui {
     fn console_changed(&self, _id: &str) {}
 }
 
-pub(crate) fn refusal(name: &str, text: &str) -> String {
-    format!("{name}: {text}")
+/// Whether the build for `os` warns that a plugin's window may be able to
+/// send what the plugin reads: everywhere but Linux, the one desktop where
+/// that route was measured closed.
+fn window_send_warned(os: &str) -> bool {
+    os != "linux"
 }
 
-pub(crate) fn install_error(e: InstallError) -> String {
-    format!("{}: {}", e.name(), e.explanation())
+/// Adds the window warning to `body` where this build gives it and
+/// `manifest` declares a window.
+fn push_window_warning(
+    ui: &dyn Ui,
+    words: &DialogLabels,
+    manifest: &plugin_manifest::Manifest,
+    body: &mut String,
+) {
+    if ui.warns_window_send() && !plugin_host::window_warnings(manifest).is_empty() {
+        plugin_host::push_window_send_line(words, body);
+    }
+}
+
+/// The dialog words for `ui`'s locale.
+fn words(ui: &dyn Ui) -> DialogLabels {
+    DialogLabels::for_locale(&ui.locale())
+}
+
+/// The dialog words for the locale `window`'s app persists.
+pub(super) fn window_words(window: &tauri::WebviewWindow) -> (String, DialogLabels) {
+    let locale = WindowUi {
+        window: window.clone(),
+    }
+    .locale();
+    let words = DialogLabels::for_locale(&locale);
+    (locale, words)
+}
+
+/// A refusal as a command answers it. The page receives
+/// `{name, args, detail}` and words it from the first two
+/// (GRADUATION-PLAN D37); in Rust it reads as `"name: detail"`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ShellError {
+    text: String,
+    name_len: usize,
+    args: serde_json::Value,
+}
+
+impl ShellError {
+    fn new(name: &str, args: serde_json::Value, detail: &str) -> ShellError {
+        ShellError {
+            text: format!("{name}: {detail}"),
+            name_len: name.len(),
+            args,
+        }
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.text[..self.name_len]
+    }
+
+    /// Today's English, without the name.
+    pub(crate) fn detail(&self) -> &str {
+        &self.text[self.name_len + 2..]
+    }
+
+    /// The same refusal with the values its message needs.
+    pub(crate) fn with(mut self, args: serde_json::Value) -> ShellError {
+        self.args = args;
+        self
+    }
+}
+
+impl std::ops::Deref for ShellError {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl PartialEq<str> for ShellError {
+    fn eq(&self, other: &str) -> bool {
+        self.text == other
+    }
+}
+
+impl PartialEq<&str> for ShellError {
+    fn eq(&self, other: &&str) -> bool {
+        self.text == *other
+    }
+}
+
+impl std::fmt::Display for ShellError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::fmt::Debug for ShellError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.text, f)
+    }
+}
+
+impl serde::Serialize for ShellError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut object = serializer.serialize_struct("ShellError", 3)?;
+        object.serialize_field("name", self.name())?;
+        object.serialize_field("args", &self.args)?;
+        object.serialize_field("detail", self.detail())?;
+        object.end()
+    }
+}
+
+pub(crate) fn refusal(name: &str, text: &str) -> ShellError {
+    ShellError::new(name, serde_json::json!({}), text)
+}
+
+pub(crate) fn install_error(e: InstallError) -> ShellError {
+    ShellError::new(e.name(), e.args(), &e.explanation())
 }
 
 /// [`install_error`] for a failure reading a plugin's folder: the words say
 /// what is true of a folder (fix the file, it is read again), not of a
 /// package. Chosen here, at the folder call sites, and nowhere else.
-fn folder_error(e: InstallError) -> String {
-    format!("{}: {}", e.name(), e.explanation_for_folder())
+fn folder_error(e: InstallError) -> ShellError {
+    ShellError::new(e.name(), e.args(), &e.explanation_for_folder())
 }
 
 /// Milliseconds since the Unix epoch, the clock pending installs expire by.
@@ -473,7 +617,7 @@ pub fn manage_allowed(label: &str) -> bool {
     window_allowed(label) || label == "library"
 }
 
-fn admit(allowed: bool) -> Result<(), String> {
+fn admit(allowed: bool) -> Result<(), ShellError> {
     if allowed {
         Ok(())
     } else {
@@ -485,7 +629,7 @@ fn admit(allowed: bool) -> Result<(), String> {
 }
 
 /// The check of the commands that serve a running plugin and its host.
-pub(crate) fn check_window(label: &str) -> Result<(), String> {
+pub(crate) fn check_window(label: &str) -> Result<(), ShellError> {
     admit(window_allowed(label))
 }
 
@@ -493,20 +637,20 @@ pub(crate) fn check_window(label: &str) -> Result<(), String> {
 /// staging and confirming an install, changing and removing a plugin,
 /// developer mode, the plugin list, and reading a plugin's files, console
 /// and activity.
-pub(crate) fn check_manage_window(label: &str) -> Result<(), String> {
+pub(crate) fn check_manage_window(label: &str) -> Result<(), ShellError> {
     admit(manage_allowed(label))
 }
 
-pub(crate) fn check_id(id: &str) -> Result<(), String> {
+pub(crate) fn check_id(id: &str) -> Result<(), ShellError> {
     plugin_manifest::validate_plugin_id(id).map_err(|e| install_error(InstallError::Manifest(e)))
 }
 
-fn developer_mode_off() -> String {
+fn developer_mode_off() -> ShellError {
     install_error(InstallError::DeveloperModeOff)
 }
 
 /// Refuses `developer_mode_off` unless developer mode is on.
-fn require_dev(state: &PluginState) -> Result<(), String> {
+fn require_dev(state: &PluginState) -> Result<(), ShellError> {
     match state.dev() {
         DevMode::On => Ok(()),
         DevMode::Off => Err(developer_mode_off()),
@@ -528,7 +672,7 @@ pub fn read_dev_mode(path: &Path) -> bool {
 
 /// Keeps developer mode off in `path`: written as off, else removed (no
 /// file reads as off), else refused `developer_mode_not_saved`.
-fn keep_dev_mode_off(path: &Path) -> Result<(), String> {
+fn keep_dev_mode_off(path: &Path) -> Result<(), ShellError> {
     let Err(write) = write_dev_mode(path, false) else {
         return Ok(());
     };
@@ -548,7 +692,7 @@ fn keep_dev_mode_off(path: &Path) -> Result<(), String> {
 }
 
 /// Keeps developer mode in `path`, through a temporary file and a rename.
-fn write_dev_mode(path: &Path, on: bool) -> Result<(), String> {
+fn write_dev_mode(path: &Path, on: bool) -> Result<(), ShellError> {
     let io = |e: std::io::Error| install_error(InstallError::Io(e.to_string()));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
@@ -737,6 +881,9 @@ impl Settled {
                 // plugin still marked does not run; nothing to say.
                 let marked =
                     store::installed(dir, id).map_or(true, |(r, _)| store::needs_consent(&r));
+                // A marked plugin's row says whether its change can be
+                // accepted, which this edit may have altered.
+                self.changed |= marked && !entering;
                 if !entering && !marked {
                     self.events.push(event(false, None, None));
                 }
@@ -889,7 +1036,7 @@ fn compare_ahead(
     true
 }
 
-fn not_picked() -> String {
+fn not_picked() -> ShellError {
     refusal(
         "path_not_picked",
         "Choose the plugin again with the Install button.",
@@ -911,7 +1058,7 @@ pub struct Pick {
 /// Records a path the user picked in a native picker, canonical, and
 /// returns it as the string the page must hand back. A package must be a
 /// file and a folder a folder. Past [`MAX_PICKS`] the oldest is forgotten.
-pub fn record_pick(state: &PluginState, path: &Path, kind: PickKind) -> Result<String, String> {
+pub fn record_pick(state: &PluginState, path: &Path, kind: PickKind) -> Result<String, ShellError> {
     record_pick_for(state, path, kind, None)
 }
 
@@ -922,7 +1069,7 @@ fn record_pick_for(
     path: &Path,
     kind: PickKind,
     request: Option<String>,
-) -> Result<String, String> {
+) -> Result<String, ShellError> {
     let canonical = std::fs::canonicalize(path).map_err(|_| not_picked())?;
     let right_kind = match kind {
         PickKind::Package => canonical.is_file(),
@@ -994,7 +1141,7 @@ fn take_from(
 
 /// Removes and returns a picked path of the given kind; anything not
 /// picked, or picked as the other kind, is `path_not_picked`.
-fn take_pick(state: &PluginState, path: &str, kind: PickKind) -> Result<PathBuf, String> {
+fn take_pick(state: &PluginState, path: &str, kind: PickKind) -> Result<PathBuf, ShellError> {
     take_pick_with_request(state, path, kind).map(|(path, _)| path)
 }
 
@@ -1003,16 +1150,16 @@ fn take_pick_with_request(
     state: &PluginState,
     path: &str,
     kind: PickKind,
-) -> Result<(PathBuf, Option<String>), String> {
+) -> Result<(PathBuf, Option<String>), ShellError> {
     take_from(&mut lock(&state.picked), path, kind).ok_or_else(not_picked)
 }
 
 /// Marks a native confirmation as open until dropped, a panic included.
-struct Asking<'a>(&'a AtomicBool);
+struct Asking<'a>(&'a Mutex<Option<String>>);
 
 impl Drop for Asking<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        *lock(self.0) = None;
     }
 }
 
@@ -1060,7 +1207,7 @@ impl Drop for ConfirmRequest<'_> {
 
 /// Refuses a request token, or a live API request's id (`new_request_id`),
 /// that is not 32 lowercase hex digits.
-fn check_request_token(token: &str) -> Result<(), String> {
+fn check_request_token(token: &str) -> Result<(), ShellError> {
     if token.len() == 32
         && token
             .bytes()
@@ -1080,7 +1227,7 @@ fn check_request_token(token: &str) -> Result<(), String> {
 /// yes given to it afterwards changes nothing. A token with nothing in
 /// flight is kept, briefly, for a request that has not arrived yet; any
 /// other window's request is never touched.
-pub fn cancel_confirm(label: &str, state: &PluginState, token: &str) -> Result<(), String> {
+pub fn cancel_confirm(label: &str, state: &PluginState, token: &str) -> Result<(), ShellError> {
     check_window(label)?;
     check_request_token(token)?;
     let key = (label.to_string(), token.to_string());
@@ -1108,20 +1255,40 @@ pub fn cancel_confirm(label: &str, state: &PluginState, token: &str) -> Result<(
 
 /// Claims the one native confirmation, or refuses `confirmation_open`
 /// while another is showing.
-fn begin_asking(state: &PluginState) -> Result<Asking<'_>, String> {
-    state
-        .asking
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .map(|_| Asking(&state.asking))
-        .map_err(|_| {
-            refusal(
-                "confirmation_open",
-                "Answer the question Hew is already asking first.",
-            )
-        })
+#[cfg(test)]
+fn begin_asking(state: &PluginState) -> Result<Asking<'_>, ShellError> {
+    begin_asking_over(state, "")
 }
 
-fn not_a_package() -> String {
+/// Claims the one native confirmation or picker for window `label`, or
+/// refuses `confirmation_open` while another is showing.
+fn begin_asking_over<'a>(state: &'a PluginState, label: &str) -> Result<Asking<'a>, ShellError> {
+    let mut asking = lock(&state.asking);
+    if asking.is_some() {
+        return Err(refusal(
+            "confirmation_open",
+            "Answer the question Hew is already asking first.",
+        ));
+    }
+    *asking = Some(label.to_string());
+    Ok(Asking(&state.asking))
+}
+
+/// [`begin_asking_over`] for a command with a [`Ui`]: when it is refused,
+/// the window whose question is open is brought forward.
+fn ask<'a>(state: &'a PluginState, label: &str, ui: &dyn Ui) -> Result<Asking<'a>, ShellError> {
+    begin_asking_over(state, label).inspect_err(|_| focus_open_question(state, ui))
+}
+
+/// Brings forward the window whose question is open, if there is one.
+fn focus_open_question(state: &PluginState, ui: &dyn Ui) {
+    let open = lock(&state.asking).clone();
+    if let Some(window) = open.filter(|w| !w.is_empty()) {
+        ui.focus_question(&window);
+    }
+}
+
+fn not_a_package() -> ShellError {
     refusal(
         "not_a_package",
         "Hew installs plugins from .hewplugin files.",
@@ -1130,7 +1297,7 @@ fn not_a_package() -> String {
 
 /// Reads a package file of at most the package size cap, measured on the
 /// bytes read.
-fn read_package_file(path: &Path) -> Result<Vec<u8>, String> {
+fn read_package_file(path: &Path) -> Result<Vec<u8>, ShellError> {
     let file =
         std::fs::File::open(path).map_err(|e| install_error(InstallError::Io(e.to_string())))?;
     let is_file = file
@@ -1151,9 +1318,55 @@ fn read_package_file(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Drops every pending install older than the time limit.
-fn prune(pending: &mut HashMap<String, Pending>, now_ms: u64) {
-    pending.retain(|_, p| now_ms.saturating_sub(p.created_at_ms) <= PENDING_TTL_MS);
+/// Drops every pending install older than the time limit that no sheet
+/// holds, and every hold on one that is gone.
+fn prune(state: &PluginState, pending: &mut HashMap<String, Pending>, now_ms: u64) {
+    let mut held = lock(&state.held);
+    pending.retain(|token, p| {
+        held.contains_key(token) || now_ms.saturating_sub(p.created_at_ms) <= PENDING_TTL_MS
+    });
+    held.retain(|token, _| pending.contains_key(token));
+}
+
+/// `plugin_hold_pending`: the consent sheet for `token` is open in window
+/// `label`. True when the install can still be made: it is then held, so it
+/// does not expire, until it is answered or the window closes. False when
+/// it is unknown, was evicted or replaced, expired before it was held, or
+/// the installed record changed since it was staged.
+pub fn hold_pending(
+    label: &str,
+    state: &PluginState,
+    token: &str,
+    now_ms: u64,
+) -> Result<bool, ShellError> {
+    check_manage_window(label)?;
+    let dir = state.dir()?;
+    let _store = state.store_lock();
+    let mut pending = lock(&state.pending);
+    prune(state, &mut pending, now_ms);
+    let current = pending
+        .get(token)
+        .is_some_and(|p| store::pending_is_current(dir, p));
+    if current {
+        lock(&state.held).insert(token.to_string(), label.to_string());
+    } else {
+        lock(&state.held).remove(token);
+    }
+    Ok(current)
+}
+
+/// Lets the installs window `label` held expire again: its sheets are gone.
+fn release_holds(state: &PluginState, label: &str) {
+    let _pending = lock(&state.pending);
+    lock(&state.held).retain(|_, holder| holder != label);
+}
+
+/// Tells every window, once, that a stage dropped a waiting install, so the
+/// sheet showing it says so.
+pub fn tell_dropped(state: &PluginState, ui: &dyn Ui) {
+    if state.dropped.swap(false, Ordering::AcqRel) {
+        ui.changed();
+    }
 }
 
 /// Checks a read package against the store and holds it for an answer. A
@@ -1166,7 +1379,7 @@ fn hold(
     source: InstallSource,
     now_ms: u64,
     epoch: u64,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     // No origin: a folder is read in place, so there are no package bytes
     // to name.
     hold_from(
@@ -1187,7 +1400,7 @@ pub(super) fn hold_from(
     origin: store::Origin,
     now_ms: u64,
     epoch: u64,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     let dir = state.dir()?;
     let staged = {
         let _store = state.store_lock();
@@ -1209,18 +1422,27 @@ fn hold_staged(
     staged: Pending,
     now_ms: u64,
     epoch: u64,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     let mut pending = lock(&state.pending);
     if matches!(staged.source, InstallSource::Dir { .. }) && !dev_still_on(state, epoch) {
         return Err(developer_mode_off());
     }
-    prune(&mut pending, now_ms);
+    prune(state, &mut pending, now_ms);
+    let waiting = pending.len();
     pending.retain(|_, p| p.consent.id != staged.consent.id);
-    if pending.len() >= MAX_PENDING {
-        return Err(refusal(
-            "too_many_pending",
-            "Too many installs are waiting for an answer. Finish or cancel one first.",
-        ));
+    while pending.len() >= MAX_PENDING {
+        let oldest = pending
+            .iter()
+            .min_by_key(|(_, p)| p.created_at_ms)
+            .map(|(token, _)| token.clone());
+        let Some(oldest) = oldest else {
+            break;
+        };
+        pending.remove(&oldest);
+    }
+    if pending.len() < waiting {
+        state.dropped.store(true, Ordering::Release);
+        prune(state, &mut pending, now_ms);
     }
     let view = PendingView {
         token: staged.token.clone(),
@@ -1253,7 +1475,7 @@ fn sweep_store(state: &PluginState, dir: &PluginDir) {
 /// watcher, and the folders it starts to watch are compared before the
 /// rows are read, so a folder edited while Hew was closed is already
 /// marked in what this answers.
-pub fn list(label: &str, state: &PluginState, ui: &dyn Ui) -> Result<Vec<Listed>, String> {
+pub fn list(label: &str, state: &PluginState, ui: &dyn Ui) -> Result<Vec<Listed>, ShellError> {
     check_manage_window(label)?;
     let dir = state.dir()?;
     sweep_store(state, dir);
@@ -1290,12 +1512,17 @@ pub const MAIN_MISSING: &str = "main_missing";
 /// opens after the watcher reported it still shows it. Read from the
 /// watcher's state without waiting for a walk. Every row also carries what
 /// the windows' hosts reported ([`super::plugin_data::Aggregate`]):
-/// `running_in`, `stopped_in`, `blocked_in`, `idle_in` and `last_stop`.
+/// `running_in`, `stopped_in`, `blocked_in`, `idle_in` and `last_stop`. An
+/// installed plugin's row also says why its switch cannot turn it on
+/// (`enable_block`) and why Roll back would fail (`rollback_block`), each
+/// `null` when it would not. A folder plugin marked for review also says why
+/// its change cannot be accepted (`review_block`, `null` when it can): its
+/// `hew-plugin.json` is read for it, bounded.
 pub fn list_rows(
     label: &str,
     state: &PluginState,
     ui: &dyn Ui,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<serde_json::Value>, ShellError> {
     let rows = list(label, state, ui)?;
     let problems = state.watch.problems();
     let checked = {
@@ -1303,8 +1530,22 @@ pub fn list_rows(
         lock(&state.checked).clone()
     };
     let dev = state.dev();
+    let cached = state.dir().ok().and_then(super::plugin_index::cached_list);
     rows.into_iter()
         .map(|row| {
+            let blocks = match &row {
+                Listed::Installed {
+                    installed,
+                    previous_version,
+                    ..
+                } => Some(row_blocks(
+                    state,
+                    &installed.id,
+                    previous_version.is_some(),
+                    cached.as_ref(),
+                )?),
+                Listed::Unreadable { .. } => None,
+            };
             let folder = match &row {
                 Listed::Installed {
                     installed,
@@ -1332,8 +1573,19 @@ pub fn list_rows(
                 Listed::Installed { installed, .. } => installed.id.as_str(),
                 Listed::Unreadable { id, .. } => id.as_str(),
             };
+            let review = match &row {
+                Listed::Installed { installed, .. } => review_block(state, installed)?,
+                Listed::Unreadable { .. } => None,
+            };
             if let Some(object) = value.as_object_mut() {
+                if let Some(block) = &review {
+                    object.insert("review_block".to_string(), serde_json::json!(block));
+                }
                 super::plugin_data::aggregate(state, row_id, &|_| true).insert_into(object);
+                if let Some((enable, rollback)) = &blocks {
+                    object.insert("enable_block".to_string(), serde_json::json!(enable));
+                    object.insert("rollback_block".to_string(), serde_json::json!(rollback));
+                }
             }
             if let (Some((id, enabled, main_missing)), Some(object)) =
                 (folder, value.as_object_mut())
@@ -1354,13 +1606,63 @@ pub fn list_rows(
         .collect()
 }
 
+/// What would be refused of accepting a marked folder plugin's change. The
+/// outer `None`: the row has no change waiting, or its folder was not read.
+fn review_block(
+    state: &PluginState,
+    installed: &Installed,
+) -> Result<Option<Option<store::ReviewBlock>>, ShellError> {
+    let InstallSource::Dir { path } = &installed.source else {
+        return Ok(None);
+    };
+    if !store::needs_consent(installed) {
+        return Ok(None);
+    }
+    let Some(Ok(found)) = read_ahead(state, path) else {
+        return Ok(None);
+    };
+    let dir = state.dir()?;
+    let _store = state.store_lock();
+    Ok(Some(store::review_block(
+        dir,
+        &installed.id,
+        &found,
+        running_version(),
+    )))
+}
+
+/// What would be refused of an installed row's switch and Roll back. A block
+/// by the plugin list comes first, as in [`rollback`].
+fn row_blocks(
+    state: &PluginState,
+    id: &str,
+    has_previous: bool,
+    cached: Option<&plugin_host::index::PluginList>,
+) -> Result<(Option<store::EnableBlock>, Option<store::RollbackBlock>), ShellError> {
+    let dir = state.dir()?;
+    let _store = state.store_lock();
+    let rollback = has_previous
+        .then(|| {
+            let (previous, _) = store::previous(dir, id).ok()?;
+            let listed = !matches!(previous.source, InstallSource::Dir { .. })
+                && super::plugin_index::listed_block(cached, id, &previous.version).is_some();
+            if listed {
+                Some(store::RollbackBlock::Blocked)
+            } else {
+                store::rollback_block(dir, id, running_version())
+            }
+        })
+        .flatten();
+    Ok((store::enable_block(dir, id), rollback))
+}
+
 /// `plugin_stage_file`: reads a picked `.hewplugin` and holds it.
 pub fn stage_file(
     label: &str,
     state: &PluginState,
     path: &str,
     now_ms: u64,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     check_manage_window(label)?;
     let path = take_pick(state, path, PickKind::Package)?;
     let is_package = path
@@ -1399,7 +1701,7 @@ pub fn stage_dir(
     state: &PluginState,
     path: &str,
     now_ms: u64,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     stage_dir_inner(label, state, path, now_ms).map(|(view, _)| view)
 }
 
@@ -1412,11 +1714,8 @@ pub fn stage_dir_for_request(
     path: &str,
     now_ms: u64,
     ui: &dyn Ui,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     let (view, request) = stage_dir_inner(label, state, path, now_ms)?;
-    if request.is_some() {
-        lock(&state.request_flows).insert(view.token.clone(), (now_ms, false));
-    }
     if let Some(id) = request {
         let took = {
             let mut slot = lock(&state.dev_request);
@@ -1439,7 +1738,7 @@ fn stage_dir_inner(
     state: &PluginState,
     path: &str,
     now_ms: u64,
-) -> Result<(PendingView, Option<String>), String> {
+) -> Result<(PendingView, Option<String>), ShellError> {
     check_manage_window(label)?;
     state.dir()?;
     let epoch = state.dev_epoch.load(Ordering::Acquire);
@@ -1454,7 +1753,13 @@ fn stage_dir_inner(
         path: text.to_string(),
     };
     let package = store::read_package_dir(&path).map_err(folder_error)?;
-    hold(state, package, source, now_ms, epoch).map(|view| (view, request))
+    let view = hold(state, package, source, now_ms, epoch)?;
+    // Until it is answered, the request that led here still counts as
+    // waiting ([`bus_list`]).
+    if request.is_some() {
+        lock(&state.request_flows).insert(view.token.clone(), (now_ms, false));
+    }
+    Ok((view, request))
 }
 
 /// Ends a request's flow when the commit that answers its staged install
@@ -1485,20 +1790,25 @@ pub fn commit(
     accept: bool,
     ui: &dyn Ui,
     now_ms: u64,
-) -> Result<Option<Installed>, String> {
+) -> Result<Option<Installed>, ShellError> {
     check_manage_window(label)?;
     let _flow = RequestFlowEnd { state, token };
     // Claimed before the pending install is taken, so a refusal here leaves
     // it waiting.
     let asking = if accept {
-        Some(begin_asking(state)?)
+        Some(ask(state, label, ui)?)
     } else {
         None
     };
     let taken = {
         let mut pending = lock(&state.pending);
-        let taken = pending.remove(token);
-        prune(&mut pending, now_ms);
+        let held = lock(&state.held).remove(token).is_some();
+        let mut taken = pending.remove(token);
+        prune(state, &mut pending, now_ms);
+        // A held install is as fresh as its sheet, to the store too.
+        if let Some(taken) = taken.as_mut().filter(|_| held) {
+            taken.created_at_ms = now_ms;
+        }
         taken
     };
     let Some(taken) = taken else {
@@ -1521,13 +1831,18 @@ pub fn commit(
         require_dev(state)?;
     }
     let review = taken.consent.review;
+    let words = words(ui);
     let (title, accept_label) = if review {
-        plugin_host::review_confirmation()
+        plugin_host::review_confirmation_in(&words)
     } else {
-        plugin_host::install_confirmation(&taken.consent)
+        plugin_host::install_confirmation_in(&words, &taken.consent)
     };
-    let body = plugin_host::consent_summary(&taken.consent);
-    let yes = ui.confirm(title, &body, accept_label);
+    let mut consent = taken.consent.clone();
+    if !ui.warns_window_send() {
+        consent.warnings.clear();
+    }
+    let body = plugin_host::consent_summary_in(&words, &consent);
+    let yes = ui.confirm(&title, &body, &accept_label);
     drop(asking);
     if !yes {
         return Ok(None);
@@ -1575,7 +1890,7 @@ pub fn commit(
 }
 
 /// `plugin_dev_mode`: whether developer mode is on.
-pub fn dev_mode(label: &str, state: &PluginState, ui: &dyn Ui) -> Result<bool, String> {
+pub fn dev_mode(label: &str, state: &PluginState, ui: &dyn Ui) -> Result<bool, ShellError> {
     check_manage_window(label)?;
     state.dir()?;
     arm_watch(state, ui);
@@ -1599,7 +1914,7 @@ pub fn set_dev_mode(
     state: &PluginState,
     on: bool,
     ui: &dyn Ui,
-) -> Result<bool, String> {
+) -> Result<bool, ShellError> {
     check_manage_window(label)?;
     state.dir()?;
     if !on {
@@ -1625,11 +1940,12 @@ pub fn set_dev_mode(
         return Ok(true);
     }
     let yes = {
-        let _asking = begin_asking(state)?;
+        let _asking = ask(state, label, ui)?;
+        let words = words(ui);
         ui.confirm(
-            "Turn on developer mode?",
-            "Hew will run plugin code straight from a folder, where the files can change at any time. Turn this on only if you are writing a plugin.",
-            "Turn On",
+            &words.get("title.dev_mode"),
+            &words.get("body.dev_mode"),
+            &words.get("accept.enable"),
         )
     };
     if !yes {
@@ -1658,7 +1974,7 @@ pub fn review(
     state: &PluginState,
     id: &str,
     now_ms: u64,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -1770,17 +2086,16 @@ impl BusRefusal {
 }
 
 /// The refusal a command string carries, for the live API.
-pub(crate) fn bus_refusal(e: String) -> BusRefusal {
-    let name = match e.split(':').next().unwrap_or("") {
+pub(crate) fn bus_refusal(e: ShellError) -> BusRefusal {
+    let name = match e.name() {
         "plugins_disabled" => "plugins_disabled",
         "no_plugin_dir" => "no_plugin_dir",
         _ => "io",
     };
-    let explanation = e
-        .split_once(": ")
-        .map_or(e.as_str(), |(_, t)| t)
-        .to_string();
-    BusRefusal { name, explanation }
+    BusRefusal {
+        name,
+        explanation: e.detail().to_string(),
+    }
 }
 
 /// `hew.plugin.list` (live API, read-only): every installed plugin as
@@ -1808,9 +2123,12 @@ pub fn bus_list(
     // confirmed.
     let request_waiting = lock(&state.dev_request).fresh(now_ms).is_some() || {
         let pending = lock(&state.pending);
+        let held = lock(&state.held);
         let mut flows = lock(&state.request_flows);
         flows.retain(|token, (at, asking)| {
-            now_ms.saturating_sub(*at) <= PENDING_TTL_MS && (*asking || pending.contains_key(token))
+            *asking
+                || (pending.contains_key(token)
+                    && (held.contains_key(token) || now_ms.saturating_sub(*at) <= PENDING_TTL_MS))
         });
         !flows.is_empty()
     };
@@ -1886,7 +2204,7 @@ pub fn host_present(
     state: &PluginState,
     present: bool,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_window(label)?;
     state.dir()?;
     if present {
@@ -1909,6 +2227,7 @@ pub fn window_gone(app: &tauri::AppHandle, label: &str) {
         let label = label.to_string();
         tauri::async_runtime::spawn_blocking(move || {
             if let Some(state) = app.try_state::<PluginState>() {
+                release_holds(&state, &label);
                 let ui = AppEvents { app: app.clone() };
                 super::plugin_data::window_closed(&state, &label, &ui);
             }
@@ -2013,7 +2332,7 @@ pub fn bus_dev(
             &InstallError::DeveloperModeOff.explanation(),
         ));
     }
-    if state.asking.load(Ordering::Acquire) {
+    if lock(&state.asking).is_some() {
         return Err(BusRefusal::new(
             "confirmation_open",
             "Hew is already asking the person something. Try again after it is answered.",
@@ -2048,6 +2367,7 @@ pub fn bus_dev(
     let answer = DevRequested {
         id: request.id.clone(),
         path: request.shown.clone(),
+        expires_at_ms: request.expires_at_ms(),
     };
     slot.current = Some(request);
     Ok(Some(answer))
@@ -2062,7 +2382,7 @@ pub fn dev_request(
     label: &str,
     state: &PluginState,
     now_ms: u64,
-) -> Result<Option<DevRequested>, String> {
+) -> Result<Option<DevRequested>, ShellError> {
     check_manage_window(label)?;
     state.dir()?;
     if state.dev() == DevMode::Off {
@@ -2073,6 +2393,7 @@ pub fn dev_request(
         .map(|r| DevRequested {
             id: r.id.clone(),
             path: r.shown.clone(),
+            expires_at_ms: r.expires_at_ms(),
         }))
 }
 
@@ -2088,7 +2409,7 @@ pub fn dismiss_request(
     id: &str,
     now_ms: u64,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_manage_window(label)?;
     check_request_token(id)?;
     state.dir()?;
@@ -2098,6 +2419,7 @@ pub fn dismiss_request(
             let shown = DevRequested {
                 id: waiting.id.clone(),
                 path: waiting.shown.clone(),
+                expires_at_ms: waiting.expires_at_ms(),
             };
             drop(slot);
             ui.dev_request(Some(shown));
@@ -2231,7 +2553,7 @@ fn fixed_drive(_letter: u8) -> bool {
     false
 }
 
-fn request_gone() -> String {
+fn request_gone() -> ShellError {
     refusal(
         "request_gone",
         "That request is no longer waiting. Ask again from the program that sent it.",
@@ -2252,7 +2574,7 @@ pub fn pick_dir_start(
     state: &PluginState,
     use_request: Option<&str>,
     now_ms: u64,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, ShellError> {
     let Some(id) = use_request else {
         return Ok(None);
     };
@@ -2294,11 +2616,11 @@ pub fn pick_dir(
     use_request: Option<&str>,
     now_ms: u64,
     show: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ShellError> {
     check_manage_window(label)?;
     state.dir()?;
     require_dev(state)?;
-    let _asking = begin_asking(state)?;
+    let _asking = begin_asking_over(state, label)?;
     let start = pick_dir_start(state, use_request, now_ms)?;
     let Some(path) = show(start) else {
         return Ok(None);
@@ -2320,10 +2642,10 @@ pub fn pick_package(
     label: &str,
     state: &PluginState,
     show: impl FnOnce() -> Option<PathBuf>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ShellError> {
     check_manage_window(label)?;
     state.dir()?;
-    let _asking = begin_asking(state)?;
+    let _asking = begin_asking_over(state, label)?;
     let Some(path) = show() else {
         return Ok(None);
     };
@@ -2331,7 +2653,7 @@ pub fn pick_package(
 }
 
 /// Parses permission names from the page, dropping repeats.
-fn permission_names(names: &[String]) -> Result<Vec<PermissionName>, String> {
+fn permission_names(names: &[String]) -> Result<Vec<PermissionName>, ShellError> {
     let mut out: Vec<PermissionName> = Vec::with_capacity(names.len());
     for name in names {
         let p =
@@ -2347,9 +2669,11 @@ fn permission_names(names: &[String]) -> Result<Vec<PermissionName>, String> {
 /// not declare is refused. When the new grant adds anything the stored
 /// record does not hold, the user is asked natively, listing what is added
 /// and the warnings the resulting grant brings; a no leaves the record as
-/// it was and returns it. The record is read again after the answer and
-/// the change refused `grant_changed` if it moved meanwhile. Narrowing asks
-/// nothing and is decided and written under one hold of the store lock.
+/// it was and returns it. The record is read again after the answer: if it
+/// moved meanwhile the answer is ignored and the question asked again from
+/// the current record, or not at all when nothing is left to add. Narrowing
+/// asks nothing and is decided and written under one hold of the store
+/// lock.
 pub fn set_grant(
     label: &str,
     state: &PluginState,
@@ -2357,7 +2681,7 @@ pub fn set_grant(
     grant: &[String],
     optional: &[String],
     ui: &dyn Ui,
-) -> Result<Installed, String> {
+) -> Result<Installed, ShellError> {
     set_grant_cancellable(label, state, id, grant, optional, None, ui)
 }
 
@@ -2377,7 +2701,7 @@ pub fn set_grant_cancellable(
     optional: &[String],
     request_token: Option<&str>,
     ui: &dyn Ui,
-) -> Result<Installed, String> {
+) -> Result<Installed, ShellError> {
     // The Library is admitted to the grant but not to `cancel_confirm`: it
     // sends no token, so one from it is left as is, only uncancellable.
     check_manage_window(label)?;
@@ -2390,63 +2714,87 @@ pub fn set_grant_cancellable(
     let optional = permission_names(optional)?;
     let request = request_token.map(|token| ConfirmRequest::begin(state, label, token));
     let cancelled = || request.as_ref().is_some_and(|r| r.cancel.is_cancelled());
-    let (current, manifest, added) = {
-        let _store = state.store_lock();
-        let (current, manifest) = store::installed(dir, id).map_err(install_error)?;
+    let mut asking = None;
+    // Set once a question's facts changed under it: it is asked again from
+    // the current ones, and the answer it got is ignored.
+    let mut again = false;
+    loop {
+        let (current, manifest, added, grant, optional) = {
+            let _store = state.store_lock();
+            let (current, manifest) = store::installed(dir, id).map_err(install_error)?;
+            if cancelled() {
+                return Ok(current);
+            }
+            // A record held back for the person's review is changed only by
+            // the review: no grant, no dialog, for a manifest nobody has
+            // approved.
+            if store::needs_consent(&current) {
+                return Err(install_error(InstallError::DevConsentPending(
+                    id.to_string(),
+                )));
+            }
+            check_not_blocked(&current)?;
+            let mut grant = grant.clone();
+            let mut optional = optional.clone();
+            if again {
+                // An update may have dropped a permission since the request.
+                grant.retain(|p| manifest.permissions.contains(p));
+                optional.retain(|p| manifest.optional_permissions.contains(p));
+            }
+            let added = grant_added(&current, &manifest, &grant, &optional)?;
+            if added.is_empty() {
+                // Allowed elsewhere meanwhile: writing the old lists could
+                // only take away what was just given.
+                if again {
+                    return Ok(current);
+                }
+                let installed =
+                    store::set_grant(dir, id, grant, optional).map_err(install_error)?;
+                drop(_store);
+                after_change(state, ui);
+                return Ok(installed);
+            }
+            (current, manifest, added, grant, optional)
+        };
+        let name_version = format!(
+            "{} {}",
+            plugin_host::display_name(&manifest),
+            current.version
+        );
+        let resulting: Vec<PermissionName> = grant.iter().chain(&optional).cloned().collect();
+        let words = words(ui);
+        let mut body =
+            plugin_host::grant_change_summary_in(&words, id, &name_version, &added, &resulting);
+        push_window_warning(ui, &words, &manifest, &mut body);
+        if asking.is_none() {
+            asking = Some(ask(state, label, ui)?);
+        }
+        let (title, accept) = (words.get("title.grant"), words.get("accept.allow"));
+        let yes = match &request {
+            Some(r) => ui.confirm_cancellable(&title, &body, &accept, &r.cancel),
+            None => ui.confirm(&title, &body, &accept),
+        };
+        // A yes to a withdrawn request (macOS cannot close its dialog) is
+        // not a yes.
         if cancelled() {
             return Ok(current);
         }
-        // A record held back for the person's review is changed only by the
-        // review: no grant, no dialog, for a manifest nobody has approved.
-        if store::needs_consent(&current) {
-            return Err(install_error(InstallError::DevConsentPending(
-                id.to_string(),
-            )));
-        }
-        check_not_blocked(&current)?;
-        let added = grant_added(&current, &manifest, &grant, &optional)?;
-        if added.is_empty() {
-            let installed = store::set_grant(dir, id, grant, optional).map_err(install_error)?;
-            drop(_store);
-            after_change(state, ui);
-            return Ok(installed);
-        }
-        (current, manifest, added)
-    };
-    let name_version = format!(
-        "{} {}",
-        plugin_host::display_name(&manifest),
-        current.version
-    );
-    let resulting: Vec<PermissionName> = grant.iter().chain(&optional).cloned().collect();
-    let body = plugin_host::grant_change_summary(id, &name_version, &added, &resulting);
-    let yes = {
-        let _asking = begin_asking(state)?;
-        let (title, accept) = ("Allow more for this plugin?", "Allow");
-        match &request {
-            Some(r) => ui.confirm_cancellable(title, &body, accept, &r.cancel),
-            None => ui.confirm(title, &body, accept),
-        }
-    };
-    // A yes to a withdrawn request (macOS cannot close its dialog) is not
-    // a yes.
-    if !yes || cancelled() {
-        return Ok(current);
+        let installed = {
+            let _store = state.store_lock();
+            let now = store::installed(dir, id).ok();
+            if now != Some((current.clone(), manifest)) {
+                again = true;
+                continue;
+            }
+            if !yes {
+                return Ok(current);
+            }
+            store::set_grant(dir, id, grant, optional).map_err(install_error)?
+        };
+        drop(asking);
+        after_change(state, ui);
+        return Ok(installed);
     }
-    drop(request);
-    let installed = {
-        let _store = state.store_lock();
-        let (now_current, now_manifest) = store::installed(dir, id).map_err(install_error)?;
-        if now_current != current || now_manifest != manifest {
-            return Err(refusal(
-                "grant_changed",
-                "The plugin's permissions changed while Hew was asking. Try again.",
-            ));
-        }
-        store::set_grant(dir, id, grant, optional).map_err(install_error)?
-    };
-    after_change(state, ui);
-    Ok(installed)
 }
 
 /// What `grant` and `optional` add to the stored record, after refusing
@@ -2456,7 +2804,7 @@ fn grant_added(
     manifest: &plugin_manifest::Manifest,
     grant: &[PermissionName],
     optional: &[PermissionName],
-) -> Result<Vec<PermissionName>, String> {
+) -> Result<Vec<PermissionName>, ShellError> {
     let undeclared = grant
         .iter()
         .find(|p| !manifest.permissions.contains(p))
@@ -2489,15 +2837,15 @@ fn grant_added(
 /// with Hew if it asks to, so the user is asked natively with what it
 /// holds; a no is `enable_declined` and changes nothing. A plugin already
 /// on and allowed to start is left as it is without asking. The record is
-/// read again after the answer and the change refused `plugin_changed` if
-/// it moved meanwhile.
+/// read again after the answer: if it moved meanwhile the answer is ignored
+/// and all of this is done again from the current record.
 pub fn set_enabled(
     label: &str,
     state: &PluginState,
     id: &str,
     enabled: bool,
     ui: &dyn Ui,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -2509,50 +2857,70 @@ pub fn set_enabled(
         after_change(state, ui);
         return Ok(also);
     }
-    let (current, manifest) = {
-        let _store = state.store_lock();
-        store::installed(dir, id).map_err(install_error)?
-    };
-    check_not_blocked(&current)?;
-    if current.enabled && current.startup_allowed {
-        return Ok(Vec::new());
-    }
-    let body = plugin_host::enable_summary(&current, &manifest);
-    let yes = {
-        let _asking = begin_asking(state)?;
-        ui.confirm("Turn on this plugin?", &body, "Turn On")
-    };
-    if !yes {
-        return Err(refusal("enable_declined", "The plugin was left off."));
-    }
-    // A folder plugin starts being watched: its manifest is read now and
-    // compared under the same hold of the store lock as the write.
-    let epoch = state.dev_epoch.load(Ordering::Acquire);
-    let ahead = match &current.source {
-        InstallSource::Dir { path } => read_ahead(state, path),
-        _ => None,
-    };
-    let mut found = Settled::default();
-    let (also, compared) = {
-        let _store = state.store_lock();
-        let now = store::installed(dir, id).map_err(install_error)?;
-        if now != (current, manifest) {
-            return Err(plugin_changed());
+    let mut asking = None;
+    loop {
+        let (current, manifest) = {
+            let _store = state.store_lock();
+            store::installed(dir, id).map_err(install_error)?
+        };
+        check_not_blocked(&current)?;
+        if current.enabled && current.startup_allowed {
+            return Ok(Vec::new());
         }
-        let also = store::set_enabled(dir, id, true).map_err(install_error)?.1;
-        (
-            also,
-            compare_ahead(state, dir, id, ahead, epoch, &mut found),
-        )
-    };
-    let settled: &[&str] = if compared { &[id] } else { &[] };
-    after_change_with(state, ui, found, settled);
-    Ok(also)
+        if !current.enabled {
+            let _store = state.store_lock();
+            store::check_can_enable(dir, &manifest).map_err(install_error)?;
+        }
+        let words = words(ui);
+        let mut body = plugin_host::enable_summary_in(&words, &current, &manifest);
+        push_window_warning(ui, &words, &manifest, &mut body);
+        if asking.is_none() {
+            asking = Some(ask(state, label, ui)?);
+        }
+        let yes = ui.confirm(
+            &words.get("title.enable"),
+            &body,
+            &words.get("accept.enable"),
+        );
+        let facts = Some((current, manifest));
+        {
+            let _store = state.store_lock();
+            if store::installed(dir, id).ok() != facts {
+                continue;
+            }
+        }
+        if !yes {
+            return Err(refusal("enable_declined", "The plugin was left off."));
+        }
+        // A folder plugin starts being watched: its manifest is read now and
+        // compared under the same hold of the store lock as the write.
+        let epoch = state.dev_epoch.load(Ordering::Acquire);
+        let ahead = match facts.as_ref().map(|(current, _)| &current.source) {
+            Some(InstallSource::Dir { path }) => read_ahead(state, path),
+            _ => None,
+        };
+        let mut found = Settled::default();
+        let (also, compared) = {
+            let _store = state.store_lock();
+            if store::installed(dir, id).ok() != facts {
+                continue;
+            }
+            let also = store::set_enabled(dir, id, true).map_err(install_error)?.1;
+            (
+                also,
+                compare_ahead(state, dir, id, ahead, epoch, &mut found),
+            )
+        };
+        drop(asking);
+        let settled: &[&str] = if compared { &[id] } else { &[] };
+        after_change_with(state, ui, found, settled);
+        return Ok(also);
+    }
 }
 
 /// Refuses `install_blocked`, before any question, for a record the plugin
 /// list blocked. The store refuses the same writes.
-fn check_not_blocked(installed: &Installed) -> Result<(), String> {
+fn check_not_blocked(installed: &Installed) -> Result<(), ShellError> {
     match installed.extra.get("blocked") {
         None => Ok(()),
         Some(block) => Err(install_error(InstallError::Blocked(
@@ -2565,74 +2933,111 @@ fn check_not_blocked(installed: &Installed) -> Result<(), String> {
     }
 }
 
-fn plugin_changed() -> String {
-    refusal(
-        "plugin_changed",
-        "The plugin changed while Hew was asking. Try again.",
-    )
-}
-
 /// `plugin_uninstall`: removes a plugin and everything the store holds
-/// for it, its saved data included, after asking natively. A no is
-/// `uninstall_declined` and removes nothing. Refusals the store would make
-/// (not installed, still required by enabled plugins) come before the
-/// question. A plugin whose record cannot be read is named by its id.
-pub fn uninstall(label: &str, state: &PluginState, id: &str, ui: &dyn Ui) -> Result<(), String> {
+/// for it, its saved data included, after asking natively. The question
+/// names the enabled plugins that require it, which are turned off. A no is
+/// `uninstall_declined` and changes nothing. A plugin that is not installed,
+/// before or during the question, is already what was asked for. If the
+/// facts in the question changed while it was open, it is asked again. A
+/// plugin whose record cannot be read is named by its id.
+pub fn uninstall(
+    label: &str,
+    state: &PluginState,
+    id: &str,
+    ui: &dyn Ui,
+) -> Result<(), ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
-    let shown = {
-        let _store = state.store_lock();
-        let shown = match store::installed(dir, id) {
-            Ok(found) => Some(found),
-            Err(InstallError::NotInstalled(_)) => {
-                return Err(install_error(InstallError::NotInstalled(id.to_string())));
-            }
-            // Unreadable records can still be removed.
-            Err(_) => None,
+    let words = words(ui);
+    let mut asking = None;
+    loop {
+        let question = {
+            let _store = state.store_lock();
+            uninstall_question(&words, dir, id)
         };
-        let dependents = store::dependents_of(dir, id);
-        if !dependents.is_empty() {
-            return Err(install_error(InstallError::DependencyMissing(dependents)));
+        let Some((body, dependents)) = question else {
+            return Ok(());
+        };
+        if asking.is_none() {
+            asking = Some(ask(state, label, ui)?);
         }
-        shown
+        let yes = ui.confirm(
+            &words.get("title.uninstall"),
+            &body,
+            &words.get("accept.uninstall"),
+        );
+        let asked = Some((body, dependents));
+        {
+            let _store = state.store_lock();
+            let now = uninstall_question(&words, dir, id);
+            if now.is_none() {
+                return Ok(());
+            }
+            if now != asked {
+                continue;
+            }
+            if !yes {
+                return Err(refusal(
+                    "uninstall_declined",
+                    "The plugin was left installed.",
+                ));
+            }
+            store::uninstall(dir, id).map_err(install_error)?;
+            // Under the same hold, so no report about the plugin that is
+            // gone lands after it is forgotten.
+            super::plugin_data::forget(state, id);
+        }
+        drop(asking);
+        after_change(state, ui);
+        return Ok(());
+    }
+}
+
+/// What uninstalling `id` asks, and the plugins it would turn off; `None`
+/// when it is not installed. The store lock is held by the caller.
+fn uninstall_question(
+    words: &DialogLabels,
+    dir: &PluginDir,
+    id: &str,
+) -> Option<(String, Vec<String>)> {
+    let shown = match store::installed(dir, id) {
+        Ok(found) => Some(found),
+        Err(InstallError::NotInstalled(_)) => return None,
+        // Unreadable records can still be removed.
+        Err(_) => None,
     };
-    let body = match &shown {
-        Some((installed, manifest)) => plugin_host::uninstall_summary(installed, manifest),
+    let dependents = store::enabled_dependents(dir, id);
+    let names: Vec<String> = dependents
+        .iter()
+        .map(|d| match store::installed(dir, d) {
+            Ok((_, manifest)) => plugin_host::display_name(&manifest),
+            Err(_) => d.clone(),
+        })
+        .collect();
+    let mut body = match &shown {
+        Some((installed, manifest)) => {
+            plugin_host::uninstall_summary_in(words, installed, manifest)
+        }
         // The id passed the plugin id grammar, so it is plain text. With
         // no name to read, it stands on the name's line too.
         None => format!(
-            "{id}\nID: {id}\nHew cannot read this plugin's record. Removes the plugin and everything it saved.\n"
+            "{id}\n{}\n{}\n",
+            words.say("summary.id", &[("id", id)]),
+            words.get("summary.unreadable"),
         ),
     };
-    let yes = {
-        let _asking = begin_asking(state)?;
-        ui.confirm("Uninstall this plugin?", &body, "Uninstall")
-    };
-    if !yes {
-        return Err(refusal(
-            "uninstall_declined",
-            "The plugin was left installed.",
-        ));
-    }
-    {
-        let _store = state.store_lock();
-        store::uninstall(dir, id).map_err(install_error)?;
-        // Under the same hold, so no report about the plugin that is gone
-        // lands after it is forgotten.
-        super::plugin_data::forget(state, id);
-    }
-    after_change(state, ui);
-    Ok(())
+    body.push_str(&plugin_host::turned_off_lines_in(words, &names));
+    Some((body, dependents))
 }
 
 /// `plugin_rollback`: goes back to the version installed before. The
 /// previous version's record carries the grant it had, which may be wider
 /// than the one the user has since narrowed to, so the user is asked
 /// natively with what it will be able to do. A no leaves everything as it
-/// is. The records are read again after the answer, and the rollback is
-/// refused `plugin_changed` if either changed while the dialog was open, so
-/// what runs is what was shown. A folder plugin's folder is compared with
+/// is. The records are read again after the answer, and the question is
+/// asked again if either changed while the dialog was open, so what runs is
+/// what was shown. A folder plugin's folder is compared with
 /// the version that comes back under the same hold of the store lock as
 /// the rollback, so the restored record is marked again, before anything
 /// can read it, when the folder now asks for more than it did.
@@ -2641,71 +3046,97 @@ pub fn rollback(
     state: &PluginState,
     id: &str,
     ui: &dyn Ui,
-) -> Result<Installed, String> {
+) -> Result<Installed, ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
-    let shown = {
-        let _store = state.store_lock();
-        let (current, _) = store::installed(dir, id).map_err(install_error)?;
-        let previous = store::previous(dir, id).map_err(install_error)?;
-        // Refused by the plugin list or the install rules before the person
-        // is asked.
-        check_rollback_block(dir, &previous.0)?;
-        store::check_rollback(dir, id, running_version()).map_err(install_error)?;
-        (current, previous)
-    };
-    let (current, (previous, previous_manifest)) = &shown;
-    let body = plugin_host::rollback_summary(current, previous, previous_manifest);
-    let yes = {
-        let _asking = begin_asking(state)?;
-        ui.confirm("Roll back this plugin?", &body, "Roll back")
-    };
-    if !yes {
-        return Err(rollback_declined());
-    }
-    let epoch = state.dev_epoch.load(Ordering::Acquire);
-    let ahead = match &previous.source {
-        InstallSource::Dir { path } => read_ahead(state, path),
-        _ => None,
-    };
-    let mut found = Settled::default();
-    let (installed, compared) = {
-        let _store = state.store_lock();
-        let (now_current, _) = store::installed(dir, id).map_err(install_error)?;
-        let now_previous = store::previous(dir, id).map_err(install_error)?;
-        if &now_current != current || now_previous != (previous.clone(), previous_manifest.clone())
-        {
-            return Err(plugin_changed());
+    let mut asking = None;
+    loop {
+        let shown = {
+            let _store = state.store_lock();
+            let shown = rollback_facts(dir, id)?;
+            let (previous, _) = &shown.1;
+            // Refused by the plugin list or the install rules before the
+            // person is asked.
+            check_rollback_block(dir, previous)?;
+            store::check_rollback(dir, id, running_version()).map_err(install_error)?;
+            shown
+        };
+        let (current, (previous, previous_manifest)) = &shown;
+        let words = words(ui);
+        let mut body =
+            plugin_host::rollback_summary_in(&words, current, previous, previous_manifest);
+        push_window_warning(ui, &words, previous_manifest, &mut body);
+        if asking.is_none() {
+            asking = Some(ask(state, label, ui)?);
         }
-        // The list may have changed while the dialog was open.
-        check_rollback_block(dir, previous)?;
-        store::rollback(dir, id, running_version()).map_err(install_error)?;
-        let compared = compare_ahead(state, dir, id, ahead, epoch, &mut found);
-        let (installed, _) = store::installed(dir, id).map_err(install_error)?;
-        (installed, compared)
-    };
-    let settled: &[&str] = if compared { &[id] } else { &[] };
-    after_change_with(state, ui, found, settled);
-    Ok(installed)
+        let yes = ui.confirm(
+            &words.get("title.rollback"),
+            &body,
+            &words.get("accept.rollback"),
+        );
+        {
+            let _store = state.store_lock();
+            if rollback_facts(dir, id).ok().as_ref() != Some(&shown) {
+                continue;
+            }
+        }
+        if !yes {
+            return Err(rollback_declined());
+        }
+        let epoch = state.dev_epoch.load(Ordering::Acquire);
+        let ahead = match &previous.source {
+            InstallSource::Dir { path } => read_ahead(state, path),
+            _ => None,
+        };
+        let mut found = Settled::default();
+        let (installed, compared) = {
+            let _store = state.store_lock();
+            if rollback_facts(dir, id).ok().as_ref() != Some(&shown) {
+                continue;
+            }
+            // The list may have changed while the dialog was open.
+            check_rollback_block(dir, previous)?;
+            store::rollback(dir, id, running_version()).map_err(install_error)?;
+            let compared = compare_ahead(state, dir, id, ahead, epoch, &mut found);
+            let (installed, _) = store::installed(dir, id).map_err(install_error)?;
+            (installed, compared)
+        };
+        drop(asking);
+        let settled: &[&str] = if compared { &[id] } else { &[] };
+        after_change_with(state, ui, found, settled);
+        return Ok(installed);
+    }
+}
+
+/// The installed record and the version a roll back would bring, with its
+/// manifest.
+type RollbackFacts = (Installed, (Installed, plugin_manifest::Manifest));
+
+/// What a roll back of `id` would go from and to. The store lock is held by
+/// the caller.
+fn rollback_facts(dir: &PluginDir, id: &str) -> Result<RollbackFacts, ShellError> {
+    let (current, _) = store::installed(dir, id).map_err(install_error)?;
+    let previous = store::previous(dir, id).map_err(install_error)?;
+    Ok((current, previous))
 }
 
 /// Refuses `install_blocked` when the cached list blocks the version a roll
 /// back would bring. A developer folder is not checked (I43).
-fn check_rollback_block(dir: &PluginDir, previous: &Installed) -> Result<(), String> {
+fn check_rollback_block(dir: &PluginDir, previous: &Installed) -> Result<(), ShellError> {
     if matches!(previous.source, InstallSource::Dir { .. }) {
         return Ok(());
     }
     super::plugin_index::check_listed_block(dir, &previous.id, &previous.version)
 }
 
-fn rollback_declined() -> String {
+fn rollback_declined() -> ShellError {
     refusal("rollback_declined", "The plugin was left as it is.")
 }
 
 /// [`read_file_capped`] with no cap, as the tests read.
 #[cfg(test)]
-fn read_file(label: &str, state: &PluginState, id: &str, rel: &str) -> Result<Vec<u8>, String> {
+fn read_file(label: &str, state: &PluginState, id: &str, rel: &str) -> Result<Vec<u8>, ShellError> {
     read_file_capped(label, state, id, rel, None)
 }
 
@@ -2719,7 +3150,7 @@ pub fn read_file_capped(
     id: &str,
     rel: &str,
     max_bytes: Option<u32>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ShellError> {
     check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -2746,7 +3177,7 @@ pub fn read_file_capped(
 /// The refusal of a read of a folder plugin whose folder has not been
 /// compared since it started being watched. `folder_missing`, so the host
 /// holds it as not startable (not crashed), and starts it once told.
-fn not_checked() -> String {
+fn not_checked() -> ShellError {
     refusal(
         "folder_missing",
         "Hew is still checking this plugin's folder. It starts once the check is done.",
@@ -2760,7 +3191,7 @@ fn read_checked(
     source: &store::FileSource,
     epoch: u64,
     read: impl FnOnce() -> Result<Vec<u8>, InstallError>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ShellError> {
     let bytes = read().map_err(install_error)?;
     if source.is_folder() && !dev_still_on(state, epoch) {
         return Err(developer_mode_off());
@@ -2780,7 +3211,7 @@ pub fn storage_get(
     state: &PluginState,
     id: &str,
     key: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ShellError> {
     admit(window_allowed(label) || (label == "library" && key == LANGUAGE_KEY))?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -2789,7 +3220,7 @@ pub fn storage_get(
 }
 
 /// `plugin_storage_list`: every key plugin `id` has saved, sorted.
-pub fn storage_list(label: &str, state: &PluginState, id: &str) -> Result<Vec<String>, String> {
+pub fn storage_list(label: &str, state: &PluginState, id: &str) -> Result<Vec<String>, ShellError> {
     check_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -2808,7 +3239,7 @@ pub fn storage_set(
     key: &str,
     value: &str,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -2831,7 +3262,7 @@ pub fn storage_delete(
     id: &str,
     key: &str,
     ui: &dyn Ui,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     check_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -2860,8 +3291,15 @@ pub(crate) struct WindowUi {
 }
 
 impl Ui for WindowUi {
+    fn locale(&self) -> String {
+        let config = self.window.app_handle().path().app_config_dir().ok();
+        crate::menu_labels::read_persisted_locale(config.as_deref())
+            .unwrap_or_else(|| "en".to_string())
+    }
+
     fn confirm(&self, title: &str, body: &str, accept: &str) -> bool {
-        super::confirm::confirm_native(&self.window, title, body, accept)
+        let refuse = words(self).get("cancel");
+        super::confirm::confirm_native(&self.window, title, body, accept, &refuse)
     }
 
     fn confirm_cancellable(
@@ -2871,11 +3309,26 @@ impl Ui for WindowUi {
         accept: &str,
         cancel: &super::confirm::ConfirmCancel,
     ) -> bool {
-        super::confirm::confirm_native_cancellable(&self.window, title, body, accept, cancel)
+        let refuse = words(self).get("cancel");
+        super::confirm::confirm_native_cancellable(
+            &self.window,
+            title,
+            body,
+            accept,
+            &refuse,
+            cancel,
+        )
     }
 
     fn changed(&self) {
         let _ = self.window.app_handle().emit(CHANGED_EVENT, ());
+    }
+
+    fn focus_question(&self, window: &str) {
+        if let Some(open) = self.window.app_handle().get_webview_window(window) {
+            let _ = open.unminimize();
+            let _ = open.set_focus();
+        }
     }
 
     fn storage_changed(&self, change: StorageChanged) {
@@ -2991,10 +3444,10 @@ pub fn stop_watching(app: &tauri::AppHandle) {
 }
 
 /// Runs `f` on a blocking thread with the window's label and state.
-pub(crate) async fn off_main<T, F>(window: tauri::WebviewWindow, f: F) -> Result<T, String>
+pub(crate) async fn off_main<T, F>(window: tauri::WebviewWindow, f: F) -> Result<T, ShellError>
 where
     T: Send + 'static,
-    F: FnOnce(&str, &PluginState, &WindowUi) -> Result<T, String> + Send + 'static,
+    F: FnOnce(&str, &PluginState, &WindowUi) -> Result<T, ShellError> + Send + 'static,
 {
     tauri::async_runtime::spawn_blocking(move || {
         let state = window.state::<PluginState>();
@@ -3009,25 +3462,39 @@ where
 }
 
 #[tauri::command]
-pub async fn plugin_list(window: tauri::WebviewWindow) -> Result<Vec<serde_json::Value>, String> {
+pub async fn plugin_list(
+    window: tauri::WebviewWindow,
+) -> Result<Vec<serde_json::Value>, ShellError> {
     off_main(window, |label, state, ui| list_rows(label, state, ui)).await
+}
+
+/// A picker refused because a question is open brings that question
+/// forward.
+fn focus_if_refused(state: &PluginState, ui: &dyn Ui, refused: &str) {
+    if refused.starts_with("confirmation_open:") {
+        focus_open_question(state, ui);
+    }
 }
 
 /// Shows the native open panel filtered to `.hewplugin` and records the
 /// pick for `plugin_stage_file` ([`pick_package`]). `None` when canceled.
 #[tauri::command]
-pub async fn plugin_pick_package(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+pub async fn plugin_pick_package(
+    window: tauri::WebviewWindow,
+) -> Result<Option<String>, ShellError> {
     use tauri_plugin_dialog::DialogExt;
     check_manage_window(window.label())?;
+    let (_, words) = window_words(&window);
     let dialog = window
         .dialog()
         .file()
-        .set_title("Install a Plugin")
-        .add_filter("Hew plugin", &[PACKAGE_EXTENSION]);
-    off_main(window, move |label, state, _| {
+        .set_title(words.get("picker.package.title"))
+        .add_filter(words.get("picker.package.filter"), &[PACKAGE_EXTENSION]);
+    off_main(window, move |label, state, ui| {
         pick_package(label, state, move || {
             dialog.blocking_pick_file().and_then(|p| p.into_path().ok())
         })
+        .inspect_err(|e| focus_if_refused(state, ui, e))
     })
     .await
 }
@@ -3042,15 +3509,16 @@ pub async fn plugin_pick_package(window: tauri::WebviewWindow) -> Result<Option<
 pub async fn plugin_pick_dir(
     window: tauri::WebviewWindow,
     use_request: Option<String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ShellError> {
     use tauri_plugin_dialog::DialogExt;
     check_manage_window(window.label())?;
+    let (_, words) = window_words(&window);
     let dialog = window
         .dialog()
         .file()
-        .set_title("Install from a Developer Folder");
+        .set_title(words.get("picker.folder.title"));
     let now = now_ms();
-    off_main(window, move |label, state, _| {
+    off_main(window, move |label, state, ui| {
         pick_dir(label, state, use_request.as_deref(), now, move |start| {
             let dialog = match start {
                 Some(start) => dialog.set_directory(start),
@@ -3060,6 +3528,7 @@ pub async fn plugin_pick_dir(
                 .blocking_pick_folder()
                 .and_then(|p| p.into_path().ok())
         })
+        .inspect_err(|e| focus_if_refused(state, ui, e))
     })
     .await
 }
@@ -3068,10 +3537,12 @@ pub async fn plugin_pick_dir(
 pub async fn plugin_stage_file(
     window: tauri::WebviewWindow,
     path: String,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     let now = now_ms();
-    off_main(window, move |label, state, _| {
-        stage_file(label, state, &path, now)
+    off_main(window, move |label, state, ui| {
+        let view = stage_file(label, state, &path, now);
+        tell_dropped(state, ui);
+        view
     })
     .await
 }
@@ -3080,10 +3551,24 @@ pub async fn plugin_stage_file(
 pub async fn plugin_stage_dir(
     window: tauri::WebviewWindow,
     path: String,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     let now = now_ms();
     off_main(window, move |label, state, ui| {
-        stage_dir_for_request(label, state, &path, now, ui)
+        let view = stage_dir_for_request(label, state, &path, now, ui);
+        tell_dropped(state, ui);
+        view
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_hold_pending(
+    window: tauri::WebviewWindow,
+    token: String,
+) -> Result<bool, ShellError> {
+    let now = now_ms();
+    off_main(window, move |label, state, _| {
+        hold_pending(label, state, &token, now)
     })
     .await
 }
@@ -3093,7 +3578,7 @@ pub async fn plugin_commit(
     window: tauri::WebviewWindow,
     token: String,
     accept: bool,
-) -> Result<Option<Installed>, String> {
+) -> Result<Option<Installed>, ShellError> {
     let now = now_ms();
     off_main(window, move |label, state, ui| {
         commit(label, state, &token, accept, ui, now)
@@ -3102,7 +3587,7 @@ pub async fn plugin_commit(
 }
 
 #[tauri::command]
-pub async fn plugin_dev_mode(window: tauri::WebviewWindow) -> Result<bool, String> {
+pub async fn plugin_dev_mode(window: tauri::WebviewWindow) -> Result<bool, ShellError> {
     off_main(window, |label, state, ui| dev_mode(label, state, ui)).await
 }
 
@@ -3110,7 +3595,7 @@ pub async fn plugin_dev_mode(window: tauri::WebviewWindow) -> Result<bool, Strin
 pub async fn plugin_host_present(
     window: tauri::WebviewWindow,
     present: bool,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     off_main(window, move |label, state, ui| {
         host_present(label, state, present, ui)
     })
@@ -3121,7 +3606,7 @@ pub async fn plugin_host_present(
 pub async fn plugin_dev_request_dismiss(
     window: tauri::WebviewWindow,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     let now = now_ms();
     off_main(window, move |label, state, ui| {
         dismiss_request(label, state, &id, now, ui)
@@ -3130,7 +3615,10 @@ pub async fn plugin_dev_request_dismiss(
 }
 
 #[tauri::command]
-pub async fn plugin_set_dev_mode(window: tauri::WebviewWindow, on: bool) -> Result<bool, String> {
+pub async fn plugin_set_dev_mode(
+    window: tauri::WebviewWindow,
+    on: bool,
+) -> Result<bool, ShellError> {
     off_main(window, move |label, state, ui| {
         set_dev_mode(label, state, on, ui)
     })
@@ -3140,7 +3628,7 @@ pub async fn plugin_set_dev_mode(window: tauri::WebviewWindow, on: bool) -> Resu
 #[tauri::command]
 pub async fn plugin_dev_request(
     window: tauri::WebviewWindow,
-) -> Result<Option<DevRequested>, String> {
+) -> Result<Option<DevRequested>, ShellError> {
     let now = now_ms();
     off_main(window, move |label, state, _| {
         dev_request(label, state, now)
@@ -3152,10 +3640,12 @@ pub async fn plugin_dev_request(
 pub async fn plugin_dev_review(
     window: tauri::WebviewWindow,
     id: String,
-) -> Result<PendingView, String> {
+) -> Result<PendingView, ShellError> {
     let now = now_ms();
-    off_main(window, move |label, state, _| {
-        review(label, state, &id, now)
+    off_main(window, move |label, state, ui| {
+        let view = review(label, state, &id, now);
+        tell_dropped(state, ui);
+        view
     })
     .await
 }
@@ -3165,7 +3655,7 @@ pub async fn plugin_set_enabled(
     window: tauri::WebviewWindow,
     id: String,
     enabled: bool,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ShellError> {
     off_main(window, move |label, state, ui| {
         set_enabled(label, state, &id, enabled, ui)
     })
@@ -3179,7 +3669,7 @@ pub async fn plugin_set_grant(
     grant: Vec<String>,
     optional: Vec<String>,
     request_token: Option<String>,
-) -> Result<Installed, String> {
+) -> Result<Installed, ShellError> {
     off_main(window, move |label, state, ui| {
         match request_token.as_deref() {
             // The Settings switch: asked as it always was.
@@ -3196,13 +3686,13 @@ pub async fn plugin_set_grant(
 pub fn plugin_cancel_confirm(
     window: tauri::WebviewWindow,
     request_token: String,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     let state = window.state::<PluginState>();
     cancel_confirm(window.label(), &state, &request_token)
 }
 
 #[tauri::command]
-pub async fn plugin_uninstall(window: tauri::WebviewWindow, id: String) -> Result<(), String> {
+pub async fn plugin_uninstall(window: tauri::WebviewWindow, id: String) -> Result<(), ShellError> {
     off_main(window, move |label, state, ui| {
         uninstall(label, state, &id, ui)
     })
@@ -3213,7 +3703,7 @@ pub async fn plugin_uninstall(window: tauri::WebviewWindow, id: String) -> Resul
 pub async fn plugin_rollback(
     window: tauri::WebviewWindow,
     id: String,
-) -> Result<Installed, String> {
+) -> Result<Installed, ShellError> {
     off_main(window, move |label, state, ui| {
         rollback(label, state, &id, ui)
     })
@@ -3226,7 +3716,7 @@ pub async fn plugin_read_file(
     id: String,
     rel: String,
     max_bytes: Option<u32>,
-) -> Result<tauri::ipc::Response, String> {
+) -> Result<tauri::ipc::Response, ShellError> {
     off_main(window, move |label, state, _| {
         read_file_capped(label, state, &id, &rel, max_bytes)
     })
@@ -3239,7 +3729,7 @@ pub async fn plugin_storage_get(
     window: tauri::WebviewWindow,
     id: String,
     key: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ShellError> {
     off_main(window, move |label, state, _| {
         storage_get(label, state, &id, &key)
     })
@@ -3252,7 +3742,7 @@ pub async fn plugin_storage_set(
     id: String,
     key: String,
     value: String,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     off_main(window, move |label, state, ui| {
         storage_set(label, state, &id, &key, &value, ui)
     })
@@ -3264,7 +3754,7 @@ pub async fn plugin_storage_delete(
     window: tauri::WebviewWindow,
     id: String,
     key: String,
-) -> Result<(), String> {
+) -> Result<(), ShellError> {
     off_main(window, move |label, state, ui| {
         storage_delete(label, state, &id, &key, ui)
     })
@@ -3275,7 +3765,7 @@ pub async fn plugin_storage_delete(
 pub async fn plugin_storage_list(
     window: tauri::WebviewWindow,
     id: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ShellError> {
     off_main(window, move |label, state, _| {
         storage_list(label, state, &id)
     })
@@ -3486,7 +3976,7 @@ mod tests {
     }
 
     /// A `.hewplugin` file under `root`.
-    fn package(root: &Path, file: &str, manifest: &str) -> PathBuf {
+    pub(super) fn package(root: &Path, file: &str, manifest: &str) -> PathBuf {
         let path = root.join(file);
         let bytes = stored_zip(&[
             ("hew-plugin.json", manifest.as_bytes()),
@@ -3507,12 +3997,38 @@ mod tests {
         (temp, state)
     }
 
+    #[test]
+    fn a_refusal_crosses_to_the_page_as_name_args_and_detail() {
+        let e = InstallError::CommandNameTaken("com.example.a.run".into());
+        let detail = e.explanation();
+        assert_eq!(
+            serde_json::to_value(install_error(e)).unwrap(),
+            serde_json::json!({
+                "name": "command_name_taken",
+                "args": { "command": "com.example.a.run" },
+                "detail": detail,
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(refusal("confirmation_open", "Answer it first.")).unwrap(),
+            serde_json::json!({
+                "name": "confirmation_open",
+                "args": {},
+                "detail": "Answer it first.",
+            })
+        );
+        let e = InstallError::FolderMissing("/p".into());
+        let v = serde_json::to_value(folder_error(e)).unwrap();
+        assert_eq!(v["name"], "folder_missing");
+        assert_eq!(v["args"], serde_json::json!({ "path": "/p" }));
+    }
+
     fn refusal_name(e: &str) -> &str {
         e.split(':').next().unwrap_or(e)
     }
 
     /// Picks and stages an unpacked folder from the main window.
-    fn stage_folder(state: &PluginState, path: &Path, now: u64) -> Result<PendingView, String> {
+    fn stage_folder(state: &PluginState, path: &Path, now: u64) -> Result<PendingView, ShellError> {
         let picked = record_pick(state, path, PickKind::Folder)?;
         stage_dir("main", state, &picked, now)
     }
@@ -3637,7 +4153,7 @@ mod tests {
         let id = "com.example.a";
         let doc = "0123456789abcdef0123456789abcdef";
         for label in UNLISTED {
-            let results: Vec<Result<(), String>> = vec![
+            let results: Vec<Result<(), ShellError>> = vec![
                 // Management.
                 list(label, &state, &ui).map(drop),
                 list_rows(label, &state, &ui).map(drop),
@@ -3704,7 +4220,7 @@ mod tests {
         storage_set("main", &state, id, "k", "v", &ui).unwrap();
         let ui = Stub::answering(true);
         let doc = "0123456789abcdef0123456789abcdef";
-        let results: [(&str, Result<(), String>); 11] = [
+        let results: [(&str, Result<(), ShellError>); 11] = [
             (
                 "storage_get",
                 storage_get("library", &state, id, "k").map(drop),
@@ -4083,7 +4599,7 @@ mod tests {
         for bad in [
             "../x", "a", "A.b", "hew.x", "", "a.b/../c", "a..b", "a.b\\c",
         ] {
-            let results: Vec<Result<(), String>> = vec![
+            let results: Vec<Result<(), ShellError>> = vec![
                 set_enabled("main", &state, bad, true, &ui).map(drop),
                 set_grant("main", &state, bad, &["model.read".into()], &[], &ui).map(drop),
                 uninstall("main", &state, bad, &ui),
@@ -4414,68 +4930,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_few_installs_may_wait_at_once() {
-        let (temp, state) = setup("cap");
-        let mut tokens = Vec::new();
-        for i in 0..MAX_PENDING {
-            let id = format!("com.example.p{i}");
-            let src = folder(&temp.0, &id, &manifest(&id, "1.0.0", &[], &[]));
-            tokens.push(stage_folder(&state, &src, NOW).unwrap().token);
-        }
-        let extra = folder(
-            &temp.0,
-            "extra",
-            &manifest("com.example.extra", "1.0.0", &[], &[]),
-        );
-        assert_eq!(
-            refusal_name(&stage_folder(&state, &extra, NOW).unwrap_err()),
-            "too_many_pending"
-        );
-        // Staging a plugin that is already waiting replaces it.
-        let again = folder(
-            &temp.0,
-            "again",
-            &manifest("com.example.p0", "1.0.1", &[], &[]),
-        );
-        let replaced = stage_folder(&state, &again, NOW).unwrap();
-        assert_eq!(lock(&state.pending).len(), MAX_PENDING);
-        assert_eq!(
-            refusal_name(
-                &commit(
-                    "main",
-                    &state,
-                    &tokens[0],
-                    false,
-                    &Stub::answering(true),
-                    NOW
-                )
-                .unwrap_err()
-            ),
-            "pending_unknown"
-        );
-        // Answering one makes room.
-        commit(
-            "main",
-            &state,
-            &replaced.token,
-            false,
-            &Stub::answering(true),
-            NOW,
-        )
-        .unwrap();
-        stage_folder(&state, &extra, NOW).expect("room again");
-        // So does time.
-        let late = NOW + PENDING_TTL_MS + 1;
-        let later = folder(
-            &temp.0,
-            "later",
-            &manifest("com.example.later", "1.0.0", &[], &[]),
-        );
-        stage_folder(&state, &later, late).expect("the old ones expired");
-        assert_eq!(lock(&state.pending).len(), 1);
-    }
-
-    #[test]
     fn the_first_listing_sweeps_what_no_installed_plugin_owns() {
         let (temp, state) = setup("sweep");
         let id = "com.example.kept";
@@ -4604,12 +5058,26 @@ mod tests {
         assert_eq!(ui.asked(), 2);
         assert!(installed_ids(&state).is_empty());
 
-        // A refused change tells no one.
-        assert!(uninstall("settings", &state, id, &ui).is_err());
+        // Uninstalling what is gone changes nothing; a refused change tells
+        // no one.
+        uninstall("settings", &state, id, &ui).unwrap();
         assert!(rollback("settings", &state, id, &ui).is_err());
         assert!(set_enabled("settings", &state, id, true, &ui).is_err());
         assert_eq!(ui.changed.get(), 3);
         assert_eq!(ui.asked(), 2, "refused before asking");
+    }
+
+    #[test]
+    fn a_closed_window_stops_holding_its_installs() {
+        let (temp, state) = setup("release");
+        let src = folder(&temp.0, "a", &manifest("com.example.a", "1.0.0", &[], &[]));
+        let view = stage_folder(&state, &src, NOW).unwrap();
+        assert!(hold_pending("library", &state, &view.token, NOW).unwrap());
+        release_holds(&state, "settings");
+        let late = NOW + 2 * PENDING_TTL_MS;
+        assert!(hold_pending("library", &state, &view.token, late).unwrap());
+        release_holds(&state, "library");
+        assert!(!hold_pending("library", &state, &view.token, late).unwrap());
     }
 
     /// Installs `id` 1.0.0 with `model.read` and `view`, updates it to
@@ -4686,45 +5154,6 @@ mod tests {
         assert_eq!(refusal_name(&e), "not_installed");
         assert_eq!(ui.asked(), 0);
         assert_eq!(ui.changed.get(), 0);
-    }
-
-    /// A [`Ui`] that changes the store while its dialog is open, then says
-    /// yes.
-    struct Meddler<'a> {
-        state: &'a PluginState,
-        id: &'a str,
-    }
-
-    impl Ui for Meddler<'_> {
-        fn confirm(&self, _: &str, _: &str, _: &str) -> bool {
-            // Another window rolls back while this dialog is up.
-            store::rollback(self.state.dir().unwrap(), self.id, running_version()).unwrap();
-            true
-        }
-        fn changed(&self) {
-            panic!("a refused rollback must not emit");
-        }
-        fn storage_changed(&self, _: StorageChanged) {
-            panic!("a rollback changes no saved data");
-        }
-        fn dev_changed(&self, _: DevChanged) {
-            panic!("a refused rollback must not emit");
-        }
-    }
-
-    #[test]
-    fn a_rollback_is_refused_if_the_versions_change_while_asking() {
-        let (temp, state) = setup("rollback-race");
-        let id = "com.example.r";
-        two_versions(&state, &temp.0, id);
-        let ui = Meddler { state: &state, id };
-        assert_eq!(
-            refusal_name(&rollback("main", &state, id, &ui).unwrap_err()),
-            "plugin_changed"
-        );
-        // Only the meddler's own rollback happened.
-        let (current, _) = store::installed(state.dir().unwrap(), id).unwrap();
-        assert_eq!(current.version.to_string(), "1.0.0");
     }
 
     #[test]
@@ -4899,7 +5328,7 @@ mod tests {
             // Turning off asks nothing, so it is not held up.
             set_enabled("main", &state, gone, false, &yes).expect("no question");
             for result in results {
-                inner.borrow_mut().push(result.unwrap_err());
+                inner.borrow_mut().push(result.unwrap_err().to_string());
             }
             assert_eq!(yes.asked(), 0);
             assert_eq!(yes.changed.get(), 1, "only the turn-off");
@@ -5001,7 +5430,7 @@ mod tests {
         id: &str,
         token: &str,
         ui: &dyn Ui,
-    ) -> Result<Installed, String> {
+    ) -> Result<Installed, ShellError> {
         set_grant_cancellable(
             "main",
             state,
@@ -5186,34 +5615,6 @@ mod tests {
         let yes = Stub::answering(true);
         rollback("main", &state, r, &yes).expect("no dialog is held open");
         assert_eq!(yes.asked(), 1);
-    }
-
-    #[test]
-    fn a_grant_that_changes_while_asking_is_refused() {
-        let (temp, state) = setup("grant-race");
-        let id = "com.example.g";
-        install(&state, &temp.0, id, "1.0.0", &["model.read", "view"], &[]);
-        set_grant(
-            "main",
-            &state,
-            id,
-            &["model.read".into()],
-            &[],
-            &Stub::answering(true),
-        )
-        .unwrap();
-        let ui = During::new(true, || {
-            // Another window turns it off while the dialog is up.
-            store::set_enabled(state.dir().unwrap(), id, false).unwrap();
-        });
-        let wide = ["model.read".to_string(), "view".to_string()];
-        assert_eq!(
-            set_grant("main", &state, id, &wide, &[], &ui).unwrap_err(),
-            "grant_changed: The plugin's permissions changed while Hew was asking. Try again."
-        );
-        assert_eq!(ui.changed.get(), 0);
-        let (record, _) = store::installed(state.dir().unwrap(), id).unwrap();
-        assert_eq!(record.grant.len(), 1);
     }
 
     #[test]
@@ -5403,38 +5804,132 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_uninstall_the_store_would_refuse_is_refused_before_asking() {
-        let (temp, state) = setup("uninstall-refused");
-        let ui = Stub::answering(true);
-        assert_eq!(
-            refusal_name(&uninstall("main", &state, "com.example.none", &ui).unwrap_err()),
-            "not_installed"
-        );
-        let base = "com.example.base";
-        install(&state, &temp.0, base, "1.0.0", &[], &[]);
-        let needs = serde_json::json!({
-            "manifest": 1, "id": "com.example.needs", "name": "Needs", "version": "1.0.0",
-            "api": 1, "main": "main.js", "requires": [{ "id": base, "range": "^1" }]
+    /// Installs `id`, named `name`, requiring each id of `requires`.
+    fn install_requiring(
+        state: &PluginState,
+        root: &Path,
+        id: &str,
+        name: &str,
+        requires: &[&str],
+    ) {
+        let requires: Vec<_> = requires
+            .iter()
+            .map(|id| serde_json::json!({ "id": id, "range": "^1" }))
+            .collect();
+        let text = serde_json::json!({
+            "manifest": 1, "id": id, "name": name, "version": "1.0.0",
+            "api": 1, "main": "main.js", "requires": requires
         })
         .to_string();
-        let src = folder(&temp.0, "needs", &needs);
-        let view = stage_folder(&state, &src, NOW).unwrap();
+        let src = folder(root, id, &text);
+        let view = stage_folder(state, &src, NOW).expect("stage");
         commit(
             "main",
-            &state,
+            state,
             &view.token,
             true,
             &Stub::answering(true),
             NOW,
         )
-        .unwrap();
-        assert_eq!(
-            refusal_name(&uninstall("main", &state, base, &ui).unwrap_err()),
-            "dependency_missing"
+        .expect("commit")
+        .expect("installed");
+    }
+
+    fn is_enabled(state: &PluginState, id: &str) -> bool {
+        store::installed(state.dir().unwrap(), id)
+            .unwrap()
+            .0
+            .enabled
+    }
+
+    #[test]
+    fn uninstalling_a_required_plugin_names_its_dependents_then_turns_them_off() {
+        let (temp, state) = setup("uninstall-required");
+        let (base, mid, top, off) = (
+            "com.example.base",
+            "com.example.mid",
+            "com.example.top",
+            "com.example.off",
         );
+        install_requiring(&state, &temp.0, base, "Base Plugin", &[]);
+        install_requiring(&state, &temp.0, mid, "Middle Plugin", &[base]);
+        install_requiring(&state, &temp.0, top, "Highest Plugin", &[mid]);
+        install_requiring(&state, &temp.0, off, "Sleeping Plugin", &[base]);
+        set_enabled("main", &state, off, false, &Stub::answering(true)).unwrap();
+
+        let no = Stub::answering(false);
+        assert_eq!(
+            refusal_name(&uninstall("main", &state, base, &no).unwrap_err()),
+            "uninstall_declined"
+        );
+        {
+            let asked = no.asked.borrow();
+            let (title, body, _) = &asked[0];
+            assert_eq!(title, "Uninstall this plugin?");
+            assert!(body.contains("Middle Plugin"), "{body}");
+            assert!(body.contains("Highest Plugin"), "{body}");
+            assert!(body.contains("turned off"), "{body}");
+            assert!(!body.contains("Sleeping Plugin"), "{body}");
+        }
+        assert_eq!(installed_ids(&state).len(), 4);
+        assert!(is_enabled(&state, mid) && is_enabled(&state, top));
+
+        let yes = Stub::answering(true);
+        uninstall("main", &state, base, &yes).unwrap();
+        assert_eq!(yes.asked(), 1);
+        assert_eq!(installed_ids(&state), [mid, off, top]);
+        assert!(!is_enabled(&state, mid));
+        assert!(!is_enabled(&state, top));
+    }
+
+    #[test]
+    fn turning_on_without_a_requirement_is_refused_before_asking() {
+        let (temp, state) = setup("enable-required");
+        let (base, mid) = ("com.example.base", "com.example.mid");
+        install_requiring(&state, &temp.0, base, "Base Plugin", &[]);
+        install_requiring(&state, &temp.0, mid, "Middle Plugin", &[base]);
+        set_enabled("main", &state, base, false, &Stub::answering(true)).unwrap();
+
+        let ui = Stub::answering(true);
+        let refused = set_enabled("main", &state, mid, true, &ui)
+            .expect_err("turned on without its requirement");
+        assert_eq!(refusal_name(&refused), "dependency_missing");
+        assert!(refused.contains(base), "{refused}");
         assert_eq!(ui.asked(), 0);
-        assert_eq!(installed_ids(&state).len(), 2);
+        assert!(!is_enabled(&state, mid));
+    }
+
+    #[test]
+    fn a_row_says_why_its_plugin_cannot_be_turned_on() {
+        let (temp, state) = setup("enable-reason");
+        let (base, mid) = ("com.example.base", "com.example.mid");
+        install_requiring(&state, &temp.0, base, "Base Plugin", &[]);
+        install_requiring(&state, &temp.0, mid, "Middle Plugin", &[base]);
+        let block = || row(&state, mid)["enable_block"].clone();
+        let needs = |names: &[&str], wrong: &[&str]| serde_json::json!({ "reason": "needs_plugin", "names": names, "wrong_version": wrong });
+        let switch = |id: &str, on: bool| {
+            set_enabled("main", &state, id, on, &Stub::answering(true)).unwrap();
+        };
+        // On: the switch turns it off, whatever it requires.
+        assert!(block().is_null());
+        switch(mid, false);
+        assert!(block().is_null());
+
+        switch(base, false);
+        assert_eq!(block(), needs(&[base], &[]));
+        switch(base, true);
+        assert!(block().is_null());
+
+        install_text(
+            &state,
+            &temp.0,
+            "base2.hewplugin",
+            &manifest(base, "2.0.0", &[], &[]),
+        );
+        assert_eq!(block(), needs(&[], &[base]));
+
+        uninstall("main", &state, base, &Stub::answering(true)).unwrap();
+        assert_eq!(block(), needs(&[base], &[]));
     }
 
     #[test]
@@ -5500,31 +5995,6 @@ mod tests {
         let e = set_enabled("main", &state, "com.example.none", true, &again).unwrap_err();
         assert_eq!(refusal_name(&e), "not_installed");
         assert_eq!(again.asked(), 0);
-    }
-
-    #[test]
-    fn turning_on_a_plugin_that_changes_while_asking_is_refused() {
-        let (temp, state) = setup("enable-race");
-        let id = "com.example.on";
-        install(&state, &temp.0, id, "1.0.0", &["model.read", "view"], &[]);
-        set_enabled("main", &state, id, false, &Stub::answering(true)).unwrap();
-        let ui = During::new(true, || {
-            // Another window narrows its grant while the dialog is up.
-            store::set_grant(
-                state.dir().unwrap(),
-                id,
-                vec![PermissionName::parse("model.read").unwrap()],
-                vec![],
-            )
-            .unwrap();
-        });
-        assert_eq!(
-            refusal_name(&set_enabled("main", &state, id, true, &ui).unwrap_err()),
-            "plugin_changed"
-        );
-        assert_eq!(ui.changed.get(), 0);
-        let (record, _) = store::installed(state.dir().unwrap(), id).unwrap();
-        assert!(!record.enabled);
     }
 
     #[test]
@@ -5947,7 +6417,18 @@ mod tests {
                                 row.name
                             );
                         }
-                        assert!(body.contains(&line), "{body}");
+                        let words = match reason {
+                            "startup_added" => "This plugin now starts with Hew.",
+                            "consent_text_changed" => "This plugin's name or description changed.",
+                            "authority_changed" => {
+                                "A command in this plugin now needs different permission."
+                            }
+                            "command_name_taken" => {
+                                "A command in this plugin has the same name as one in another plugin."
+                            }
+                            _ => plugin_host::REVIEW_LINE,
+                        };
+                        assert!(body.contains(words), "{body}");
                     }
                     assert_eq!(
                         yes.dev.borrow().as_slice(),
@@ -6093,7 +6574,7 @@ mod tests {
         assert_eq!(set_dev_mode("main", &state, false, &ui), Ok(false));
         assert_eq!(ui.asked(), 0, "turning off asks nothing");
         assert_eq!(ui.changed.get(), 1);
-        let off = |r: Result<(), String>| refusal_name(&r.unwrap_err()).to_string();
+        let off = |r: Result<(), ShellError>| refusal_name(&r.unwrap_err()).to_string();
         assert_eq!(
             off(stage_dir("main", &state, &next_pick, NOW).map(drop)),
             "developer_mode_off"
@@ -7701,6 +8182,121 @@ mod tests {
         assert_eq!(ui.asked(), 0, "refused before asking");
     }
 
+    /// Installs `text` (a manifest) from a `.hewplugin` package.
+    fn install_text(state: &PluginState, root: &Path, file: &str, text: &str) {
+        let pkg = package(root, file, text);
+        let picked = record_pick(state, &pkg, PickKind::Package).unwrap();
+        let view = stage_file("main", state, &picked, NOW).unwrap();
+        commit(
+            "main",
+            state,
+            &view.token,
+            true,
+            &Stub::answering(true),
+            NOW,
+        )
+        .unwrap();
+    }
+
+    /// Versions 1.0.0 and 2.0.0 of `com.example.a`, `extra` merged into the
+    /// earlier one.
+    fn earlier_with(state: &PluginState, root: &Path, extra: serde_json::Value) {
+        let id = "com.example.a";
+        let mut first: serde_json::Value =
+            serde_json::from_str(&manifest(id, "1.0.0", &[], &[])).unwrap();
+        for (k, v) in extra.as_object().unwrap() {
+            first[k] = v.clone();
+        }
+        install_text(state, root, "a1.hewplugin", &first.to_string());
+        install_text(
+            state,
+            root,
+            "a2.hewplugin",
+            &manifest(id, "2.0.0", &[], &[]),
+        );
+    }
+
+    fn rollback_reason(state: &PluginState) -> serde_json::Value {
+        row(state, "com.example.a")["rollback_block"].clone()
+    }
+
+    #[test]
+    fn a_row_that_can_roll_back_carries_no_reason() {
+        let (temp, state) = setup("reason-none");
+        earlier_with(&state, &temp.0, serde_json::json!({}));
+        assert_eq!(row(&state, "com.example.a")["previous_version"], "1.0.0");
+        assert!(rollback_reason(&state).is_null());
+    }
+
+    #[test]
+    fn a_row_says_roll_back_needs_a_newer_hew() {
+        let (temp, state) = setup("reason-hew");
+        earlier_with(&state, &temp.0, serde_json::json!({}));
+        // No package that needs a newer Hew installs, so the stored copy is
+        // edited, as a newer Hew that was then downgraded would leave it.
+        let path = temp
+            .0
+            .join("store")
+            .join("com.example.a")
+            .join("previous")
+            .join("hew-plugin.json");
+        let mut m: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        m["hew"] = serde_json::json!(">=999");
+        std::fs::write(&path, m.to_string()).unwrap();
+        assert_eq!(
+            rollback_reason(&state),
+            serde_json::json!({ "reason": "needs_hew" })
+        );
+    }
+
+    #[test]
+    fn a_row_says_which_plugin_roll_back_needs() {
+        let (temp, state) = setup("reason-plugin");
+        let dep = "com.example.dep";
+        install_text(
+            &state,
+            &temp.0,
+            "dep.hewplugin",
+            &manifest(dep, "1.0.0", &[], &[]),
+        );
+        earlier_with(
+            &state,
+            &temp.0,
+            serde_json::json!({ "requires": [{ "id": dep, "range": "^1" }] }),
+        );
+        uninstall("main", &state, dep, &Stub::answering(true)).unwrap();
+        assert_eq!(
+            rollback_reason(&state),
+            serde_json::json!({ "reason": "needs_plugin", "names": [dep] })
+        );
+    }
+
+    #[test]
+    fn a_row_says_which_command_name_roll_back_would_take() {
+        let (temp, state) = setup("reason-command");
+        let commands = |id: &str| {
+            serde_json::json!({ "commands": [{
+                "id": id, "class": "read_only", "summary": "Runs.",
+                "params": { "type": "object", "additionalProperties": false },
+                "result": { "type": "object", "additionalProperties": false }
+            }] })
+        };
+        earlier_with(
+            &state,
+            &temp.0,
+            serde_json::json!({ "contributes": commands("tool.run") }),
+        );
+        let mut other: serde_json::Value =
+            serde_json::from_str(&manifest("com.example.a.tool", "1.0.0", &[], &[])).unwrap();
+        other["contributes"] = commands("run");
+        install_text(&state, &temp.0, "t.hewplugin", &other.to_string());
+        assert_eq!(
+            rollback_reason(&state),
+            serde_json::json!({ "reason": "command_name_taken", "name": "com.example.a.tool.run" })
+        );
+    }
+
     // -----------------------------------------------------------------------
     // Plugin data: per-document storage, state reports, activity, console,
     // and the two live API commands (`super::super::plugin_data`).
@@ -7879,8 +8475,22 @@ mod tests {
             ("main", "activated")
         );
 
+        // The failed commands of the open windows are added up; a count
+        // replaces its window's last one.
+        let open = |l: &str| l != "main-9";
+        for (label, count) in [("main", 1), ("main-2", 2), ("main-2", 4), ("main-9", 9)] {
+            pd::report_failures(label, &state, id, count, &open, &ui).unwrap();
+        }
+        let failed = |state: &PluginState| pd::failures_read("main", state, id, &open).unwrap();
+        assert_eq!(failed(&state), 5);
+        // A page that starts again counts from none.
+        pd::window_registered(&state, "main");
+        assert_eq!(failed(&state), 4);
+        ui.states.borrow_mut().truncate(2);
+
         // A window that closes takes its reports with it.
         pd::window_closed(&state, "main-2", &ui);
+        assert_eq!(failed(&state), 0);
         assert_eq!(ui.states.borrow().len(), 3);
         let r = row(&state, id);
         assert_eq!(r["stopped_in"], 0);
@@ -7913,7 +8523,7 @@ mod tests {
         let id = "com.example.r";
         install(&state, &temp.0, id, "1.0.0", &[], &[]);
         let ui = Stub::answering(true);
-        let name = |r: Result<(), String>| refusal_name(&r.unwrap_err()).to_string();
+        let name = |r: Result<(), ShellError>| refusal_name(&r.unwrap_err()).to_string();
         assert_eq!(
             name(pd::report_state(
                 "library", &state, "../x", "nope", None, 1, &ui
@@ -8286,7 +8896,7 @@ mod tests {
         );
         assert_eq!(read[1].at, now - 5);
         let name =
-            |r: Result<pd::ConsoleAppended, String>| refusal_name(&r.unwrap_err()).to_string();
+            |r: Result<pd::ConsoleAppended, ShellError>| refusal_name(&r.unwrap_err()).to_string();
         assert_eq!(
             name(pd::console_append("library", &state, id, &[], now, &ui)),
             "window_not_allowed"
@@ -8709,3 +9319,11 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "plugins_race_tests.rs"]
+mod race_tests;
+
+#[cfg(test)]
+#[path = "plugins_dialog_tests.rs"]
+mod dialog_tests;

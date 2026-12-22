@@ -1,0 +1,18 @@
+{
+  "manifest": 1,
+  "id": "com.example.settings-key",
+  "name": "Settings Key",
+  "version": "0.1.0",
+  "description": "A test fixture that declares a contributes.settings key. Hew refuses it when the package is staged.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "settings": {
+      "fields": [
+        { "key": "greeting", "label": "Greeting", "type": "text" }
+      ]
+    }
+  }
+}

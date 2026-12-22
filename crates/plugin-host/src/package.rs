@@ -11,7 +11,7 @@
 //! never taken from a header.
 
 use crate::InstallError;
-use plugin_manifest::Manifest;
+use plugin_manifest::{Activation, Manifest, ManifestError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
@@ -56,7 +56,7 @@ pub const MAX_CATALOG_KEY_CHARS: usize = 128;
 pub const MAX_CATALOG_MESSAGE_CHARS: usize = 4_000;
 
 /// One catalog file's messages under the runtime's rules (`readCatalog` in
-/// the app): a flat object of strings, at most [`MAX_CATALOG_BYTES`] and
+/// the app, on text decoded as its loader decodes it): a flat object of strings, at most [`MAX_CATALOG_BYTES`] and
 /// [`MAX_CATALOG_MESSAGES`], keys of 1 to [`MAX_CATALOG_KEY_CHARS`]
 /// characters and messages of at most [`MAX_CATALOG_MESSAGE_CHARS`]. None
 /// when it breaks one: the whole catalog is left out, as the runtime does.
@@ -64,7 +64,7 @@ fn read_catalog(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
     if bytes.len() > MAX_CATALOG_BYTES {
         return None;
     }
-    let messages: BTreeMap<String, String> = serde_json::from_slice(bytes).ok()?;
+    let messages: BTreeMap<String, String> = serde_json::from_str(&as_the_app_reads(bytes)).ok()?;
     let fits = messages.len() <= MAX_CATALOG_MESSAGES
         && messages.iter().all(|(key, message)| {
             let key_chars = key.chars().count();
@@ -72,6 +72,50 @@ fn read_catalog(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
                 && message.chars().count() <= MAX_CATALOG_MESSAGE_CHARS
         });
     fits.then_some(messages)
+}
+
+/// A catalog's text as the runtime parses it: a byte order mark dropped and
+/// bytes that are not UTF-8 replaced, as its decoder does, and an escape of
+/// half a surrogate pair, which its JSON parser keeps and a Rust string
+/// cannot hold, written as the replacement character. A catalog Hew shows is
+/// never one the consent sheet or the plugin list left unread.
+fn as_the_app_reads(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    // The code unit of a `\uXXXX` escape at the start of `s`.
+    let unit = |s: &str| -> Option<u16> {
+        let hex = s.strip_prefix("\\u")?.get(..4)?;
+        hex.bytes()
+            .all(|b| b.is_ascii_hexdigit())
+            .then(|| u16::from_str_radix(hex, 16).ok())?
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let taken = match unit(rest) {
+            Some(0xD800..=0xDBFF)
+                if matches!(rest.get(6..).and_then(unit), Some(0xDC00..=0xDFFF)) =>
+            {
+                out.push_str(&rest[..12]);
+                12
+            }
+            Some(0xD800..=0xDFFF) => {
+                out.push_str("\\ufffd");
+                6
+            }
+            // Any other escape, whole, so an escaped backslash starts none.
+            _ => {
+                let end = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+                out.push_str(&rest[..end]);
+                end
+            }
+        };
+        rest = &rest[taken..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The package's catalogs for the consent sheet, in the order `["en",
@@ -84,11 +128,7 @@ pub fn english_catalogs(package: &Package) -> Vec<BTreeMap<String, String>> {
     let Some(locales) = &package.manifest.locales else {
         return Vec::new();
     };
-    let folder = locales
-        .catalogs
-        .strip_suffix('/')
-        .unwrap_or(&locales.catalogs);
-    let Ok(folder) = normalize_path(folder) else {
+    let Some(folder) = catalog_folder(&locales.catalogs) else {
         return Vec::new();
     };
     let mut tags = vec!["en"];
@@ -105,6 +145,45 @@ pub fn english_catalogs(package: &Package) -> Vec<BTreeMap<String, String>> {
                 .unwrap_or_default()
         })
         .collect()
+}
+
+/// Every catalog the runtime could load, by its language tag: the files
+/// `<locales.catalogs>/<tag>.json` whose `<tag>` is well formed and that
+/// pass [`read_catalog`]. Empty without `locales`.
+pub(crate) fn catalogs_by_tag(package: &Package) -> BTreeMap<String, BTreeMap<String, String>> {
+    let Some(folder) = package
+        .manifest
+        .locales
+        .as_ref()
+        .and_then(|l| catalog_folder(&l.catalogs))
+    else {
+        return BTreeMap::new();
+    };
+    let prefix = format!("{folder}/");
+    package
+        .files
+        .iter()
+        .filter_map(|(path, bytes)| {
+            let tag = path.strip_prefix(&prefix)?.strip_suffix(".json")?;
+            is_locale_tag(tag).then_some(())?;
+            Some((tag.to_owned(), read_catalog(bytes)?))
+        })
+        .collect()
+}
+
+fn catalog_folder(catalogs: &str) -> Option<String> {
+    normalize_path(catalogs.strip_suffix('/').unwrap_or(catalogs)).ok()
+}
+
+/// A language tag the runtime reads: two to eight letters, then subtags of
+/// one to eight letters or digits, 35 characters in all.
+fn is_locale_tag(tag: &str) -> bool {
+    let mut parts = tag.split('-');
+    let primary = parts.next().unwrap_or_default();
+    tag.len() <= 35
+        && (2..=8).contains(&primary.len())
+        && primary.bytes().all(|b| b.is_ascii_alphabetic())
+        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// Names Windows reserves for devices, in any case and with any
@@ -265,6 +344,14 @@ pub fn read_package_zip(bytes: &[u8]) -> Result<Package, InstallError> {
     read_package_zip_spans(bytes).map(|(package, _)| package)
 }
 
+/// [`read_package_zip`] for the plugin list's build, which reports a
+/// `network:` permission under its own code and so reads a package that
+/// holds one. The caller must refuse it. Every other check is made.
+pub fn read_package_zip_for_listing(bytes: &[u8]) -> Result<Package, InstallError> {
+    let (files, _) = read_zip_files(bytes)?;
+    package_from_files_with(files, None, Network::LeftToCaller)
+}
+
 /// [`read_package_zip`], with where each file's bytes sit in `bytes`, so a
 /// host that keeps the archive (the web build, in the page) can store
 /// exactly the bytes that were checked rather than reading the zip a
@@ -275,6 +362,15 @@ pub fn read_package_zip(bytes: &[u8]) -> Result<Package, InstallError> {
 pub fn read_package_zip_spans(
     bytes: &[u8],
 ) -> Result<(Package, BTreeMap<String, EntrySpan>), InstallError> {
+    let (files, spans) = read_zip_files(bytes)?;
+    Ok((package_from_files(files)?, spans))
+}
+
+/// A zip's files by package path.
+type Files = BTreeMap<String, Vec<u8>>;
+
+/// The archive half of [`read_package_zip_spans`].
+fn read_zip_files(bytes: &[u8]) -> Result<(Files, BTreeMap<String, EntrySpan>), InstallError> {
     let unreadable = |why: &str| InstallError::PackageUnreadable(why.to_string());
     if bytes.len() > MAX_PACKAGE_BYTES {
         return Err(InstallError::PackageTooLarge);
@@ -383,7 +479,62 @@ pub fn read_package_zip_spans(
         return Err(unreadable("entries overlap each other or the directory"));
     }
     seen.check_parents()?;
-    Ok((package_from_files(files)?, spans))
+    Ok((files, spans))
+}
+
+/// Refuses a `network:` permission (`unknown_permission`): Hew has none.
+pub(crate) fn check_no_network(manifest: &Manifest) -> Result<(), InstallError> {
+    match manifest
+        .permissions
+        .iter()
+        .chain(&manifest.optional_permissions)
+        .find(|p| crate::consent::is_network(p))
+    {
+        Some(p) => Err(InstallError::Manifest(ManifestError::UnknownPermission(
+            p.as_str().to_string(),
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Refuses a key or activation event nothing reads
+/// (`manifest_unknown_field`). A key counts as written only when it asks
+/// for something: `null`, `false` and an empty array or object pass. The
+/// parser accepts all of these, and `network:` permissions, so that a copy
+/// an earlier build installed stays readable; only a package being taken
+/// in is checked.
+pub(crate) fn check_acted_on(manifest: &Manifest) -> Result<(), InstallError> {
+    let asks = |value: &Option<serde_json::Value>| match value {
+        None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => false,
+        Some(serde_json::Value::Array(a)) => !a.is_empty(),
+        Some(serde_json::Value::Object(o)) => !o.is_empty(),
+        Some(_) => true,
+    };
+    let c = &manifest.contributes;
+    let unread = [
+        ("dialogSlots", asks(&c.dialog_slots)),
+        ("settings", asks(&c.settings)),
+        ("tools", asks(&c.tools)),
+        ("hud", asks(&c.hud)),
+        ("panels", asks(&c.panels)),
+        ("viewportSurfaces", asks(&c.viewport_surfaces)),
+        ("presave", c.presave),
+        ("migrate", manifest.data.migrate.is_some()),
+        (
+            "on_document_has_namespace",
+            manifest
+                .activation
+                .contains(&Activation::OnDocumentHasNamespace),
+        ),
+    ];
+    match unread.iter().find(|(_, written)| *written) {
+        // Worded as the parser words a key it does not know, which is what
+        // names it `manifest_unknown_field`.
+        Some((key, _)) => Err(InstallError::Manifest(ManifestError::Json(format!(
+            "unknown field `{key}`, which this version of Hew does not use"
+        )))),
+        None => Ok(()),
+    }
 }
 
 /// Every file the package's manifest names must be in it. `rel` is
@@ -404,8 +555,34 @@ fn has_file(files: &BTreeMap<String, Vec<u8>>, rel: &str) -> bool {
 /// [`plugin_manifest::MAX_AGENT_NOTES_BYTES`] and an action icon at most
 /// [`plugin_manifest::MAX_ICON_BYTES`] (`package_too_large`). The entry
 /// count and total size are checked again here so the folder reader
-/// shares them.
+/// shares them. A manifest holding a line Hew never acts on is refused
+/// too ([`check_acted_on`]).
 pub fn package_from_files(files: BTreeMap<String, Vec<u8>>) -> Result<Package, InstallError> {
+    package_from_files_over(files, None)
+}
+
+/// Whether the reader refuses a `network:` permission or its caller does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Network {
+    Refused,
+    LeftToCaller,
+}
+
+/// [`package_from_files`] for reading again what is already installed: a
+/// manifest equal to `stored`, the installed copy's, is never refused by
+/// [`check_acted_on`].
+pub(crate) fn package_from_files_over(
+    files: BTreeMap<String, Vec<u8>>,
+    stored: Option<&Manifest>,
+) -> Result<Package, InstallError> {
+    package_from_files_with(files, stored, Network::Refused)
+}
+
+fn package_from_files_with(
+    files: Files,
+    stored: Option<&Manifest>,
+    network: Network,
+) -> Result<Package, InstallError> {
     if files.len() > MAX_PACKAGE_ENTRIES
         || files.values().map(Vec::len).sum::<usize>() > MAX_PACKAGE_BYTES
         || files.values().any(|f| f.len() > MAX_ENTRY_BYTES)
@@ -421,6 +598,12 @@ pub fn package_from_files(files: BTreeMap<String, Vec<u8>>) -> Result<Package, I
         ))
     })?;
     let manifest = plugin_manifest::parse(text)?;
+    if stored != Some(&manifest) {
+        if network == Network::Refused {
+            check_no_network(&manifest)?;
+        }
+        check_acted_on(&manifest)?;
+    }
     let declared = manifest.permissions.len() + manifest.optional_permissions.len();
     if declared > MAX_PERMISSIONS {
         return Err(InstallError::TooManyPermissions(declared));

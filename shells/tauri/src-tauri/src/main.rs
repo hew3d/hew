@@ -39,6 +39,10 @@ mod preview_menu;
 // Shell code compiled only in a preview build: the plugin install commands.
 #[cfg(hew_preview)]
 mod preview_only;
+/// Tells a window a plugin package was handed to the shell
+/// (preview_only/package_notice.rs).
+#[cfg(hew_preview)]
+const PACKAGE_OPENED_EVENT: &str = "plugin-package-opened";
 mod version;
 
 // The desktop half of `--live` (docs/agents/HEW_API.md §11.2): the local socket
@@ -1696,6 +1700,7 @@ fn menu_action_for(id: &str) -> Option<&'static str> {
         "win-object-info" => "toggle-object-info",
         "win-library" => "toggle-library",
         "win-plugins" => "open-plugins",
+        "win-more-plugin-commands" => "open-palette",
         "win-debug-log" => "toggle-debug-log",
         "help-report-bug" => "report-bug",
         "help-sent-reports" => "sent-reports",
@@ -2033,6 +2038,14 @@ fn sync_menu_state(
         recent.as_ref().map(|r| &r.submenu),
         &enabled,
     );
+    // "More plugin commands…" is greyed with Window > Plugins.
+    #[cfg(hew_preview)]
+    if let (Some(&on), Some(more)) = (
+        enabled.get("win-plugins"),
+        guard.items.get("win-more-plugin-commands"),
+    ) {
+        let _ = more.set_enabled(on);
+    }
     for (id, value) in &text {
         if let Some(item) = guard.items.get(id) {
             let _ = item.set_text(value);
@@ -3274,6 +3287,14 @@ fn handle_second_launch<R: tauri::Runtime>(
     cwd: &Path,
     open_rest: impl FnOnce(Vec<String>),
 ) {
+    #[cfg(hew_preview)]
+    if args
+        .iter()
+        .skip(1)
+        .any(|a| preview_only::package_notice::is_package_name(a))
+    {
+        preview_only::package_notice::announce(app);
+    }
     let paths = launch_document_paths(args, cwd);
     let buffered = buffer_if_setup_pending(
         &app.state::<Mutex<PendingOpen>>(),
@@ -4177,6 +4198,14 @@ fn main() {
         // navigate the app's own webview.
         .plugin(tauri_plugin_opener::init());
 
+    // Off macOS a package on the command line is said by the first window;
+    // a macOS open arrives as an event, like a document's.
+    #[cfg(all(hew_preview, not(target_os = "macos")))]
+    let builder = builder
+        .manage(preview_only::package_notice::PendingPackageNotice::for_launch(std::env::args()));
+    #[cfg(all(hew_preview, target_os = "macos"))]
+    let builder = builder.manage(preview_only::package_notice::PendingPackageNotice::default());
+
     // The updater plugin ships only in updater-enabled builds (the `updater`
     // feature); package-manager builds compile it out.
     #[cfg(hew_updater)]
@@ -4311,6 +4340,8 @@ fn main() {
             #[cfg(hew_preview)]
             preview_only::plugins::plugin_list,
             #[cfg(hew_preview)]
+            preview_only::package_notice::take_pending_package_notice,
+            #[cfg(hew_preview)]
             preview_only::plugins::plugin_pick_package,
             #[cfg(hew_preview)]
             preview_only::plugins::plugin_pick_dir,
@@ -4320,6 +4351,8 @@ fn main() {
             preview_only::plugins::plugin_stage_dir,
             #[cfg(hew_preview)]
             preview_only::plugins::plugin_commit,
+            #[cfg(hew_preview)]
+            preview_only::plugins::plugin_hold_pending,
             #[cfg(hew_preview)]
             preview_only::plugins::plugin_set_enabled,
             #[cfg(hew_preview)]
@@ -4366,6 +4399,10 @@ fn main() {
             preview_only::plugin_data::plugin_report_state,
             #[cfg(hew_preview)]
             preview_only::plugin_data::plugin_activity_read,
+            #[cfg(hew_preview)]
+            preview_only::plugin_data::plugin_report_failures,
+            #[cfg(hew_preview)]
+            preview_only::plugin_data::plugin_failures_read,
             #[cfg(hew_preview)]
             preview_only::plugin_data::plugin_console_append,
             #[cfg(hew_preview)]
@@ -6117,6 +6154,19 @@ fn main() {
             // Not clickable until the document window's first menu push says
             // the Plugins switch is on: the command would be dropped.
             win_plugins.set_enabled(false)?;
+            // Preview: stands for the plugins a menu push left out. Built
+            // here, with a handle like every item, and placed after Plugins
+            // by preview_only/plugin_menus.rs only while a push needs it.
+            #[cfg(hew_preview)]
+            gated_item(
+                handle,
+                &mut gated,
+                "win-more-plugin-commands",
+                lbl!("win-more-plugin-commands"),
+                None,
+                None,
+            )?
+            .set_enabled(false)?;
             let window_menu =
                 SubmenuBuilder::with_id(handle, "submenu:window", lbl!("submenu:window"))
                     .item(&predef_minimize)
@@ -6590,8 +6640,13 @@ fn main() {
                         }
                         // Window management and new-window creation behave
                         // sensibly from anywhere.
-                        "file-new" | "file-open" | "app-settings" | "win-library"
-                        | "win-plugins" | "app-check-updates" => {}
+                        "file-new"
+                        | "file-open"
+                        | "app-settings"
+                        | "win-library"
+                        | "win-plugins"
+                        | "win-more-plugin-commands"
+                        | "app-check-updates" => {}
                         _ if id.starts_with("win-focus:") || id.starts_with("recent:") => {}
                         // Anything else would mutate or reframe a document
                         // the user cannot see — drop it.
@@ -6701,6 +6756,11 @@ fn main() {
                             continue;
                         };
                         let path_str = path.to_string_lossy().to_string();
+                        #[cfg(hew_preview)]
+                        if preview_only::package_notice::is_package_name(&path_str) {
+                            preview_only::package_notice::announce(app);
+                            continue;
+                        }
                         if !is_document_name(&path_str) {
                             continue;
                         }
@@ -8532,6 +8592,28 @@ mod tests {
             assert!(!is_document_name(name), "{name}");
         }
         assert!(is_document_name("x.hew"));
+        // Nor is one buffered to be opened.
+        let args = sv(&["hew", "/tmp/x.hewplugin", "/tmp/a.hew"]);
+        assert_eq!(
+            pending_after_launches(&[(args, "/tmp")]),
+            sv(&["/tmp/a.hew"])
+        );
+        // The window is told instead, with no path to stage from: the event
+        // for one that is running, the command for one that is not yet
+        // listening. A real `WindowMenuState` needs a real menu, so the
+        // delivery past setup is read from the source.
+        let source = include_str!("main.rs");
+        let shell = &source[..source.find("\nmod tests {").expect("the tests")];
+        assert!(shell.contains("\"plugin-package-opened\""));
+        assert!(shell.contains("take_pending_package_notice"));
+    }
+
+    #[test]
+    fn the_native_more_plugin_commands_item_opens_the_palette() {
+        assert_eq!(
+            menu_action_for("win-more-plugin-commands"),
+            Some("open-palette")
+        );
     }
 
     #[test]

@@ -1,0 +1,36 @@
+{
+  "manifest": 1,
+  "id": "com.example.throws",
+  "name": "Throws",
+  "version": "0.1.0",
+  "description": "A test fixture whose boom command throws, and whose ok command does not.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "actions": [
+      { "id": "boom", "label": "Boom", "description": "Runs a command that throws.", "command": "boom" },
+      { "id": "ok", "label": "Ok", "description": "Runs a command that returns.", "command": "ok" }
+    ],
+    "commands": [
+      {
+        "id": "boom",
+        "class": "read_only",
+        "summary": "Throws an uncaught error.",
+        "result": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "id": "ok",
+        "class": "read_only",
+        "summary": "Returns normally.",
+        "result": {
+          "type": "object",
+          "properties": { "ok": { "type": "boolean" } },
+          "required": ["ok"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

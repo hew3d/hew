@@ -3,8 +3,7 @@
     "on_command",
     "on_tool",
     "on_surface_open",
-    "on_event",
-    "on_document_has_namespace"
+    "on_event"
   ],
   "activationReason": null,
   "agent": null,
