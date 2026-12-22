@@ -763,3 +763,20 @@ describe('snapJsToSnap — meeting_line', () => {
     expect(snap?.meetingLine).toBeUndefined()
   })
 })
+
+describe('SnapService — cost', () => {
+  it('says whether the last resolve took longer than a frame can spare', () => {
+    let clock = 0
+    let cost = 30
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const scene = { snap: vi.fn(() => { clock += cost; return undefined }) } as unknown as Scene
+    const svc = new SnapService(scene)
+    expect(svc.isCostly()).toBe(false)
+    svc.resolve(DOWN, 800, PERSPECTIVE_45)
+    expect(svc.isCostly()).toBe(true)
+    cost = 1
+    svc.resolve(DOWN, 800, PERSPECTIVE_45)
+    expect(svc.isCostly()).toBe(false)
+    now.mockRestore()
+  })
+})

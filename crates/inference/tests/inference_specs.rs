@@ -1084,6 +1084,65 @@ fn occlusion_early_out_respects_holes_and_matches_linear() {
     );
 }
 
+/// Perf sanity (deterministic, no wall-clock): a wall with a crowd of parts
+/// behind it, seen past parts set at an angle. Every corner and edge of the
+/// crowd outranks the wall's face, so the winner search has to find each of
+/// them hidden, and the angled parts' boxes stand in the way of every such
+/// question while their faces do not. The wall that hid the last candidate
+/// is asked first about the next, so the parts in front are tested a few
+/// times and not once per candidate.
+#[test]
+fn a_crowd_hidden_behind_a_wall_is_not_searched_part_by_part() {
+    let cube = unit_cube();
+    let mut scene = InferenceScene::new();
+    scene.set_def_member(ObjectId::default(), &cube);
+    let mut place = |pose: Transform| {
+        scene.add_placement(InstanceId::default(), ObjectId::default(), &pose);
+    };
+    // The wall: a slab over the whole crowd, its top at z = 120.
+    place(
+        Transform::uniform_scale(100.0)
+            .then(&Transform::translation(Vec3::new(-50.0, -50.0, 20.0))),
+    );
+    // The angled parts in front of it: cubes turned by 45 degrees beside the
+    // ray, each with a side face whose box the ray passes through.
+    let turned = Transform::uniform_scale(10.0)
+        .then(&Transform::rotation(Vec3::new(0.0, 0.0, 1.0), std::f64::consts::FRAC_PI_4).unwrap())
+        .then(&Transform::translation(Vec3::new(6.0, 0.0, 130.0)));
+    let angled = 40;
+    for i in 0..angled {
+        place(turned.then(&Transform::translation(Vec3::new(0.0, 0.0, 4.0 * i as f64))));
+    }
+    // The crowd: 20 layers of 3 x 3 cubes behind it.
+    let crowd = 20 * 9;
+    for i in 0..crowd {
+        place(Transform::translation(Vec3::new(
+            1.5 * (i % 3) as f64 - 1.5,
+            1.5 * (i / 3 % 3) as f64 - 1.5,
+            -1.5 * (i / 9) as f64,
+        )));
+    }
+    let q = query(
+        PickRay {
+            origin: Point3::new(1.0, 1.0, 330.0),
+            direction: Vec3::new(0.0, 0.0, -1.0),
+        },
+        0.007,
+    );
+    let before = scene.occlusion_face_tests();
+    let snap = scene.resolve(&q).expect("the wall is under the cursor");
+    let tests = scene.occlusion_face_tests() - before;
+    assert_eq!((snap.kind, snap.position.z), (SnapKind::OnFace, 120.0));
+    assert_eq!(Some(snap), scene.resolve_linear(&q));
+    // About 30 candidates a cube, one test each, and a little for finding the
+    // wall. Searching every time takes over a million.
+    let hidden = 30 * crowd as u64;
+    assert!(
+        tests < 2 * hidden,
+        "{tests} exact tests for about {hidden} hidden candidates"
+    );
+}
+
 /// Perf sanity (deterministic, no wall-clock): on a ~10k-face scene, one
 /// occlusion-culled `resolve` must run exact ray-vs-face tests on far
 /// fewer faces than the linear reference, which by construction tests all

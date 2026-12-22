@@ -162,7 +162,8 @@
 
 use kernel::trig;
 use std::cell::{Cell, OnceCell, Ref, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use kernel::{
     AnalyticRim, AxesFrame, EdgeId, FaceId, Guide, GuideId, InstanceId, Object, ObjectId, Plane,
@@ -3125,8 +3126,16 @@ impl InferenceScene {
         // nothing outside this pool can contribute an admissible crossing.
         // When the reach equals `OnEdge`'s (always, unless a caller weights
         // the two differently) the OnEdge test's own answer decides it.
-        let crossing_reach_shared = weights.reach(SnapKind::Intersection, widening)
-            == weights.reach(SnapKind::OnEdge, widening);
+        //
+        // One cone hit serves both reaches: the reach decides whether the
+        // edge's nearest point is admitted, never which point that is.
+        let on_edge_reach = aperture * weights.reach(SnapKind::OnEdge, widening);
+        let crossing_reach = aperture * weights.reach(SnapKind::Intersection, widening);
+        let edge_hits = |a: Point3, b: Point3| {
+            let hit = segment_cone_hit(origin, dir, a, b, on_edge_reach.max(crossing_reach), mode);
+            let within = |reach: f64| hit.filter(|&(_, ang, _)| ang <= reach);
+            (within(on_edge_reach), within(crossing_reach))
+        };
         let mut crossing_pool: Vec<CrossingEdge> = Vec::new();
 
         // --- Segment candidates: Midpoint and OnEdge (world, then placed) ---
@@ -3158,12 +3167,7 @@ impl InferenceScene {
             // OnEdge candidate: the closest point on the segment to the ray,
             // if it lies within the cone. Emit even when the midpoint is also
             // in the cone — priority ranking handles "Midpoint beats OnEdge".
-            let on_edge = wsegment(seg.a, seg.b, SnapKind::OnEdge);
-            let near = if crossing_reach_shared {
-                on_edge
-            } else {
-                wsegment(seg.a, seg.b, SnapKind::Intersection)
-            };
+            let (on_edge, near) = edge_hits(seg.a, seg.b);
             if let Some((_, ang, _)) = near {
                 let owner = match k.checked_sub(world_segment_count) {
                     None => EdgeOwner::World(seg.source.object),
@@ -3239,25 +3243,20 @@ impl InferenceScene {
                 candidates.push((SnapKind::Midpoint, ang, depth, mid, edge_prov, None));
             }
 
-            let on_edge = wsegment(seg.a, seg.b, SnapKind::OnEdge);
+            let (on_edge, near) = edge_hits(seg.a, seg.b);
             // Committed sketch edges join the crossing pool, owned by their
             // sketch; a transient (in-progress) segment has no owner yet and
             // stays out.
-            if let Some(Provenance::SketchEdge(sid, eid)) = edge_prov {
-                let near = if crossing_reach_shared {
-                    on_edge
-                } else {
-                    wsegment(seg.a, seg.b, SnapKind::Intersection)
-                };
-                if let Some((_, ang, _)) = near {
-                    crossing_pool.push(CrossingEdge {
-                        a: seg.a,
-                        b: seg.b,
-                        ang,
-                        owner: EdgeOwner::Sketch(sid),
-                        edge: CrossedEdge::Sketch(sid, eid),
-                    });
-                }
+            if let Some(Provenance::SketchEdge(sid, eid)) = edge_prov
+                && let Some((_, ang, _)) = near
+            {
+                crossing_pool.push(CrossingEdge {
+                    a: seg.a,
+                    b: seg.b,
+                    ang,
+                    owner: EdgeOwner::Sketch(sid),
+                    edge: CrossedEdge::Sketch(sid, eid),
+                });
             }
             if let Some((pos, ang, depth)) = on_edge
                 && !pos.approx_eq(mid, tol::POINT_MERGE)
@@ -3294,7 +3293,7 @@ impl InferenceScene {
             .first()
             .is_some_and(|first| crossing_pool.iter().any(|e| e.owner != first.owner));
         if two_owners {
-            crossing_pool.sort_by(|x, y| x.ang.total_cmp(&y.ang));
+            sort_pool(&mut crossing_pool, |e| (e.ang, 0.0));
         }
         let walk = walk_cross_owner_pairs(
             &crossing_pool,
@@ -3573,8 +3572,7 @@ impl InferenceScene {
                 // eye first; stable, so what still ties keeps pool order
                 // (world, placed, drawn regions, each ascending), the same
                 // on the indexed and the linear path.
-                cone_faces
-                    .sort_by(|x, y| x.key.total_cmp(&y.key).then(x.depth.total_cmp(&y.depth)));
+                sort_pool(&mut cone_faces, |f| (f.key, f.depth));
 
                 // --- Edge × face piercings between different owners ---
                 // A panel set into a wall, with nothing imprinted on the
@@ -3615,7 +3613,7 @@ impl InferenceScene {
                         .collect();
                     if !pierce_faces.is_empty() {
                         if !two_owners {
-                            crossing_pool.sort_by(|x, y| x.ang.total_cmp(&y.ang));
+                            sort_pool(&mut crossing_pool, |e| (e.ang, 0.0));
                         }
                         let walk = walk_pierce_pairs(
                             &crossing_pool,
@@ -3726,12 +3724,7 @@ impl InferenceScene {
                             face: f,
                         })
                         .collect();
-                    meeting_faces.sort_by(|x, y| {
-                        x.face
-                            .depth
-                            .total_cmp(&y.face.depth)
-                            .then(x.face.key.total_cmp(&y.face.key))
-                    });
+                    sort_pool(&mut meeting_faces, |m| (m.face.depth, m.face.key));
                     let mut scratch = MeetingScratch::default();
                     let walk = walk_cross_owner_pairs(
                         &meeting_faces,
@@ -4274,25 +4267,27 @@ impl InferenceScene {
                 extended,
                 c.0.rank_group(),
                 rank_distance_bucket(c.1 / weights.weight(c.0), tie),
+                c.0,
+                total_order(c.2),
             )
         };
-        candidates.sort_by(|a, b| {
-            let (ea, ga, da) = rank_key(a);
-            let (eb, gb, db) = rank_key(b);
-            ea.cmp(&eb)
-                .then(ga.cmp(&gb))
-                .then(da.cmp(&db))
-                .then(a.0.cmp(&b.0))
-                .then(a.2.total_cmp(&b.2))
-        });
-
         // Coincident shapes from two separate draws: a detached sketch's
         // candidate moves ahead of an ordinary sketch's one it ties with
         // (same kind and rank key, angle within PICK_TIE_ANGLE, depth within
         // PICK_TIE_DEPTH), as `pick_sketch_edge_tied` does. A post-pass, not
         // a comparator term: that tie window is not transitive.
         let mut yielded_edges: Vec<(Provenance, SnapSource)> = Vec::new();
-        if !self.detached_sketches.is_empty() {
+        let detached = !self.detached_sketches.is_empty();
+        if detached {
+            // The pass walks neighbours in rank order, so it needs the whole
+            // list sorted. A stable sort keeps emission order on a tie.
+            candidates.sort_by_cached_key(rank_key);
+            // What the pass calls a tie in rank: kind and depth are compared
+            // on their own.
+            let rank_tie = |c: &Candidate| {
+                let (extended, group, bucket, _, _) = rank_key(c);
+                (extended, group, bucket)
+            };
             let sketch_of = |c: &Candidate| match c.4 {
                 Some(
                     Provenance::SketchEdge(s, _)
@@ -4308,12 +4303,12 @@ impl InferenceScene {
                 if !self.detached_sketches.contains(&sj) {
                     continue;
                 }
-                let kj = rank_key(&candidates[j]);
+                let kj = rank_tie(&candidates[j]);
                 let mut at = None;
                 let mut yielded = None;
                 for i in (0..j).rev() {
                     let ci = &candidates[i];
-                    if ci.0 != candidates[j].0 || rank_key(ci) != kj {
+                    if ci.0 != candidates[j].0 || rank_tie(ci) != kj {
                         break;
                     }
                     let tied = (ci.1 - candidates[j].1).abs() <= PICK_TIE_ANGLE
@@ -4350,6 +4345,18 @@ impl InferenceScene {
                 }
             }
         }
+
+        // The ranked list is only ever read from its strong end, and usually
+        // no further than its first entry, so it is a heap and not a sort: a
+        // cone through a dense model holds a hundred thousand candidates.
+        // The candidate's own index is the last key, which is what a stable
+        // sort does with a tie: emission order. A list already sorted for the
+        // pass above is ranked by index alone.
+        let mut ranked: BinaryHeap<Reverse<_>> = candidates
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Reverse(((!detached).then(|| rank_key(c)), i)))
+            .collect();
 
         // --- Resolve the lock (direction + anchor) BEFORE picking a winner:
         //     under a lock the winner's projection outcome is part of what
@@ -4550,8 +4557,11 @@ impl InferenceScene {
         //       since with the ray aimed exactly down the anchor's
         //       perpendicular the "side" is itself noise. ---
         let occludes = self.face_policy.occludes();
-        let winner = candidates.iter().copied().find(|c| {
-            if occludes && self.is_occluded(origin, c.3, index, source) {
+        let mut occluders = RecentOccluders::default();
+        let mut strongest_first =
+            std::iter::from_fn(|| ranked.pop().map(|Reverse((_, i))| candidates[i]));
+        let winner = strongest_first.find(|c| {
+            if occludes && self.is_occluded(origin, c.3, index, source, &mut occluders) {
                 return false;
             }
             match lock_ctx {
@@ -4945,12 +4955,20 @@ impl InferenceScene {
     /// distance to `pos`, not nearer. A ray that passes through a face's *hole*
     /// is not occluded by that face (`face_cone_hit` already rejects holes), so
     /// snaps seen through an imprinted opening stay visible.
+    ///
+    /// `recent` holds the faces that hid the candidates asked about before
+    /// this one, and they are tried first: a wall in front of a plant hides
+    /// thousands of candidates in a row, and one test against it answers
+    /// what a walk through every face behind it would. Whether some face
+    /// hides `pos` does not depend on the order faces are tried in, so the
+    /// answer is the same.
     fn is_occluded(
         &self,
         origin: Point3,
         pos: Point3,
         index: Option<&SceneIndex>,
         source: MemberSource<'_>,
+        recent: &mut RecentOccluders,
     ) -> bool {
         let to_pos = pos - origin;
         let dist = to_pos.length();
@@ -4971,6 +4989,9 @@ impl InferenceScene {
                 .is_some_and(|(_pos, _ang, depth)| depth < near_threshold)
         };
         let occludes = |face: &SceneFace| face_occludes(&face.plane, &face.boundary, &face.holes);
+        if recent.any(occludes) {
+            return true;
+        }
         // A placed face materializes on demand and skips singular poses,
         // exactly like the candidate paths (`DefGeometry::face_at`).
         let geom = |member: ObjectId| self.geometry(member, source);
@@ -4978,11 +4999,26 @@ impl InferenceScene {
             map: &self.def_members,
             geometry: &geom,
         };
-        let occludes_placed = |pi: usize, li: usize| {
+        let mut hit: Option<SceneFace> = None;
+        let mut occludes_world = |fi: usize| {
+            let face = &self.faces[fi];
+            let hides = occludes(face);
+            if hides {
+                hit = Some(face.clone());
+            }
+            hides
+        };
+        let mut hit_placed: Option<SceneFace> = None;
+        let mut occludes_placed = |pi: usize, li: usize| {
             let pl = &self.placements[pi];
-            geom(pl.member)
-                .and_then(|g| g.face_at(li, pl))
-                .is_some_and(|face| face_occludes(&face.plane, &face.boundary, &face.holes))
+            let Some(face) = geom(pl.member).and_then(|g| g.face_at(li, pl)) else {
+                return false;
+            };
+            let hides = occludes(&face);
+            if hides {
+                hit_placed = Some(face);
+            }
+            hides
         };
         // Sketch region faces occlude just like solid faces (a drawn region
         // hides what's behind it). Few per scene, so always a linear walk —
@@ -4995,32 +5031,36 @@ impl InferenceScene {
         // Sketch faces are linear-walked in both branches (they carry no index
         // membership); the boolean is order-independent, so testing them last
         // preserves the index's early-out on the common no-occlusion path.
-        match index {
+        let hidden = match index {
             // Early-out walks: only subtrees whose boxes the ray enters
             // nearer than the threshold can hold an occluder, and each walk
             // stops at the first face that actually occludes. World faces
             // first, placed faces second — order can't change the boolean.
             Some(ix) => {
-                ix.any_face_hit_before(origin, dir, near_threshold, |fi| occludes(&self.faces[fi]))
+                ix.any_face_hit_before(origin, dir, near_threshold, &mut occludes_world)
                     || ix.any_placed_face_hit_before(
                         &self.placements,
                         &members,
                         origin,
                         dir,
                         near_threshold,
-                        occludes_placed,
+                        &mut occludes_placed,
                     )
                     || sketch_occludes()
             }
             None => {
-                self.faces.iter().any(occludes)
+                (0..self.faces.len()).any(&mut occludes_world)
                     || self
                         .all_placed(source, |g| g.faces.len())
                         .into_iter()
                         .any(|(pi, li)| occludes_placed(pi, li))
                     || sketch_occludes()
             }
+        };
+        if let Some(face) = hit.or(hit_placed) {
+            recent.remember(face);
         }
+        hidden
     }
 
     /// Picks the live sketch whose nearest edge is closest to the ray, for
@@ -5184,6 +5224,35 @@ impl InferenceScene {
             .filter(|(_, _, q)| (*q - p).length() <= tol)
             .map(|&(id, vid, _)| (id, vid))
             .collect()
+    }
+}
+
+/// The faces that last hid a candidate in one query's winner search, the
+/// latest first (see [`InferenceScene::is_occluded`]). In world space, so a
+/// placed face is not posed again for every candidate behind it.
+#[derive(Default)]
+struct RecentOccluders(Vec<SceneFace>);
+
+impl RecentOccluders {
+    /// How many faces are kept. A pick cone is a few pixels wide, so what
+    /// stands in front of it is a handful of faces.
+    const KEPT: usize = 8;
+
+    /// Whether one of them satisfies `hides`; the one that does moves to
+    /// the front.
+    fn any(&mut self, hides: impl Fn(&SceneFace) -> bool) -> bool {
+        match self.0.iter().position(hides) {
+            Some(i) => {
+                self.0[..=i].rotate_right(1);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn remember(&mut self, face: SceneFace) {
+        self.0.truncate(Self::KEPT - 1);
+        self.0.insert(0, face);
     }
 }
 
@@ -5745,6 +5814,29 @@ struct CrossingEdge {
     edge: CrossedEdge,
 }
 
+/// `x` as an integer that orders as [`f64::total_cmp`] does.
+fn total_order(x: f64) -> i64 {
+    let bits = x.to_bits() as i64;
+    bits ^ (((bits >> 63) as u64) >> 1) as i64
+}
+
+/// Sorts a query's pool by two distances, ties in pool order: what a stable
+/// `sort_by` with `f64::total_cmp` gives. Only the keys are moved about
+/// while sorting, not the pool's much larger items, which counts where a
+/// pick cone through a dense model pools hundreds of thousands of them.
+fn sort_pool<T: Copy>(pool: &mut Vec<T>, key: impl Fn(&T) -> (f64, f64)) {
+    let mut order: Vec<((i64, i64), usize)> = pool
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let (first, second) = key(item);
+            ((total_order(first), total_order(second)), i)
+        })
+        .collect();
+    order.sort_unstable();
+    *pool = order.iter().map(|&(_, i)| pool[i]).collect();
+}
+
 /// How many pairs of `pool` have different owners: all pairs, less those
 /// within each owner's group.
 fn cross_owner_pairs<T>(pool: &[T], owner: impl Fn(&T) -> EdgeOwner) -> usize {
@@ -5913,6 +6005,7 @@ struct ConeFace<'a> {
 /// A face of the meeting-line walk: the pooled face and its box
 /// ([`region_aabb`]), taken once per face so a pair's reject
 /// (`meeting_line_reaches`) costs no walk over either ring.
+#[derive(Clone, Copy)]
 struct MeetingFace<'a> {
     face: ConeFace<'a>,
     bounds: Aabb,
@@ -6003,14 +6096,6 @@ fn walk_pierce_pairs<'a>(
         faces.is_sorted_by(|x, y| x.key <= y.key),
         "faces nearest first"
     );
-    // How many pairs the walk owes: every edge against every face not of
-    // its owner.
-    let cross_pairs = || -> usize {
-        edges
-            .iter()
-            .map(|e| faces.iter().filter(|f| f.owner != e.owner).count())
-            .sum()
-    };
     // Visits one pair unless it is one owner's; `false` once the cap is
     // reached.
     let mut try_pair = |e: &CrossingEdge, f: &ConeFace<'a>| -> bool {
@@ -6047,8 +6132,21 @@ fn walk_pierce_pairs<'a>(
             j += 1;
         }
     }
-    walk.skipped = cross_pairs() - walk.tested;
+    walk.skipped = foreign_pairs(edges, faces) - walk.tested;
     walk
+}
+
+/// How many pairs of an edge and a face have different owners: all pairs,
+/// less each owner's own. Counted per owner, never pair by pair: the walk
+/// stops at its cap, but this runs on whole pools, and a pick cone through
+/// a dense model holds tens of thousands of edges and of faces.
+fn foreign_pairs(edges: &[CrossingEdge], faces: &[ConeFace<'_>]) -> usize {
+    let mut face_count: BTreeMap<EdgeOwner, usize> = BTreeMap::new();
+    for f in faces {
+        *face_count.entry(f.owner).or_default() += 1;
+    }
+    let own: usize = edges.iter().filter_map(|e| face_count.get(&e.owner)).sum();
+    edges.len() * faces.len() - own
 }
 
 /// Where segment `[a, b]` passes through the planar face with `plane`,
@@ -7714,6 +7812,69 @@ mod tests {
         let (seen, walk) = run(4);
         assert_eq!(seen, vec![(0, 0), (1, 0), (1, 1), (0, 2)]);
         assert_eq!((walk.tested, walk.skipped), (4, 6));
+    }
+
+    #[test]
+    fn a_sorted_pool_is_what_a_stable_total_cmp_sort_gives() {
+        let values = [
+            0.0,
+            -0.0,
+            1.5,
+            -1.5,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            1e-300,
+        ];
+        let pool: Vec<(f64, f64, usize)> = (0..200)
+            .map(|i| (values[i * 5 % 8], values[i * i % 7], i))
+            .collect();
+        let mut expected = pool.clone();
+        expected.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)));
+        let mut sorted = pool;
+        sort_pool(&mut sorted, |v| (v.0, v.1));
+        let order = |v: &[(f64, f64, usize)]| v.iter().map(|x| x.2).collect::<Vec<_>>();
+        assert_eq!(order(&sorted), order(&expected));
+    }
+
+    /// The walk stops at its cap, and so must the count of what it left: a
+    /// pick cone through a dense model pools this many edges and faces, and
+    /// counting their ten billion pairs one by one would hang the pointer.
+    #[test]
+    fn the_pierce_walk_counts_what_the_cap_left_without_visiting_it() {
+        let (plane, square) = unit_square_face();
+        let owner = |i: usize| match i % 7 {
+            0 => EdgeOwner::World(ObjectId::default()),
+            1 => EdgeOwner::Sketch(SketchId::default()),
+            k => EdgeOwner::Placement(k),
+        };
+        let pools = |edges: usize, faces: usize| {
+            (
+                (0..edges)
+                    .map(|i| walk_edge_at(owner(i), i as f64, i))
+                    .collect::<Vec<_>>(),
+                (0..faces)
+                    .map(|i| walk_face(owner(i * 3), i as f64, 0, &plane, &square, &[]))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // Small pools: the count is the pair by pair one.
+        for (n, m) in [(1, 1), (5, 9), (40, 23)] {
+            let (edges, faces) = pools(n, m);
+            let each = edges
+                .iter()
+                .map(|e| faces.iter().filter(|f| f.owner != e.owner).count())
+                .sum::<usize>();
+            assert_eq!(foreign_pairs(&edges, &faces), each, "{n} × {m}");
+        }
+        // Large ones: every owner holds a seventh of either pool.
+        let (edges, faces) = pools(105_000, 105_000);
+        let walk = walk_pierce_pairs(&edges, &faces, PIERCE_PAIR_CAP, |_, _| {});
+        assert_eq!(walk.tested, PIERCE_PAIR_CAP);
+        assert_eq!(
+            walk.tested + walk.skipped,
+            105_000 * 105_000 - 7 * 15_000 * 15_000
+        );
     }
 
     #[test]

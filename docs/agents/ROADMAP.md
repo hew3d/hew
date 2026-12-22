@@ -1005,7 +1005,11 @@ below.
   one placement of itself, and its candidates are extracted when a query
   first comes near it (`InferenceScene::add_object_deferred`), so opening
   a model of tens of thousands of objects costs neither the time nor the
-  memory of snapping to all of them
+  memory of snapping to all of them. In a crowded view a query ranks
+  its candidates only as far as the first visible one, asks the faces that
+  hid the last candidates first about the next, and a camera drag with no
+  gesture armed leaves out a snap that costs more than half a frame until
+  the camera settles
 - Targeted refresh for history and palette mutations: undo/redo rebuilds
   only the scene nodes its document change names (falling back to a full
   rebuild only for group-structural steps), and the Materials panel's

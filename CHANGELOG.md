@@ -57,6 +57,7 @@ files altogether says so under **Changed**.
 - Russian: the page count in the print dialog keeps its columns × rows for every number of pages. (@mumpelmat)
 - Large models need less memory to open. A model of 34,500 objects and 3 million faces, which failed to open in the web app, now opens. (@mumpelmat)
 - The Outliner lists a model with many drawn lines quickly, and an edit lists only what it changed. (@mumpelmat)
+- Snapping stays quick in crowded models. A ray through thousands of objects could take seconds to answer, and turning the view waited for it. (@mumpelmat)
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 

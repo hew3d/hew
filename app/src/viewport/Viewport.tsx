@@ -7981,6 +7981,9 @@ export default function Viewport({
       done?.(false)
     }
 
+    /** A costly snap was left out while the camera was dragged
+     *  (`reresolveToolDuringCameraDrag`); the settled camera makes it good. */
+    let snapOwedAtSettle = false
     // Debounced "camera settled" notification for drift detection.
     let cameraSettledTimer: ReturnType<typeof setTimeout> | null = null
     function noteCameraMoved(): void {
@@ -8012,7 +8015,9 @@ export default function Viewport({
         const settled = toolController.activeTool
         // A face-lighting tool is replayed only while idle: mid-pull its
         // ghost and typed distance are the gesture's, not a hover's.
-        if (followsViewPlane(settled) || (hoversFace(settled) && !toolHasArmedGesture(settled))) reResolveAtHeldPointer()
+        const owed = snapOwedAtSettle
+        snapOwedAtSettle = false
+        if (owed || followsViewPlane(settled) || (hoversFace(settled) && !toolHasArmedGesture(settled))) reResolveAtHeldPointer()
         onCameraSettledRef.current?.()
       }, 250)
     }
@@ -13129,9 +13134,19 @@ export default function Viewport({
     /** OrbitControls 'change' while a pointer-driven orbit/pan is live —
      * the middle-button orbit's share of the §3.6 fix (registered in
      * `attachControlsListeners`). Pointer-gated so a wheel dolly, a Scene
-     * tween, or the damping tail after release doesn't re-resolve. */
+     * tween, or the damping tail after release doesn't re-resolve.
+     *
+     * With no gesture armed there is no preview to keep up, only a cue. Where
+     * a snap costs more than the frame has (`SnapService.isCostly`), the cue
+     * is taken down for the drag and resolved once when the camera settles. */
     function reresolveToolDuringCameraDrag(): void {
-      if (cameraPointerDown && !flyEngaged()) reresolveToolAtPointer()
+      if (!cameraPointerDown || flyEngaged()) return
+      if (snapService.isCostly() && !toolHasArmedGesture(toolController.activeTool)) {
+        if (!snapOwedAtSettle) cueLayer.update(null)
+        snapOwedAtSettle = true
+        return
+      }
+      reresolveToolAtPointer()
     }
 
     /** Pose the camera from the flight's eye and yaw/pitch, and let
