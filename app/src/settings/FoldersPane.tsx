@@ -23,7 +23,7 @@ import { useEffect, useState, type CSSProperties } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { libraryStore } from '../io/libraryStore'
 import { setCheckLibraryUpdates, useCheckLibraryUpdates } from './libraryUpdates'
-import { setCheckSources, useCheckSources } from './checkSources'
+import { CHECK_SOURCES_HELP, CHECK_SOURCES_LABEL, setCheckSources, useCheckSources } from './checkSources'
 
 /** Brave with File System Access disabled (its default) simply doesn't
  * define showDirectoryPicker, but it does identify itself — so the note
@@ -68,7 +68,7 @@ function buttonStyle(disabled: boolean): CSSProperties {
 }
 
 export function FoldersPane() {
-  const { t } = useLingui()
+  const { t, i18n } = useLingui()
   const store = libraryStore()
   const available = store.available()
   const canChoose = store.capabilities().canChooseFolder
@@ -171,15 +171,11 @@ export function FoldersPane() {
             onChange={(e) => setCheckSources(e.target.checked)}
             style={{ accentColor: 'var(--accent-base, #5b8cff)', margin: 0 }}
           />
-          <Trans>Check sources for new and changed items</Trans>
+          {i18n._(CHECK_SOURCES_LABEL)}
         </label>
       </SettingsRow>
       <SettingsNote>
-        <Trans>
-          When you open the Library, Hew looks at the sources you added and says when they have new or changed
-          items. It never changes anything until you choose to. Turn this off and Hew checks only when you press
-          Refresh on a source.
-        </Trans>
+        {i18n._(CHECK_SOURCES_HELP)}
       </SettingsNote>
 
       {/* Web only, on its OWN row — inline it crowded the path out of its

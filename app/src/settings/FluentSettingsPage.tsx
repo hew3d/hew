@@ -55,7 +55,7 @@ import {
 import { languageOptions } from '../i18n/languageOptions'
 import { libraryStore } from '../io/libraryStore'
 import { setCheckLibraryUpdates, useCheckLibraryUpdates } from './libraryUpdates'
-import { setCheckSources, useCheckSources } from './checkSources'
+import { CHECK_SOURCES_HELP, CHECK_SOURCES_LABEL, setCheckSources, useCheckSources } from './checkSources'
 import { describeIdentity, useServerSettingForm } from './serverForm'
 import { useAutoUpdateSetting } from './autoUpdate'
 import { CLOUD_ORIGIN } from './server'
@@ -686,10 +686,10 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
           </SettingsCard>
 
           <SettingsCard
-            title={t`Check sources for new and changed items`}
-            description={t`When you open the Library, Hew looks at the sources you added and says when they have new or changed items. It never changes anything until you choose to. Turn this off and Hew checks only when you press Refresh on a source.`}
+            title={i18n._(CHECK_SOURCES_LABEL)}
+            description={i18n._(CHECK_SOURCES_HELP)}
           >
-            <ToggleSwitch checked={checkSources} onChange={setCheckSources} ariaLabel={t`Check sources for new and changed items`} />
+            <ToggleSwitch checked={checkSources} onChange={setCheckSources} ariaLabel={i18n._(CHECK_SOURCES_LABEL)} />
           </SettingsCard>
 
           <ServerSection />

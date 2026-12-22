@@ -43,7 +43,7 @@ const alpha120 = pkgOf('alpha-1.2.0.hewplugin', ALPHA, 'Alpha')
 const SAMPLE_DOC = resolve(HERE, '../public/samples/cafe-table.hew')
 const START_CHECK_LINE = 'Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins.'
 const GONE = 'This version is no longer available.'
-const CHECK_LABEL = 'Check the plugin list when Hew starts and when you open Plugins'
+const CHECK_LABEL = 'Check for new and changed items'
 const dot = (page: Page): Locator => page.locator('[data-plugin-update-dot]')
 const pluginsTab = (page: Page): Locator => page.getByTestId('library-side-switch').getByRole('button', { name: /Plugins/ })
 

@@ -993,9 +993,9 @@ test.describe('Library sources (section 11 acceptance)', () => {
     await addByAddress(page, aUrl)
     await page.keyboard.press('Escape')
 
-    // Settings ▸ Folders: switch "Check sources for new and changed items" off.
+    // Settings ▸ Folders: switch "Check for new and changed items" off.
     const settings = await openFoldersSettings(page)
-    await settings.getByRole('checkbox', { name: 'Check sources for new and changed items' }).uncheck()
+    await settings.getByRole('checkbox', { name: 'Check for new and changed items' }).uncheck()
     await page.keyboard.press('Escape')
 
     const before = host.outside.length

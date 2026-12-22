@@ -7,7 +7,8 @@
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { ExternalLink } from '../panels/library/ExternalLink'
-import { setCheckSources, useCheckSources } from '../settings/checkSources'
+import { useLingui } from '@lingui/react/macro'
+import { CHECK_SOURCES_HELP, CHECK_SOURCES_LABEL, setCheckSources, useCheckSources } from '../settings/checkSources'
 import { GenericGlyph } from './GenericGlyph'
 import { GONE_LINE, rowLine, type PluginList } from './indexList'
 import { permissionText } from './permissionCopy'
@@ -15,7 +16,6 @@ import { blockedLine } from './pluginText'
 import { buttonStyle } from './styles'
 import type { IndexPlugin, IndexView, PluginInstaller } from './types'
 
-export const CHECK_SWITCH_LABEL = 'Check the plugin list when Hew starts and when you open this page'
 export const OFF_LINE = 'This copy of Hew does not reach the plugin list. Install from a file.'
 
 const noteStyle: CSSProperties = { fontSize: '11px', lineHeight: 1.5, color: 'var(--text-faint, #888)', maxWidth: '36em' }
@@ -184,6 +184,7 @@ export function BlockLink({ href }: { href: string }) {
 /** The section's header, switch, state lines and, as `children`, its rows. */
 export function ListSection({ list, working, empty, children }: { list: PluginList; working: boolean; empty: string; children: ReactNode[] }) {
   const checks = useCheckSources()
+  const { i18n } = useLingui()
   const { view, fetching, error, refresh } = list
   if (view === null) return null
   const off = view.state === 'off'
@@ -205,9 +206,10 @@ export function ListSection({ list, working, empty, children }: { list: PluginLi
       ) : (
         <>
           <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-            <input type="checkbox" role="switch" aria-label={CHECK_SWITCH_LABEL} checked={checks} onChange={(e) => setCheckSources(e.target.checked)} />
-            <span>{CHECK_SWITCH_LABEL}</span>
+            <input type="checkbox" role="switch" aria-label={i18n._(CHECK_SOURCES_LABEL)} checked={checks} onChange={(e) => setCheckSources(e.target.checked)} />
+            <span>{i18n._(CHECK_SOURCES_LABEL)}</span>
           </label>
+          <div style={noteStyle}>{i18n._(CHECK_SOURCES_HELP)}</div>
           <ListNotes view={view} fetching={fetching} error={error} />
           {!none && children.length === 0 && <div style={noteStyle}>{view.plugins.length === 0 ? 'No plugins are listed yet.' : empty}</div>}
           {!none && children.length > 0 && (

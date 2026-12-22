@@ -21,7 +21,7 @@ afterEach(() => {
   localStorage.clear()
 })
 
-const SWITCH = 'Check the plugin list when Hew starts and when you open this page'
+const SWITCH = 'Check for new and changed items'
 const OFF_LINE = 'This copy of Hew does not reach the plugin list. Install from a file.'
 const BLOCKED_LINE = /The Hew plugin list blocked this plugin: It deletes models\./
 const OLD = () => Date.now() - 11 * MINUTE

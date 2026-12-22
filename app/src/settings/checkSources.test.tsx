@@ -1,5 +1,5 @@
 /**
- * "Check sources for new and changed items" (design 7.5): default on, saved
+ * "Check for new and changed items" (design 7.5): default on, saved
  * at once in both settings renderings, and shared across windows.
  */
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
@@ -12,7 +12,7 @@ import { libraryStore, type LibraryStore } from '../io/libraryStore'
 vi.mock('../io/libraryStore', () => ({ libraryStore: vi.fn() }))
 
 const KEY = 'hew.settings.checkSources'
-const LABEL = 'Check sources for new and changed items'
+const LABEL = 'Check for new and changed items'
 
 function store(): LibraryStore {
   return {

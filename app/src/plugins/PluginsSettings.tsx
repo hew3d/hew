@@ -16,7 +16,8 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { setCheckSources, useCheckSources } from '../settings/checkSources'
+import { useLingui } from '@lingui/react/macro'
+import { CHECK_SOURCES_HELP, CHECK_SOURCES_LABEL, setCheckSources, useCheckSources } from '../settings/checkSources'
 import { useStoredUpdateCount } from '../settings/pluginUpdateMark'
 import { noteStyle } from './confirmSheets'
 import { pluginInstaller } from './installer'
@@ -26,7 +27,6 @@ import { DECLINED, NOTICES } from './pluginRows'
 import { buttonStyle } from './styles'
 import type { Listed, PluginInstaller } from './types'
 
-const CHECK_LABEL = 'Check the plugin list when Hew starts and when you open Plugins'
 
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
 
@@ -43,6 +43,7 @@ export function PluginsSettings({ installer, onManage }: {
   const [notice, setNotice] = useState<string | null>(null)
   const updates = useStoredUpdateCount()
   const checks = useCheckSources()
+  const { i18n } = useLingui()
   const { devMode, setDevMode, readDevMode } = useDevMode(inst)
 
   useEffect(() => {
@@ -141,9 +142,10 @@ export function PluginsSettings({ installer, onManage }: {
       {notice !== null && <div role="status">{notice}</div>}
 
       <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-        <input type="checkbox" role="switch" aria-label={CHECK_LABEL} checked={checks} onChange={(e) => setCheckSources(e.target.checked)} />
-        <span>{CHECK_LABEL}</span>
+        <input type="checkbox" role="switch" aria-label={i18n._(CHECK_SOURCES_LABEL)} checked={checks} onChange={(e) => setCheckSources(e.target.checked)} />
+        <span>{i18n._(CHECK_SOURCES_LABEL)}</span>
       </label>
+      <div style={noteStyle}>{i18n._(CHECK_SOURCES_HELP)}</div>
 
       {inst.tier === 'desktop' && inst.devMode !== undefined && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>

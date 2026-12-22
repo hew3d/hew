@@ -2385,6 +2385,10 @@ msgstr "Changes"
 msgid "check"
 msgstr "check"
 
+#: src/settings/checkSources.ts
+msgid "Check for new and changed items"
+msgstr "Check for new and changed items"
+
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/panels/SentReportsDialog.tsx
@@ -2397,8 +2401,8 @@ msgstr "Check now"
 
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/FoldersPane.tsx
-msgid "Check sources for new and changed items"
-msgstr "Check sources for new and changed items"
+#~ msgid "Check sources for new and changed items"
+#~ msgstr "Check sources for new and changed items"
 
 #: src/viewport/gpuCapability.ts
 msgid "Check that 'Use graphics acceleration when available' is turned on in the browser's system settings, then relaunch it."
@@ -5347,6 +5351,10 @@ msgstr "Hew can’t tell which one is newer. Updating would replace what is here
 #: src/shop/ShopApp.tsx
 msgid "Hew cannot open this kind of file."
 msgstr "Hew cannot open this kind of file."
+
+#: src/settings/checkSources.ts
+msgid "Hew checks your Library sources and the plugin list when it starts and when you open the Library. Turn this off and Hew checks only when you press Refresh."
+msgstr "Hew checks your Library sources and the plugin list when it starts and when you open the Library. Turn this off and Hew checks only when you press Refresh."
 
 #: src/settings/AdvancedPane.tsx
 #: src/settings/FluentSettingsPage.tsx
@@ -13788,8 +13796,8 @@ msgstr "When a part you inserted from the Library has a newer version there, Hew
 
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/FoldersPane.tsx
-msgid "When you open the Library, Hew looks at the sources you added and says when they have new or changed items. It never changes anything until you choose to. Turn this off and Hew checks only when you press Refresh on a source."
-msgstr "When you open the Library, Hew looks at the sources you added and says when they have new or changed items. It never changes anything until you choose to. Turn this off and Hew checks only when you press Refresh on a source."
+#~ msgid "When you open the Library, Hew looks at the sources you added and says when they have new or changed items. It never changes anything until you choose to. Turn this off and Hew checks only when you press Refresh on a source."
+#~ msgstr "When you open the Library, Hew looks at the sources you added and says when they have new or changed items. It never changes anything until you choose to. Turn this off and Hew checks only when you press Refresh on a source."
 
 #: src/settings/ViewPane.tsx
 msgid "Where the box that shows the number you are typing sits. The fly speed readout moves with it."

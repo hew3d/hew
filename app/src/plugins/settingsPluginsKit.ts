@@ -5,10 +5,12 @@
  * code. `calls` records what was asked of it, in order.
  */
 
+import { i18n } from '@lingui/core'
+import { CHECK_SOURCES_LABEL } from '../settings/checkSources'
 import type { Listed, PluginInstaller } from './types'
 
 export const INTRO = /runs in a sandbox, and can do only what you allowed/
-export const CHECK_LABEL = 'Check the plugin list when Hew starts and when you open Plugins'
+export const CHECK_LABEL = i18n._(CHECK_SOURCES_LABEL)
 export const DEV_NOTE = 'Run a plugin you are writing straight from its folder. Turn this on only if you write plugins.'
 
 export function listed(id: string, enabled = true): Listed {
