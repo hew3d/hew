@@ -84,6 +84,7 @@ import {
 import { applyAffineToPoint } from '../tools/transformMath'
 import { writeFrameUvs, type UvFrameComponents } from '../tools/uvFrameMath'
 import { shownAnnotationIds } from './shownAnnotations'
+import { WorldBatches } from './worldBatches'
 
 /** Default neutral face color (matches DEFAULT_MATERIAL_RGBA in tessellate). */
 const FACE_COLOR_DEFAULT = 0xcccccc
@@ -811,12 +812,15 @@ export interface SceneRendererEnv {
   /** Called when a texture image finishes decoding, so a host that renders
    *  on demand can draw it. Default: nothing. */
   onTextureLoaded?: () => void
+  /** World objects from which on they are drawn in merged buffers. Default:
+   *  `WORLD_BATCH_MINIMUM`. */
+  worldBatchMinimum?: number
   /** The largest texture side to use for the drawings inside components.
    *  Default: 2048, which every WebGL2 context supports. */
   maxTextureSize?: number
 }
 
-const DEFAULT_ENV: Required<Omit<SceneRendererEnv, 'fatLines'>> = {
+const DEFAULT_ENV: Required<Omit<SceneRendererEnv, 'fatLines' | 'worldBatchMinimum'>> = {
   theme: () => 'light',
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- format and locale codes
   formatLength: (meters) => formatLengthWith(meters, 'm', DEFAULT_PRECISION.m, 'en-US'),
@@ -836,7 +840,7 @@ type RendererKernel = ViewerKernelScene & {
 export class SceneRenderer {
   private scene: THREE.Scene
   private wasmScene: RendererKernel
-  private readonly env: Required<Omit<SceneRendererEnv, 'fatLines'>>
+  private readonly env: Required<Omit<SceneRendererEnv, 'fatLines' | 'worldBatchMinimum'>>
 
   /** Parent group for all object geometry */
   readonly objectsGroup: THREE.Group
@@ -855,6 +859,10 @@ export class SceneRenderer {
   readonly annotationsGroup: THREE.Group
 
   private objectGroups: Map<bigint, ObjectMeshGroup> = new Map()
+  /** What of `objectGroups` is drawn in merged buffers in a large model.
+   *  Whatever changes an object's look, visibility or buffers says so to it
+   *  (`touch`, `touchAll`). */
+  private readonly worldBatches: WorldBatches
   /** Fillet preview masks: for each masked object, the original index
    *  buffer and material groups to restore, and the face set the current
    *  filtered buffer was built for (so a pointer move that keeps the same
@@ -1124,6 +1132,10 @@ export class SceneRenderer {
     this.objectsGroup = new THREE.Group()
     this.objectsGroup.name = 'Objects'
     threeScene.add(this.objectsGroup)
+    this.worldBatches = new WorldBatches(threeScene, this.objectsGroup, this.objectGroups, env.worldBatchMinimum)
+    // Every render of the scene comes by here, the print pass's and a
+    // picture export's too.
+    threeScene.onBeforeRender = () => this.worldBatches.sync()
 
     this.instancesGroup = new THREE.Group()
     this.instancesGroup.name = 'Instances'
@@ -2000,6 +2012,7 @@ export class SceneRenderer {
   /** Show/hide the thin tangent-edge lines (View ▸ Tangent Edges). */
   setTangentEdgesVisible(visible: boolean): void {
     this.tangentEdgesVisible = visible
+    this.worldBatches.touchAll()
     for (const g of this.objectGroups.values()) {
       if (g.tangentLines !== null) g.tangentLines.visible = visible
     }
@@ -2011,6 +2024,18 @@ export class SceneRenderer {
     for (const b of this.batches.values()) {
       if (b.tangent !== null) b.tangent.visible = visible
     }
+  }
+
+  /** Whether the model is large enough to be drawn in merged buffers
+   *  (`worldBatches.ts`). Rebuilding all of such a model takes seconds, so
+   *  callers name what changed wherever the kernel can tell. */
+  isLargeModel(): boolean {
+    return this.worldBatches.isActive()
+  }
+
+  /** Test hook: what of the world objects is drawn in merged buffers. */
+  getWorldBatchInfo(): ReturnType<WorldBatches['stats']> & { strays: number } {
+    return { ...this.worldBatches.stats(), strays: this.worldBatches.strays().length }
   }
 
   /** Test hook: tangent-edge line counts and visibility (E2E). */
@@ -2735,6 +2760,7 @@ export class SceneRenderer {
 
       this.objectsGroup.add(group)
       this.objectGroups.set(objectId, { objectId, facesMesh, edgesLines, tangentLines, cageLines, group, imprints })
+      this.worldBatches.added(objectId)
 
       // Re-apply the selection highlight to the rebuilt nodes, and put the
       // id back into the renderer's selected list (the removal above pruned
@@ -2752,6 +2778,7 @@ export class SceneRenderer {
     const g = this.objectGroups.get(objectId)
     if (g === undefined) return
 
+    this.worldBatches.forget(objectId)
     this.faceMasks.delete(objectId)
     g.facesMesh.geometry.dispose()
     const mat = g.facesMesh.material
@@ -4715,6 +4742,7 @@ export class SceneRenderer {
     for (const [id, g] of this.objectGroups) {
       g.group.visible = this._objectDrawn(id)
     }
+    this.worldBatches.touchAll()
     for (const [id, g] of this.instanceGroups) {
       g.group.visible = this._instanceDrawn(id)
     }
@@ -4935,6 +4963,7 @@ export class SceneRenderer {
     }
 
     this.printPassUndo = undo
+    this.worldBatches.touchAll()
   }
 
   endPrintPass(): void {
@@ -4942,6 +4971,7 @@ export class SceneRenderer {
     if (undo === null) return
     this.printPassUndo = null
     for (let i = undo.length - 1; i >= 0; i--) undo[i]()
+    this.worldBatches.touchAll()
   }
 
   /**
@@ -5227,6 +5257,7 @@ export class SceneRenderer {
       else o.layers.disable(layer)
     }
     for (const g of this.objectGroups.values()) set(g.facesMesh)
+    this.worldBatches.setFacesLayer(layer, on)
     for (const g of this.instanceGroups.values()) for (const m of g.facesMeshes) set(m)
     for (const b of this.batches.values()) set(b.mesh)
   }
@@ -5490,6 +5521,7 @@ export class SceneRenderer {
   private _reassertSectionClip(): void {
     const plane = this.sectionClipPlane
     const planes = plane !== null ? [plane] : null
+    this.worldBatches.touchAll()
     this._forEachSolidMaterial((m) => {
       m.clippingPlanes = planes
       const naturalSide = m.userData.naturalSide as THREE.Side | undefined
@@ -6290,6 +6322,7 @@ export class SceneRenderer {
   }
 
   private _setObjectOpacity(g: ObjectMeshGroup, baseOpacity: number): void {
+    this.worldBatches.touch(g.objectId)
     const opacity = baseOpacity * (this.isolationFade?.objects.has(g.objectId) ? ISOLATION_FADE_OPACITY : 1)
     const mat = g.facesMesh.material
     const setFaceMatOpacity = (m: THREE.MeshPhongMaterial) => this._applyFaceMat(m, opacity)
@@ -6338,6 +6371,7 @@ export class SceneRenderer {
     if (g === undefined) return
 
     // Face fill is owned by material color — only edge color changes for selection.
+    this.worldBatches.touch(objectId)
     const edgeColor = selected ? this._selectedColor('object', objectId) : this._edgeColor()
     const edgeMat = g.edgesLines.material as THREE.LineBasicMaterial
     edgeMat.color.setHex(edgeColor)
@@ -6486,6 +6520,7 @@ export class SceneRenderer {
   setFaceMask(objectId: bigint, faceIds: readonly bigint[], maxTriangles: number): boolean {
     const wg = this.objectGroups.get(objectId)
     if (wg === undefined) return false
+    this.worldBatches.touch(objectId)
     const geo = wg.facesMesh.geometry
     let entry = this.faceMasks.get(objectId)
     const current = geo.getIndex()
@@ -6631,6 +6666,7 @@ export class SceneRenderer {
     this.faceMasks.delete(objectId)
     const wg = this.objectGroups.get(objectId)
     if (wg === undefined) return
+    this.worldBatches.touch(objectId)
     const geo = wg.facesMesh.geometry
     geo.setIndex(entry.index)
     geo.clearGroups()
@@ -6670,6 +6706,7 @@ export class SceneRenderer {
 
     const wg = this.objectGroups.get(objectId)
     if (wg !== undefined) {
+      this.worldBatches.touch(objectId)
       const posAttr = wg.facesMesh.geometry.getAttribute('position') as THREE.BufferAttribute
       const uvAttr = wg.facesMesh.geometry.getAttribute('uv') as THREE.BufferAttribute
       writeFrameUvs(posAttr.array as Float32Array, base, count, frame, uvAttr.array as Float32Array)
@@ -6745,6 +6782,8 @@ export class SceneRenderer {
       this.sketchGroup.remove(this.imprintHighlight)
       this.imprintHighlight = null
     }
+    this.scene.onBeforeRender = () => {}
+    this.worldBatches.dispose()
     for (const id of [...this.objectGroups.keys()]) {
       this._removeObjectGroup(id)
     }

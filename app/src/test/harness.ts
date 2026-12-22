@@ -349,6 +349,10 @@ export interface HewTestHarness {
   /** Tangent-edge LineSegments in the viewport: how many exist, how many are
    *  visible, and their total segment count (View ▸ Tangent Edges). */
   getTangentEdgeInfo(): { lines: number; visible: number; segments: number }
+  /** How the world objects are drawn (`worldBatches.ts`): how many rest in
+   *  merged buffers, are drawn on their own, or not at all. `strays` are
+   *  resting ones that do not look like their buffer: always 0. */
+  getWorldBatchInfo(): { active: boolean; chunks: number; resting: number; single: number; hidden: number; strays: number }
   /** Smooth cage wires in the viewport: how many objects have one, and how
    *  many are showing (they show while any tool but Select is active). */
   getCageOverlayInfo(): { objects: number; visible: number }
@@ -2036,6 +2040,11 @@ export function installTestHarness(deps: HarnessDeps): () => void {
       const api = deps.getViewportApi()
       if (api === null) throw new Error('__hew_test: viewport not ready')
       return api.getTangentEdgeInfo()
+    },
+    getWorldBatchInfo: () => {
+      const api = deps.getViewportApi()
+      if (api === null) throw new Error('__hew_test: viewport not ready')
+      return api.getWorldBatchInfo()
     },
 
     getCageOverlayInfo: () => {

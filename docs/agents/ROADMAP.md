@@ -1010,6 +1010,14 @@ below.
   hid the last candidates first about the next, and a camera drag with no
   gesture armed leaves out a snap that costs more than half a frame until
   the camera settles
+- Large models drawn in merged buffers (`app/src/viewport/worldBatches.ts`):
+  from 2,000 world objects on, objects that share a material's look rest in
+  chunks of about 200,000 vertices, cut by place; one that differs (selected,
+  dimmed, previewed, just edited, glass) is drawn by its own group as in a
+  small model. A chunk draws with the live material of an object in it, so
+  theme, X-ray, sections and print reach it with no code of its own. There,
+  undo, redo, delete and a group's move rebuild only the leaves the kernel
+  names
 - Targeted refresh for history and palette mutations: undo/redo rebuilds
   only the scene nodes its document change names (falling back to a full
   rebuild only for group-structural steps), and the Materials panel's

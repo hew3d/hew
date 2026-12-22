@@ -14,11 +14,24 @@ import { getResolvedTheme } from '../settings/theme'
 import { formatLength } from '../settings/units'
 import type { SceneRendererEnv } from './SceneRenderer'
 
+declare global {
+  interface Window {
+    /** Development builds only: a browser spec sets it before the app
+     *  starts to have small models drawn the way large ones are. */
+    __hewWorldBatchMinimum?: number
+  }
+}
+
+function testWorldBatchMinimum(): number | undefined {
+  return import.meta.env.DEV && typeof window !== 'undefined' ? window.__hewWorldBatchMinimum : undefined
+}
+
 export function appSceneEnv(): SceneRendererEnv {
   return {
     theme: getResolvedTheme,
     formatLength,
     reducedMotion: prefersReducedMotion,
     imprintOverlay: true,
+    worldBatchMinimum: testWorldBatchMinimum(),
   }
 }

@@ -1382,6 +1382,8 @@ export interface ViewportApi {
   setTangentEdgesVisible: (visible: boolean) => void
   /** Test hook: tangent-edge line counts and visibility. */
   getTangentEdgeInfo: () => { lines: number; visible: number; segments: number }
+  /** Test hook: how the world objects are drawn (`worldBatches.ts`). */
+  getWorldBatchInfo: () => { active: boolean; chunks: number; resting: number; single: number; hidden: number; strays: number }
   /** Test hook: how many Smooth objects have a cage wire, and how many show it. */
   getCageOverlayInfo?: () => { objects: number; visible: number }
   /** Delete every construction guide (Edit ▸ Delete Guide Lines). */
@@ -5889,14 +5891,19 @@ export default function Viewport({
     // instances) and sketches (also the Option-copy of either) fall back to
     // the full rebuild by returning undefined.
     /** Merged refresh hints for a tool commit — undefined (full refresh)
-     * as soon as any node is a group/sketch. */
+     * as soon as any node is a group/sketch. In a large model a group names
+     * its leaves instead. */
     function touchedForNodes(nodes: NodeRef[]): RefreshTouched | undefined {
       const objectIds: bigint[] = []
       const instanceIds: bigint[] = []
       for (const node of nodes) {
         if (node.kind === 'object') objectIds.push(node.id)
         else if (node.kind === 'instance') instanceIds.push(node.id)
-        else return undefined
+        else if (node.kind === 'group' && sceneRenderer.isLargeModel()) {
+          const leaves = collectLeafIds(node, (id) => wasmScene.group_members(id).map(nodeRefFromJs))
+          for (const id of leaves.objectIds) objectIds.push(id)
+          for (const id of leaves.instanceIds) instanceIds.push(id)
+        } else return undefined
       }
       return { objectIds, instanceIds }
     }
@@ -6388,7 +6395,13 @@ export default function Viewport({
           handleToast(kernelErrorMessage(code ?? 'Unknown', rawMsg), code ?? undefined)
         }
       }
-      handleSceneRefresh()
+      // World nodes that went are found by comparing what is drawn with what
+      // lives; in a large model that spares rebuilding all the rest. A draft,
+      // a sketch (an object may carry it) or a definition's member changed
+      // something that stays, unnamed here.
+      const onlyWorldNodes = draftEdgeKeys.size === 0 && activeComponent === null && sessionStackRef.current.length === 0 &&
+        ordered.every((n) => n.kind !== 'sketch')
+      handleSceneRefresh(onlyWorldNodes && sceneRenderer.isLargeModel() ? {} : undefined)
       sceneRenderer.refreshAllSketches()
       sceneRenderer.refreshGuides()
     }
@@ -6927,7 +6940,10 @@ export default function Viewport({
      * Refresh policy for an undo/redo step: the kernel's DocChange names
      * exactly what the step touched, so rebuild only those scene nodes.
      * A touched group can restructure arbitrarily many leaves (visibility
-     * cascades, membership), so any group falls back to the full rebuild.
+     * cascades, membership), so any group falls back to the full rebuild,
+     * except in a large model, where that takes seconds: there the leaves
+     * the kernel names beside the group (every object whose geometry or
+     * visibility may have changed) are what is rebuilt.
      * Sketch overlays refresh when a sketch OR an object changed — consumed
      * regions derive from live object footprints, so an object-only change
      * can still reshape a sketch's extrudable regions. Palette opacity is
@@ -6937,7 +6953,7 @@ export default function Viewport({
      */
     function applyHistoryChange(change: DocChangeJs): void {
       try {
-        if (change.groups_touched().length > 0) {
+        if (change.groups_touched().length > 0 && !sceneRenderer.isLargeModel()) {
           handleSceneRefresh()
         } else {
           handleSceneRefresh({
@@ -8743,7 +8759,7 @@ export default function Viewport({
       apiRefRef.current.current = { refreshSelectionColors: () => { sceneRenderer.refreshSelectionColors(); scheduleRender() }, runBoolean, operandTriangles, runGroup, runUngroup, runReparent, runDelete, runMakeComponent, runPlaceInstance, runExplodeInstance, runMakeUnique, runFlipAlong, runOpenExplodeSession, runOpenExplodeSessionOrFallback: openExplodeSessionOrFallback, runCloseExplodeSession, explodeSessionInstance: () => explodeSessionInstanceRef.current, runOpenGroupSession, runCloseGroupSession, runCloseInnermostSession, sessionStack: () => [...sessionStackRef.current], sessionMembers: () => (sessionDirectMembersRef.current === null ? null : [...sessionDirectMembersRef.current]), hasArmedGesture: () => toolHasArmedGesture(toolController.activeTool), settleForContextChange: () => toolController.activeTool.settleForContextChange?.() ?? false, confirmPendingRescale, cancelPendingRescale, notifyLoaded, refreshScene, refreshSketches, refreshSessionScope, syncMaterialOpacity, isCapturingInput, documentChanged: () => { toolController.activeTool.onDocumentChanged?.() }, runUndo, runRedo, zoomExtents, zoomToWorldBounds, setHealthOverlay, setStandardView, setViewDirection, orbitDrag, endOrbitDrag, subscribeCameraOrientation, setCamera, captureFrame, renderPrintPages, getPrintView, computePrintExtent, getSelectedIds: () => sceneRenderer.getSelectedIds(), getHiddenIds: () => ({ objects: [...baseHidden.objects], instances: [...baseHidden.instances] }), getEffectiveHiddenIds, isolate, clearIsolation, setFramingInset: (rightPx: number, leftPx = 0) => { framingInset = { left: leftPx, right: rightPx } }, refreshIsolation, getIsolation: () => {
         const isolation = isolationCtl.state()
         return isolation === null ? null : [...isolation.targets]
-      }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
+      }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), getWorldBatchInfo: () => sceneRenderer.getWorldBatchInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
       apiRefRef.current.current.getCageOverlayInfo = () => sceneRenderer.getCageOverlayInfo()
     }
 
@@ -11373,6 +11389,14 @@ export default function Viewport({
         }
       }
 
+      // An orbit or pan with nothing armed: the pointer is turning the view,
+      // not pointing at anything.
+      if (leavesSnapToSettle()) {
+        hideTipForButton()
+        clearAcquireHover()
+        return
+      }
+
       const viewportH = el.clientHeight
       const basis = apertureBasis()
 
@@ -13140,13 +13164,15 @@ export default function Viewport({
      * a snap costs more than the frame has (`SnapService.isCostly`), the cue
      * is taken down for the drag and resolved once when the camera settles. */
     function reresolveToolDuringCameraDrag(): void {
-      if (!cameraPointerDown || flyEngaged()) return
-      if (snapService.isCostly() && !toolHasArmedGesture(toolController.activeTool)) {
-        if (!snapOwedAtSettle) cueLayer.update(null)
-        snapOwedAtSettle = true
-        return
-      }
-      reresolveToolAtPointer()
+      if (cameraPointerDown && !flyEngaged() && !leavesSnapToSettle()) reresolveToolAtPointer()
+    }
+    /** Whether a snap wanted during a camera drag is left for the settled
+     *  camera (see above); takes its cue down when it is. */
+    function leavesSnapToSettle(): boolean {
+      if (!cameraDragActive || !snapService.isCostly() || toolHasArmedGesture(toolController.activeTool)) return false
+      if (!snapOwedAtSettle) cueLayer.update(null)
+      snapOwedAtSettle = true
+      return true
     }
 
     /** Pose the camera from the flight's eye and yaw/pitch, and let

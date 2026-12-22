@@ -58,6 +58,7 @@ files altogether says so under **Changed**.
 - Large models need less memory to open. A model of 34,500 objects and 3 million faces, which failed to open in the web app, now opens. (@mumpelmat)
 - The Outliner lists a model with many drawn lines quickly, and an edit lists only what it changed. (@mumpelmat)
 - Snapping stays quick in crowded models. A ray through thousands of objects could take seconds to answer, and turning the view waited for it. (@mumpelmat)
+- Large models draw and edit much faster. From 2,000 objects on, objects that look alike are drawn together, and Undo, Redo, and Delete rebuild only what changed. In a model of 10,000 objects, an edit took over three minutes and now takes seconds. (@mumpelmat)
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 
