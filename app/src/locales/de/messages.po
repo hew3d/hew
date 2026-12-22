@@ -3067,6 +3067,7 @@ msgid "copies along path"
 msgstr "Kopien entlang Pfad"
 
 #: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
 msgid "Copies are linked"
 msgstr "Kopien sind verknüpft"
 
@@ -4209,6 +4210,7 @@ msgstr "Bearbeitet {when}"
 msgid "editing"
 msgstr "wird bearbeitet"
 
+#: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
 msgid "Editing"
 msgstr "Bearbeitung"
@@ -12853,6 +12855,7 @@ msgid "Turn the selection into a reusable component definition."
 msgstr "Die Auswahl in eine wiederverwendbare Komponentendefinition umwandeln."
 
 #: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
 msgid "Turn this off to make copies independent; you can still choose a linked copy each time."
 msgstr "Schalten Sie dies aus, um Kopien unabhängig zu machen; Sie können trotzdem jedes Mal eine verknüpfte Kopie wählen."
 

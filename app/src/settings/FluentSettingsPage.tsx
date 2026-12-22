@@ -61,6 +61,8 @@ import { useAutoUpdateSetting } from './autoUpdate'
 import { CLOUD_ORIGIN } from './server'
 import { isComposingKey } from '../input/keyboard'
 import { ControlsPane } from './ControlsPane'
+import { getCopiesLinked, setCopiesLinked, subscribeCopiesLinked } from './editing'
+import { useViewSetting } from './useViewSetting'
 import { isRecordingChord } from '../keymap/keymap'
 import { childPopupOpen } from '../settingsEscape'
 
@@ -462,6 +464,7 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
   const [debug, setDebug] = useState<boolean>(() => getDebugMode())
   const checkLibraryUpdates = useCheckLibraryUpdates()
   const checkSources = useCheckSources()
+  const copiesLinked = useViewSetting(getCopiesLinked, subscribeCopiesLinked)
   const [language, setLanguage] = useState<LanguageSetting>(() => getLanguageSetting())
   const libStore = libraryStore()
   const libraryAvailable = libStore.available()
@@ -606,6 +609,14 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
           <div style={{ ...cardStyle, display: 'block' }}>
             <ControlsPane />
           </div>
+
+          <div style={sectionHeaderStyle}>{t`Editing`}</div>
+          <SettingsCard
+            title={t`Copies are linked`}
+            description={t`Turn this off to make copies independent; you can still choose a linked copy each time.`}
+          >
+            <ToggleSwitch checked={copiesLinked} onChange={setCopiesLinked} ariaLabel={t`Copies are linked`} />
+          </SettingsCard>
 
           <div style={sectionHeaderStyle}>{t`Appearance`}</div>
           <SettingsCard title={t`App theme`} htmlFor="fluent-theme">

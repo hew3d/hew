@@ -3062,6 +3062,7 @@ msgid "copies along path"
 msgstr "نسخ على امتداد مسار"
 
 #: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
 msgid "Copies are linked"
 msgstr "النسخ مرتبطة"
 
@@ -4222,6 +4223,7 @@ msgstr "تم التحرير {when}"
 msgid "editing"
 msgstr "قيد التحرير"
 
+#: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
 msgid "Editing"
 msgstr "التحرير"
@@ -12908,6 +12910,7 @@ msgid "Turn the selection into a reusable component definition."
 msgstr "تحويل التحديد إلى تعريف مكوّن قابل لإعادة الاستخدام."
 
 #: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
 msgid "Turn this off to make copies independent; you can still choose a linked copy each time."
 msgstr "أوقف هذا الخيار لجعل النسخ مستقلة؛ ما زال بإمكانك اختيار نسخة مرتبطة في كل مرة."
 

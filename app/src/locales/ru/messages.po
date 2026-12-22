@@ -3014,6 +3014,7 @@ msgid "copies along path"
 msgstr "копии вдоль пути"
 
 #: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
 msgid "Copies are linked"
 msgstr "Копии связаны"
 
@@ -4111,6 +4112,7 @@ msgstr "Изменено {when}"
 msgid "editing"
 msgstr "редактирование"
 
+#: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
 msgid "Editing"
 msgstr "Редактирование"
@@ -12672,6 +12674,7 @@ msgid "Turn the selection into a reusable component definition."
 msgstr "Превратите выделение в переиспользуемое определение компонента."
 
 #: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
 msgid "Turn this off to make copies independent; you can still choose a linked copy each time."
 msgstr "Отключите, чтобы копии стали независимыми; связанную копию по-прежнему можно выбрать при каждом копировании."
 
