@@ -44,6 +44,10 @@ use kernel::{Plane, Point3, Transform, Vec3, tol};
 /// Faces whose hole loops overlap: a hole drawn twice loses its extra copy,
 /// any other overlap leaves the face out (always reported by the caller).
 pub mod holes;
+/// Whether two shells' surfaces cut through each other.
+pub mod nesting;
+/// Placements that show nothing or cannot be saved, left out and reported.
+pub mod placement;
 /// Non-manifold mesh splitting: cut kernel-rejectable meshes into
 /// buildable open shells (never repaired, always reported by the caller).
 pub mod split;
@@ -1152,6 +1156,10 @@ fn is_closed(faces: &[Vec<usize>]) -> bool {
 /// cavity walls facing into the removed volume). Only free-standing
 /// inside-out shells are flipped.
 ///
+/// A closed positive shell is never flipped, even inside one that is: a
+/// correct solid in a room wound inward and a hollow solid wound backwards as
+/// a whole are the same geometry, and the file does not say which was meant.
+///
 /// When flipping, hole loops are also reversed (their winding is relative to the
 /// outer loop's normal, so they must be flipped together).
 ///
@@ -1299,6 +1307,20 @@ fn apply_winding_flips(
     (out_faces, face_materials.to_vec(), out_uvs, out_holes)
 }
 
+/// Every face turned over: outer loops, corner UVs and hole loops reversed.
+/// A transform with a negative determinant mirrors a mesh, which leaves each
+/// loop winding about the face's back; an importer that bakes one in turns
+/// the faces over first, so their fronts stay fronts.
+pub fn reverse_winding(
+    faces: &[Vec<usize>],
+    face_corner_uvs: &[Vec<[f64; 2]>],
+    face_holes: &[Vec<Vec<usize>>],
+) -> (Vec<Vec<usize>>, FaceCornerUvs, FaceHoles) {
+    let all = vec![true; faces.len()];
+    let (faces, _, uvs, holes) = apply_winding_flips(&all, faces, &[], face_corner_uvs, face_holes);
+    (faces, uvs, holes)
+}
+
 // ── Consistent orientation (flood fill) ─────────────────────────────────────────
 
 /// True if any of `rings` (a face's outer loop, then its hole loops),
@@ -1373,7 +1395,8 @@ pub fn orient_consistent(
                 let b = ring[(k + 1) % m];
                 let key = if a < b { (a, b) } else { (b, a) };
                 let entry = edge_faces.entry(key).or_default();
-                if !entry.contains(&fi) {
+                // Faces arrive in order, so a repeat is always the last.
+                if entry.last() != Some(&fi) {
                     entry.push(fi);
                 }
             }
@@ -1599,22 +1622,29 @@ pub fn merge_coplanar(
     // Union faces that share an edge, same material, (near-)identical normal,
     // AND neither face has holes (holed faces stay singletons).
     let mut uf = UnionFind::new(nf);
+    // Many copies of one face stay linear: a face with exactly the material
+    // and normal of an earlier one on the edge matches whatever that one
+    // does, so it joins that one and is compared with nothing else.
     for sharing in edge_faces.values() {
-        for i in 0..sharing.len() {
-            for j in (i + 1)..sharing.len() {
-                let (fa, fb) = (sharing[i], sharing[j]);
-                // Never union a face that has holes.
-                if has_holes[fa] || has_holes[fb] {
-                    continue;
-                }
-                if face_materials[fa] != face_materials[fb] {
-                    continue;
-                }
-                match (normals[fa], normals[fb]) {
-                    (Some(na), Some(nb)) if na.dot(nb) >= COPLANAR_DOT => uf.union(fa, fb),
-                    _ => {}
+        let mut distinct: Vec<(usize, Vec3)> = Vec::new();
+        for &fb in sharing {
+            // Never union a face that has holes.
+            if has_holes[fb] {
+                continue;
+            }
+            let Some(nb) = normals[fb] else { continue };
+            let same =
+                |&&(fa, na): &&(usize, Vec3)| face_materials[fa] == face_materials[fb] && na == nb;
+            if let Some(&(fa, _)) = distinct.iter().find(same) {
+                uf.union(fa, fb);
+                continue;
+            }
+            for &(fa, na) in &distinct {
+                if face_materials[fa] == face_materials[fb] && na.dot(nb) >= COPLANAR_DOT {
+                    uf.union(fa, fb);
                 }
             }
+            distinct.push((fb, nb));
         }
     }
 
@@ -1800,6 +1830,9 @@ pub fn heal_mesh(
 /// twice ([`holes::join_rings_drawn_twice`]), named by their
 /// `raw_face_materials` label, for the caller to report (DEVELOPMENT.md
 /// rule 4). The same heal as `heal_mesh`.
+///
+/// The last value is the number of faces removed as kernel-degenerate (too
+/// small to build), for the caller to report.
 #[allow(clippy::type_complexity)]
 pub fn heal_mesh_reported(
     raw_positions: &[Point3],
@@ -1815,8 +1848,9 @@ pub fn heal_mesh_reported(
     FaceCornerUvs,
     FaceHoles,
     holes::RingsDrawnTwice,
+    usize,
 ) {
-    let ((positions, faces, mats, uvs, holes, _dropped_degenerate), rings, _) = heal(
+    let ((positions, faces, mats, uvs, holes, dropped_degenerate), rings, _) = heal(
         raw_positions,
         raw_faces,
         raw_face_materials,
@@ -1827,7 +1861,15 @@ pub fn heal_mesh_reported(
         Some(tol::PLANE_DIST),
         true,
     );
-    (positions, faces, mats, uvs, holes, rings)
+    (
+        positions,
+        faces,
+        mats,
+        uvs,
+        holes,
+        rings,
+        dropped_degenerate,
+    )
 }
 
 /// Like [`heal_mesh`] but with explicit tolerances for f32-quantised sources

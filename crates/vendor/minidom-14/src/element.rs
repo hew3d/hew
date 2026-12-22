@@ -77,7 +77,7 @@ pub fn escape(raw: &[u8]) -> Cow<[u8]> {
     }
 }
 
-#[derive(Clone, Eq, Debug)]
+#[derive(Eq, Debug)]
 /// A struct representing a DOM Element.
 pub struct Element {
     name: String,
@@ -89,6 +89,42 @@ pub struct Element {
     prefixes: Prefixes,
     attributes: BTreeMap<String, String>,
     children: Vec<Node>,
+}
+
+impl Element {
+    /// This element without its children (Hew patch).
+    fn clone_shallow(&self) -> Element {
+        Element {
+            name: self.name.clone(),
+            namespace: self.namespace.clone(),
+            prefix: self.prefix.clone(),
+            prefixes: self.prefixes.clone(),
+            attributes: self.attributes.clone(),
+            children: Vec::with_capacity(self.children.len()),
+        }
+    }
+}
+
+/// Cloning copies the tree on the heap, so a document nested a hundred
+/// thousand levels deep clones without recursing (Hew patch).
+impl Clone for Element {
+    fn clone(&self) -> Element {
+        let mut open = vec![(self.clone_shallow(), self.children.iter())];
+        loop {
+            let (copy, rest) = open.last_mut().expect("an element is open");
+            match rest.next() {
+                Some(Node::Text(t)) => copy.children.push(Node::Text(t.clone())),
+                Some(Node::Element(e)) => open.push((e.clone_shallow(), e.children.iter())),
+                None => {
+                    let (done, _) = open.pop().expect("an element is open");
+                    match open.last_mut() {
+                        Some((parent, _)) => parent.children.push(Node::Element(done)),
+                        None => return done,
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Dropping an element takes its descendants apart on the heap, so a document

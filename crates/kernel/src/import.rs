@@ -12,7 +12,7 @@
 //! The recipe types carry no `serde` derives — they are in-memory only and do
 //! **not** touch the file format (DEVELOPMENT.md rule).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::attr::AttrDict;
 use crate::camera::CameraState;
@@ -86,6 +86,24 @@ impl MeshRecipe {
     /// mesh still does not build, the error is the split mesh's own, its
     /// face indices given as the recipe's faces; a face the split ran out
     /// of work allowance on is [`crate::TopologyError::SplitTooComplex`].
+    ///
+    /// Two loops of one face never share an edge
+    /// ([`crate::TopologyError::EdgeWithinOneFace`]), so a hole running
+    /// along its face's outer ring or beside another hole, on the same
+    /// vertices, is settled first, and no way of settling it moves a point:
+    ///
+    /// - rings meeting along one unbroken run of edges, and nowhere else,
+    ///   become one ring without that run: the same region. A vertex in no
+    ///   loop any more is dropped;
+    /// - a face its holes cover is left out, so a mesh of nothing else is
+    ///   [`crate::TopologyError::EmptyObject`];
+    /// - any other such hole is built on coincident vertices of its own.
+    ///   The whole mesh is, when it does not build with its rings joined, so
+    ///   joining never costs a mesh, and errors name the recipe's own
+    ///   faces and vertices.
+    ///
+    /// [`MeshRecipe::hole_repairs`] answers what was done, for an importer
+    /// to report.
     pub(crate) fn build_object_split(
         &self,
         materials: &[crate::material::FaceMaterial],
@@ -93,55 +111,120 @@ impl MeshRecipe {
         let frames: Vec<Option<UvFrame>> = (0..self.faces.len())
             .map(|i| self.face_uv_frames.get(i).copied().flatten())
             .collect();
-        let err = match crate::topo::Object::from_polygons_with_holes_import(
+        if let Some(joined) = join_shared_hole_edges(&self.positions, &self.faces, &self.face_holes)
+        {
+            let mats: Vec<crate::material::FaceMaterial> = joined
+                .origin
+                .iter()
+                .map(|&o| materials.get(o).copied().flatten())
+                .collect();
+            let kept_frames: Vec<Option<UvFrame>> =
+                joined.origin.iter().map(|&o| frames[o]).collect();
+            match build_split(
+                &joined.positions,
+                &joined.faces,
+                &joined.holes,
+                &mats,
+                &kept_frames,
+            ) {
+                Ok((obj, mut built)) => {
+                    built.origin = Some(match built.origin {
+                        Some(origin) => origin.iter().map(|&i| joined.origin[i]).collect(),
+                        None => joined.origin,
+                    });
+                    built.holes.joined = joined.joined;
+                    built.holes.faces_left_out = joined.faces_left_out;
+                    return Ok((obj, built));
+                }
+                Err(e @ crate::error::TopologyError::EmptyObject) => return Err(e),
+                Err(_) => {}
+            }
+        }
+        build_split(
             &self.positions,
             &self.faces,
             &self.face_holes,
             materials,
             &frames,
-        ) {
-            Ok(obj) => return Ok((obj, BuiltSplit::default())),
-            Err(e @ crate::error::TopologyError::NonPlanarFace { .. }) => e,
-            Err(e) => return Err(e),
-        };
-        let outcome =
-            crate::build::split_warped_import_faces(&self.positions, &self.faces, &self.face_holes);
-        // Why a warped face is still not flat, whichever face the builder
-        // stops on: if any face was left for a geometric reason, the first
-        // such (a larger allowance would not open the mesh); only when
-        // every face left was left for want of work allowance, too complex
-        // to split. So the answer does not depend on which other faces
-        // happened to split.
-        let not_flat = {
-            let geometric = outcome
-                .unsplit
-                .iter()
-                .copied()
-                .find(|f| !outcome.too_complex.contains(f));
-            let budget = outcome.too_complex.first().copied();
-            move |fallback: crate::error::TopologyError| match (geometric, budget) {
-                (Some(face), _) => crate::error::TopologyError::NonPlanarFace { face },
-                (None, Some(face)) => crate::error::TopologyError::SplitTooComplex { face },
-                (None, None) => fallback,
-            }
-        };
-        let Some(split) = outcome.split else {
-            return Err(not_flat(err));
-        };
-        let mats: Vec<crate::material::FaceMaterial> = split
-            .origin
-            .iter()
-            .map(|&o| materials.get(o).copied().flatten())
-            .collect();
-        let split_frames: Vec<Option<UvFrame>> = split.origin.iter().map(|&o| frames[o]).collect();
-        let mut obj = crate::topo::Object::from_polygons_with_holes_import(
-            &self.positions,
-            &split.faces,
-            &split.holes,
-            &mats,
-            &split_frames,
         )
-        .map_err(|e| {
+    }
+
+    /// What the build does to holes running along another ring of their face
+    /// ([`HoleRepairs`]), for an importer to report (DEVELOPMENT.md rule 4):
+    /// nothing for a mesh with none, and for one that does not build, which
+    /// [`ImportReport::skipped`] names. Builds the mesh only when some face
+    /// has such a hole.
+    pub fn hole_repairs(&self) -> HoleRepairs {
+        let shared = self
+            .faces
+            .iter()
+            .zip(&self.face_holes)
+            .any(|(face, holes)| shares_a_hole_edge(face, holes));
+        if !shared {
+            return HoleRepairs::default();
+        }
+        self.build_object_split(&[])
+            .map(|(_, built)| built.holes)
+            .unwrap_or_default()
+    }
+
+    /// Whether [`crate::Document::ingest`] would build this mesh, answered
+    /// without a document: `Ok` when it would, else the typed error it
+    /// would skip the mesh with (an [`ImportReport::skipped`] entry's
+    /// reason is that error's text). The check builds the mesh through the
+    /// very path `ingest` takes; materials take no part in whether a mesh
+    /// builds, so none are resolved. A host that must place a recipe whole
+    /// or not at all checks it first, so a refusal changes nothing.
+    pub fn check_builds(&self) -> Result<(), crate::error::TopologyError> {
+        self.build_object(&[]).map(|_| ())
+    }
+}
+
+/// The build of [`MeshRecipe::build_object_split`] once holes that join a
+/// ring of their face have: every face past the planarity gate split flat.
+fn build_split(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    holes: &[Vec<Vec<usize>>],
+    materials: &[crate::material::FaceMaterial],
+    frames: &[Option<UvFrame>],
+) -> Result<(crate::topo::Object, BuiltSplit), crate::error::TopologyError> {
+    let err = match build_faces(positions, faces, holes, materials, frames) {
+        Ok((obj, parted)) => return Ok((obj, BuiltSplit::parted(parted))),
+        Err(e @ crate::error::TopologyError::NonPlanarFace { .. }) => e,
+        Err(e) => return Err(e),
+    };
+    let outcome = crate::build::split_warped_import_faces(positions, faces, holes);
+    // Why a warped face is still not flat, whichever face the builder
+    // stops on: if any face was left for a geometric reason, the first
+    // such (a larger allowance would not open the mesh); only when
+    // every face left was left for want of work allowance, too complex
+    // to split. So the answer does not depend on which other faces
+    // happened to split.
+    let not_flat = {
+        let geometric = outcome
+            .unsplit
+            .iter()
+            .copied()
+            .find(|f| !outcome.too_complex.contains(f));
+        let budget = outcome.too_complex.first().copied();
+        move |fallback: crate::error::TopologyError| match (geometric, budget) {
+            (Some(face), _) => crate::error::TopologyError::NonPlanarFace { face },
+            (None, Some(face)) => crate::error::TopologyError::SplitTooComplex { face },
+            (None, None) => fallback,
+        }
+    };
+    let Some(split) = outcome.split else {
+        return Err(not_flat(err));
+    };
+    let mats: Vec<crate::material::FaceMaterial> = split
+        .origin
+        .iter()
+        .map(|&o| materials.get(o).copied().flatten())
+        .collect();
+    let split_frames: Vec<Option<UvFrame>> = split.origin.iter().map(|&o| frames[o]).collect();
+    let (mut obj, parted) =
+        build_faces(positions, &split.faces, &split.holes, &mats, &split_frames).map_err(|e| {
             // The split mesh's own error, its face indices taken back to
             // the recipe's faces (vertex indices are the recipe's already).
             use crate::error::TopologyError as E;
@@ -161,35 +244,403 @@ impl MeshRecipe {
                 e => e,
             }
         })?;
-        let seams = MeshExtra {
-            soft_edges: split
-                .diagonals
-                .iter()
-                .map(|&[a, b]| [self.positions[a], self.positions[b]])
-                .collect(),
-            ..MeshExtra::default()
-        };
-        // Only seams are claimed here, which `native` does not affect.
-        obj.adopt_import_claims(&seams, false);
-        Ok((
-            obj,
-            BuiltSplit {
-                faces_split: split.split,
-                origin: Some(split.origin),
-            },
-        ))
+    let seams = MeshExtra {
+        soft_edges: split
+            .diagonals
+            .iter()
+            .map(|&[a, b]| [positions[a], positions[b]])
+            .collect(),
+        ..MeshExtra::default()
+    };
+    // Only seams are claimed here, which `native` does not affect.
+    obj.adopt_import_claims(&seams, false);
+    Ok((
+        obj,
+        BuiltSplit {
+            faces_split: split.split,
+            origin: Some(split.origin),
+            ..BuiltSplit::parted(parted)
+        },
+    ))
+}
+
+/// [`crate::topo::Object::from_polygons_with_holes_import`], for faces whose
+/// own loops may share an edge ([`part_shared_hole_edges`]). Also returns how
+/// many holes were built on vertices of their own.
+fn build_faces(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    holes: &[Vec<Vec<usize>>],
+    materials: &[crate::material::FaceMaterial],
+    frames: &[Option<UvFrame>],
+) -> Result<(crate::topo::Object, usize), crate::error::TopologyError> {
+    use crate::error::TopologyError as E;
+    let build = crate::topo::Object::from_polygons_with_holes_import;
+    let Some(parted) = part_shared_hole_edges(positions, faces, holes) else {
+        return build(positions, faces, holes, materials, frames).map(|obj| (obj, 0));
+    };
+    // An error names the vertex a copy was made of.
+    let source = |v: usize| match v.checked_sub(positions.len()) {
+        Some(copy) => parted.copied[copy],
+        None => v,
+    };
+    match build(&parted.positions, faces, &parted.holes, materials, frames) {
+        Ok(obj) => Ok((obj, parted.count)),
+        Err(E::NonManifoldEdge { from, to }) => Err(E::NonManifoldEdge {
+            from: source(from),
+            to: source(to),
+        }),
+        Err(e) => Err(e),
+    }
+}
+
+/// The directed edges of a ring.
+fn ring_edges(ring: &[usize]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()]))
+}
+
+/// Whether some hole of a face runs back along an edge of its outer ring or
+/// of another of its holes.
+fn shares_a_hole_edge(face: &[usize], holes: &[Vec<usize>]) -> bool {
+    if holes.is_empty() {
+        return false;
+    }
+    let mut seen: BTreeSet<(usize, usize)> = ring_edges(face).collect();
+    holes.iter().any(|hole| {
+        let shared = ring_edges(hole).any(|(a, b)| seen.contains(&(b, a)));
+        seen.extend(ring_edges(hole));
+        shared
+    })
+}
+
+/// Whether every ring names vertices the mesh has. One that does not is left
+/// to the builder, which refuses it
+/// ([`crate::TopologyError::InvalidVertexIndex`]).
+fn indices_in_range(positions: &[Point3], faces: &[Vec<usize>], holes: &[Vec<Vec<usize>>]) -> bool {
+    faces
+        .iter()
+        .chain(holes.iter().flatten())
+        .flatten()
+        .all(|&i| i < positions.len())
+}
+
+/// A mesh with the holes of [`part_shared_hole_edges`] on vertices of their
+/// own.
+struct Parted {
+    /// The mesh's positions, then the copies.
+    positions: Vec<Point3>,
+    holes: Vec<Vec<Vec<usize>>>,
+    /// The vertex each copy was made of.
+    copied: Vec<usize>,
+    /// Holes given copies.
+    count: usize,
+}
+
+/// The mesh with every hole edge that runs back along an edge of an earlier
+/// loop of its own face moved onto a coincident copy of one end; `None` when
+/// there is none. An edge run the same way twice is left to the builder, which
+/// refuses it ([`crate::TopologyError::NonManifoldEdge`]).
+fn part_shared_hole_edges(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    holes: &[Vec<Vec<usize>>],
+) -> Option<Parted> {
+    if !faces
+        .iter()
+        .zip(holes)
+        .any(|(face, holes)| shares_a_hole_edge(face, holes))
+        || !indices_in_range(positions, faces, holes)
+    {
+        return None;
+    }
+    let mut out = Parted {
+        positions: positions.to_vec(),
+        holes: holes.to_vec(),
+        copied: Vec::new(),
+        count: 0,
+    };
+    for (face, face_holes) in faces.iter().zip(&mut out.holes) {
+        if face_holes.is_empty() {
+            continue;
+        }
+        let mut seen: BTreeSet<(usize, usize)> = ring_edges(face).collect();
+        for ring in face_holes {
+            let mut moved = false;
+            for k in 0..ring.len() {
+                let next = (k + 1) % ring.len();
+                let (a, b) = (ring[k], ring[next]);
+                if !seen.contains(&(b, a)) {
+                    continue;
+                }
+                ring[next] = out.positions.len();
+                out.positions.push(positions[b]);
+                out.copied.push(b);
+                moved = true;
+            }
+            seen.extend(ring_edges(ring));
+            out.count += usize::from(moved);
+        }
+    }
+    Some(out)
+}
+
+/// A mesh with the rings of [`join_shared_hole_edges`] joined.
+struct Joined {
+    positions: Vec<Point3>,
+    faces: Vec<Vec<usize>>,
+    holes: Vec<Vec<Vec<usize>>>,
+    /// The recipe face each face is.
+    origin: Vec<usize>,
+    /// Holes joined to another ring.
+    joined: usize,
+    /// Faces left out, their holes covering them.
+    faces_left_out: usize,
+}
+
+/// The mesh with every hole that meets its face's outer ring, or another hole,
+/// along one unbroken run of edges joined to it, and without the faces their
+/// holes cover; `None` when there is neither. The region of every face is what
+/// it was: no point moves, and a vertex only such a run or face used is
+/// dropped. A face whose holes leave it or overlap has no such region and is
+/// left as it is, to the builder.
+fn join_shared_hole_edges(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    holes: &[Vec<Vec<usize>>],
+) -> Option<Joined> {
+    let shared: Vec<usize> = faces
+        .iter()
+        .zip(holes)
+        .enumerate()
+        .filter(|(_, (face, holes))| shares_a_hole_edge(face, holes))
+        .map(|(i, _)| i)
+        .collect();
+    if shared.is_empty() || !indices_in_range(positions, faces, holes) {
+        return None;
+    }
+    let mut joined = 0;
+    let mut corners = JOIN_CORNERS;
+    let mut settled: BTreeMap<usize, FaceRings> = BTreeMap::new();
+    for i in shared {
+        match join_face_rings(positions, &faces[i], &holes[i], &mut corners) {
+            FaceRings::Kept => {}
+            rings => {
+                if let FaceRings::Joined { holes: left, .. } = &rings {
+                    joined += holes[i].len() - left.len();
+                }
+                settled.insert(i, rings);
+            }
+        }
+    }
+    if settled.is_empty() {
+        return None;
     }
 
-    /// Whether [`crate::Document::ingest`] would build this mesh, answered
-    /// without a document: `Ok` when it would, else the typed error it
-    /// would skip the mesh with (an [`ImportReport::skipped`] entry's
-    /// reason is that error's text). The check builds the mesh through the
-    /// very path `ingest` takes; materials take no part in whether a mesh
-    /// builds, so none are resolved. A host that must place a recipe whole
-    /// or not at all checks it first, so a refusal changes nothing.
-    pub fn check_builds(&self) -> Result<(), crate::error::TopologyError> {
-        self.build_object(&[]).map(|_| ())
+    let mut out = Joined {
+        positions: Vec::new(),
+        faces: Vec::with_capacity(faces.len()),
+        holes: Vec::with_capacity(faces.len()),
+        origin: Vec::with_capacity(faces.len()),
+        joined,
+        faces_left_out: 0,
+    };
+    for (i, face) in faces.iter().enumerate() {
+        let (face, face_holes) = match settled.remove(&i) {
+            Some(FaceRings::Covered) => {
+                out.faces_left_out += 1;
+                continue;
+            }
+            Some(FaceRings::Joined { outer, holes }) => (outer, holes),
+            Some(FaceRings::Kept) | None => {
+                (face.clone(), holes.get(i).cloned().unwrap_or_default())
+            }
+        };
+        out.faces.push(face);
+        out.holes.push(face_holes);
+        out.origin.push(i);
     }
+
+    // Drop the vertices this left in no loop. One the recipe itself uses
+    // nowhere stays, for the builder to refuse.
+    let used = |faces: &[Vec<usize>], holes: &[Vec<Vec<usize>>]| {
+        let mut used = vec![false; positions.len()];
+        for &v in faces.iter().chain(holes.iter().flatten()).flatten() {
+            used[v] = true;
+        }
+        used
+    };
+    let (before, after) = (used(faces, holes), used(&out.faces, &out.holes));
+    let mut renumbered = vec![0; positions.len()];
+    for (v, &p) in positions.iter().enumerate() {
+        renumbered[v] = out.positions.len();
+        if after[v] || !before[v] {
+            out.positions.push(p);
+        }
+    }
+    for v in out
+        .faces
+        .iter_mut()
+        .chain(out.holes.iter_mut().flatten())
+        .flatten()
+    {
+        *v = renumbered[*v];
+    }
+    Some(out)
+}
+
+/// How many corners [`join_face_rings`] may walk for one mesh. Each join walks
+/// two whole rings, so thousands of holes along one long ring would take
+/// minutes; past this the rest are left to [`part_shared_hole_edges`].
+const JOIN_CORNERS: usize = 2_000_000;
+
+/// What [`join_face_rings`] made of one face.
+enum FaceRings {
+    /// No two of its rings join.
+    Kept,
+    /// Its rings with those that join joined.
+    Joined {
+        outer: Vec<usize>,
+        holes: Vec<Vec<usize>>,
+    },
+    /// Its holes leave nothing of it.
+    Covered,
+}
+
+/// Join the rings of one face wherever two meet along one unbroken run of
+/// edges ([`join_rings`]), until none do or `corners` are walked.
+fn join_face_rings(
+    positions: &[Point3],
+    face: &[usize],
+    holes: &[Vec<usize>],
+    corners: &mut usize,
+) -> FaceRings {
+    let ring = |ids: &[usize]| -> Vec<Point3> { ids.iter().map(|&i| positions[i]).collect() };
+    let outer = ring(face);
+    let hole_rings: Vec<Vec<Point3>> = holes.iter().map(|h| ring(h)).collect();
+    if hole_rings.iter().any(|h| h.len() < 3) {
+        return FaceRings::Kept;
+    }
+    let Ok(plane) = Plane::from_polygon_import(&outer) else {
+        return FaceRings::Kept;
+    };
+    // The region is the outer ring's less each hole's only when every hole
+    // is wound against the outer ring, lies in it, and is clear of the rest.
+    let normal = plane.normal();
+    let index = imported_ring_index(&outer, normal);
+    let areas: Vec<f64> = hole_rings
+        .iter()
+        .map(|h| ring_newell(h).dot(normal) / 2.0)
+        .collect();
+    if areas.iter().any(|&a| a >= 0.0)
+        || hole_rings.iter().any(|h| hole_leaves_ring(&index, h))
+        || first_overlapping_holes(&hole_rings, normal).is_some()
+    {
+        return FaceRings::Kept;
+    }
+    // Nothing is left when what is would be a strip narrower than two points
+    // can be apart.
+    let left = ring_newell(&outer).dot(normal) / 2.0 + areas.iter().sum::<f64>();
+    let length = ring_length(&outer) + hole_rings.iter().map(|h| ring_length(h)).sum::<f64>();
+    if left <= length * crate::tol::POINT_MERGE {
+        return FaceRings::Covered;
+    }
+
+    // Ring 0 is the outer one. A pair can only start to join when one of the
+    // two changes, so a ring is looked at again only then.
+    let mut rings: Vec<Option<Vec<usize>>> = std::iter::once(face)
+        .chain(holes.iter().map(Vec::as_slice))
+        .map(|r| Some(r.to_vec()))
+        .collect();
+    let mut ring_of: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for (r, ids) in rings.iter().enumerate() {
+        ring_of.extend(ring_edges(ids.as_deref().unwrap_or_default()).map(|e| (e, r)));
+    }
+    let mut queue: std::collections::VecDeque<usize> = (0..rings.len()).collect();
+    let mut any = false;
+    while let Some(r) = queue.pop_front() {
+        let Some(ids) = &rings[r] else { continue };
+        // The shortest first, so a row of holes joins in pairs rather than one
+        // by one to an ever longer ring.
+        let beside: BTreeSet<(usize, usize)> = ring_edges(ids)
+            .filter_map(|(a, b)| ring_of.get(&(b, a)).copied())
+            .filter(|&other| other != r)
+            .map(|other| (rings[other].as_ref().map_or(0, Vec::len), other))
+            .collect();
+        let found = beside.into_iter().find_map(|(_, other)| {
+            let (keep, gone) = (r.min(other), r.max(other));
+            let (a, b) = (rings[keep].as_deref()?, rings[gone].as_deref()?);
+            *corners = corners.checked_sub(a.len() + b.len())?;
+            let ring = join_rings(a, b)?;
+            Some((keep, gone, ring))
+        });
+        let Some((keep, gone, ring)) = found else {
+            continue;
+        };
+        for e in [keep, gone]
+            .iter()
+            .flat_map(|&i| ring_edges(rings[i].as_deref().unwrap_or_default()))
+        {
+            ring_of.remove(&e);
+        }
+        ring_of.extend(ring_edges(&ring).map(|e| (e, keep)));
+        rings[keep] = Some(ring);
+        rings[gone] = None;
+        queue.push_back(keep);
+        any = true;
+    }
+    let mut rings = rings.into_iter();
+    match rings.next().flatten() {
+        Some(outer) if any => FaceRings::Joined {
+            outer,
+            holes: rings.flatten().collect(),
+        },
+        _ => FaceRings::Kept,
+    }
+}
+
+/// Two rings that meet along one unbroken run of edges, run opposite ways, and
+/// at no other vertex, as one ring without that run; `None` for any other two.
+fn join_rings(a: &[usize], b: &[usize]) -> Option<Vec<usize>> {
+    let at: BTreeMap<usize, usize> = b.iter().enumerate().map(|(k, &v)| (v, k)).collect();
+    if at.len() != b.len() || a.iter().collect::<BTreeSet<_>>().len() != a.len() {
+        return None;
+    }
+    // Whether `b` runs back along the edge of `a` from `a[k]`.
+    let shared: Vec<bool> = ring_edges(a)
+        .map(|(p, q)| match (at.get(&p), at.get(&q)) {
+            (Some(&p), Some(&q)) => (q + 1) % b.len() == p,
+            _ => false,
+        })
+        .collect();
+    let edges = shared.iter().filter(|&&s| s).count();
+    let common = a.iter().filter(|v| at.contains_key(v)).count();
+    // A run of `edges` edges has one vertex more; a second run, or a vertex
+    // met on its own, adds to that.
+    if edges == 0 || common != edges + 1 {
+        return None;
+    }
+    let n = a.len();
+    // `a` from the run's end round to its start, then `b` between the two.
+    let end = (0..n).find(|&k| !shared[k] && shared[(k + n - 1) % n])?;
+    let start = (end + n - edges) % n;
+    let mut ring: Vec<usize> = (0..=n - edges).map(|k| a[(end + k) % n]).collect();
+    let from = at[&a[start]];
+    ring.extend((1..b.len() - edges).map(|k| b[(from + k) % b.len()]));
+    Some(ring)
+}
+
+/// What the build did to the holes of a mesh that run along another ring of
+/// their face ([`MeshRecipe::hole_repairs`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HoleRepairs {
+    /// Holes joined to the ring they run along: the region is the same, and
+    /// the line between the two is gone.
+    pub joined: usize,
+    /// Holes built on coincident vertices of their own: the shape is open
+    /// there.
+    pub parted: usize,
+    /// Faces left out, their holes covering them.
+    pub faces_left_out: usize,
 }
 
 /// What [`MeshRecipe::build_object_split`] split to build a mesh.
@@ -200,6 +651,21 @@ pub(crate) struct BuiltSplit {
     /// For each built face, the recipe face it came from; `None` when the
     /// built faces are the recipe's, one for one.
     pub origin: Option<Vec<usize>>,
+    /// What was done to holes running along another ring of their face.
+    pub holes: HoleRepairs,
+}
+
+impl BuiltSplit {
+    /// A build that did nothing but part `parted` holes.
+    fn parted(parted: usize) -> Self {
+        BuiltSplit {
+            holes: HoleRepairs {
+                parted,
+                ..HoleRepairs::default()
+            },
+            ..BuiltSplit::default()
+        }
+    }
 }
 
 /// The first pair `(i, j)`, `i < j`, of one face's hole rings that overlap
@@ -242,10 +708,25 @@ pub fn hole_leaves_imported_face(
     hole: &[Point3],
     normal: crate::math::Vec3,
 ) -> bool {
-    let graze = crate::tol::IMPORT_PLANE_DIST.max(crate::tol::POINT_MERGE);
-    let index = crate::geom2d::RingIndex::new(outer, normal, graze);
+    hole_leaves_ring(&imported_ring_index(outer, normal), hole)
+}
+
+/// How far a hole may graze past an imported face's outer ring.
+const HOLE_GRAZE: f64 = crate::tol::IMPORT_PLANE_DIST.max(crate::tol::POINT_MERGE);
+
+/// An imported face's outer ring, to hold its holes to
+/// ([`hole_leaves_ring`]).
+fn imported_ring_index(
+    outer: &[Point3],
+    normal: crate::math::Vec3,
+) -> crate::geom2d::RingIndex<'_> {
+    crate::geom2d::RingIndex::new(outer, normal, HOLE_GRAZE)
+}
+
+/// [`hole_leaves_imported_face`] for a ring indexed once for all its holes.
+fn hole_leaves_ring(index: &crate::geom2d::RingIndex, hole: &[Point3]) -> bool {
     let any_inside = hole.iter().any(|&p| index.inside(p) || index.on_ring(p));
-    !any_inside || index.hole_leaves(hole, graze, true)
+    !any_inside || index.hole_leaves(hole, HOLE_GRAZE, true)
 }
 
 /// Whether rings `a` and `b` are one outline drawn twice, a hair apart:
@@ -273,16 +754,22 @@ pub fn rings_trace_each_other(a: &[Point3], b: &[Point3], tol: f64) -> bool {
 /// vector over two, so either winding gives the same value) and its
 /// perimeter.
 fn ring_area_and_length(ring: &[Point3]) -> (f64, f64) {
+    (ring_newell(ring).length() / 2.0, ring_length(ring))
+}
+
+/// A closed ring's Newell vector: along its normal, twice its area long.
+fn ring_newell(ring: &[Point3]) -> crate::math::Vec3 {
     let n = ring.len();
     let o = ring[0];
-    let mut newell = crate::math::Vec3::new(0.0, 0.0, 0.0);
-    let mut length = 0.0;
-    for i in 0..n {
-        let (p, q) = (ring[i], ring[(i + 1) % n]);
-        newell = newell + (p - o).cross(q - o);
-        length += (q - p).length();
-    }
-    (newell.length() / 2.0, length)
+    (0..n).fold(crate::math::Vec3::new(0.0, 0.0, 0.0), |sum, i| {
+        sum + (ring[i] - o).cross(ring[(i + 1) % n] - o)
+    })
+}
+
+/// A closed ring's perimeter.
+fn ring_length(ring: &[Point3]) -> f64 {
+    let n = ring.len();
+    (0..n).map(|i| (ring[(i + 1) % n] - ring[i]).length()).sum()
 }
 
 /// Source claims about a mesh's edges and faces, applied by `ingest` to the

@@ -76,6 +76,16 @@ describe('pictureFrame', () => {
     expect(close(f.v, [0, 0, 1])).toBe(true)
     expect(close(f.u, [1, 0, 0])).toBe(true)
   })
+
+  // audit2-import I5
+  it('reads upright on a face that is level only to float noise', () => {
+    for (const tilt of [1e-8, -1e-8]) {
+      const f = pictureFrame([0, 0, 0], [tilt, 0, 1], [0, 0, -1], [0, 0, 1], [0, 1, 0])!
+      // Up is the green axis, as on an exactly level face.
+      expect(f.v[0]).toBeCloseTo(0, 6)
+      expect(f.v[1]).toBeCloseTo(1, 6)
+    }
+  })
 })
 
 describe('pictureRect', () => {

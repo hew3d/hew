@@ -277,3 +277,31 @@ fn a_tilted_perspective_view_still_samples_the_image() {
         "the image's quadrants show on the clipped face: {seen:?}"
     );
 }
+
+/// A camera that records EXIF orientation 6 is shown turned a quarter turn
+/// clockwise, as browsers and image viewers show it.
+#[test]
+#[ignore = "audit2-import I4"]
+fn an_exif_turned_jpeg_is_decoded_upright() {
+    let plain = quadrant_jpeg();
+    let mut jpeg = plain[..2].to_vec();
+    jpeg.extend_from_slice(&[0xff, 0xe1, 0, 34]);
+    jpeg.extend_from_slice(b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01");
+    jpeg.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]);
+    jpeg.extend_from_slice(&plain[2..]);
+    let image = softrender::Image::decode(&jpeg, ImageFormat::Jpeg).expect("decodes");
+    // Stored: red, green over blue, yellow. Turned: blue, red over yellow,
+    // green.
+    for (u, v, want) in [
+        (0.25, 0.75, BLUE),
+        (0.75, 0.75, RED),
+        (0.25, 0.25, YELLOW),
+        (0.75, 0.25, GREEN),
+    ] {
+        let got = image.sample(u, v).map(|c| (c * 255.0).round() as i32);
+        assert!(
+            (0..3).all(|i| (got[i] - i32::from(want[i])).abs() < 16),
+            "at ({u}, {v}): {got:?}, wanted {want:?}"
+        );
+    }
+}

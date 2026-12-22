@@ -976,7 +976,7 @@ impl ConvertJob {
             provenance,
             ..
         } = cv;
-        Output {
+        let mut out = Output {
             scene: ImportScene {
                 materials: mats.materials,
                 defs,
@@ -999,7 +999,10 @@ impl ConvertJob {
             textures_missing: mats.textures_missing,
             warnings,
             provenance,
-        }
+        };
+        out.warnings
+            .extend(mesh_heal::holes::hole_repair_notes(&out.scene));
+        out
     }
 }
 
@@ -1456,7 +1459,7 @@ impl Converter {
         // A pose that is not a number places nothing, and a document that
         // held one would save as a file that cannot be opened. Everything
         // below composes from it, so the whole subtree goes.
-        if !transform_is_finite(&pose) {
+        if !transform_is_finite(&pose) || (node.run.is_some() && !self.rebases(&pose)) {
             self.unplaceable_placements.insert((node.run, pl.pid));
             return Step::Done(None);
         }
@@ -1559,6 +1562,14 @@ impl Converter {
                 },
             }),
         }
+    }
+
+    /// Whether a world pose is still a number in the frame of the definition
+    /// being converted, where its placement is kept ([`rebase_to_local`]).
+    fn rebases(&self, pose: &Transform) -> bool {
+        self.def_frames
+            .last()
+            .is_none_or(|inv| transform_is_finite(&pose.then(inv)))
     }
 
     /// The second half of [`Converter::convert_node`]: a group or
@@ -2347,7 +2358,7 @@ impl Converter {
                 if !node.children.is_empty() {
                     self.warnings.push(format!(
                         "'{}' has a singular placement matrix; its {} nested \
-                         placement(s) were dropped (no placement of it can \
+                         placement(s) were left out (no placement of it can \
                          express them)",
                         name.as_deref().unwrap_or("unnamed component"),
                         node.children.len(),
@@ -3210,7 +3221,8 @@ impl Converter {
                 Some(w) => local.then(w),
                 None => local,
             };
-            if !transform_is_finite(&pose) {
+            // Only a pose given in the world is rebased later.
+            if !transform_is_finite(&pose) || (to_world.is_some() && !self.rebases(&pose)) {
                 self.unplaceable_placements.insert((None, im.pid));
                 continue;
             }

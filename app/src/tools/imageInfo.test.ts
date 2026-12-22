@@ -67,6 +67,31 @@ describe('readImageInfo (mirrors image_import::read_info)', () => {
   })
 })
 
+describe('readImageInfo on a crafted Exif block', () => {
+  // audit2-import I1
+  it('answers quickly for a small JPEG whose Exif blocks claim more entries than they hold', () => {
+    // APP1 "Exif" with a little-endian TIFF header and a directory that
+    // claims 65,535 entries but holds none: 20 bytes each, 200 KB in all.
+    const app1 = [
+      0xff, 0xe1, 0x00, 0x12, 0x45, 0x78, 0x69, 0x66, 0, 0,
+      0x49, 0x49, 42, 0, 8, 0, 0, 0, 0xff, 0xff,
+    ]
+    const tail = jpegHeader(640, 480, null, false).subarray(2)
+    const count = 10_000
+    const bytes = new Uint8Array(2 + app1.length * count + tail.length)
+    bytes.set([0xff, 0xd8])
+    for (let k = 0; k < count; k++) bytes.set(app1, 2 + app1.length * k)
+    bytes.set(tail, 2 + app1.length * count)
+
+    const start = performance.now()
+    const r = readImageInfo(bytes)
+    const elapsed = performance.now() - start
+
+    expect(r).toEqual({ ok: true, info: { format: 1, width: 640, height: 480 } })
+    expect(elapsed).toBeLessThan(500)
+  })
+})
+
 describe('pictureName / isPictureFileName', () => {
   it('names the picture after its file, like image_import::picture_name', () => {
     expect(pictureName('Kitchen wall.JPG')).toBe('Kitchen wall')

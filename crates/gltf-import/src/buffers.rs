@@ -18,9 +18,18 @@ use gltf::buffer::Source;
 pub fn resolve(gltf: &Gltf) -> (Vec<Option<Vec<u8>>>, Vec<String>) {
     let mut data = Vec::new();
     let mut missing = Vec::new();
+    // The GLB holds one binary chunk; only one buffer can be it.
+    let mut blob_taken = false;
     for buffer in gltf.document.buffers() {
         match buffer.source() {
-            Source::Bin => data.push(gltf.blob.clone()),
+            Source::Bin if !blob_taken => {
+                blob_taken = true;
+                data.push(gltf.blob.clone());
+            }
+            Source::Bin => {
+                missing.push(format!("data block {}", buffer.index()));
+                data.push(None);
+            }
             Source::Uri(uri) => match decode_data_uri(uri) {
                 Some(bytes) => data.push(Some(bytes)),
                 None => {

@@ -81,19 +81,18 @@ pub fn build(gltf: &Gltf, buffers: &[Option<Vec<u8>>]) -> MaterialTable {
             .unwrap_or_else(|| format!("material_{i}"));
         let texture = pbr.base_color_texture().and_then(|info| {
             let image = info.texture().source();
-            match resolve_image(image.source(), buffers) {
-                Some((bytes, format)) => Some(Texture {
-                    image: bytes,
-                    format,
-                    world_size: [1.0, 1.0],
-                }),
-                None => {
-                    if let ImageSource::Uri { uri, .. } = image.source() {
-                        missing.push(uri.to_string());
-                    }
-                    None
+            let found = resolve_image(gltf, &image, buffers);
+            if found.is_none() {
+                let label = image_label(gltf, &image);
+                if !missing.contains(&label) {
+                    missing.push(label);
                 }
             }
+            found.map(|(bytes, format)| Texture {
+                image: bytes,
+                format,
+                world_size: [1.0, 1.0],
+            })
         });
 
         let dense = materials.len() as u32;
@@ -144,13 +143,36 @@ fn pack_rgba(c: Rgba8) -> u32 {
     (c.r as u32) << 24 | (c.g as u32) << 16 | (c.b as u32) << 8 | c.a as u32
 }
 
-/// Resolve an image source to `(encoded bytes, format)` if it is embedded and a
+/// What the report calls a picture that did not come in: the file it names, or
+/// else its own name or number (never the contents of a `data:` URI).
+fn image_label(gltf: &Gltf, image: &gltf::Image) -> String {
+    let json = &gltf.document.as_json().images[image.index()];
+    match &json.uri {
+        Some(uri) if json.buffer_view.is_none() && !uri.starts_with("data:") => uri.clone(),
+        _ => image
+            .name()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("embedded image {}", image.index())),
+    }
+}
+
+/// Resolve an image to `(encoded bytes, format)` if it is embedded and a
 /// supported codec; otherwise `None`.
 fn resolve_image(
-    source: ImageSource,
+    gltf: &Gltf,
+    image: &gltf::Image,
     buffers: &[Option<Vec<u8>>],
 ) -> Option<(Vec<u8>, ImageFormat)> {
-    match source {
+    // `Image::source` unwraps these, and the validator does not require them.
+    let json = &gltf.document.as_json().images[image.index()];
+    let complete = match json.buffer_view {
+        Some(_) => json.mime_type.is_some(),
+        None => json.uri.is_some(),
+    };
+    if !complete {
+        return None;
+    }
+    match image.source() {
         ImageSource::View { view, mime_type } => {
             let format = mime_to_format(mime_type)?;
             let buf = buffers.get(view.buffer().index())?.as_ref()?;

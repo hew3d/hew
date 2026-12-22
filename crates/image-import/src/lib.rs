@@ -394,8 +394,17 @@ impl Placement {
             .u
             .normalized()
             .map_err(|_| ImageError::BadPlacement("no direction along the width".into()))?;
-        let z = x
-            .cross(self.v)
+        // A huge `v` makes the cross product overflow to infinity. Then it
+        // is redone with `v` scaled to its largest component, which keeps
+        // the direction; a finite product takes the plain formula.
+        let cross = x.cross(self.v);
+        let cross = if cross.x.is_finite() && cross.y.is_finite() && cross.z.is_finite() {
+            cross
+        } else {
+            let big = self.v.x.abs().max(self.v.y.abs()).max(self.v.z.abs());
+            x.cross(self.v / big)
+        };
+        let z = cross
             .normalized()
             .map_err(|_| ImageError::BadPlacement("the two directions are parallel".into()))?;
         let y = z.cross(x);

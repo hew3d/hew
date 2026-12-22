@@ -164,7 +164,13 @@ macro_rules! mk_libraries {
         impl LibraryElement {
             /// Parse a [`LibraryElement`] from an XML element.
             pub fn parse(e: &Element) -> Result<Option<Self>> {
+                // The macro's own `library_animations` arm is unreachable.
+                #[allow(unreachable_patterns)]
                 Ok(Some(match e.name() {
+                    // HEW PATCH: animations are not read. Hew never uses
+                    // them, and they nest without limit, which overflowed
+                    // the stack of the recursive parse.
+                    Animation::LIBRARY => Self::Animations(Library::new(Vec::new())),
                     $($arg::LIBRARY => Self::$name(Library::parse(e)?),)*
                     _ => return Ok(None),
                 }))

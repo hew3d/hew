@@ -66,11 +66,11 @@ impl XNodeWrite for Accessor {
 
 fn parse_array_count<T: FromStr>(e: &Element) -> Result<Box<[T]>> {
     let count: usize = parse_attr(e.attr("count"))?.ok_or("expected 'count' attr")?;
-    let mut vec = Vec::with_capacity(count);
-    for s in get_text(e)
-        .ok_or("expected text node")?
-        .split_ascii_whitespace()
-    {
+    let text = get_text(e).ok_or("expected text node")?;
+    // HEW PATCH: reserve no more than the text can hold (a value and its
+    // separator take two bytes); `count` is whatever the file claims.
+    let mut vec = Vec::with_capacity(count.min(text.len() / 2 + 1));
+    for s in text.split_ascii_whitespace() {
         vec.push(s.parse().map_err(|_| "parse error")?)
     }
     if vec.len() != count {
@@ -347,7 +347,15 @@ impl XNode for Source {
             technique: Technique::parse_list(&mut it)?,
         };
         if let Some(arr) = &res.array {
-            if arr.len() < res.accessor.offset + res.accessor.stride * res.accessor.count {
+            // HEW PATCH: wrapping, as an optimized build already did, so a
+            // huge offset or count cannot panic a checked one. Readers must
+            // index the array with checked arithmetic.
+            let needed = res
+                .accessor
+                .stride
+                .wrapping_mul(res.accessor.count)
+                .wrapping_add(res.accessor.offset);
+            if arr.len() < needed {
                 return Err("array is too short for accessor".into());
             }
         }
@@ -543,7 +551,7 @@ impl From<Vec<InputS>> for InputList {
 impl InputList {
     /// Construct a new `InputList` from a list of inputs.
     pub fn new(inputs: Vec<InputS>) -> Self {
-        let stride = inputs.iter().map(|i| i.offset).max().map_or(0, |n| n + 1) as usize;
+        let stride = inputs.iter().map(|i| i.offset).max().map_or(0, |n| n.wrapping_add(1)) as usize /* HEW PATCH */;
         Self { inputs, stride }
     }
 

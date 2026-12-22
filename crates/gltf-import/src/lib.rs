@@ -33,6 +33,7 @@
 //! faces and watertight solids — the whole reason this is a kernel-side crate
 //! rather than three.js mesh loading.
 
+mod access;
 pub mod buffers;
 pub mod convert;
 pub mod material;
@@ -61,13 +62,13 @@ impl std::error::Error for GltfError {}
 pub struct GltfScene {
     /// The import recipe (`ingest` consumes it).
     pub scene: kernel::ImportScene,
-    /// External resource URIs (buffers/images) that could not be resolved
-    /// in-memory; the affected geometry/textures are dropped, not faked
-    /// (DEVELOPMENT.md rule 4) — pass to `ingest` as `textures_missing`.
+    /// Pictures that could not be resolved in-memory, by file name or image
+    /// name; they are dropped, not faked (DEVELOPMENT.md rule 4) — pass to
+    /// `ingest` as `textures_missing`.
     pub missing: Vec<String>,
-    /// User-visible conversion warnings (non-manifold splits — rule 4:
-    /// decomposition happens loudly, never silently). Surface these in the
-    /// import report.
+    /// User-visible conversion warnings: unloaded data files, non-manifold
+    /// splits, and anything left out (rule 4: loudly, never silently).
+    /// Surface these in the import report.
     pub warnings: Vec<String>,
 }
 
@@ -75,8 +76,8 @@ pub struct GltfScene {
 /// recipe. I/O-free: all referenced data must be embedded (GLB blob or `data:`
 /// URIs).
 ///
-/// On success returns a [`GltfScene`]: the scene, the unresolved external
-/// resource URIs, and any conversion warnings (non-manifold splits). A totally
+/// On success returns a [`GltfScene`]: the scene, the pictures that did not
+/// come in, and any conversion warnings. A totally
 /// unparseable file returns `Err(GltfError)`.
 pub fn import(bytes: &[u8]) -> Result<GltfScene, GltfError> {
     // The `gltf-json` validator itself can panic on hostile input (e.g. a
@@ -97,13 +98,124 @@ pub fn import(bytes: &[u8]) -> Result<GltfScene, GltfError> {
 }
 
 fn import_inner(bytes: &[u8]) -> Result<GltfScene, GltfError> {
-    let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| GltfError::Parse(e.to_string()))?;
-    let (buffers, mut missing) = buffers::resolve(&gltf);
-    let (scene, mat_missing, warnings) = convert::build_scene(&gltf, &buffers)?;
-    missing.extend(mat_missing);
+    let gltf = parse(bytes)?;
+    let (buffers, unloaded) = buffers::resolve(&gltf);
+    let mut warnings = unloaded_warnings(&unloaded);
+    let (scene, missing, converted) = convert::build_scene(&gltf, &buffers)?;
+    warnings.extend(converted);
+    if places_pictures_differently(&gltf, bytes) {
+        warnings.push(
+            "some pictures are moved, scaled, turned, or mapped from a second set of \
+             coordinates in this file; that is not read yet, so they may sit differently"
+                .to_string(),
+        );
+    }
     Ok(GltfScene {
         scene,
         missing,
         warnings,
+    })
+}
+
+/// Parse and validate. The validator indexes the accessor array with each
+/// POSITION index before checking it, so that is checked first.
+fn parse(bytes: &[u8]) -> Result<gltf::Gltf, GltfError> {
+    let error = |e: gltf::Error| GltfError::Parse(e.to_string());
+    let gltf = gltf::Gltf::from_slice_without_validation(bytes).map_err(error)?;
+    let blob = gltf.blob;
+    let json = gltf.document.into_json();
+    let accessors = json.accessors.len();
+    let out_of_range = json
+        .meshes
+        .iter()
+        .flat_map(|m| &m.primitives)
+        .flat_map(|p| &p.attributes)
+        .any(|(_, index)| index.value() >= accessors);
+    if out_of_range {
+        return Err(GltfError::Parse(
+            "a mesh refers to vertex data the file does not have".to_string(),
+        ));
+    }
+    let document = gltf::Document::from_json(json).map_err(error)?;
+    Ok(gltf::Gltf { document, blob })
+}
+
+/// The report lines for the buffers not in the bytes given: a few by name,
+/// the rest as a count.
+fn unloaded_warnings(unloaded: &[String]) -> Vec<String> {
+    const NAMED: usize = 8;
+    let mut lines: Vec<String> = unloaded
+        .iter()
+        .take(NAMED)
+        .map(|uri| unloaded_warning(uri))
+        .collect();
+    let extra = unloaded.len().saturating_sub(NAMED);
+    if extra > 0 {
+        lines.push(format!(
+            "{extra} more data file{} not loaded, so the parts of the model stored in \
+             them are missing",
+            if extra == 1 { " was" } else { "s were" },
+        ));
+    }
+    lines
+}
+
+/// The report line for a buffer that is not in the bytes given.
+fn unloaded_warning(uri: &str) -> String {
+    let name = if uri.starts_with("data:") {
+        "embedded data"
+    } else {
+        uri
+    };
+    format!("'{name}' was not loaded, so the parts of the model stored in it are missing")
+}
+
+/// Whether any picture is placed by something the import does not read: a
+/// texture coordinate set other than the first, or a texture transform.
+fn places_pictures_differently(gltf: &gltf::Gltf, bytes: &[u8]) -> bool {
+    let second_set = gltf.document.materials().any(|m| {
+        m.pbr_metallic_roughness()
+            .base_color_texture()
+            .is_some_and(|t| t.tex_coord() != 0)
+    });
+    if second_set {
+        return true;
+    }
+    // The crate drops extensions it was not built for, so a transform is read
+    // from the JSON, and only when the file says it uses one.
+    if !gltf
+        .document
+        .extensions_used()
+        .any(|e| e == "KHR_texture_transform")
+    {
+        return false;
+    }
+    let json = if bytes.starts_with(b"glTF") {
+        match gltf::binary::Glb::from_slice(bytes) {
+            Ok(glb) => glb.json,
+            Err(_) => return false,
+        }
+    } else {
+        bytes.into()
+    };
+    let Ok(root) = gltf::json::deserialize::from_slice::<gltf::json::Value>(&json) else {
+        return false;
+    };
+    let materials = root.get("materials").and_then(|m| m.as_array());
+    materials.into_iter().flatten().any(|material| {
+        let transform = material
+            .pointer("/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform");
+        let differs = |key: &str, identity: f64| {
+            transform
+                .and_then(|t| t.get(key))
+                .is_some_and(|v| match v.as_array() {
+                    Some(a) => a.iter().any(|x| x.as_f64() != Some(identity)),
+                    None => v.as_f64() != Some(identity),
+                })
+        };
+        differs("offset", 0.0)
+            || differs("rotation", 0.0)
+            || differs("scale", 1.0)
+            || differs("texCoord", 0.0)
     })
 }

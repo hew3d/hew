@@ -71,8 +71,12 @@ function exifOrientation(t: Uint8Array): number | null {
   if (ifd === null) return null
   const count = u16(ifd)
   if (count === null) return null
-  for (let k = 0; k < count; k++) {
-    const e = ifd + 2 + 12 * k
+  // A directory that runs past the block's end is damaged: stop at what the
+  // block can hold rather than walk a count it cannot (as the Rust reader does).
+  const entries = ifd + 2
+  const room = Math.floor(Math.max(0, t.length - entries) / 12)
+  for (let k = 0; k < Math.min(count, room); k++) {
+    const e = entries + 12 * k
     if (u16(e) === 0x0112 && u16(e + 2) === 3) return u16(e + 8)
   }
   return null

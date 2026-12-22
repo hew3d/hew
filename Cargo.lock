@@ -1066,6 +1066,7 @@ name = "image-import"
 version = "1.5.2"
 dependencies = [
  "kernel",
+ "proptest",
 ]
 
 [[package]]
@@ -1928,6 +1929,7 @@ dependencies = [
  "dae-import",
  "kernel",
  "mesh-heal",
+ "miniz_oxide 0.9.1",
  "proptest",
  "serde_json",
  "skpwright",
@@ -2008,6 +2010,7 @@ version = "1.5.2"
 dependencies = [
  "kernel",
  "mesh-heal",
+ "proptest",
  "tessellate",
  "tracing",
 ]

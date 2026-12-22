@@ -22,7 +22,7 @@
 //! rim) covers nothing. It is removed, and its two rings are spliced into
 //! the faces on each side so the walls meet. No vertex moves.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kernel::{Plane, Point3, tol};
 
@@ -54,9 +54,22 @@ pub fn resolve_overlapping_holes(
     faces: &[Vec<usize>],
     face_holes: &mut [Vec<Vec<usize>>],
 ) -> HoleOverlaps {
+    resolve_overlapping_holes_up_to(positions, faces, face_holes, usize::MAX).0
+}
+
+/// [`resolve_overlapping_holes`], leaving each face with more than `max_holes`
+/// holes as it is: settling one costs about the cube of their count. Also
+/// returns how many faces were left so, for the caller to report.
+pub fn resolve_overlapping_holes_up_to(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    face_holes: &mut [Vec<Vec<usize>>],
+    max_holes: usize,
+) -> (HoleOverlaps, usize) {
     let mut out = HoleOverlaps::default();
+    let mut unchecked = 0;
     if !face_holes.iter().any(|h| h.len() >= 2) {
-        return out;
+        return (out, unchecked);
     }
     let ring = |ids: &[usize]| -> Vec<Point3> {
         ids.iter()
@@ -93,6 +106,10 @@ pub fn resolve_overlapping_holes(
         if holes.len() < 2 {
             continue;
         }
+        if holes.len() > max_holes {
+            unchecked += 1;
+            continue;
+        }
         let Ok(plane) = Plane::from_polygon_import(&ring(outer)) else {
             continue; // the builder refuses the face itself
         };
@@ -121,7 +138,88 @@ pub fn resolve_overlapping_holes(
             out.duplicates_dropped += 1;
         }
     }
-    out
+    (out, unchecked)
+}
+
+/// Drop from `face_holes` every hole loop that leaves its face's outer ring
+/// ([`kernel::import::hole_leaves_imported_face`]), and return how many: the
+/// import build accepts such a face, but a file holding it does not reopen.
+/// The face itself is kept, whole where the hole was. The caller reports it
+/// (DEVELOPMENT.md rule 4) and compacts ([`crate::compact_unused`]), since a
+/// dropped loop's vertices may be left unused.
+pub fn drop_holes_leaving_faces(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    face_holes: &mut [Vec<Vec<usize>>],
+) -> usize {
+    let ring = |ids: &[usize]| -> Vec<Point3> { ids.iter().map(|&i| positions[i]).collect() };
+    let mut dropped = 0;
+    for (face, holes) in faces.iter().zip(face_holes) {
+        if holes.is_empty() {
+            continue;
+        }
+        let outer = ring(face);
+        let Ok(plane) = Plane::from_polygon_import(&outer) else {
+            continue; // the builder refuses the face itself
+        };
+        let before = holes.len();
+        holes.retain(|hole| {
+            !kernel::import::hole_leaves_imported_face(&outer, &ring(hole), plane.normal())
+        });
+        dropped += before - holes.len();
+    }
+    dropped
+}
+
+/// A line for each thing the import build does to `scene`'s holes that run
+/// along another ring of their face ([`kernel::MeshRecipe::hole_repairs`]), for the importer's warnings
+/// (DEVELOPMENT.md rule 4).
+pub fn hole_repair_notes(scene: &kernel::ImportScene) -> Vec<String> {
+    let mut total = kernel::HoleRepairs::default();
+    let mut stack: Vec<&kernel::ImportNode> = scene
+        .roots
+        .iter()
+        .chain(scene.defs.iter().flat_map(|d| &d.children))
+        .collect();
+    while let Some(node) = stack.pop() {
+        match node {
+            kernel::ImportNode::Mesh(mesh) => {
+                let did = mesh.hole_repairs();
+                total.joined += did.joined;
+                total.parted += did.parted;
+                total.faces_left_out += did.faces_left_out;
+            }
+            kernel::ImportNode::Group { children, .. } => stack.extend(children),
+            kernel::ImportNode::Instance { .. } => {}
+        }
+    }
+    let mut notes = Vec::new();
+    let n = total.joined;
+    if n > 0 {
+        notes.push(format!(
+            "{n} hole{} along another edge of the same face {} joined to it; the face covers the \
+             same area, without the line between them",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "was" } else { "were" },
+        ));
+    }
+    let n = total.parted;
+    if n > 0 {
+        notes.push(format!(
+            "{n} hole{} along another edge of the same face; the shape may be open there",
+            if n == 1 { " runs" } else { "s run" },
+        ));
+    }
+    let n = total.faces_left_out;
+    if n > 0 {
+        notes.push(format!(
+            "{n} face{} covered by {} own holes {} left out",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "its" } else { "their" },
+            if n == 1 { "was" } else { "were" },
+        ));
+    }
+    notes
 }
 
 /// What [`join_rings_drawn_twice`] did. Each face is named by its
@@ -209,16 +307,46 @@ pub fn join_rings_drawn_twice(
     for &fi in &found {
         removed[fi] = true;
     }
+    // Which remaining faces hold each vertex, so that a splice reads only the
+    // faces at its own rims.
+    let mut faces_at: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); positions.len()];
+    for fi in (0..faces.len()).filter(|&fi| !removed[fi]) {
+        let hs = face_holes.get(fi).map(Vec::as_slice).unwrap_or(&[]);
+        for &v in std::iter::once(&faces[fi]).chain(hs).flatten() {
+            faces_at[v].insert(fi);
+        }
+    }
     for &fi in &found {
         let a = faces[fi].clone();
         let b = face_holes[fi][0].clone();
         let label = face_materials[fi];
-        let trial = splice_rings(positions, &faces, &face_uvs, &face_holes, &removed, &a, &b);
+        let near: BTreeSet<usize> = a
+            .iter()
+            .chain(&b)
+            .flat_map(|&v| faces_at[v].iter().copied())
+            .collect();
+        let trial = splice_rings(positions, &faces, &face_uvs, &face_holes, &near, &a, &b);
         match trial {
-            Some((f, u, h)) => {
-                faces = f;
-                face_uvs = u;
-                face_holes = h;
+            Some(spliced) => {
+                for s in spliced {
+                    // A rim vertex spliced into this face is now held by it.
+                    for &v in a.iter().chain(&b) {
+                        if std::iter::once(&s.face)
+                            .chain(&s.holes)
+                            .flatten()
+                            .any(|&w| w == v)
+                        {
+                            faces_at[v].insert(s.index);
+                        }
+                    }
+                    faces[s.index] = s.face;
+                    if let Some(uv) = s.uv {
+                        face_uvs[s.index] = uv;
+                    }
+                    if let Some(holes) = face_holes.get_mut(s.index) {
+                        *holes = s.holes;
+                    }
+                }
                 report.joined.push(label);
             }
             None => report.left_out.push(label),
@@ -237,19 +365,28 @@ pub fn join_rings_drawn_twice(
     (out_faces, out_mats, out_uvs, out_holes, report)
 }
 
-/// Splice rings `a` and `b` into each other in every face not `removed`
+/// One face after [`splice_rings`].
+struct Spliced {
+    index: usize,
+    face: Vec<usize>,
+    /// The new corner UVs; `None` where the face has none to replace.
+    uv: Option<Vec<[f64; 2]>>,
+    holes: Vec<Vec<usize>>,
+}
+
+/// Splice rings `a` and `b` into each other in the faces `near` them: every
+/// face not being removed that holds a vertex of either ring
 /// (see [`join_rings_drawn_twice`]); `None` when the result would leave an
 /// edge between two rim vertices used by other than two loops.
-#[allow(clippy::type_complexity)]
 fn splice_rings(
     positions: &[Point3],
     faces: &[Vec<usize>],
     face_uvs: &[Vec<[f64; 2]>],
     face_holes: &[Vec<Vec<usize>>],
-    removed: &[bool],
+    near: &BTreeSet<usize>,
     a: &[usize],
     b: &[usize],
-) -> Option<(Vec<Vec<usize>>, Vec<Vec<[f64; 2]>>, Vec<Vec<Vec<usize>>>)> {
+) -> Option<Vec<Spliced>> {
     // Undirected edge (lo, hi) -> vertices to insert, with their parameter
     // measured from lo toward hi.
     let mut inserts: BTreeMap<(usize, usize), Vec<(f64, usize)>> = BTreeMap::new();
@@ -324,37 +461,30 @@ fn splice_rings(
         (out, out_uv)
     };
 
-    let mut new_faces = faces.to_vec();
-    let mut new_uvs = face_uvs.to_vec();
-    let mut new_holes = face_holes.to_vec();
-    for fi in 0..faces.len() {
-        if removed[fi] {
-            continue;
-        }
-        let uvs = face_uvs
-            .get(fi)
-            .filter(|u| !u.is_empty() && u.len() == faces[fi].len())
-            .map(Vec::as_slice);
-        let (f, u) = splice_loop(&faces[fi], uvs);
-        if uvs.is_some() {
-            new_uvs[fi] = u;
-        }
-        new_faces[fi] = f;
-        if let Some(hs) = face_holes.get(fi) {
-            new_holes[fi] = hs.iter().map(|h| splice_loop(h, None).0).collect();
-        }
-    }
+    let spliced: Vec<Spliced> = near
+        .iter()
+        .map(|&fi| {
+            let uvs = face_uvs
+                .get(fi)
+                .filter(|u| !u.is_empty() && u.len() == faces[fi].len())
+                .map(Vec::as_slice);
+            let (face, uv) = splice_loop(&faces[fi], uvs);
+            let holes = face_holes.get(fi).map(Vec::as_slice).unwrap_or(&[]);
+            Spliced {
+                index: fi,
+                face,
+                uv: uvs.is_some().then_some(uv),
+                holes: holes.iter().map(|h| splice_loop(h, None).0).collect(),
+            }
+        })
+        .collect();
 
     // The seam closes when every edge between two rim vertices is used by
     // exactly two loops of the faces that remain.
-    let rim: std::collections::BTreeSet<usize> = a.iter().chain(b).copied().collect();
+    let rim: BTreeSet<usize> = a.iter().chain(b).copied().collect();
     let mut uses: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    for fi in 0..new_faces.len() {
-        if removed[fi] {
-            continue;
-        }
-        let hs = new_holes.get(fi).map(Vec::as_slice).unwrap_or(&[]);
-        for lp in std::iter::once(&new_faces[fi]).chain(hs) {
+    for face in &spliced {
+        for lp in std::iter::once(&face.face).chain(&face.holes) {
             for k in 0..lp.len() {
                 let (s, e) = (lp[k], lp[(k + 1) % lp.len()]);
                 if s != e && rim.contains(&s) && rim.contains(&e) {
@@ -366,7 +496,7 @@ fn splice_rings(
     // No remaining face touching the rims means nothing was spliced: the
     // face is left out, not joined.
     if !uses.is_empty() && uses.values().all(|&n| n == 2) {
-        Some((new_faces, new_uvs, new_holes))
+        Some(spliced)
     } else {
         None
     }

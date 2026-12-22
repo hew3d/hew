@@ -328,6 +328,8 @@ fn resolve_texture(
     let sampler = find_sampler(sampler_sid, profile);
     let surface_sid = match sampler {
         Some(s) => s.source.as_str().to_string(),
+        // Some exporters name the image itself, with no sampler.
+        None if image_map.contains_key(sampler_sid) => sampler_sid.to_string(),
         None => {
             maybe_missing(sampler_sid, textures_missing);
             return Material::solid(name, Rgba8::rgb(200, 200, 200));

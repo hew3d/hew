@@ -20,6 +20,9 @@ skpwright = "0.7.1"
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# Rebuilds the ZIP container for the fuzz tests (already in the lock file
+# through skpwright).
+miniz_oxide = "0.9"
 proptest.workspace = true
 tessellate = { workspace = true }
 # Differential validation: fixture pairs ship a `.dae` ground-truth

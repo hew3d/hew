@@ -118,7 +118,7 @@ pub use ids::{
     MaterialId, ObjectId, ShellId, SketchId, VertexId,
 };
 pub use import::{
-    DefRecipe, ImportAttrTarget, ImportGuide, ImportNode, ImportReport, ImportScene,
+    DefRecipe, HoleRepairs, ImportAttrTarget, ImportGuide, ImportNode, ImportReport, ImportScene,
     ImportSceneExtra, ImportSceneRecipe, ImportSketch, ImportTag, MeshExtra, MeshRecipe,
     SKIP_NON_MANIFOLD_EDGE, SKIP_NON_PLANAR_FACE, SKIP_SPLIT_TOO_COMPLEX, SkippedMesh,
     first_overlapping_holes, rings_trace_each_other, skip_code,

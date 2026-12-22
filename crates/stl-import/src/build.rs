@@ -89,9 +89,12 @@
 //! non-manifold seam a single physical part may still contain (a fin, an
 //! internal partition) — exactly its documented job.
 
+use std::cell::OnceCell;
+
 use kernel::trig;
 use kernel::{ImportNode, ImportScene, MeshRecipe, NO_MATERIAL, Point3};
-use mesh_heal::split::{MeshPiece, split_non_manifold};
+use mesh_heal::nesting::ShellSurface;
+use mesh_heal::split::{MeshPiece, orient_pieces_outward, split_non_manifold};
 
 use crate::parse::RawTriangles;
 
@@ -117,6 +120,10 @@ const STL_WELD_TOL_FACTOR: f64 = 1e-6;
 /// Floor on the weld tolerance for small/degenerate meshes (below which the
 /// native `kernel::tol::POINT_MERGE` scale is meaningless for f32 input).
 const STL_WELD_TOL_FLOOR: f64 = 1e-7;
+/// How far apart two copies of one `f32` corner can land, as a factor of the
+/// coordinate magnitude: one float step (at most `2^-23` of it) on every axis,
+/// rounded up. The weld tolerance never goes below this.
+const STL_FLOAT_STEP_FACTOR: f64 = 2.4e-7;
 
 /// Generalized-winding-number magnitude above which a probe point counts as
 /// enclosed by a closed shell: ±1 strictly inside, 0 strictly outside, so the
@@ -163,14 +170,37 @@ pub fn build_scene(
     // connectivity for step 3. Deliberately just the weld (not a full heal):
     // heal's T-junction stitching would fuse parts that merely touch, so it
     // runs only per already-separated shell in step 4 (see module docs).
+    // A triangle with a coordinate that is not a finite number has no shape;
+    // it is left out here, counted, and has no say in the tolerance.
+    let (scaled, raw_faces, unusable) = drop_non_finite_faces(scaled, raw.faces);
+    if unusable > 0 {
+        warnings.push(format!(
+            "{unusable} triangle{} had a coordinate that is not a number and {} left out, so a part may have gaps",
+            if unusable == 1 { "" } else { "s" },
+            if unusable == 1 { "was" } else { "were" },
+        ));
+    }
     let weld_tol = stl_weld_tol(&scaled);
-    let n = raw.faces.len();
+    let n = raw_faces.len();
     let no_mats = vec![NO_MATERIAL; n];
     let no_uvs: Vec<Vec<[f64; 2]>> = vec![Vec::new(); n];
     let no_holes: Vec<Vec<Vec<usize>>> = vec![Vec::new(); n];
     let (welded, old_to_new) = mesh_heal::weld_with_tol(&scaled, weld_tol);
     let (faces, face_materials, face_uvs, face_holes) =
-        mesh_heal::remap_faces(&raw.faces, &no_mats, &no_uvs, &no_holes, &old_to_new);
+        mesh_heal::remap_faces(&raw_faces, &no_mats, &no_uvs, &no_holes, &old_to_new);
+    // Collapsing a face thinner than the modeling tolerance is ordinary
+    // cleanup; losing one with real size is reported.
+    let welded_away = raw_faces
+        .iter()
+        .filter(|f| is_collapsed(f, &old_to_new) && height(f, &scaled) > kernel::tol::MAKING)
+        .count();
+    if welded_away > 0 {
+        warnings.push(format!(
+            "{welded_away} small face{} closed up when nearby points were joined and {} left out",
+            if welded_away == 1 { "" } else { "s" },
+            if welded_away == 1 { "was" } else { "were" },
+        ));
+    }
     if faces.is_empty() {
         return (empty_scene(), warnings);
     }
@@ -202,10 +232,13 @@ pub fn build_scene(
     // 5. Per healed shell: cut any residual non-manifold seam (a fin, an
     // internal partition, a pinch). NO re-weld after the cut — see module docs.
     // A CLEAN shell (split returns None) is one piece and is a candidate for
-    // hollow/cavity reconstruction (§6). A non-manifold shell splits into open
-    // pieces that are each their own leaky Object — an open piece is never a
-    // valid cavity or host, so it is emitted directly.
+    // hollow/cavity reconstruction (§6). So is a piece of a non-manifold shell
+    // that closes on its own (a box cut free of its fin), once it is turned
+    // outward: the heal could not see it closed before the cut. The other
+    // pieces are each their own leaky Object — an open piece is never a valid
+    // cavity or host, so it is emitted directly.
     let mut clean_shells: Vec<Shell> = Vec::new();
+    let mut closed_pieces: Vec<Shell> = Vec::new();
     let mut open_pieces: Vec<MeshPiece> = Vec::new();
     let mut split_piece_total = 0usize;
     let mut split_shell_count = 0usize;
@@ -221,9 +254,21 @@ pub fn build_scene(
             Some(pieces) => {
                 split_shell_count += 1;
                 split_piece_total += pieces.len();
-                for piece in pieces {
-                    if !piece.faces.is_empty() {
-                        open_pieces.push(piece);
+                for piece in pieces.into_iter().filter(|p| !p.faces.is_empty()) {
+                    // Alone, so a cavity turns outward too, as every clean
+                    // shell does; §6 decides what is a cavity.
+                    for piece in orient_pieces_outward(vec![piece]) {
+                        if is_closed_shell(&piece.faces) {
+                            closed_pieces.push(Shell {
+                                positions: piece.positions,
+                                faces: piece.faces,
+                                face_materials: piece.face_materials,
+                                face_corner_uvs: piece.face_corner_uvs,
+                                face_holes: piece.face_holes,
+                            });
+                        } else {
+                            open_pieces.push(piece);
+                        }
                     }
                 }
             }
@@ -237,6 +282,7 @@ pub fn build_scene(
 
     // 6. Reconstruct hollows: group each solid with the cavities nested
     // directly inside it (flipped inward) into ONE recipe (see module docs).
+    clean_shells.append(&mut closed_pieces);
     let assemblies = reconstruct_solids(&clean_shells);
 
     let mut recipes: Vec<MeshRecipe> = Vec::with_capacity(assemblies.len() + open_pieces.len());
@@ -328,14 +374,66 @@ fn cap_warnings(warnings: &mut Vec<String>) {
     }
 }
 
-/// Choose a weld tolerance for f32-sourced STL positions — see
-/// `STL_WELD_TOL_FACTOR`.
+/// Choose a weld tolerance for f32-sourced STL positions (all finite): their
+/// largest magnitude times [`STL_WELD_TOL_FACTOR`], but at most their span
+/// times `1e-3`, so a small part far from the origin is not welded away. Never
+/// below what float rounding alone moves a corner ([`STL_FLOAT_STEP_FACTOR`])
+/// or [`STL_WELD_TOL_FLOOR`].
 fn stl_weld_tol(positions: &[Point3]) -> f64 {
-    let max_abs = positions
-        .iter()
-        .flat_map(|p| [p.x.abs(), p.y.abs(), p.z.abs()])
-        .fold(0.0_f64, f64::max);
-    (max_abs * STL_WELD_TOL_FACTOR).max(STL_WELD_TOL_FLOOR)
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in positions {
+        for (axis, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+            lo[axis] = lo[axis].min(v);
+            hi[axis] = hi[axis].max(v);
+        }
+    }
+    let largest = |v: [f64; 3]| v.into_iter().fold(0.0_f64, f64::max);
+    let magnitude = largest([0, 1, 2].map(|i| lo[i].abs().max(hi[i].abs())));
+    let span = largest([0, 1, 2].map(|i| hi[i] - lo[i]));
+    (magnitude * STL_WELD_TOL_FACTOR)
+        .min(span * 1e-3)
+        .max(magnitude * STL_FLOAT_STEP_FACTOR)
+        .max(STL_WELD_TOL_FLOOR)
+}
+
+/// Leave out every face with a non-finite coordinate, returning the rest with
+/// their positions and how many were left out.
+fn drop_non_finite_faces(
+    positions: Vec<Point3>,
+    faces: Vec<Vec<usize>>,
+) -> (Vec<Point3>, Vec<Vec<usize>>, usize) {
+    let finite = |p: &Point3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
+    if positions.iter().all(finite) {
+        return (positions, faces, 0);
+    }
+    let mut kept_positions = Vec::with_capacity(positions.len());
+    let mut kept_faces = Vec::with_capacity(faces.len());
+    for face in &faces {
+        if face.iter().all(|&i| finite(&positions[i])) {
+            let start = kept_positions.len();
+            kept_positions.extend(face.iter().map(|&i| positions[i]));
+            kept_faces.push((start..kept_positions.len()).collect());
+        }
+    }
+    let left_out = faces.len() - kept_faces.len();
+    (kept_positions, kept_faces, left_out)
+}
+
+/// True when welding made two corners of `face` one.
+fn is_collapsed(face: &[usize], old_to_new: &[usize]) -> bool {
+    (0..face.len()).any(|i| (0..i).any(|j| old_to_new[face[i]] == old_to_new[face[j]]))
+}
+
+/// A triangle's height over its longest edge; zero when it has no edge.
+fn height(face: &[usize], positions: &[Point3]) -> f64 {
+    let [a, b, c] = [0, 1, 2].map(|k| positions[face[k]]);
+    let longest = (b - a).length().max((c - b).length()).max((a - c).length());
+    if longest > 0.0 {
+        (b - a).cross(c - a).length() / longest
+    } else {
+        0.0
+    }
 }
 
 /// Run the full heal pass on one already-separated shell (dedup two-sided,
@@ -393,8 +491,10 @@ struct Assembly {
 /// intersecting shells into a nonsense self-intersecting "watertight" solid).
 /// Sampling is bounded and evenly strided ([`CONTAINMENT_PROBE_CAP`]) so a
 /// dense hollow does not stall; a straddling shell still fails because a large
-/// fraction of its vertices fall outside. The caller has already verified
-/// `outer` is closed (winding is only meaningful there).
+/// fraction of its vertices fall outside. A shell can also leave a concave
+/// `outer` between its vertices (a bar whose ends sit in the two prongs of a
+/// U), so the caller asks [`ShellSurface::crosses`] as well. The caller has
+/// already verified `outer` is closed (winding is only meaningful there).
 fn shell_strictly_inside(inner: &Shell, outer: &Shell) -> bool {
     let n = inner.positions.len();
     if n == 0 {
@@ -429,7 +529,8 @@ fn shell_strictly_inside(inner: &Shell, outer: &Shell) -> bool {
 /// cavity) AND *every* sampled vertex of `i` tests strictly inside `j`
 /// ([`shell_strictly_inside`]) — a single-probe test would merge a shell that
 /// merely STRADDLES a curved container's boundary (the shells actually
-/// intersect) into a nonsense self-intersecting "watertight" mesh. Ambiguous
+/// intersect) into a nonsense self-intersecting "watertight" mesh — and the two
+/// surfaces do not cross ([`ShellSurface::crosses`]). Ambiguous
 /// (partly-in, partly-out) or open shells are left as their own standalone
 /// Objects — the conservative, honest result. A cheap per-axis bounding-box
 /// pre-filter gates the winding work so disjoint parts never pay for it, and a
@@ -443,6 +544,20 @@ fn reconstruct_solids(shells: &[Shell]) -> Vec<Assembly> {
         .iter()
         .map(|s| shell_signed_volume6(s).abs())
         .collect();
+
+    let surfaces: Vec<OnceCell<ShellSurface>> = shells.iter().map(|_| OnceCell::new()).collect();
+    let surface = |i: usize| {
+        surfaces[i].get_or_init(|| {
+            let s = &shells[i];
+            ShellSurface::new(
+                &s.positions,
+                s.faces.iter().enumerate().map(|(f, outer)| {
+                    let holes = s.face_holes.get(f).map(Vec::as_slice).unwrap_or(&[]);
+                    (outer.as_slice(), holes)
+                }),
+            )
+        })
+    };
 
     // parent[i] = the smallest closed shell strictly containing shell i, else None.
     let parent: Vec<Option<usize>> = (0..shells.len())
@@ -460,6 +575,7 @@ fn reconstruct_solids(shells: &[Shell]) -> Vec<Assembly> {
                         && closed[j]
                         && bbox_contains(bboxes[j], bboxes[i])
                         && shell_strictly_inside(&shells[i], &shells[j])
+                        && !surface(i).crosses(surface(j))
                 })
                 .min_by(|&a, &b| abs_vol6[a].total_cmp(&abs_vol6[b]))
         })
@@ -697,6 +813,9 @@ fn split_into_shells(
         comp_face_ids[c].push(fi);
     }
 
+    // One vertex map shared by every shell and reset after each, so the
+    // split stays linear however many shells there are.
+    let mut local_id = vec![usize::MAX; positions.len()];
     comp_face_ids
         .into_iter()
         .map(|face_ids| {
@@ -704,7 +823,7 @@ fn split_into_shells(
             let sub_holes: Vec<Vec<Vec<usize>>> =
                 face_ids.iter().map(|&fi| face_holes[fi].clone()).collect();
             let (local_positions, local_faces, local_holes) =
-                mesh_heal::compact_unused(positions, &sub_faces, &sub_holes);
+                compact_shell(positions, &sub_faces, &sub_holes, &mut local_id);
             let sub_materials: Vec<u32> = face_ids.iter().map(|&fi| face_materials[fi]).collect();
             let sub_uvs: Vec<Vec<[f64; 2]>> = face_ids
                 .iter()
@@ -760,6 +879,41 @@ impl UnionFind {
         self.parent[ra] = rb;
         self.size[rb] += self.size[ra];
     }
+}
+
+/// [`mesh_heal::compact_unused`] for one shell, with `local_id` (all
+/// `usize::MAX` on entry and again on return) as its vertex map.
+#[allow(clippy::type_complexity)]
+fn compact_shell(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    face_holes: &[Vec<Vec<usize>>],
+    local_id: &mut [usize],
+) -> (Vec<Point3>, Vec<Vec<usize>>, Vec<Vec<Vec<usize>>>) {
+    let mut kept = Vec::new();
+    let mut used = Vec::new();
+    let mut localize = |ring: &[usize]| -> Vec<usize> {
+        ring.iter()
+            .map(|&v| {
+                if local_id[v] == usize::MAX {
+                    local_id[v] = kept.len();
+                    kept.push(positions[v]);
+                    used.push(v);
+                }
+                local_id[v]
+            })
+            .collect()
+    };
+    let mut out_faces = Vec::with_capacity(faces.len());
+    let mut out_holes = Vec::with_capacity(faces.len());
+    for (face, holes) in faces.iter().zip(face_holes) {
+        out_faces.push(localize(face));
+        out_holes.push(holes.iter().map(|h| localize(h)).collect());
+    }
+    for v in used {
+        local_id[v] = usize::MAX;
+    }
+    (kept, out_faces, out_holes)
 }
 
 #[cfg(test)]
@@ -818,5 +972,20 @@ mod specs {
     fn open_triangle_is_not_closed() {
         let faces = vec![vec![0usize, 1, 2]];
         assert!(!is_closed_shell(&faces));
+    }
+
+    /// The span limit gives way to float rounding, and both to the floor.
+    #[test]
+    fn the_weld_tolerance_never_goes_below_float_rounding_or_the_floor() {
+        // Half a millimeter, a kilometer out: the span allows 5e-7, but
+        // neighboring f32 values are 6e-5 apart.
+        let far = stl_weld_tol(&[p(1000., 0., 0.), p(1000.0005, 0.0005, 0.)]);
+        let step = f64::from(1000f32.next_up()) - 1000.0;
+        assert!(far > step, "{far} is under one float step ({step})");
+        assert!(far < 0.0005, "{far} would weld the part away");
+        // A speck at the origin: every relative limit is far smaller.
+        assert_eq!(stl_weld_tol(&[p(0., 0., 0.), p(1e-6, 0., 0.)]), 1e-7);
+        // An ordinary part keeps the magnitude rule.
+        assert_eq!(stl_weld_tol(&[p(0., 0., 0.), p(1., 1., 1.)]), 1e-6);
     }
 }

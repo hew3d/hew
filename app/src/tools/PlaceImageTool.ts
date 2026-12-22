@@ -128,6 +128,8 @@ function unit(a: V3): V3 | null {
   const l = Math.hypot(a[0], a[1], a[2])
   return l < 1e-12 ? null : [a[0] / l, a[1] / l, a[2] / l]
 }
+/** The sine of the angle under which a picture's up counts as level: about 1e-4 rad. */
+const LEVEL_SINE = 1e-4
 
 /**
  * The picture's frame on the plane through `point` with normal `normal`,
@@ -139,8 +141,17 @@ export function pictureFrame(point: V3, normal: V3, viewDir: V3, up: V3, fallbac
   let n = unit(normal)
   if (n === null) return null
   if (dot(n, viewDir) > 0) n = scale(n, -1)
-  const onPlane = (w: V3) => unit(sub(w, scale(n as V3, dot(w, n as V3))))
-  const v = onPlane(up) ?? onPlane(fallbackUp)
+  const nn = n as V3
+  // Laid onto the plane, `w` is a unit vector along it; null when `w` is
+  // square to the plane, or (with `minSine`) only within that sine of it.
+  const onPlane = (w: V3, minSine = 0) => {
+    const p = sub(w, scale(nn, dot(w, nn)))
+    return Math.hypot(p[0], p[1], p[2]) < minSine ? null : unit(p)
+  }
+  // An up within about 1e-4 rad of the plane is float noise on a level face,
+  // so the green axis is used there, as for an up exactly square to it.
+  const upUnit = unit(up)
+  const v = (upUnit === null ? null : onPlane(upUnit, LEVEL_SINE)) ?? onPlane(fallbackUp)
   if (v === null) return null
   const u = unit(cross(v, n))
   if (u === null) return null

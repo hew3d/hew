@@ -583,7 +583,9 @@ impl ParseGeom for LineGeom {
 
     fn validate(res: &Geom<Self>) -> Result<()> {
         if let Some(ref data) = *res.data {
-            if res.inputs.stride * 2 * res.count != data.len() {
+            // HEW PATCH: wrapping, as in `validate_vcount`.
+            let len = res.inputs.stride.wrapping_mul(2).wrapping_mul(res.count);
+            if len != data.len() {
                 return Err("line count does not match <p> field".into());
             }
         }
@@ -723,24 +725,36 @@ impl ParseGeom for PolygonGeom {
     const NAME: &'static str = "polygons";
 
     fn parse(it: &mut ElementIter<'_>) -> Result<Self> {
-        let mut polys = parse_list("p", it, |e| {
-            Ok(PolygonHole {
-                verts: parse_array(e)?,
-                hole: vec![],
-            })
-        })?;
-        let more_polys = parse_list("ph", it, |e| {
-            let mut it = e.children().peekable();
-            let verts = parse_one("p", &mut it, parse_array)?;
-            let hole = parse_list("h", &mut it, parse_array)?;
-            if hole.is_empty() {
-                return Err(
-                    "<ph> element can only be used when at least one hole is present".into(),
-                );
+        // HEW PATCH: `<p>` and `<ph>` in any order (upstream took every `<p>`
+        // first, so a `<p>` after a `<ph>` failed the document). The plain
+        // faces are still listed ahead of the holed ones.
+        let mut polys = Vec::new();
+        let mut holed = Vec::new();
+        loop {
+            let plain = parse_list("p", it, |e| {
+                Ok(PolygonHole {
+                    verts: parse_array(e)?,
+                    hole: vec![],
+                })
+            })?;
+            let more_holed = parse_list("ph", it, |e| {
+                let mut it = e.children().peekable();
+                let verts = parse_one("p", &mut it, parse_array)?;
+                let hole = parse_list("h", &mut it, parse_array)?;
+                if hole.is_empty() {
+                    return Err(
+                        "<ph> element can only be used when at least one hole is present".into(),
+                    );
+                }
+                finish(PolygonHole { verts, hole }, it)
+            })?;
+            if plain.is_empty() && more_holed.is_empty() {
+                break;
             }
-            finish(PolygonHole { verts, hole }, it)
-        })?;
-        polys.extend(more_polys);
+            polys.extend(plain);
+            holed.extend(more_holed);
+        }
+        polys.extend(holed);
         Ok(PolygonGeom(polys))
     }
 
@@ -811,7 +825,10 @@ pub(crate) fn validate_vcount<T>(
     if count != vcount.len() {
         return Err("count does not match <vcount> field".into());
     }
-    if stride * vcount.iter().sum::<u32>() as usize != prim.len() {
+    // HEW PATCH: wrapping, as an optimized build already did; a checked one
+    // panicked on counts that overflow their sum.
+    let total = vcount.iter().fold(0u32, |a, &b| a.wrapping_add(b));
+    if stride.wrapping_mul(total as usize) != prim.len() {
         return Err("vcount does not match <p>/<v> field".into());
     }
     Ok(())
@@ -902,7 +919,9 @@ impl ParseGeom for TriangleGeom {
 
     fn validate(res: &Geom<Self>) -> Result<()> {
         if let Some(ref data) = *res.data {
-            if res.inputs.stride * 3 * res.count != data.len() {
+            // HEW PATCH: wrapping, as in `validate_vcount`.
+            let len = res.inputs.stride.wrapping_mul(3).wrapping_mul(res.count);
+            if len != data.len() {
                 return Err("triangle count does not match <p> field".into());
             }
         }

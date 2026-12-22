@@ -1513,3 +1513,317 @@ fn ingest_nests_definition_groups_5000_levels() {
 fn ingest_nests_definition_groups_100000_levels() {
     deep_definition_groups(100_000);
 }
+
+/// One 4 x 4 face with the given holes, over the outer ring 0..4 and
+/// `extra` points from index 4 up.
+fn holed_square(extra: &[(f64, f64)], holes: Vec<Vec<usize>>) -> MeshRecipe {
+    let positions = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]
+        .iter()
+        .chain(extra)
+        .map(|&(x, y)| Point3::new(x, y, 0.0))
+        .collect();
+    MeshRecipe {
+        name: "plate".to_string(),
+        positions,
+        faces: vec![vec![0, 1, 2, 3]],
+        face_materials: vec![kernel::NO_MATERIAL],
+        face_uv_frames: vec![None],
+        face_holes: vec![holes],
+        base_material: kernel::NO_MATERIAL,
+        ..Default::default()
+    }
+}
+
+/// The recipe ingested, saved and loaded again, and what the build did to
+/// its holes.
+fn reopened(recipe: MeshRecipe) -> (Document, kernel::HoleRepairs) {
+    assert_eq!(recipe.check_builds(), Ok(()));
+    let repairs = recipe.hole_repairs();
+    let scene = empty_scene(vec![ImportNode::Mesh(recipe)]);
+    let mut doc = Document::new();
+    let (report, _) = doc.ingest(scene, Vec::new()).expect("ingests");
+    assert!(report.skipped.is_empty());
+    let doc = Document::load(&doc.save()).expect("the saved document reopens");
+    (doc, repairs)
+}
+
+/// The one Object of `doc`.
+fn only_object(doc: &Document) -> &kernel::Object {
+    doc.object(doc.visible_object_ids()[0]).expect("live")
+}
+
+/// Loop count, and the vertex count.
+fn loops_and_vertices(doc: &Document) -> (usize, usize) {
+    let obj = only_object(doc);
+    (obj.loops().len(), obj.vertices().len())
+}
+
+fn repairs(joined: usize, parted: usize, faces_left_out: usize) -> kernel::HoleRepairs {
+    kernel::HoleRepairs {
+        joined,
+        parted,
+        faces_left_out,
+    }
+}
+
+#[test]
+fn a_hole_sharing_an_edge_with_its_faces_outer_ring_joins_it() {
+    let (doc, did) = reopened(holed_square(&[(1.0, 1.0)], vec![vec![1, 0, 4]]));
+    assert_eq!(loops_and_vertices(&doc), (1, 5));
+    assert_eq!(did, repairs(1, 0, 0));
+}
+
+#[test]
+fn a_hole_sharing_two_edges_with_its_faces_outer_ring_joins_it() {
+    // The corner at 1 cut off by a hole running along both its sides: the
+    // corner is in no loop any more, so it goes.
+    let (doc, did) = reopened(holed_square(&[], vec![vec![2, 1, 0]]));
+    assert_eq!(loops_and_vertices(&doc), (1, 3));
+    assert_eq!(did, repairs(1, 0, 0));
+}
+
+#[test]
+fn two_holes_of_one_face_sharing_an_edge_join() {
+    let (doc, did) = reopened(holed_square(
+        &[(1.0, 1.0), (1.0, 3.0), (3.0, 3.0), (3.0, 1.0), (3.5, 2.0)],
+        vec![vec![4, 5, 6, 7], vec![7, 6, 8]],
+    ));
+    assert_eq!(loops_and_vertices(&doc), (2, 9));
+    assert_eq!(did, repairs(1, 0, 0));
+}
+
+/// A 4 x 4 x 2 box with a prism notch cut out of its top, the notch's top
+/// edge being the whole front top edge.
+fn notched_box() -> MeshRecipe {
+    let positions = [
+        (0.0, 0.0, 2.0),
+        (4.0, 0.0, 2.0),
+        (4.0, 4.0, 2.0),
+        (0.0, 4.0, 2.0),
+        (2.0, 1.0, 2.0),
+        (0.0, 0.0, 0.0),
+        (4.0, 0.0, 0.0),
+        (4.0, 4.0, 0.0),
+        (0.0, 4.0, 0.0),
+        (0.0, 0.0, 1.0),
+        (4.0, 0.0, 1.0),
+        (2.0, 1.0, 1.0),
+    ];
+    let faces = vec![
+        vec![0, 1, 2, 3], // top, holed by the notch
+        vec![8, 7, 6, 5],
+        vec![5, 6, 10, 9],
+        vec![6, 7, 2, 1, 10],
+        vec![7, 8, 3, 2],
+        vec![8, 5, 9, 0, 3],
+        vec![9, 10, 11],
+        vec![4, 0, 9, 11],
+        vec![1, 4, 11, 10],
+    ];
+    let mut face_holes = vec![Vec::new(); faces.len()];
+    face_holes[0] = vec![vec![1, 0, 4]];
+    MeshRecipe {
+        name: "notched".to_string(),
+        positions: positions.map(|(x, y, z)| Point3::new(x, y, z)).to_vec(),
+        face_materials: vec![kernel::NO_MATERIAL; faces.len()],
+        face_uv_frames: vec![None; faces.len()],
+        faces,
+        face_holes,
+        base_material: kernel::NO_MATERIAL,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_solid_notched_along_a_whole_edge_imports_watertight() {
+    let (mut doc, did) = reopened(notched_box());
+    assert_eq!(did, repairs(1, 0, 0));
+    let obj = only_object(&doc);
+    assert_eq!(obj.watertight(), kernel::WatertightState::Watertight);
+    assert_eq!((obj.faces().len(), obj.vertices().len()), (9, 12));
+    // Nothing is left for a Mend to weld back together.
+    let id = doc.visible_object_ids()[0];
+    assert!(
+        doc.mend(id, &kernel::repair::MendPlan::all(1e-5)).is_err(),
+        "a sound solid has nothing to mend"
+    );
+}
+
+#[test]
+fn a_hole_sharing_two_separate_edges_is_built_on_points_of_its_own() {
+    // A band from the bottom side to the top one: what is left of the face
+    // is two pieces, which no one loop can bound.
+    let recipe = holed_square(&[(1.0, 2.0), (3.0, 2.0)], vec![vec![1, 0, 4, 3, 2, 5]]);
+    let (doc, did) = reopened(recipe);
+    assert_eq!(loops_and_vertices(&doc), (2, 8));
+    assert_eq!(did, repairs(0, 1, 0));
+}
+
+#[test]
+fn a_face_its_holes_cover_is_left_out() {
+    let nm = kernel::NO_MATERIAL;
+    let covers = [
+        (vec![], vec![vec![3, 2, 1, 0]]),
+        (vec![], vec![vec![2, 1, 0], vec![0, 3, 2]]),
+        (
+            vec![(2.0, 2.0)],
+            vec![vec![1, 0, 4], vec![3, 2, 4], vec![2, 1, 4], vec![0, 3, 4]],
+        ),
+    ];
+    for (extra, holes) in covers {
+        // Alone, nothing of the mesh is left to build.
+        let alone = holed_square(&extra, holes.clone());
+        assert_eq!(
+            alone.check_builds(),
+            Err(kernel::TopologyError::EmptyObject)
+        );
+        // Beside another face, that one keeps its own paint.
+        let mut recipe = holed_square(&extra, holes);
+        let first = recipe.positions.len();
+        for (x, y) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
+            recipe.positions.push(Point3::new(x, y, 5.0));
+        }
+        recipe.faces.push(vec![first, first + 1, first + 2]);
+        recipe.face_materials = vec![nm, 0];
+        recipe.extra.face_back_materials = vec![nm, 0];
+        recipe.face_uv_frames.push(None);
+        recipe.face_holes.push(Vec::new());
+        assert_eq!(recipe.hole_repairs(), repairs(0, 0, 1));
+        let mut scene = empty_scene(vec![ImportNode::Mesh(recipe)]);
+        scene.materials = vec![kernel::Material::solid(
+            "red",
+            kernel::Rgba8::rgb(255, 0, 0),
+        )];
+        let mut doc = Document::new();
+        doc.ingest(scene, Vec::new()).expect("ingests");
+        let doc = Document::load(&doc.save()).expect("the saved document reopens");
+        let obj = only_object(&doc);
+        assert_eq!((obj.faces().len(), obj.vertices().len()), (1, 3));
+        let face = obj.faces().values().next().expect("a face");
+        assert!(face.material.is_some() && face.back_material.is_some());
+    }
+}
+
+#[test]
+fn a_vertex_index_past_the_recipes_points_is_refused_beside_a_shared_hole_edge() {
+    // One hole that joins its face, one that is built on points of its own:
+    // the copies made for it are no points of the recipe.
+    let shapes = [
+        holed_square(&[(1.0, 1.0)], vec![vec![1, 0, 4]]),
+        holed_square(&[(1.0, 2.0), (3.0, 2.0)], vec![vec![1, 0, 4, 3, 2, 5]]),
+    ];
+    for shape in shapes {
+        for second in [[3, 2], [2, 1]] {
+            let mut recipe = MeshRecipe {
+                positions: shape.positions.clone(),
+                faces: shape.faces.clone(),
+                face_holes: shape.face_holes.clone(),
+                ..Default::default()
+            };
+            let index = recipe.positions.len();
+            recipe.faces.push(vec![second[0], second[1], index]);
+            recipe.face_holes.push(Vec::new());
+            assert_eq!(
+                recipe.check_builds(),
+                Err(kernel::TopologyError::InvalidVertexIndex { face: 1, index })
+            );
+        }
+    }
+}
+
+#[test]
+fn an_error_beside_a_parted_hole_names_the_recipes_own_points() {
+    // The second face runs an edge of the hole's the way the hole does.
+    let mut recipe = holed_square(&[(1.0, 2.0), (3.0, 2.0)], vec![vec![1, 0, 4, 3, 2, 5]]);
+    recipe.positions.push(Point3::new(2.0, 2.0, 3.0));
+    for _ in 0..2 {
+        recipe.faces.push(vec![1, 5, 6]);
+        recipe.face_holes.push(Vec::new());
+    }
+    let Err(kernel::TopologyError::NonManifoldEdge { from, to }) = recipe.check_builds() else {
+        panic!("an edge run twice the same way builds");
+    };
+    assert!(
+        from < 7 && to < 7,
+        "({from}, {to}) is not an edge of the recipe"
+    );
+}
+
+proptest::proptest! {
+    /// A hole along any one run of a face's edges joins it: one loop, no
+    /// point moved or invented, and exactly the area outside the hole.
+    #[test]
+    fn a_hole_along_one_run_of_edges_leaves_the_same_region(
+        n in 3usize..12,
+        run in 1usize..11,
+        start in 0usize..12,
+        turn in 0usize..13,
+        apex in (-0.2f64..0.2, -0.2f64..0.2),
+    ) {
+        proptest::prop_assume!(run < n);
+        let mut positions: Vec<Point3> = (0..n)
+            .map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                Point3::new(kernel::trig::cos(a), kernel::trig::sin(a), 0.0)
+            })
+            .collect();
+        positions.push(Point3::new(apex.0, apex.1, 0.0));
+        // The run turned round, closed through the apex.
+        let mut hole: Vec<usize> = (0..=run).rev().map(|k| (start + k) % n).collect();
+        hole.push(n);
+        let turn = turn % hole.len();
+        hole.rotate_left(turn);
+        let area = |ring: &[Point3]| -> f64 {
+            (0..ring.len())
+                .map(|k| (ring[k], ring[(k + 1) % ring.len()]))
+                .map(|(p, q)| (p.x * q.y - q.x * p.y) / 2.0)
+                .sum()
+        };
+        let of = |ids: &[usize]| ids.iter().map(|&i| positions[i]).collect::<Vec<_>>();
+        let outer: Vec<usize> = (0..n).collect();
+        let want = area(&of(&outer)) + area(&of(&hole));
+        let recipe = MeshRecipe {
+            positions: positions.clone(),
+            faces: vec![outer],
+            face_holes: vec![vec![hole]],
+            ..Default::default()
+        };
+        let (doc, did) = reopened(recipe);
+        proptest::prop_assert_eq!(did, repairs(1, 0, 0));
+        proptest::prop_assert_eq!(loops_and_vertices(&doc), (1, n + 2 - run));
+        let obj = only_object(&doc);
+        let id = obj.loops().keys().next().expect("a loop");
+        let ring: Vec<Point3> = obj.loop_positions(id).collect();
+        proptest::prop_assert!(ring.iter().all(|p| positions.contains(p)));
+        proptest::prop_assert!((area(&ring) - want).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn very_many_holes_along_one_outline_import_in_bounded_time() {
+    // Teeth along the bottom side, each touching only the outline: every join
+    // walks the whole outline.
+    let (n, points) = (300, 10_000);
+    let mut positions: Vec<Point3> = (0..=points)
+        .map(|i| Point3::new(i as f64, 0.0, 0.0))
+        .collect();
+    positions.push(Point3::new(points as f64, 9.0, 0.0));
+    positions.push(Point3::new(0.0, 9.0, 0.0));
+    let outer = (0..positions.len()).collect();
+    let mut holes = Vec::new();
+    for i in 0..n {
+        holes.push(vec![2 * i + 1, 2 * i, positions.len()]);
+        positions.push(Point3::new(2.0 * i as f64 + 0.5, 1.0, 0.0));
+    }
+    let recipe = MeshRecipe {
+        positions,
+        faces: vec![outer],
+        face_holes: vec![holes],
+        ..Default::default()
+    };
+    // What the limit left unjoined is built on points of its own: every hole
+    // is accounted for.
+    let (_, did) = reopened(recipe);
+    assert!(did.joined > 0 && did.parted > 0, "{did:?}");
+    assert_eq!(did.joined + did.parted, n);
+}

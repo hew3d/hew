@@ -9,6 +9,7 @@ kernel.workspace = true
 mesh-heal.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 kernel.workspace = true
 tessellate.workspace = true
 tracing.workspace = true

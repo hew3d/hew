@@ -9,11 +9,13 @@
 //!
 //! No I/O; all external data passes in through `dae_bytes` and `images`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use dae_parser::{Document as DaeDoc, Geometry, Node, ParseLibrary, Source, VisualScene};
 use kernel::{ImportNode, ImportScene, MeshRecipe, Point3, Transform, UvFrame, Vec3};
 
+use crate::heal::holes::RingsDrawnTwice;
+use crate::heal::placement::LostPlacements;
 use crate::heal::{heal_mesh_reported, world_transform};
 use crate::material::build_material_table;
 use crate::meta::decode_meta;
@@ -41,7 +43,16 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
     let mut warnings = SplitWarnings::default();
 
     // ── Asset: unit scale + up-axis ────────────────────────────────────────
-    let unit_meter = doc.asset.unit.meter; // f32
+    let mut unit_meter = doc.asset.unit.meter; // f32
+    // A unit that is no length (zero, negative, infinite) would flatten or
+    // mirror the whole model: read it as the default and say so.
+    if !(unit_meter.is_finite() && unit_meter > 0.0) {
+        warnings.messages_unit.push(format!(
+            "the file gives its unit as {unit_meter} meters, which is not a usable length; \
+             it was read as 1 meter"
+        ));
+        unit_meter = 1.0;
+    }
     let up_axis = doc.asset.up_axis.to_str(); // "Y_UP" | "Z_UP" | "X_UP"
     let world_tf = world_transform(unit_meter, up_axis);
 
@@ -58,6 +69,8 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
     // node-id → Node (cloned for shared access), plus the ids in document
     // order (HashMap iteration order is randomized per process).
     let (lib_node_order, lib_nodes) = build_lib_node_map(&doc);
+    warnings.library_ids = lib_nodes.keys().cloned().collect();
+    warnings.scene_ids = scene_node_ids(&doc);
 
     // ── Build DefRecipes from library_nodes ────────────────────────────────
     // A library node becomes a ComponentDef; any instance_node in the visual
@@ -131,10 +144,14 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
         geo: None,
     };
 
+    let left_out = warnings.left_out_messages();
     let SplitWarnings {
+        messages_unit,
         messages,
         vanished_messages,
         rings_messages,
+        mut stray_hole_messages,
+        lost_placements,
         ..
     } = warnings;
     let mut warnings = messages;
@@ -143,6 +160,12 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
     // into the non-manifold aggregate.
     warnings.extend(vanished_messages);
     warnings.extend(rings_messages);
+    cap_stray_hole_warnings(&mut stray_hole_messages);
+    warnings.extend(stray_hole_messages);
+    warnings.extend(lost_placements.warnings());
+    warnings.extend(left_out);
+    warnings.extend(messages_unit);
+    warnings.extend(mesh_heal::holes::hole_repair_notes(&scene));
     Ok(DaeScene {
         scene,
         textures_missing,
@@ -167,8 +190,28 @@ struct RawMesh {
     face_holes: Vec<Vec<Vec<usize>>>, // parallel to faces
 }
 
-fn build_geometry_map(doc: &DaeDoc) -> HashMap<String, Vec<RawMesh>> {
-    let mut map: HashMap<String, Vec<RawMesh>> = HashMap::new();
+/// One `<geometry>`: its mesh, and what of it could not be read.
+#[derive(Default)]
+struct RawGeometry {
+    meshes: Vec<RawMesh>,
+    name: String,
+    lost: Lost,
+}
+
+/// What a geometry holds that does not come in.
+#[derive(Default)]
+struct Lost {
+    /// Faces and holes naming a vertex the mesh does not have.
+    faces: usize,
+    holes: usize,
+    /// Line segments and line strips.
+    lines: usize,
+    /// The geometry is a spline or a convex hull, not a mesh.
+    not_a_mesh: bool,
+}
+
+fn build_geometry_map(doc: &DaeDoc) -> HashMap<String, RawGeometry> {
+    let mut map: HashMap<String, RawGeometry> = HashMap::new();
 
     for lib_elem in &doc.library {
         let Some(lib) = Geometry::extract_element(lib_elem) else {
@@ -176,19 +219,22 @@ fn build_geometry_map(doc: &DaeDoc) -> HashMap<String, Vec<RawMesh>> {
         };
         for geom in &lib.items {
             let Some(geom_id) = &geom.id else { continue };
-            let Some(mesh) = geom.element.as_mesh() else {
-                continue;
+            let mut raw = RawGeometry {
+                name: geom.name.clone().unwrap_or_else(|| geom_id.clone()),
+                ..Default::default()
             };
-
-            let raw_meshes = extract_raw_meshes(mesh);
-            map.insert(geom_id.clone(), raw_meshes);
+            match geom.element.as_mesh() {
+                Some(mesh) => raw.meshes = extract_raw_meshes(mesh, &mut raw.lost),
+                None => raw.lost.not_a_mesh = true,
+            }
+            map.insert(geom_id.clone(), raw);
         }
     }
 
     map
 }
 
-fn extract_raw_meshes(mesh: &dae_parser::Mesh) -> Vec<RawMesh> {
+fn extract_raw_meshes(mesh: &dae_parser::Mesh, lost: &mut Lost) -> Vec<RawMesh> {
     // Find the POSITION source via the vertices element.
     let positions = extract_positions(mesh);
 
@@ -200,14 +246,14 @@ fn extract_raw_meshes(mesh: &dae_parser::Mesh) -> Vec<RawMesh> {
     //
     // Strategy: collect all polygon primitive groups into one merged RawMesh,
     // carrying a parallel per-face material-symbol list. <lines> groups are
-    // ignored (unsupported for solid import).
+    // counted and reported (unsupported for solid import).
     let mut merged_faces: Vec<Vec<usize>> = Vec::new();
     let mut merged_face_mat_syms: Vec<String> = Vec::new();
     let mut merged_face_corner_uvs: Vec<Vec<[f64; 2]>> = Vec::new();
     let mut merged_face_holes: Vec<Vec<Vec<usize>>> = Vec::new();
 
     for prim in &mesh.elements {
-        let raw = extract_primitive(prim, &positions, mesh);
+        let raw = extract_primitive(prim, &positions, mesh, lost);
         if let Some(r) = raw {
             merged_faces.extend(r.faces);
             merged_face_mat_syms.extend(r.face_material_symbols);
@@ -273,8 +319,9 @@ fn extract_xyz_from_source(source: &Source) -> Vec<Point3> {
 
     let mut positions = Vec::with_capacity(count);
     for i in 0..count {
-        let base = offset + i * stride;
-        if base + 2 < floats.len() {
+        // `offset` and `stride` are the file's own numbers.
+        let base = i.saturating_mul(stride).saturating_add(offset);
+        if base.saturating_add(2) < floats.len() {
             positions.push(Point3::new(
                 floats[base] as f64,
                 floats[base + 1] as f64,
@@ -294,13 +341,89 @@ fn extract_primitive(
     prim: &dae_parser::Primitive,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    lost: &mut Lost,
 ) -> Option<RawMesh> {
     match prim {
-        dae_parser::Primitive::Triangles(tris) => extract_triangles(tris, positions, mesh),
-        dae_parser::Primitive::PolyList(pl) => extract_polylist(pl, positions, mesh),
-        dae_parser::Primitive::Polygons(polys) => extract_polygons(polys, positions, mesh),
-        _ => None, // Lines, strips, fans etc. — unsupported for solid import
+        dae_parser::Primitive::Triangles(tris) => extract_triangles(
+            tris.data.prim.as_deref()?,
+            tris.count,
+            &tris.inputs,
+            tris.material.as_deref(),
+            positions,
+            mesh,
+            lost,
+        ),
+        dae_parser::Primitive::PolyList(pl) => extract_polylist(pl, positions, mesh, lost),
+        dae_parser::Primitive::Polygons(polys) => extract_polygons(polys, positions, mesh, lost),
+        dae_parser::Primitive::TriStrips(strips) => extract_runs(
+            &strips.data.prim,
+            // Every other triangle of a strip is wound the other way.
+            |i| {
+                if i % 2 == 0 {
+                    [i, i + 1, i + 2]
+                } else {
+                    [i + 1, i, i + 2]
+                }
+            },
+            &strips.inputs,
+            strips.material.as_deref(),
+            positions,
+            mesh,
+            lost,
+        ),
+        dae_parser::Primitive::TriFans(fans) => extract_runs(
+            &fans.data.prim,
+            |i| [0, i + 1, i + 2],
+            &fans.inputs,
+            fans.material.as_deref(),
+            positions,
+            mesh,
+            lost,
+        ),
+        dae_parser::Primitive::Lines(lines) => {
+            let indices = lines.data.prim.as_ref().map_or(0, |p| p.len());
+            lost.lines += indices / lines.inputs.stride.saturating_mul(2).max(1);
+            None
+        }
+        dae_parser::Primitive::LineStrips(strips) => {
+            lost.lines += strips.data.prim.len();
+            None
+        }
     }
+}
+
+/// Strips and fans, written out as the triangles they stand for. `corners`
+/// gives triangle `i`'s three corners within one run. A triangle naming a
+/// vertex twice only joins two stretches of a run and is no face.
+fn extract_runs(
+    runs: &[Box<[u32]>],
+    corners: impl Fn(usize) -> [usize; 3],
+    inputs: &dae_parser::InputList,
+    material: Option<&str>,
+    positions: &[Point3],
+    mesh: &dae_parser::Mesh,
+    lost: &mut Lost,
+) -> Option<RawMesh> {
+    let vertex_offset = find_vertex_offset(inputs)?;
+    let stride = inputs.stride;
+    if stride == 0 || vertex_offset >= stride {
+        return None;
+    }
+    let mut prim: Vec<u32> = Vec::new();
+    for run in runs {
+        for i in 0..(run.len() / stride).saturating_sub(2) {
+            let tri = corners(i);
+            let [a, b, c] = tri.map(|k| run[k * stride + vertex_offset]);
+            if a == b || b == c || c == a {
+                continue;
+            }
+            for k in tri {
+                prim.extend_from_slice(&run[k * stride..(k + 1) * stride]);
+            }
+        }
+    }
+    let count = prim.len() / stride / 3;
+    extract_triangles(&prim, count, inputs, material, positions, mesh, lost)
 }
 
 fn find_vertex_offset(inputs: &dae_parser::InputList) -> Option<usize> {
@@ -354,8 +477,8 @@ fn extract_uv2_from_source(source: &dae_parser::Source) -> Vec<[f64; 2]> {
     let count = source.accessor.count.min(floats.len() / stride + 1);
     let mut uvs = Vec::with_capacity(count);
     for i in 0..count {
-        let base = offset + i * stride;
-        if base + 1 < floats.len() {
+        let base = i.saturating_mul(stride).saturating_add(offset);
+        if base.saturating_add(1) < floats.len() {
             uvs.push([floats[base] as f64, floats[base + 1] as f64]);
         } else {
             break;
@@ -365,17 +488,20 @@ fn extract_uv2_from_source(source: &dae_parser::Source) -> Vec<[f64; 2]> {
 }
 
 fn extract_triangles(
-    tris: &dae_parser::Triangles,
+    prim_data: &[u32],
+    declared: usize,
+    inputs: &dae_parser::InputList,
+    material: Option<&str>,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    lost: &mut Lost,
 ) -> Option<RawMesh> {
-    let prim_data = tris.data.prim.as_deref()?;
-    let vertex_offset = find_vertex_offset(&tris.inputs)?;
-    let stride = tris.inputs.stride;
-    let mat_symbol = tris.material.clone().unwrap_or_default();
+    let vertex_offset = find_vertex_offset(inputs)?;
+    let stride = inputs.stride;
+    let mat_symbol = material.unwrap_or_default().to_string();
 
     // Optional TEXCOORD source.
-    let tc_info = find_texcoord_source(&tris.inputs, mesh);
+    let tc_info = find_texcoord_source(inputs, mesh);
 
     let mut faces = Vec::new();
     let mut face_mat_syms = Vec::new();
@@ -386,22 +512,24 @@ fn extract_triangles(
     // multi-billion-iteration loop (and, when `stride` is degenerate, unbounded
     // duplicate-face growth) — a CPU/memory-amplification DoS. Valid files
     // declare a count that matches the data, so this never drops real faces.
-    let num_tris = tris.count.min(prim_data.len() / (3 * stride.max(1)) + 1);
+    let num_tris = declared.min(prim_data.len() / stride.max(1).saturating_mul(3) + 1);
 
     for t in 0..num_tris {
-        let base = t * 3 * stride;
+        // The stride is the file's own number, and `usize` is 32 bits on wasm.
+        let base = t.saturating_mul(3).saturating_mul(stride);
         let mut face = Vec::with_capacity(3);
         let mut corner_uvs: Vec<[f64; 2]> = Vec::new();
         let mut ok = true;
-        for v in 0..3 {
-            let idx = base + v * stride + vertex_offset;
+        for v in 0..3usize {
+            let corner = base.saturating_add(v.saturating_mul(stride));
+            let idx = corner.saturating_add(vertex_offset);
             if idx < prim_data.len() {
                 let vi = prim_data[idx] as usize;
                 if vi < positions.len() {
                     face.push(vi);
                     // Extract texcoord for this corner.
                     if let Some((tc_offset, ref tc_data)) = tc_info {
-                        let tc_idx = base + v * stride + tc_offset;
+                        let tc_idx = corner.saturating_add(tc_offset);
                         if tc_idx < prim_data.len() {
                             let tci = prim_data[tc_idx] as usize;
                             if tci < tc_data.len() {
@@ -414,6 +542,7 @@ fn extract_triangles(
                         }
                     }
                 } else {
+                    lost.faces += 1;
                     ok = false;
                     break;
                 }
@@ -449,6 +578,7 @@ fn extract_polylist(
     pl: &dae_parser::PolyList,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    lost: &mut Lost,
 ) -> Option<RawMesh> {
     let vertex_offset = find_vertex_offset(&pl.inputs)?;
     let stride = pl.inputs.stride;
@@ -477,15 +607,16 @@ fn extract_polylist(
         let mut face = Vec::with_capacity(vc);
         let mut corner_uvs: Vec<[f64; 2]> = Vec::new();
         let mut ok = true;
+        let mut past_the_vertices = false;
         for _ in 0..vc {
-            let idx = prim_idx + vertex_offset;
+            let idx = prim_idx.saturating_add(vertex_offset);
             if idx < prim_data.len() {
                 let vi = prim_data[idx] as usize;
                 if vi < positions.len() {
                     face.push(vi);
                     // Extract texcoord for this corner.
                     if let Some((tc_offset, ref tc_data)) = tc_info {
-                        let tc_idx = prim_idx + tc_offset;
+                        let tc_idx = prim_idx.saturating_add(tc_offset);
                         if tc_idx < prim_data.len() {
                             let tci = prim_data[tc_idx] as usize;
                             if tci < tc_data.len() {
@@ -498,13 +629,15 @@ fn extract_polylist(
                         }
                     }
                 } else {
+                    past_the_vertices = true;
                     ok = false;
                 }
             } else {
                 ok = false;
             }
-            prim_idx += stride;
+            prim_idx = prim_idx.saturating_add(stride);
         }
+        lost.faces += usize::from(past_the_vertices);
         if ok && face.len() >= 3 {
             faces.push(face);
             face_mat_syms.push(mat_symbol.clone());
@@ -532,6 +665,7 @@ fn extract_polygons(
     polys: &dae_parser::Polygons,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    lost: &mut Lost,
 ) -> Option<RawMesh> {
     let vertex_offset = find_vertex_offset(&polys.inputs)?;
     let stride = polys.inputs.stride;
@@ -564,7 +698,7 @@ fn extract_polygons(
                     face.push(vi);
                     // Extract texcoord for this corner.
                     if let Some((tc_offset, ref tc_data)) = tc_info {
-                        let tc_idx = base + tc_offset;
+                        let tc_idx = base.saturating_add(tc_offset);
                         if tc_idx < prim.len() {
                             let tci = prim[tc_idx] as usize;
                             if tci < tc_data.len() {
@@ -577,6 +711,7 @@ fn extract_polygons(
                         }
                     }
                 } else {
+                    lost.faces += 1;
                     ok = false;
                     break;
                 }
@@ -610,6 +745,7 @@ fn extract_polygons(
                         if vi < positions.len() {
                             hole_loop.push(vi);
                         } else {
+                            lost.holes += 1;
                             hole_ok = false;
                             break;
                         }
@@ -642,6 +778,9 @@ fn extract_polygons(
 /// map. The ordered list drives def building so imported defs (and their
 /// split warnings) come out in the order the nodes appear in the file rather
 /// than in randomized `HashMap` iteration order.
+///
+/// A node nested inside a library node can be placed by name too; it gets a
+/// definition only when an `<instance_node>` asks for it.
 fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, &Node>) {
     let mut order = Vec::new();
     let mut map = HashMap::new();
@@ -657,7 +796,58 @@ fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, &Node>) {
             }
         }
     }
+
+    let placed = placed_node_ids(doc);
+    let mut open: Vec<&Node> = Vec::new();
+    for lib_elem in &doc.library {
+        if let Some(lib) = dae_parser::Node::extract_element(lib_elem) {
+            open.extend(lib.items.iter().rev().flat_map(|n| n.children.iter().rev()));
+        }
+    }
+    while let Some(node) = open.pop() {
+        if let Some(id) = &node.id
+            && placed.contains(id.as_str())
+            && !map.contains_key(id)
+        {
+            map.insert(id.clone(), node);
+            order.push(id.clone());
+        }
+        open.extend(node.children.iter().rev());
+    }
     (order, map)
+}
+
+/// The id of every node in the visual scene.
+fn scene_node_ids(doc: &DaeDoc) -> HashSet<String> {
+    let mut open: Vec<&Node> = doc
+        .get_visual_scene()
+        .map(|vs| vs.nodes.iter().collect())
+        .unwrap_or_default();
+    let mut ids = HashSet::new();
+    while let Some(node) = open.pop() {
+        ids.extend(node.id.clone());
+        open.extend(node.children.iter());
+    }
+    ids
+}
+
+/// Every node id an `<instance_node>` anywhere in the file names.
+fn placed_node_ids(doc: &DaeDoc) -> HashSet<&str> {
+    let mut open: Vec<&Node> = Vec::new();
+    for lib_elem in &doc.library {
+        if let Some(lib) = dae_parser::Node::extract_element(lib_elem) {
+            open.extend(lib.items.iter());
+        }
+    }
+    if let Some(vs) = doc.get_visual_scene() {
+        open.extend(vs.nodes.iter());
+    }
+    let mut placed = HashSet::new();
+    while let Some(node) = open.pop() {
+        placed.extend(node.instance_node.iter().map(|i| url_as_str(&i.url)));
+        open.extend(node.children.iter());
+    }
+    placed
 }
 
 // ── Non-manifold split (shared by world meshes and def meshes) ───────────────
@@ -667,6 +857,11 @@ fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, &Node>) {
 /// nobody. Past the cap the remainder aggregates into one line (mirrors
 /// skp-import's desync aggregation).
 const SPLIT_DETAIL_CAP: usize = 8;
+
+/// The most holes one face may have for overlaps among them to be settled.
+/// Settling costs about the cube of the count; a face past this is left as it
+/// is, and reported.
+const MAX_HOLES_TO_SETTLE: usize = 512;
 
 /// Non-manifold split warnings, deduplicated by COLLADA geometry id: the same
 /// geometry heals (and splits) once per placement — per `<instance_geometry>`
@@ -689,9 +884,240 @@ struct SplitWarnings {
     /// Reports of faces removed as one outline drawn twice (same wording as
     /// the `.skp` import).
     rings_messages: Vec<String>,
+    /// Geometry ids already reported for a hole reaching outside its face.
+    warned_stray_holes: HashSet<String>,
+    /// Geometry ids already reported for overlapping holes.
+    warned_overlaps: HashSet<String>,
+    /// Geometry ids already reported for a face with too many holes to check.
+    warned_unchecked: HashSet<String>,
+    /// Reports of those holes.
+    stray_hole_messages: Vec<String>,
+    /// Component placements left out for a pose nothing can use.
+    lost_placements: LostPlacements,
+    /// The unit, when the file's was unusable.
+    messages_unit: Vec<String>,
+    /// Ids of the library nodes that can be placed.
+    library_ids: HashSet<String>,
+    /// Ids of the visual scene's own nodes.
+    scene_ids: HashSet<String>,
+    /// Scene nodes an `<instance_node>` asked to have placed again.
+    unrepeated: BTreeSet<String>,
+    /// Geometry ids already looked at for what they lose.
+    seen_geoms: HashSet<String>,
+    /// Faces too small to build, per geometry id already reported.
+    warned_tiny: HashSet<String>,
+    /// Per geometry: what it holds that did not come in.
+    lost_messages: Vec<String>,
+    lines: usize,
+    /// Referenced names that lead nowhere, and controllers, sorted.
+    missing: BTreeSet<String>,
+    not_meshes: BTreeSet<String>,
+    controllers: BTreeSet<String>,
 }
 
 impl SplitWarnings {
+    /// Report what a placed geometry holds that does not come in, once per
+    /// geometry id.
+    fn note_geometry(&mut self, geom_id: &str, geom: &RawGeometry) {
+        if !self.seen_geoms.insert(geom_id.to_string()) {
+            return;
+        }
+        let Lost {
+            faces,
+            holes,
+            lines,
+            not_a_mesh,
+        } = geom.lost;
+        let name = &geom.name;
+        self.lines = self.lines.saturating_add(lines);
+        if not_a_mesh {
+            self.not_meshes.insert(name.clone());
+        }
+        if faces > 0 {
+            self.lost_messages.push(format!(
+                "'{name}' had {faces} face{} naming points the file does not hold; {} left out",
+                if faces == 1 { "" } else { "s" },
+                if faces == 1 { "it was" } else { "they were" },
+            ));
+        }
+        if holes > 0 {
+            self.lost_messages.push(format!(
+                "'{name}' had {holes} hole{} naming points the file does not hold; {} left \
+                 out, so the face is solid there",
+                if holes == 1 { "" } else { "s" },
+                if holes == 1 { "it was" } else { "they were" },
+            ));
+        }
+    }
+
+    /// Report the faces the heal pass dropped for having no area to speak of,
+    /// once per geometry id.
+    fn note_tiny_faces(&mut self, geom_id: &str, name: &str, dropped: usize) {
+        if dropped == 0 || !self.warned_tiny.insert(geom_id.to_string()) {
+            return;
+        }
+        self.lost_messages.push(format!(
+            "'{name}' had {dropped} face{} too small to build; {} left out",
+            if dropped == 1 { "" } else { "s" },
+            if dropped == 1 { "it was" } else { "they were" },
+        ));
+    }
+
+    /// Settle faces whose holes overlap, which would otherwise cost the whole
+    /// mesh: a hole drawn twice keeps one copy, any other overlap leaves the
+    /// face out. The same treatment, and words, as the `.skp` import.
+    #[allow(clippy::too_many_arguments)]
+    fn settle_overlapping_holes(
+        &mut self,
+        geom_id: &str,
+        name: &str,
+        positions: &[Point3],
+        faces: &mut Vec<Vec<usize>>,
+        face_materials: &mut Vec<u32>,
+        corner_uvs: &mut Vec<Vec<[f64; 2]>>,
+        face_holes: &mut Vec<Vec<Vec<usize>>>,
+    ) -> bool {
+        let (out, unchecked) = mesh_heal::holes::resolve_overlapping_holes_up_to(
+            positions,
+            faces,
+            face_holes,
+            MAX_HOLES_TO_SETTLE,
+        );
+        let mesh = if name.is_empty() {
+            "unnamed mesh"
+        } else {
+            name
+        };
+        if unchecked > 0 && self.warned_unchecked.insert(geom_id.to_string()) {
+            self.lost_messages.push(format!(
+                "'{mesh}' had {unchecked} face{} with more than {MAX_HOLES_TO_SETTLE} holes, \
+                 which were not checked for holes that overlap",
+                if unchecked == 1 { "" } else { "s" },
+            ));
+        }
+        if out.is_empty() {
+            return false;
+        }
+        for &i in out.faces_left_out.iter().rev() {
+            faces.remove(i);
+            face_materials.remove(i);
+            corner_uvs.remove(i);
+            face_holes.remove(i);
+        }
+        if self.warned_overlaps.insert(geom_id.to_string()) {
+            let n = out.duplicates_dropped;
+            if n > 0 {
+                self.lost_messages.push(format!(
+                    "'{mesh}' had {n} hole{} drawn twice, a hair apart, in the same face; \
+                     the extra cop{} left out",
+                    if n == 1 { "" } else { "s" },
+                    if n == 1 { "y was" } else { "ies were" },
+                ));
+            }
+            let n = out.faces_left_out.len();
+            if n > 0 {
+                self.lost_messages.push(format!(
+                    "'{mesh}' had {n} face{} whose holes overlap each other; {} left out, \
+                     so the shape may be open there",
+                    if n == 1 { "" } else { "s" },
+                    if n == 1 { "it was" } else { "they were" },
+                ));
+            }
+        }
+        true
+    }
+
+    /// Everything left out that is reported in a line per geometry or kind.
+    fn left_out_messages(&mut self) -> Vec<String> {
+        let mut out = std::mem::take(&mut self.lost_messages);
+        if out.len() > SPLIT_DETAIL_CAP {
+            let extra = out.len() - SPLIT_DETAIL_CAP;
+            out.truncate(SPLIT_DETAIL_CAP);
+            out.push(format!("{extra} more notes like these were not listed"));
+        }
+        if self.lines > 0 {
+            out.push(format!(
+                "{} line{} not part of any face {} left out",
+                self.lines,
+                if self.lines == 1 { "" } else { "s" },
+                if self.lines == 1 { "was" } else { "were" },
+            ));
+        }
+        let some = |set: &BTreeSet<String>| {
+            let quoted: Vec<String> = set.iter().take(3).map(|n| format!("'{n}'")).collect();
+            let mut names = quoted.join(", ");
+            if set.len() > 3 {
+                names.push_str(", ...");
+            }
+            names
+        };
+        if !self.missing.is_empty() {
+            out.push(format!(
+                "parts the file refers to but does not hold were left out: {}",
+                some(&self.missing)
+            ));
+        }
+        if !self.unrepeated.is_empty() {
+            out.push(format!(
+                "repeats of parts of the scene itself were left out: {}; only parts in the \
+                 file's component library can be placed again",
+                some(&self.unrepeated)
+            ));
+        }
+        if !self.not_meshes.is_empty() {
+            out.push(format!(
+                "shapes that are not meshes (curves or hulls) were left out: {}",
+                some(&self.not_meshes)
+            ));
+        }
+        if !self.controllers.is_empty() {
+            out.push(format!(
+                "rigged or morphed meshes were left out: {}; export them with the pose \
+                 applied to bring them in",
+                some(&self.controllers)
+            ));
+        }
+        out
+    }
+
+    /// Record an `<instance_node>` naming a node that cannot be placed.
+    fn note_unplaceable(&mut self, id: &str) {
+        if self.scene_ids.contains(id) {
+            self.unrepeated.insert(id.to_string());
+        } else {
+            self.missing.insert(id.to_string());
+        }
+    }
+
+    fn note_controllers(&mut self, node: &Node) {
+        for c in &node.instance_controller {
+            self.controllers.insert(url_as_str(&c.url).to_string());
+        }
+    }
+    /// Report the holes left out for reaching outside their faces (rule 4),
+    /// once per geometry id.
+    fn note_stray_holes(&mut self, geom_id: &str, name: &str, dropped: usize) {
+        if dropped == 0 || !self.warned_stray_holes.insert(geom_id.to_string()) {
+            return;
+        }
+        let mesh = if name.is_empty() {
+            "unnamed mesh"
+        } else {
+            name
+        };
+        self.stray_hole_messages.push(if dropped == 1 {
+            format!(
+                "'{mesh}' had 1 hole reaching outside its face; the hole was left out, \
+                 so the face is solid there"
+            )
+        } else {
+            format!(
+                "'{mesh}' had {dropped} holes reaching outside their faces; the holes were \
+                 left out, so the faces are solid there"
+            )
+        });
+    }
+
     /// Report the faces the heal pass removed as one outline drawn twice
     /// (rule 4), once per geometry id, in the words the `.skp` import uses.
     fn note_rings_drawn_twice(
@@ -777,6 +1203,17 @@ fn cap_split_warnings(warnings: &mut Vec<String>) {
     }
 }
 
+fn cap_stray_hole_warnings(warnings: &mut Vec<String>) {
+    if warnings.len() > SPLIT_DETAIL_CAP {
+        let extra = warnings.len() - SPLIT_DETAIL_CAP;
+        warnings.truncate(SPLIT_DETAIL_CAP);
+        warnings.push(format!(
+            "{extra} more mesh{} had holes reaching outside their faces left out",
+            if extra == 1 { "" } else { "es" },
+        ));
+    }
+}
+
 /// Healed (or split-piece) parallel arrays -> a `MeshRecipe`, fitting the
 /// per-face affine UV frames from the corner UVs.
 fn recipe_from_arrays(
@@ -813,6 +1250,32 @@ fn recipe_from_arrays(
     }
 }
 
+/// Heal one mesh under the transform baked into it. A mirroring transform
+/// leaves every loop winding about its face's back, so the faces are turned
+/// over first and their fronts stay fronts.
+#[allow(clippy::type_complexity)]
+fn heal_placed(
+    raw: &RawMesh,
+    face_mats: &[u32],
+    bake: &Transform,
+) -> (
+    Vec<Point3>,
+    Vec<Vec<usize>>,
+    Vec<u32>,
+    Vec<Vec<[f64; 2]>>,
+    Vec<Vec<Vec<usize>>>,
+    RingsDrawnTwice,
+    usize,
+) {
+    let turned = (bake.determinant() < 0.0)
+        .then(|| mesh_heal::reverse_winding(&raw.faces, &raw.face_corner_uvs, &raw.face_holes));
+    let (faces, uvs, holes) = match &turned {
+        Some((faces, uvs, holes)) => (faces, uvs, holes),
+        None => (&raw.faces, &raw.face_corner_uvs, &raw.face_holes),
+    };
+    heal_mesh_reported(&raw.positions, faces, face_mats, uvs, holes, bake)
+}
+
 /// Healed arrays -> one or more `MeshRecipe`s. Usually one. A NON-MANIFOLD
 /// mesh (which `from_polygons` would reject whole) is decomposed by
 /// [`mesh_heal::split::split_non_manifold`] into several open-shell recipes —
@@ -826,12 +1289,37 @@ fn recipes_from_healed(
     geom_id: &str,
     positions: Vec<Point3>,
     faces: Vec<Vec<usize>>,
-    face_materials: Vec<u32>,
-    corner_uvs: Vec<Vec<[f64; 2]>>,
-    face_holes: Vec<Vec<Vec<usize>>>,
+    mut face_materials: Vec<u32>,
+    mut corner_uvs: Vec<Vec<[f64; 2]>>,
+    mut face_holes: Vec<Vec<Vec<usize>>>,
     tags: Vec<Vec<String>>,
     warnings: &mut SplitWarnings,
 ) -> Vec<MeshRecipe> {
+    let mut faces = faces;
+    // A hole reaching outside its face builds, but the saved document does
+    // not reopen: the hole goes, the face stays.
+    let stray = mesh_heal::holes::drop_holes_leaving_faces(&positions, &faces, &mut face_holes);
+    warnings.note_stray_holes(geom_id, &name, stray);
+    let overlapped = warnings.settle_overlapping_holes(
+        geom_id,
+        &name,
+        &positions,
+        &mut faces,
+        &mut face_materials,
+        &mut corner_uvs,
+        &mut face_holes,
+    );
+    let (positions, faces, face_holes) = if stray > 0 || overlapped {
+        mesh_heal::compact_unused(&positions, &faces, &face_holes)
+    } else {
+        (positions, faces, face_holes)
+    };
+    // Every face left out for its holes: the hole report has said so, and an
+    // empty recipe would only be counted again as a skipped object.
+    if faces.is_empty() {
+        return Vec::new();
+    }
+
     if let Some(pieces) = mesh_heal::split::split_non_manifold(
         &positions,
         &faces,
@@ -854,7 +1342,9 @@ fn recipes_from_healed(
                 if pieces.len() == 1 { "" } else { "s" },
             ));
         }
-        return pieces
+        // A piece that closes on its own faces outward, as a whole mesh that
+        // closes does: the heal could not see it closed before the cut.
+        return mesh_heal::split::orient_pieces_outward(pieces)
             .into_iter()
             .map(|piece| {
                 recipe_from_arrays(
@@ -885,7 +1375,7 @@ fn recipes_from_healed(
 
 fn walk_visual_scene(
     vs: &VisualScene,
-    geom_map: &HashMap<String, Vec<RawMesh>>,
+    geom_map: &HashMap<String, RawGeometry>,
     id_to_dense: &HashMap<String, u32>,
     world_tf: &Transform,
     lib_node_to_def_idx: &HashMap<String, usize>,
@@ -977,7 +1467,7 @@ fn convert_node(
     node: &Node,
     acc: &Transform, // accumulated COLLADA-unit transform (no world_tf)
     world_tf: &Transform,
-    geom_map: &HashMap<String, Vec<RawMesh>>,
+    geom_map: &HashMap<String, RawGeometry>,
     id_to_dense: &HashMap<String, u32>,
     lib_node_to_def_idx: &HashMap<String, usize>,
     warnings: &mut SplitWarnings,
@@ -1066,7 +1556,7 @@ fn own_nodes(
     node: &Node,
     acc: &Transform,
     world_tf: &Transform,
-    geom_map: &HashMap<String, Vec<RawMesh>>,
+    geom_map: &HashMap<String, RawGeometry>,
     id_to_dense: &HashMap<String, u32>,
     lib_node_to_def_idx: &HashMap<String, usize>,
     warnings: &mut SplitWarnings,
@@ -1081,13 +1571,18 @@ fn own_nodes(
     // Collect geometry instances into direct mesh nodes.
     let mut mesh_nodes: Vec<ImportNode> = Vec::new();
 
+    warnings.note_controllers(node);
     for ig in &node.instance_geometry {
         let geom_id = url_as_str(&ig.url).to_string();
-        if let Some(raw_meshes) = geom_map.get(&geom_id) {
+        if !geom_map.contains_key(&geom_id) {
+            warnings.missing.insert(geom_id.clone());
+        }
+        if let Some(geom) = geom_map.get(&geom_id) {
+            warnings.note_geometry(&geom_id, geom);
             // Build material symbol → dense index map from this instance's bind_material.
             let sym_to_dense = build_sym_to_dense(ig, id_to_dense);
 
-            for raw in raw_meshes {
+            for raw in &geom.meshes {
                 // World meshes: bake `acc.then(&world_tf)` into positions so they
                 // land in meters, Z-up world space.
                 let face_mats: Vec<u32> = raw
@@ -1101,15 +1596,8 @@ fn own_nodes(
                     })
                     .collect();
 
-                let (positions, faces, healed_mats, healed_uvs, healed_holes, twice) =
-                    heal_mesh_reported(
-                        &raw.positions,
-                        &raw.faces,
-                        &face_mats,
-                        &raw.face_corner_uvs,
-                        &raw.face_holes,
-                        &world_bake,
-                    );
+                let (positions, faces, healed_mats, healed_uvs, healed_holes, twice, tiny) =
+                    heal_placed(raw, &face_mats, &world_bake);
 
                 // Decode HEWMETA/HEWTAG payload to recover real name + tags.
                 let node_meta = node.name.as_deref().map(decode_meta);
@@ -1119,6 +1607,7 @@ fn own_nodes(
                     .or_else(|| node.id.clone())
                     .unwrap_or_else(|| geom_id.clone());
                 warnings.note_rings_drawn_twice(&geom_id, &name, &twice);
+                warnings.note_tiny_faces(&geom_id, &name, tiny);
 
                 if faces.is_empty() {
                     warnings.note_vanished(&geom_id, node);
@@ -1154,7 +1643,12 @@ fn own_nodes(
     let mut instance_nodes: Vec<ImportNode> = Vec::new();
     for inst_node in &node.instance_node {
         let node_ref_id = url_as_str(&inst_node.url);
-        if let Some(&def_idx) = lib_node_to_def_idx.get(node_ref_id) {
+        if !warnings.library_ids.contains(node_ref_id) {
+            warnings.note_unplaceable(node_ref_id);
+        }
+        if let Some(&def_idx) = lib_node_to_def_idx.get(node_ref_id)
+            && warnings.lost_placements.keeps(&world_bake)
+        {
             // Pose = acc.then(&world_tf): def-local (raw COLLADA inches) → world meters.
             // The def geometry is built raw (IDENTITY), so the pose carries everything.
             instance_nodes.push(ImportNode::Instance {
@@ -1227,7 +1721,7 @@ fn build_sym_to_dense(
 fn collect_meshes_from_node(
     node: &Node,
     acc: &Transform,
-    geom_map: &HashMap<String, Vec<RawMesh>>,
+    geom_map: &HashMap<String, RawGeometry>,
     id_to_dense: &HashMap<String, u32>,
     lib_nodes: &HashMap<String, &Node>,
     meshes: &mut Vec<MeshRecipe>,
@@ -1258,6 +1752,9 @@ fn collect_meshes_from_node(
         let (node, acc) = match item {
             Work::Visit(node, acc) => (node, acc),
             Work::Place(id, acc) => {
+                if !lib_nodes.contains_key(id) {
+                    warnings.note_unplaceable(id);
+                }
                 if let Some(&target) = lib_nodes.get(id) {
                     // Skip a reference that is already an ancestor of itself.
                     if visiting.insert(id.to_string()) {
@@ -1274,12 +1771,17 @@ fn collect_meshes_from_node(
             }
         };
         let acc = &acc;
+        warnings.note_controllers(node);
         for ig in &node.instance_geometry {
             let geom_id = url_as_str(&ig.url).to_string();
-            if let Some(raw_meshes) = geom_map.get(&geom_id) {
+            if !geom_map.contains_key(&geom_id) {
+                warnings.missing.insert(geom_id.clone());
+            }
+            if let Some(geom) = geom_map.get(&geom_id) {
+                warnings.note_geometry(&geom_id, geom);
                 let sym_to_dense = build_sym_to_dense(ig, id_to_dense);
 
-                for raw in raw_meshes {
+                for raw in &geom.meshes {
                     let face_mats: Vec<u32> = raw
                         .face_material_symbols
                         .iter()
@@ -1293,15 +1795,8 @@ fn collect_meshes_from_node(
 
                     // Def positions stay in COLLADA units (raw); `acc` carries only
                     // this node's def-local placement, never `world_tf`.
-                    let (positions, faces, healed_mats, healed_uvs, healed_holes, twice) =
-                        heal_mesh_reported(
-                            &raw.positions,
-                            &raw.faces,
-                            &face_mats,
-                            &raw.face_corner_uvs,
-                            &raw.face_holes,
-                            acc,
-                        );
+                    let (positions, faces, healed_mats, healed_uvs, healed_holes, twice, tiny) =
+                        heal_placed(raw, &face_mats, acc);
 
                     // Decode HEWMETA/HEWTAG payload to recover real name + tags.
                     let def_meta = node.name.as_deref().map(decode_meta);
@@ -1311,6 +1806,7 @@ fn collect_meshes_from_node(
                         .or_else(|| node.id.clone())
                         .unwrap_or_else(|| geom_id.clone());
                     warnings.note_rings_drawn_twice(&geom_id, &name, &twice);
+                    warnings.note_tiny_faces(&geom_id, &name, tiny);
 
                     if faces.is_empty() {
                         warnings.note_vanished(&geom_id, node);
