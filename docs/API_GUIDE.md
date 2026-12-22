@@ -74,10 +74,12 @@ executed in order.
     "params": {"id": {"$ref": "leg#/object_id"}, "name": "Leg"}},
    {"method": "hew.entity.move", "as": "pair",
     "params": {"ids": [{"$ref": "leg#/object_id"}],
-               "translation": [1.08, 0, 0], "copy": {"count": 1}}},
+               "translation": [1.08, 0, 0],
+               "copy": {"count": 1, "linked": false}}},
    {"method": "hew.entity.move", "as": "four",
     "params": {"ids": [{"$ref": "leg#/object_id"}, {"$ref": "pair#/ids/0"}],
-               "translation": [0, 0.68, 0], "copy": {"count": 1}}},
+               "translation": [0, 0.68, 0],
+               "copy": {"count": 1, "linked": false}}},
    {"method": "hew.group.create", "as": "legs",
     "params": {"members": [{"$ref": "leg#/object_id"}, {"$ref": "pair#/ids/0"},
                            {"$ref": "four#/ids/0"}, {"$ref": "four#/ids/1"}]}},
@@ -111,8 +113,8 @@ the transaction's reply carries one result per command, in order:
   {"sketch": "skt_0", "region_id": "rgn_0_100000001", "region_ids": ["rgn_0_100000001"]},
   {"object_id": "obj_1"},
   {},
-  {"ids": ["obj_2"]},
-  {"ids": ["obj_3", "obj_4"]},
+  {"ids": ["obj_2"], "linked": []},
+  {"ids": ["obj_3", "obj_4"], "linked": []},
   {"group": "grp_5"},
   {},
   {"sketch": "skt_6", "region_id": "rgn_6_100000001", "region_ids": ["rgn_6_100000001"]},
@@ -129,8 +131,12 @@ transaction made ten commands one all-or-nothing undo entry. `$ref` fed
 each command's ids to the next, so no query round-trip was needed
 between them. `copy: {count: N}` on `hew.entity.move` left the original
 in place and translated N duplicates instead, which is how one leg
-became four. `hew.view.snapshot` let the program see the result rather
-than infer it from numbers. The rest of this guide is those four, plus
+became four. The script sets `"linked": false` on those copies: the
+API links copies to their source by default, and a linked copy turns
+the source into a member of a shared definition, so a later command
+cannot move the source by its own id as this script does.
+`hew.view.snapshot` let the program see the result rather than infer it
+from numbers. The rest of this guide is those four, plus
 what to do when a command says no.
 
 ## Draw curved profiles
@@ -438,7 +444,7 @@ command runs:
 ```
 
 Pointers index into arrays too — `{"$ref": "pair#/ids/0"}` is the first
-id from an array-copy's result.
+id from a copy's result.
 
 Referencing an unknown label, a *later* command, or a malformed pointer
 is rejected before anything runs (`-32602`). A well-formed pointer that
