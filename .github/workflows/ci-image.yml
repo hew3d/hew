@@ -1,0 +1,77 @@
+# Supplies the CI image (scripts/ci/Containerfile) to the workflows whose
+# jobs run in it. The image's tag is a hash of its inputs
+# (scripts/ci/image.sh), so this job builds and publishes only when the
+# registry lacks the tag for the commit, and otherwise only names it.
+#
+# Call it as a job named `image`, granting it `contents: read` and
+# `packages: write` (a called workflow cannot raise its caller's
+# permissions), and use `needs.image.outputs.ref` in `container.image`.
+# Running it by hand publishes the image for the chosen branch.
+#
+# A pull request from a fork cannot push. It uses the published image when
+# there is one and fails, saying why, when there is not.
+
+name: CI image
+
+on:
+  workflow_call:
+    outputs:
+      ref:
+        description: The image reference for this commit.
+        value: ${{ jobs.build.outputs.ref }}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+# Two runs that need the same new tag build it once: the second waits, then
+# finds it. `queue: max` keeps every waiting run; by default GitHub cancels
+# all but the newest.
+concurrency:
+  group: ci-image
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  build:
+    name: build and publish
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Name the image
+        id: ref
+        run: |
+          ref="$(scripts/ci/image.sh ref)"
+          echo "$ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and publish the image if the registry lacks it
+        env:
+          CONTAINER_ENGINE: docker
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          status=0
+          scripts/ci/image.sh exists || status=$?
+          if [ "$status" = 0 ]; then
+            echo "The image is already published."
+          elif [ "$status" != 1 ]; then
+            # Building here could overwrite a published tag.
+            echo "::error::Could not ask the registry whether the image exists (see above)."
+            exit "$status"
+          elif [ "$FORK" = "true" ]; then
+            echo "::error::The registry has no image for this commit, and a pull request from a fork cannot publish one. A maintainer has to push the branch to this repository first."
+            exit 1
+          else
+            scripts/ci/image.sh build
+            scripts/ci/image.sh push
+          fi

@@ -23,14 +23,21 @@
 # both builds: Rust and Tauri through scripts/verify.sh, the unit suites in
 # `web`, the replay, and the chromium E2E (the preview build with the curve
 # specs, the production-shape build with the wall spec). Nothing here sets
-# HEW_PREVIEW at the workflow or job level; a step that wants the preview
-# build says so itself. The production half has no switch to skip it.
+# HEW_PREVIEW; the job script that wants the preview build says so itself.
+# The production half has no switch to skip it.
 #
 # Every toolchain here is pinned, and every action is pinned to a commit SHA;
 # Renovate proposes the bumps (.github/renovate.json5) and the dependency
 # catch-up lands them (.claude/skills/deps-catchup/). Nothing in this file
 # should resolve to "whatever is newest" — that is how a clippy lint reached
 # main that no developer machine could reproduce.
+#
+# A gate job's checks live in scripts/ci/jobs/<job>.sh, and its steps here only
+# provision the runner, call that script and move artifacts. The script sets
+# the job's environment, so no job or step here sets `env:`.
+# scripts/ci/jobs.tsv lists the jobs, and scripts/ci/check-workflows.py (run
+# first by the `rust` job) fails when this file and the manifest disagree.
+# `land` and `deploy-beta` stay inline.
 #
 # A ref update made by `land` with GITHUB_TOKEN starts no workflow run, so
 # everything that used to fire on a push to `main` fires from the `ready`
@@ -54,6 +61,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The CI container image, published when the registry lacks the tag for this
+  # tree's inputs. No job runs in it yet.
+  image:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/ci-image.yml
+
   # The kernel, built once per flavor for the test lanes, and the model
   # viewer's kernels (plain, and with SketchUp import), which have one build
   # each. --no-opt skips wasm-opt (see the header). A flavor's two wasm-pack targets compile the same cargo
@@ -71,21 +86,8 @@ jobs:
       - name: Install wasm-pack (pinned)
         run: scripts/install-wasm-pack.sh
 
-      - name: Build kernel, production flavor (web + Node, no wasm-opt)
-        run: |
-          scripts/wasm-flavors.sh build production web --no-opt
-          scripts/wasm-flavors.sh build production nodejs --no-opt
-
-      - name: Build kernel, preview flavor (web + Node, no wasm-opt)
-        run: |
-          scripts/wasm-flavors.sh build preview web --no-opt
-          scripts/wasm-flavors.sh build preview nodejs --no-opt
-
-      - name: Build model viewer kernel (web, no wasm-opt)
-        run: scripts/wasm-flavors.sh build-viewer --no-opt
-
-      - name: Build model viewer kernel with SketchUp import (web, no wasm-opt)
-        run: scripts/wasm-flavors.sh build-viewer-skp --no-opt
+      - name: Build kernel flavors (WASM)
+        run: bash scripts/ci/jobs/wasm.sh
 
       - name: Upload kernel flavors
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -103,7 +105,7 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Rust gate
-        run: scripts/verify.sh rust
+        run: bash scripts/ci/jobs/rust.sh
 
   # The previous-release gate (scripts/release-gate.sh): this tree's kernel
   # against the previous release's, extracted from its tag, so the tag must
@@ -121,7 +123,7 @@ jobs:
         with:
           workspaces: crates/release-gate
       - name: Previous-release gate
-        run: scripts/verify.sh gate
+        run: bash scripts/ci/jobs/release-gate.sh
 
   # The determinism golden and the curves scoreboard on the other desktop
   # platforms. The `rust` job checks both on Linux through the gate and
@@ -148,10 +150,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target/preview"
-      - name: Determinism golden
-        run: scripts/determinism.sh --check
-      - name: Curves scoreboard
-        run: scripts/scoreboard.sh --check
+      - name: Determinism golden and curves scoreboard
+        run: bash scripts/ci/jobs/determinism-platforms.sh
 
   # Web app: typecheck, lint, i18n, Vitest, app + site builds. The app build
   # reuses the downloaded kernel package.
@@ -173,11 +173,7 @@ jobs:
           name: wasm-flavors
           path: target/wasm-flavors
       - name: Web gate
-        env:
-          # This lane builds against the unoptimized test kernel; see the
-          # precache ceiling in app/vite.config.ts.
-          HEW_UNOPTIMIZED_WASM: '1'
-        run: scripts/verify.sh web
+        run: bash scripts/ci/jobs/web.sh
 
       - name: Upload built web app
         if: always()
@@ -229,7 +225,7 @@ jobs:
           path: app/dist
 
       - name: Tauri host gate
-        run: scripts/verify.sh tauri
+        run: bash scripts/ci/jobs/tauri.sh
 
   # Replay gate — replay every committed recording into a fresh kernel and
   # assert its golden state_hash still matches, then rebuild the determinism
@@ -257,12 +253,7 @@ jobs:
       # golden's wasm leg holds each module to the table the native build
       # wrote (docs/dev/DEVELOPMENT.md, "The determinism golden").
       - name: Replay gate and determinism golden (both flavors)
-        run: |
-          for flavor in production preview; do
-            scripts/wasm-flavors.sh use-node "$flavor"
-            node tools/replay-runner/run.mjs
-            node tools/replay-runner/determinism.mjs --strict
-          done
+        run: bash scripts/ci/jobs/replay.sh
 
   # Chromium (SwiftShader software GL): boot smoke, harness specs, and the
   # draw -> push/pull -> save/reload lifecycle. Sharded across runners:
@@ -292,15 +283,6 @@ jobs:
         with:
           name: wasm-flavors
           path: target/wasm-flavors
-      - name: Select the ${{ matrix.build }} kernel
-        run: scripts/wasm-flavors.sh use ${{ matrix.build }}
-      # The embed specs serve this bundle. Vite is run directly, as in
-      # verify.sh: the module is unoptimized, so sizes are not judged here.
-      - name: Build the model viewer bundle
-        run: |
-          pnpm --dir app exec vite build -c vite.viewer.config.ts
-          pnpm --dir app exec vite build -c vite.viewer-skp.config.ts
-          node app/scripts/check-viewer-bundle.mjs --no-budgets
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
       # app/e2e/pdf-fonts.spec.ts rasterizes the saved PDFs with pdftoppm.
@@ -310,15 +292,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends poppler-utils
 
       - name: Web E2E smoke (chromium, ${{ matrix.build }} build, shard ${{ matrix.shard }}/4)
-        env:
-          CI: '1'
-          # The PDF render check is required here, not skipped without poppler.
-          HEW_REQUIRE_PDF_ORACLE: '1'
-          HEW_PREVIEW: ${{ matrix.build == 'preview' && '1' || '0' }}
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report.json
-        run: |
-          pnpm --dir app exec playwright test --project=chromium --shard=${{ matrix.shard }}/4 --reporter=list,html,json
-          node scripts/check-e2e-skips.mjs "$PLAYWRIGHT_JSON_OUTPUT_FILE" ${{ matrix.build }}
+        run: bash scripts/ci/jobs/e2e-chromium.sh ${{ matrix.build }} ${{ matrix.shard }}
 
       - name: Upload Playwright report on failure
         if: failure()
@@ -349,19 +323,11 @@ jobs:
         with:
           name: wasm-flavors
           path: target/wasm-flavors
-      - name: Select the ${{ matrix.build }} kernel
-        run: scripts/wasm-flavors.sh use ${{ matrix.build }}
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
 
       - name: Preview wall spec (chromium, ${{ matrix.build }} build)
-        env:
-          CI: '1'
-          HEW_PREVIEW: ${{ matrix.build == 'preview' && '1' || '0' }}
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report.json
-        run: |
-          pnpm --dir app exec playwright test --project=chromium preview-wall.spec.ts --reporter=list,html,json
-          node scripts/check-e2e-skips.mjs "$PLAYWRIGHT_JSON_OUTPUT_FILE" ${{ matrix.build }} --wall
+        run: bash scripts/ci/jobs/e2e-wall.sh ${{ matrix.build }}
 
       - name: Upload Playwright report on failure
         if: failure()
@@ -398,23 +364,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up JS toolchain
         uses: ./.github/actions/setup-js
-      # The goldens run the preview build (the Vite dev server, flag on),
-      # so they take the preview kernel.
       - name: Download kernel flavors (WASM)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasm-flavors
           path: target/wasm-flavors
-      - name: Select the preview kernel
-        run: scripts/wasm-flavors.sh use preview
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
 
       - name: Web E2E visual goldens
-        env:
-          CI: '1'
-          HEW_PREVIEW: '1'
-        run: pnpm --dir app exec playwright test --project=visual
+        run: bash scripts/ci/jobs/e2e-visual.sh
 
       - name: Upload Playwright report on failure
         if: failure()
@@ -456,9 +415,7 @@ jobs:
       # directory is deliberately outside the pnpm workspace); the script
       # runs `npm ci` itself when the binary is missing.
       - name: Relay contract (unit + conformance on Worker and hew-relay)
-        env:
-          CI: '1'
-        run: scripts/relay-contract.sh
+        run: bash scripts/ci/jobs/relay-contract.sh
 
   # bug-intake's unit suite (node --test, zero deps at test time) — the
   # private Report Bug intake service beside share-relay. Unlike the relay,
@@ -476,9 +433,7 @@ jobs:
           node-version-file: .node-version
 
       - name: bug-intake unit suite
-        run: |
-          cd workers/bug-intake
-          npm test
+        run: bash scripts/ci/jobs/bug-intake-tests.sh
 
   # The size-optimized kernel that actually ships (wasm-opt on). Built on
   # every run, in parallel with the test lanes, so a wasm-opt or release-
@@ -498,24 +453,13 @@ jobs:
       - name: Install wasm-pack (pinned)
         run: scripts/install-wasm-pack.sh
 
-      # The production flavor, always: this is the module beta.hew3d.com
-      # ships.
-      - name: Build kernel (web target, optimized, production flavor)
-        run: |
-          scripts/wasm-flavors.sh build production web
-          scripts/wasm-flavors.sh build-viewer
-          scripts/wasm-flavors.sh build-viewer-skp
-          scripts/wasm-flavors.sh use production
+      - name: Set up JS toolchain
+        uses: ./.github/actions/setup-js
 
-      # The shipped module must fit the service worker's precache ceiling
-      # (maximumFileSizeToCacheInBytes in app/vite.config.ts). The gate's own
-      # app build uses the unoptimized module and a raised ceiling, so this
-      # is where kernel growth past the limit turns a PR red.
-      - name: Optimized kernel fits the precache ceiling (18 MiB)
-        run: |
-          size="$(stat -c %s app/src/wasm/pkg/wasm_api_bg.wasm)"
-          echo "wasm_api_bg.wasm: $size bytes"
-          [ "$size" -le $((18 * 1024 * 1024)) ]
+      # Builds the module beta.hew3d.com ships and holds it to the precache
+      # ceiling and the model viewer's size budgets.
+      - name: Optimized kernel and size budgets
+        run: bash scripts/ci/jobs/wasm-release.sh
 
       - name: Upload optimized kernel
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -537,19 +481,6 @@ jobs:
           name: wasm-viewer-skp-release
           path: app/src/wasm/pkg-viewer-skp
           if-no-files-found: error
-
-      # The model viewer's size budgets, judged on the optimized module, the
-      # one a release zips: the gate's own bundle build uses the unoptimized
-      # kernel, whose size means nothing. `build:viewer` ends in
-      # app/scripts/check-viewer-bundle.mjs, which holds the file list and
-      # the budgets; a budget is raised only by the maintainer. It uses the
-      # viewer kernels `use production` just put in place, whose mtimes are
-      # fresh, so nothing is compiled again here.
-      - name: Set up JS toolchain
-        uses: ./.github/actions/setup-js
-
-      - name: Model viewer bundle fits its size budgets
-        run: pnpm --dir app build:viewer
 
   # Moves main to the commit of a green ready run. It needs every gate job
   # (thirteen, determinism-platforms included) and has no status function in

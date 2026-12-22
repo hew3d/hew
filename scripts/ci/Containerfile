@@ -1,0 +1,102 @@
+# The image the CI jobs run in, both on the hosted runner and under
+# scripts/ci-local.sh. Every tool a job script calls is installed here, so
+# that no job installs system packages or browsers while it runs.
+#
+# Build it with scripts/ci/image.sh, which assembles the small build context
+# this file expects (only the version files it copies) and passes the two
+# build arguments. The image is amd64 only, like the hosted runner.
+#
+# Nothing here may depend on HOME: GitHub sets it to /github/home in a
+# container job, and ci-local.sh mounts an empty one. Jobs run as uid 1001
+# (--user 1001), the hosted runner's uid.
+
+# Matches ubuntu-latest. The digest is the multi-platform index;
+# Renovate keeps it current.
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+
+ARG PNPM_VERSION
+ARG PLAYWRIGHT_VERSION
+
+LABEL org.opencontainers.image.source=https://github.com/hew3d/hew
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TZ=UTC \
+    CARGO_HOME=/opt/cargo \
+    RUSTUP_HOME=/opt/rustup \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    pnpm_config_store_dir=/opt/pnpm-store \
+    npm_config_cache=/opt/npm-cache \
+    PATH=/opt/cargo/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Build tools, the Tauri host crate's libraries, the PDF raster tool, and the
+# virtual display and WebDriver that the desktop E2E needs.
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl git procps tar zstd xz-utils unzip \
+      build-essential pkg-config libssl-dev \
+      python3 python3-yaml \
+      libwebkit2gtk-4.1-dev libgtk-3-dev \
+      libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+      poppler-utils xvfb xauth webkitgtk-webdriver \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*' \
+ && groupadd --gid 1001 runner \
+ && useradd --uid 1001 --gid 1001 --create-home --shell /bin/bash runner
+
+COPY . /tmp/ctx/
+
+# Node from the official tarball, at .node-version, and pnpm at the root
+# packageManager version.
+RUN set -eu \
+ && node_version="$(tr -d 'v[:space:]' < /tmp/ctx/.node-version)" \
+ && tarball="node-v${node_version}-linux-x64.tar.xz" \
+ && cd /tmp \
+ && curl -sSfLO "https://nodejs.org/dist/v${node_version}/${tarball}" \
+ && curl -sSfL "https://nodejs.org/dist/v${node_version}/SHASUMS256.txt" \
+      | grep " ${tarball}\$" | sha256sum -c - \
+ && mkdir /opt/node \
+ && tar -xJf "${tarball}" -C /opt/node --strip-components=1 \
+ && rm "${tarball}" \
+ && npm install -g "pnpm@${PNPM_VERSION:?}" \
+ && rm -rf /opt/npm-cache
+
+# Rust, the pinned toolchain(s), wasm-pack, cargo-deny and tauri-driver.
+RUN set -eu \
+ && cd /tmp \
+ && base=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu \
+ && curl -sSfLO "${base}/rustup-init" \
+ && curl -sSfL "${base}/rustup-init.sha256" | awk '{print $1 "  rustup-init"}' | sha256sum -c - \
+ && chmod +x rustup-init \
+ && ./rustup-init -y --no-modify-path --profile minimal --default-toolchain none \
+ && rm rustup-init \
+ && (cd /tmp/ctx/crates/release-gate && rustup toolchain install) \
+ && (cd /tmp/ctx && rustup toolchain install) \
+ && rustup default "$(sed -n 's/^channel = "\(.*\)"/\1/p' /tmp/ctx/rust-toolchain.toml)" \
+ && bash /tmp/ctx/scripts/install-wasm-pack.sh \
+ && . /tmp/ctx/scripts/ci/pins.env \
+ && CARGO_TARGET_DIR=/tmp/cargo-install cargo install --locked \
+      "cargo-deny@${CARGO_DENY_VERSION}" \
+ && CARGO_TARGET_DIR=/tmp/cargo-install cargo install --locked \
+      "tauri-driver@${TAURI_DRIVER_VERSION}" \
+ && rm -rf /tmp/cargo-install /opt/cargo/registry /opt/cargo/git \
+ && mkdir -p /opt/cargo/registry /opt/cargo/git \
+ && chown -R 1001:1001 /opt/cargo \
+ && chmod -R a+rX /opt/cargo /opt/rustup
+
+# Playwright's Chromium and its system libraries and fonts, at the version
+# pnpm-lock.yaml resolves.
+RUN set -eu \
+ && export DEBIAN_FRONTEND=noninteractive \
+ && cd /tmp \
+ && npm exec --yes --package="playwright@${PLAYWRIGHT_VERSION:?}" -- \
+      playwright install --with-deps chromium \
+ && rm -rf /var/lib/apt/lists/* /opt/npm-cache /tmp/ctx \
+ && printf '%s\n' "${PLAYWRIGHT_VERSION}" > /opt/ms-playwright/version \
+ && chmod -R a+rX /opt/ms-playwright /opt/node
+
+# Cache directories a caller may mount volumes on. A new named volume takes
+# its ownership from the directory it covers.
+RUN mkdir -p /opt/pnpm-store /opt/npm-cache \
+ && chown 1001:1001 /opt/pnpm-store /opt/npm-cache

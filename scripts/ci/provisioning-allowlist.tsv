@@ -1,0 +1,36 @@
+job	step
+wasm	Install wasm-pack (pinned)
+web	Set up JS toolchain
+tauri	System libs (Tauri)
+tauri	Set up JS toolchain
+replay	Setup Node
+e2e-chromium	Set up JS toolchain
+e2e-chromium	Install Playwright browsers
+e2e-chromium	Install poppler (PDF render check)
+e2e-wall	Set up JS toolchain
+e2e-wall	Install Playwright browsers
+e2e-visual	Set up JS toolchain
+e2e-visual	Install Playwright browsers
+relay-contract	Setup Node
+bug-intake-tests	Setup Node
+wasm-release	Install wasm-pack (pinned)
+wasm-release	Set up JS toolchain
+cargo-deny	Install cargo-deny (pinned)
+js-audit	Setup Node
+js-audit	Setup pnpm
+worker-audit	Setup Node
+desktop-e2e	System libs (Tauri + Xvfb)
+desktop-e2e	Install WebKitWebDriver
+desktop-e2e	Cache tauri-driver
+desktop-e2e	Install tauri-driver (pinned)
+desktop-e2e	Install wasm-pack (pinned)
+desktop-e2e	Setup Node
+desktop-e2e	Setup pnpm
+desktop-e2e	Locate pnpm store
+desktop-e2e	Cache pnpm store
+regen-visual-goldens	Install wasm-pack (pinned)
+regen-visual-goldens	Setup Node
+regen-visual-goldens	Setup pnpm
+regen-visual-goldens	Locate pnpm store
+regen-visual-goldens	Cache pnpm store
+regen-visual-goldens	Install Playwright Chromium

@@ -16,6 +16,9 @@
 # shells/tauri/ changed, and this run reports on the result afterwards
 # (.claude/skills/deps-catchup/). A failure here means reverting that update
 # or fixing forward.
+#
+# The checks live in scripts/ci/jobs/desktop-e2e.sh. The tauri-driver version
+# is pinned in scripts/ci/pins.env.
 
 name: Desktop E2E
 
@@ -23,10 +26,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main, ready, feature/plugin-system]
-
-env:
-  # renovate: datasource=crate depName=tauri-driver
-  TAURI_DRIVER_VERSION: '2.2.0'
 
 jobs:
   desktop-e2e:
@@ -64,17 +63,19 @@ jobs:
 
       # tauri-driver is a cargo-installed binary, which rust-cache does not
       # cover — cache it separately so warm runs skip the compile. The pinned
-      # version is part of the key: without it, a version bump would restore
+      # pins file is part of the key: without it, a version bump would restore
       # the previously compiled binary and the `command -v` guard below would
       # skip the install, silently keeping the old driver forever.
       - name: Cache tauri-driver
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/tauri-driver
-          key: tauri-driver-${{ runner.os }}-${{ env.TAURI_DRIVER_VERSION }}
+          key: tauri-driver-${{ runner.os }}-${{ hashFiles('scripts/ci/pins.env') }}
 
       - name: Install tauri-driver (pinned)
-        run: command -v tauri-driver || cargo install tauri-driver --version "$TAURI_DRIVER_VERSION" --locked
+        run: |
+          . scripts/ci/pins.env
+          command -v tauri-driver || cargo install tauri-driver --version "$TAURI_DRIVER_VERSION" --locked
 
       - name: Install wasm-pack (pinned)
         run: scripts/install-wasm-pack.sh
@@ -100,40 +101,10 @@ jobs:
           restore-keys: |
             pnpm-${{ runner.os }}-
 
-      - name: Install JS dependencies
-        run: pnpm install --frozen-lockfile
-
-      # wasm-pack build first: e2e:build's `tauri build` runs the app's vite
-      # build, which imports the WASM pkg.
-      #
-      # A preview build (HEW_PREVIEW=1), kernel and shell alike: the busy
-      # spec drives a plugin, and plugins are a Preview feature. The specs
-      # that do not turn the feature on see no difference.
-      - name: Build WASM kernel
-        env:
-          HEW_PREVIEW: "1"
-        run: |
-          wasm-pack build crates/wasm-api --target web --no-opt --out-dir ../../app/src/wasm/pkg
-          wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer
-          wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer-skp -- --features skp
-
-      # Harness-enabled debug binary (VITE_HEW_TEST=1 → window.__hew_test installs).
-      - name: Build desktop binary (harness-enabled)
-        run: pnpm --dir shells/tauri e2e:build
-
-      # tauri-driver needs a display even headless; wrap the run in Xvfb.
-      - name: Desktop E2E (tauri-driver, under Xvfb)
-        run: xvfb-run -a pnpm --dir shells/tauri e2e
-
-      # Plugin realm probe: rebuilds the debug binary as a preview build with
-      # the probe's parent CSP (`desktop.probe` in shells/csp/policies.json), then
-      # records how the webview treats the sandboxed realm. The JSON is the
-      # input to docs/agents/PLUGINS.md.
-      - name: Build desktop binary (plugin realm probe)
-        run: pnpm --dir shells/tauri e2e:build:probe
-
-      - name: Plugin realm probe (tauri-driver, under Xvfb)
-        run: xvfb-run -a pnpm --dir shells/tauri e2e:probe
+      # Builds the preview kernel and the harness-enabled binary, drives it,
+      # then runs the plugin realm probe.
+      - name: Desktop E2E and plugin realm probe (tauri-driver, under Xvfb)
+        run: bash scripts/ci/jobs/desktop-e2e.sh
 
       - name: Upload plugin realm probe results
         if: always()

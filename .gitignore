@@ -62,3 +62,9 @@ shells/tauri/e2e/probe/results/
 # The previous-release gate's own build output (crates/release-gate is
 # outside the workspace; its extracted previous kernel is under /target/).
 /crates/release-gate/target/
+
+# Reports and notes from scripts/ci/jobs/*.sh (HEW_CI_OUT's default)
+ci-out/
+
+# Python bytecode from the scripts and their tests
+__pycache__/

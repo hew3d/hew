@@ -102,9 +102,9 @@
   // daily audit (.github/workflows/audit.yml) reports the rest.
   osvVulnerabilityAlerts: true,
 
-  // wasm-pack, tauri-driver, and binaryen are installed by version-pinned
-  // shell steps rather than by a manager Renovate knows about, and
-  // scripts/verify-full.sh pins the cargo-deny a local run uses. The
+  // wasm-pack, cargo-deny, tauri-driver, and binaryen are installed by
+  // version-pinned shell steps rather than by a manager Renovate knows about
+  // (cargo-deny and tauri-driver are pinned in scripts/ci/pins.env). The
   // `# renovate:` comment above each *_VERSION assignment is what makes them
   // visible to it; `versioning=` is optional and only needed where the
   // upstream tags are not semver (binaryen tags look like `version_N`).
@@ -114,13 +114,17 @@
       managerFilePatterns: [
         '/^\\.github/workflows/[^/]+\\.yml$/',
         '/^scripts/install-wasm-pack\\.sh$/',
-        '/^scripts/verify-full\\.sh$/',
+        '/^scripts/ci/pins\\.env$/',
       ],
       matchStrings: [
         '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\s+\\w+_VERSION[:=]\\s*[\'"]?(?<currentValue>[^\'"\\s]+)[\'"]?',
       ],
     },
   ],
+
+  // The base image of scripts/ci/Containerfile needs no manager of its own:
+  // the built-in `dockerfile` manager reads files named Containerfile. A rule
+  // below holds its tag and lets only the digest move.
 
   packageRules: [
     // ---- grouping: one branch per ecosystem for patch + minor ----
@@ -211,6 +215,16 @@
     {
       matchManagers: ['cargo'],
       matchFileNames: ['crates/release-gate/**'],
+      enabled: false,
+    },
+
+    // The CI image's Ubuntu release matches the `runs-on` of the jobs that
+    // run in it, so it is moved by hand. Digest updates of that tag still
+    // come through.
+    {
+      matchManagers: ['dockerfile'],
+      matchFileNames: ['scripts/ci/Containerfile'],
+      matchUpdateTypes: ['major', 'minor', 'patch'],
       enabled: false,
     },
 

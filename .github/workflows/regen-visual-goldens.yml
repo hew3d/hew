@@ -4,6 +4,9 @@
 # Playwright's pinned Chromium) with --update-snapshots, then uploads the
 # regenerated PNGs as a build artifact.
 #
+# The kernel is the preview build, as in ci.yml's visual lane. The steps live
+# in scripts/ci/jobs/regen-visual-goldens.sh.
+#
 # The workflow deliberately does NOT commit: goldens are reviewed and
 # committed by the maintainer. Download the `visual-goldens` artifact,
 # unzip it over app/e2e/visual/ (it contains the *.spec.ts-snapshots/
@@ -58,39 +61,14 @@ jobs:
           restore-keys: |
             pnpm-${{ runner.os }}-
 
-      - name: Install JS dependencies
-        run: pnpm install --frozen-lockfile
-
-      # The app dev server imports the wasm bindings from app/src/wasm/pkg;
-      # Playwright's webServer boots vite, so the build must exist first. The
-      # goldens are of the preview build, so this takes the same preview
-      # kernel as ci.yml's visual lane.
-      - name: Build kernel to WASM (web, preview flavor)
-        run: |
-          scripts/wasm-flavors.sh build preview web --no-opt
-          scripts/wasm-flavors.sh build-viewer --no-opt
-          scripts/wasm-flavors.sh build-viewer-skp --no-opt
-          scripts/wasm-flavors.sh use preview
-
+      # Installing the browser needs Playwright from the JS dependencies.
       - name: Install Playwright Chromium
-        run: pnpm --dir app exec playwright install --with-deps chromium
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir app exec playwright install --with-deps chromium
 
-      - name: Regenerate goldens (visual project, --update-snapshots)
-        env:
-          CI: '1'
-          HEW_PREVIEW: '1'
-        run: pnpm --dir app run e2e:visual:update
-
-      # Prove self-consistency: the suite must pass against the PNGs it just
-      # wrote, or the regen itself is unstable and must not be committed.
-      - name: Verify the fresh goldens pass
-        env:
-          CI: '1'
-          HEW_PREVIEW: '1'
-        run: pnpm --dir app run e2e:visual
-
-      - name: Show which goldens changed
-        run: git -C . status --short app/e2e/visual || true
+      - name: Regenerate goldens and verify them
+        run: bash scripts/ci/jobs/regen-visual-goldens.sh
 
       - name: Upload regenerated goldens
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

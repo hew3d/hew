@@ -301,7 +301,7 @@ A held major pnpm stays held: every pnpm command runs on the pinned version.
 ### 8. Audit
 
 These mirror `.github/workflows/audit.yml`. Use the cargo-deny version that
-`DENY_VERSION` in `scripts/verify-full.sh` names
+`CARGO_DENY_VERSION` in `scripts/ci/pins.env` names
 (`cargo install cargo-deny --version <version> --locked`).
 
 ```
