@@ -1001,7 +1001,11 @@ below.
 - Snapping that stays fast on instance-heavy models: candidates are
   stored once per component definition and every placement resolves
   through a two-level spatial index, so load, undo, and visibility
-  changes no longer pay per-instance registration cost
+  changes no longer pay per-instance registration cost. A world object is
+  one placement of itself, and its candidates are extracted when a query
+  first comes near it (`InferenceScene::add_object_deferred`), so opening
+  a model of tens of thousands of objects costs neither the time nor the
+  memory of snapping to all of them
 - Targeted refresh for history and palette mutations: undo/redo rebuilds
   only the scene nodes its document change names (falling back to a full
   rebuild only for group-structural steps), and the Materials panel's

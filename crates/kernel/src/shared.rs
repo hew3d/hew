@@ -39,6 +39,16 @@ impl<T> Shared<T> {
     }
 }
 
+impl<T: Clone> Shared<T> {
+    /// Moves the table into an allocation of its own exact size. A table
+    /// filled by insertion grows by doubling, so up to half of it is
+    /// reserve; a copy of a slot map reserves nothing and keeps every key.
+    /// The table is copied, so this is for an Object nothing else holds yet.
+    pub(crate) fn fit(&mut self) {
+        self.0 = Arc::new(T::clone(&self.0));
+    }
+}
+
 impl<T> Shared<T> {
     /// A [`Watch`] on this table.
     pub(crate) fn watch(&self) -> Watch<T> {

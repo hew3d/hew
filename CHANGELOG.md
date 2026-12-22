@@ -55,6 +55,7 @@ files altogether says so under **Changed**.
 - Drawing a shape exactly over an identical one adds a second, separate shape with its own row in the outliner. The draw used to do nothing and say nothing. Paste In Place over the original does the same and no longer shows "Already here". With the Line tool the second shape appears when the chain ends, and only when every line in the chain went over an existing one.
 - A tag nested under a hidden tag is written hidden in a file saved as SketchUp 2021 or older, where Hew writes tags flat, and a scene that hides a tag hides the tags nested under it. Both used to come out visible in SketchUp.
 - Russian: the page count in the print dialog keeps its columns × rows for every number of pages. (@mumpelmat)
+- Large models need less memory to open. A model of 34,500 objects and 3 million faces, which failed to open in the web app, now opens. (@mumpelmat)
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 

@@ -673,6 +673,19 @@ pub(crate) struct ObjectStamp {
 }
 
 impl Object {
+    /// Gives back the reserve the element tables grew while they were
+    /// filled ([`Shared::fit`]). Loading a document calls it on each Object
+    /// it decodes: a model of a few million faces otherwise holds most of a
+    /// gigabyte it never uses. Changes no element, key or order.
+    pub(crate) fn fit_tables(&mut self) {
+        self.vertices.fit();
+        self.half_edges.fit();
+        self.edges.fit();
+        self.loops.fit();
+        self.faces.fit();
+        self.shells.fit();
+    }
+
     /// This Object's [`ObjectStamp`].
     pub(crate) fn stamp(&self) -> ObjectStamp {
         // Every field, by name: a field added to Object fails to compile

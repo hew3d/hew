@@ -2189,7 +2189,10 @@ impl Scene {
             origin,
             direction: kernel::Vec3::new(dx, dy, dz),
         };
-        let Some((source, depth)) = self.inference.pick_face(&ray) else {
+        let Some((source, depth)) = self
+            .inference
+            .pick_face_from(&ray, &|id| self.doc.object(id))
+        else {
             return Ok(None);
         };
         let inference::ElementRef::Face(face) = source.element else {

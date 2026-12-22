@@ -3911,14 +3911,6 @@ impl Scene {
             self.health_cache.remove(&id);
             self.rim_cache.borrow_mut().remove(&id);
             self.census_cache.borrow_mut().take();
-            // A user-hidden object stays out of inference even when a mutation
-            // touches it, so snap/pick never resurrect hidden candidates.
-            if self.doc.is_world_object(id) && !self.hidden_objects.contains(&id) {
-                let object = self.doc.object(id).expect("world object is live");
-                self.inference.add_object(id, object, &Transform::IDENTITY);
-            } else {
-                self.inference.remove_object(id);
-            }
             // A touched id may ALSO be cached as a definition member whose
             // shared geometry just changed: a definition edit reports the
             // member here and every instance of it in `instances_touched`,
@@ -3927,8 +3919,17 @@ impl Scene {
             // live sibling placements). Dropping the cached definition-
             // space candidates makes the instance re-registration below
             // re-extract from the new geometry; for an id never placed
-            // this is a no-op.
+            // this is a no-op. Before the object itself registers, which keeps
+            // its geometry under the same id.
             self.inference.remove_def_member(id);
+            // A user-hidden object stays out of inference even when a mutation
+            // touches it, so snap/pick never resurrect hidden candidates.
+            if self.doc.is_world_object(id) && !self.hidden_objects.contains(&id) {
+                let object = self.doc.object(id).expect("world object is live");
+                self.inference.add_object_deferred(id, object);
+            } else {
+                self.inference.remove_object(id);
+            }
         }
         // Instances: re-register each touched instance's definition geometry at
         // its pose (clearing any prior candidates first), or drop hidden/gone
@@ -17646,10 +17647,13 @@ impl Scene {
 
         // A mid-session load replaces the entire saved document, so the
         // recording embeds the bytes: everything after this call stays
-        // replayable from a fresh `Scene`.
-        recording::record(recording::RecordedCall::Load {
-            bytes: bytes.to_vec(),
-        });
+        // replayable from a fresh `Scene`. Copied only for a recording: the
+        // file of a large model is hundreds of megabytes.
+        if recording::is_active() {
+            recording::record(recording::RecordedCall::Load {
+                bytes: bytes.to_vec(),
+            });
+        }
         Ok(())
     }
 }
@@ -18780,7 +18784,10 @@ mod tests {
             off_plane_points: false,
             see_through_points: false,
         };
-        let snap = scene.inference.resolve(&q).expect("a snap over the fill");
+        let snap = scene
+            .inference
+            .resolve_from(&q, &|id| scene.doc.object(id))
+            .expect("a snap over the fill");
         assert_eq!(
             snap.kind,
             SnapKind::OnFace,
@@ -18808,7 +18815,10 @@ mod tests {
             ..q
         };
         assert_eq!(
-            scene.inference.resolve(&far).map(|s| s.kind),
+            scene
+                .inference
+                .resolve_from(&far, &|id| scene.doc.object(id))
+                .map(|s| s.kind),
             Some(SnapKind::Intersection)
         );
         let pick = SnapQuery {
@@ -18816,7 +18826,10 @@ mod tests {
             ..far
         };
         assert_eq!(
-            scene.inference.resolve(&pick).map(|s| s.kind),
+            scene
+                .inference
+                .resolve_from(&pick, &|id| scene.doc.object(id))
+                .map(|s| s.kind),
             Some(SnapKind::OnFace)
         );
 
@@ -18958,7 +18971,10 @@ mod tests {
             off_plane_points: false,
             see_through_points: false,
         };
-        let snap = scene.inference.resolve(&q).expect("a snap over the region");
+        let snap = scene
+            .inference
+            .resolve_from(&q, &|id| scene.doc.object(id))
+            .expect("a snap over the region");
         assert_eq!(snap.kind, SnapKind::OnFace);
         let (sk, rg) = snap
             .sketch_region_source
@@ -19005,7 +19021,10 @@ mod tests {
             off_plane_points: false,
             see_through_points: false,
         };
-        let snap = scene.inference.resolve(&q).expect("a snap at the origin");
+        let snap = scene
+            .inference
+            .resolve_from(&q, &|id| scene.doc.object(id))
+            .expect("a snap at the origin");
         assert_eq!(snap.kind, SnapKind::Endpoint, "the origin wins on kind");
         assert!(
             snap.source.is_none()
@@ -24881,11 +24900,13 @@ mod tests {
 
         // Showing it again re-registers the full geometry.
         scene.set_hidden(&[], &[]);
-        assert_eq!(scene.inference.candidate_counts(), (8, 12, 6));
+        // (The pick comes first: a box's geometry is read by the first query
+        // that reaches it.)
         assert!(
             scene.pick_face(0.5, 0.5, 5.0, 0.0, 0.0, -1.0).is_some(),
             "shown box is pickable again"
         );
+        assert_eq!(scene.inference.candidate_counts(), (8, 12, 6));
     }
 
     #[test]
@@ -24914,14 +24935,14 @@ mod tests {
         };
         scene.push_pull(obj, top, 1.0).unwrap();
 
+        assert!(
+            scene.pick_face(0.5, 0.5, 5.0, 0.0, 0.0, -1.0).is_none(),
+            "the hidden box stays unpickable after the push/pull"
+        );
         assert_eq!(
             scene.inference.candidate_counts(),
             (0, 0, 0),
             "a mutation must not re-register a hidden object with inference"
-        );
-        assert!(
-            scene.pick_face(0.5, 0.5, 5.0, 0.0, 0.0, -1.0).is_none(),
-            "the hidden box stays unpickable after the push/pull"
         );
     }
 

@@ -6933,17 +6933,21 @@ impl Document {
         let obj_count = raw.geom_buffers.len();
         let mut dense_obj_ids: Vec<ObjectId> = Vec::with_capacity(obj_count);
 
-        for (i, buf) in raw.geom_buffers.iter().enumerate() {
+        for (i, buf) in raw.geom_buffers.into_iter().enumerate() {
             // A buffer above GEOMETRY_MAX_READ maps to UnsupportedVersion (D6).
             // Below container 34 a version-12 buffer is malformed (D2); at
             // 34 its blocks are carried under the object's sid (D8).
             let mut obj = crate::carry::decode_object_buffer(
-                buf,
+                &buf,
                 &dense_to_mat,
                 raw.format_version,
                 raw.obj_sids.get(i).copied(),
                 carry_load.as_mut(),
             )?;
+            // Each buffer goes once it is read, so a large file's bytes and
+            // its model are not held side by side.
+            drop(buf);
+            obj.fit_tables();
 
             // Patch base material from manifest (the geometry buffer also carries
             // it, but we restore it from the manifest to match exactly).

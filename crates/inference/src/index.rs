@@ -726,9 +726,17 @@ pub(crate) struct SceneIndex {
     placement_points: Bvh,
     placement_segments: Bvh,
     placement_faces: Bvh,
+    /// The placements whose member offers rims or centers, ascending: those
+    /// are walked on every query, and most placements have none.
+    placement_rims: Vec<usize>,
 }
 
 impl SceneIndex {
+    /// See the `placement_rims` field.
+    pub(crate) fn placements_with_rims(&self) -> &[usize] {
+        &self.placement_rims
+    }
+
     /// Builds the index from the scene's current candidate Vecs and
     /// placements. Leaves carry indices into those Vecs, so any mutation
     /// that reorders or resizes them — including placement changes and
@@ -775,6 +783,16 @@ impl SceneIndex {
             placement_points: Bvh::build(&placement_point_boxes),
             placement_segments: Bvh::build(&placement_segment_boxes),
             placement_faces: Bvh::build(&placement_face_boxes),
+            placement_rims: placements
+                .iter()
+                .enumerate()
+                .filter(|(_, pl)| {
+                    members
+                        .get(&pl.member)
+                        .is_some_and(|m| !m.rims.is_empty() || !m.polygon_centers.is_empty())
+                })
+                .map(|(pi, _)| pi)
+                .collect(),
         }
     }
 

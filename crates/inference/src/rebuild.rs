@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 use kernel::{
     Document, InstanceId, ObjectId, Point3, Sketch, SketchCurveId, SketchEdgeId, SketchId,
-    SketchVertexId, Transform,
+    SketchVertexId,
 };
 
 use crate::{InferenceScene, SketchRegionFace};
@@ -148,7 +148,8 @@ impl InferenceScene {
         }
     }
 
-    /// Registers every visible world object (at identity) and then every
+    /// Registers every visible world object (at identity, its geometry
+    /// deferred: [`InferenceScene::add_object_deferred`]) and then every
     /// instance ([`InferenceScene::register_instance`]), leaving out the
     /// ones in the hidden sets. Definition members reach the scene only
     /// through their instances. The scene holds no solid candidates on entry:
@@ -163,7 +164,7 @@ impl InferenceScene {
             if !hidden_objects.contains(&id)
                 && let Some(object) = doc.object(id)
             {
-                self.add_object(id, object, &Transform::IDENTITY);
+                self.add_object_deferred(id, object);
             }
         }
         for iid in doc.instance_ids() {

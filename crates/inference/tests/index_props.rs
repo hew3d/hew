@@ -651,3 +651,143 @@ fn intersection_snaps_agree_between_indexed_and_linear_paths() {
         );
     }
 }
+
+/// A box on a coarse integer grid: such boxes share corners, edges and
+/// faces all the time, so equal candidates tie and their order decides.
+fn arb_grid_box() -> impl Strategy<Value = Soup> {
+    ((0..4i32, 0..4i32, 0..3i32), (1..3i32, 1..3i32, 1..3i32)).prop_map(|(p, d)| {
+        let at = |x: i32, y: i32, z: i32| Point3::new(f64::from(x), f64::from(y), f64::from(z));
+        let ((x, y, z), (dx, dy, dz)) = (p, d);
+        let vertices = vec![
+            at(x, y, z),
+            at(x + dx, y, z),
+            at(x + dx, y + dy, z),
+            at(x, y + dy, z),
+            at(x, y, z + dz),
+            at(x + dx, y, z + dz),
+            at(x + dx, y + dy, z + dz),
+            at(x, y + dy, z + dz),
+        ];
+        let faces = vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        (vertices, faces)
+    })
+}
+
+/// What a session does to a document's world solids between two queries.
+#[derive(Debug, Clone, Copy)]
+enum WorldEdit {
+    /// The object changed: it registers again.
+    Again(usize),
+    Remove(usize),
+    /// Everything registers afresh, as a visibility change does.
+    Rebuild,
+}
+
+proptest! {
+    /// Registering a world object deferred changes no answer: every snap
+    /// and pick is the one eager registration gives, bit for bit and ties
+    /// included, among placed members, through edits, and under every face
+    /// policy.
+    #[test]
+    fn deferred_world_objects_answer_as_eager_ones_do(
+        soups in prop::collection::vec(prop_oneof![3 => arb_grid_box(), 1 => arb_solid()], 1..6),
+        placed in prop::collection::vec((arb_grid_box(), 0..3i32), 0..3),
+        edits in prop::collection::vec(prop_oneof![
+            (0..6usize).prop_map(WorldEdit::Again),
+            (0..6usize).prop_map(WorldEdit::Remove),
+            Just(WorldEdit::Rebuild),
+        ], 0..4),
+        target in (0..5i32, 0..5i32, 0..5i32),
+        eye in arb_point(30.0),
+        jitter in arb_point(0.05),
+        query_spec in arb_query(),
+    ) {
+        let mut ids: slotmap::SlotMap<ObjectId, ()> = slotmap::SlotMap::with_key();
+        let mut iids: slotmap::SlotMap<InstanceId, ()> = slotmap::SlotMap::with_key();
+        let build = |(p, f): &Soup| Object::from_polygons(p, f).expect("generated solids are valid");
+        let world: Vec<(ObjectId, Object)> =
+            soups.iter().map(|s| (ids.insert(()), build(s))).collect();
+        let members: Vec<(ObjectId, InstanceId, Object, Transform)> = placed
+            .iter()
+            .map(|(s, dx)| {
+                let shift = Transform::translation(Vec3::new(f64::from(*dx), 0.0, 0.0));
+                (ids.insert(()), iids.insert(()), build(s), shift)
+            })
+            .collect();
+        let source = |id: ObjectId| {
+            let own = world.iter().map(|(i, o)| (*i, o));
+            own.chain(members.iter().map(|(i, _, o, _)| (*i, o)))
+                .find(|(i, _)| *i == id)
+                .map(|(_, o)| o)
+        };
+        let target = Point3::new(f64::from(target.0), f64::from(target.1), f64::from(target.2));
+        let aimed = target + jitter.to_vec() - eye;
+        prop_assume!(aimed.length_squared() >= MIN_RAY_LEN_SQ);
+        let free = to_query(&query_spec);
+        let aimed = SnapQuery { ray: PickRay { origin: eye, direction: aimed }, ..to_query(&query_spec) };
+
+        let mut scenes = [InferenceScene::new(), InferenceScene::new()];
+        let add = |scene: &mut InferenceScene, deferred: bool, i: usize| {
+            let (id, object) = &world[i];
+            if deferred {
+                scene.add_object_deferred(*id, object);
+            } else {
+                scene.add_object(*id, object, &Transform::IDENTITY);
+            }
+        };
+        let all = |scene: &mut InferenceScene, deferred: bool| {
+            for i in 0..world.len() {
+                add(scene, deferred, i);
+            }
+            for (member, instance, object, pose) in &members {
+                scene.set_def_member(*member, object);
+                scene.add_placement(*instance, *member, pose);
+            }
+        };
+        for (scene, deferred) in scenes.iter_mut().zip([false, true]) {
+            all(scene, deferred);
+        }
+        let agree = |scenes: &mut [InferenceScene; 2]| -> Result<(), TestCaseError> {
+            for policy in SCOPE_POLICIES {
+                for scene in scenes.iter_mut() {
+                    scene.set_face_policy(policy);
+                }
+                let [eager, deferred] = &*scenes;
+                for q in [&free, &aimed] {
+                    prop_assert_eq!(
+                        deferred.resolve_from(q, &source),
+                        eager.resolve_from(q, &source),
+                        "{:?}", policy
+                    );
+                    prop_assert_eq!(
+                        deferred.pick_face_from(&q.ray, &source),
+                        eager.pick_face_from(&q.ray, &source),
+                        "{:?}", policy
+                    );
+                }
+            }
+            Ok(())
+        };
+        agree(&mut scenes)?;
+        for edit in edits {
+            for (scene, deferred) in scenes.iter_mut().zip([false, true]) {
+                match edit {
+                    WorldEdit::Again(i) => add(scene, deferred, i % world.len()),
+                    WorldEdit::Remove(i) => scene.remove_object(world[i % world.len()].0),
+                    WorldEdit::Rebuild => {
+                        scene.clear_solids();
+                        all(scene, deferred);
+                    }
+                }
+            }
+            agree(&mut scenes)?;
+        }
+    }
+}
