@@ -3368,6 +3368,69 @@ fn the_free_planes_listed_at_once_match_the_listing_plane_by_plane() {
     assert!(top_without.regions.iter().all(|r| r.over.is_none()));
 }
 
+/// The listing with what the last one kept is the listing made from
+/// nothing, after every kind of edit, undo, redo and hide, and it arranges
+/// only the planes the edit was on.
+#[test]
+fn a_listing_that_keeps_unchanged_planes_is_the_listing_made_anew() {
+    use std::collections::BTreeSet;
+    let (mut doc, b) = boxdoc();
+    let line = |doc: &mut Document, s: SketchId, a: Point3, c: Point3| {
+        doc.sketch_mut(s).unwrap().add_segment(a, c).unwrap();
+    };
+    let ground = doc.add_sketch(ground_plane());
+    line(&mut doc, ground, p(11.0, 0.0, 0.0), p(12.0, 0.0, 0.0));
+    let on_top = doc.add_sketch(top());
+    for (a, c) in rect_sides(0.2, 0.2, 0.6, 0.6) {
+        line(&mut doc, on_top, p(a.x, a.y, 3.0), p(c.x, c.y, 3.0));
+    }
+    let tilted = Plane::from_point_normal(p(0.0, 0.0, 5.0), Vec3::new(0.0, 1.0, 1.0)).unwrap();
+    let apart = doc.add_sketch(tilted);
+    line(&mut doc, apart, p(0.0, 0.0, 5.0), p(1.0, 0.0, 5.0));
+
+    let mut memo = kernel::PlaneUnitsMemo::default();
+    let mut check = |doc: &Document, excluded: &BTreeSet<ObjectId>, what: &str| -> usize {
+        let kept = doc.free_plane_units_kept(None, excluded, |plane| plane, &mut memo);
+        assert_eq!(kept, doc.free_plane_units(None, excluded), "{what}");
+        memo.arranged()
+    };
+    let none = BTreeSet::new();
+    assert_eq!(check(&doc, &none, "the first time"), 3);
+    assert_eq!(check(&doc, &none, "nothing changed"), 0);
+    line(&mut doc, apart, p(1.0, 0.0, 5.0), p(2.0, 0.0, 5.0));
+    assert_eq!(check(&doc, &none, "a line drawn"), 1);
+    check(&doc, &BTreeSet::from([b]), "the box hidden");
+    check(&doc, &none, "the box shown");
+
+    let depth = doc.undo_depth();
+    doc.transform_object(b, &Transform::translation(Vec3::new(0.1, 0.0, 0.0)))
+        .unwrap();
+    let after_move = check(&doc, &none, "the box moved in its top's plane");
+    assert!((1..=2).contains(&after_move), "{after_move}: its planes");
+    let red = red(&mut doc);
+    doc.set_object_material(b, Some(red)).unwrap();
+    check(&doc, &none, "the box painted");
+    doc.delete_sketch(ground).unwrap();
+    assert_eq!(check(&doc, &none, "a drawing deleted"), 0);
+    doc.delete_node(NodeId::Object(b)).unwrap();
+    check(&doc, &none, "the box deleted");
+    let steps = doc.undo_depth() - depth;
+    assert!(steps >= 4);
+    for i in 0..steps {
+        doc.undo().unwrap();
+        check(&doc, &none, &format!("undo {i}"));
+    }
+    for i in 0..steps {
+        doc.redo().unwrap();
+        check(&doc, &none, &format!("redo {i}"));
+    }
+    // What another document left there is no answer for this one.
+    let (mut other, _) = boxdoc();
+    let s = other.add_sketch(ground_plane());
+    line(&mut other, s, p(11.0, 5.0, 0.0), p(12.0, 5.0, 0.0));
+    check(&other, &none, "another document");
+}
+
 /// A face plane and a sketch plane that coincide within tolerance can
 /// round to neighboring buckets of the one-pass listing; the object still
 /// takes part, exactly as the plane-by-plane listing has it.
@@ -3413,6 +3476,12 @@ fn the_one_pass_listing_finds_an_object_across_a_bucket_edge() {
     let listed_plane = &listed.plane();
     let objects = doc.drawable_objects_on_plane(*listed_plane, None);
     assert_eq!(objects, vec![b], "the box has a face on the plane");
+    let planes = [*listed_plane, plane, plane.flipped(), ground_plane()];
+    let each: Vec<Vec<ObjectId>> = planes
+        .iter()
+        .map(|&pl| doc.draft_participants(pl, None))
+        .collect();
+    assert_eq!(doc.draft_participants_on_each(&planes, None), each);
     let one = doc.plane_units(*listed_plane, None, &objects).unwrap();
     assert_eq!(
         units.regions.iter().filter(|r| r.over.is_some()).count(),

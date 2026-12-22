@@ -270,6 +270,91 @@ pub struct SketchRegion {
     pub faceless: bool,
 }
 
+/// Rings to look a ring up in, by where they lie rather than one by one: an
+/// imported plan holds thousands of loops in one sketch.
+///
+/// Two coinciding rings ([`rings_coincide`]) pair their corners within the
+/// merge tolerance, so their least x differ by no more than it, and a ring
+/// is tried only against those whose least x lies in a window about its
+/// own: twice the tolerance, for rounding.
+struct RingIndex {
+    rings: Vec<Vec<Point3>>,
+    /// Each ring's least x and its place in `rings`, ascending.
+    by_x: Vec<(f64, usize)>,
+}
+
+impl RingIndex {
+    fn new(rings: Vec<Vec<Point3>>) -> RingIndex {
+        let mut by_x: Vec<(f64, usize)> = rings
+            .iter()
+            .enumerate()
+            .map(|(i, ring)| (Self::least_x(ring), i))
+            .filter(|(x, _)| x.is_finite())
+            .collect();
+        by_x.sort_by(|a, b| a.0.total_cmp(&b.0));
+        RingIndex { rings, by_x }
+    }
+
+    fn least_x(ring: &[Point3]) -> f64 {
+        ring.iter().map(|p| p.x).fold(f64::INFINITY, f64::min)
+    }
+
+    /// The place of the first ring, in the order given, that coincides
+    /// with `ring`.
+    fn first_like(&self, ring: &[Point3]) -> Option<usize> {
+        let x = Self::least_x(ring);
+        if !x.is_finite() {
+            return None;
+        }
+        let window = 2.0 * tol::POINT_MERGE;
+        let from = self.by_x.partition_point(|&(k, _)| k < x - window);
+        self.by_x[from..]
+            .iter()
+            .take_while(|&&(k, _)| k <= x + window)
+            .map(|&(_, i)| i)
+            .filter(|&i| rings_coincide(&self.rings[i], ring))
+            .min()
+    }
+}
+
+/// A faceless loop as [`Sketch::inherits_no_face`] asks after it: its area
+/// and a point inside its material.
+struct FacelessLoop {
+    area: f64,
+    inside: Option<Point3>,
+}
+
+/// The regions before a mutation, as a region it brought about is matched
+/// against them ([`Sketch::inherits_no_face`]), worked out once for all of
+/// them.
+struct OldLoops {
+    shapes: RingIndex,
+    faceless: Vec<FacelessLoop>,
+}
+
+impl OldLoops {
+    /// `None` when every old region had its face: nothing to inherit.
+    fn new(old_regions: &[RegionSnapshot], normal: Vec3) -> Option<OldLoops> {
+        let faceless: Vec<FacelessLoop> = old_regions
+            .iter()
+            .filter(|old| old.region.faceless)
+            .map(|old| FacelessLoop {
+                area: signed_area_on_plane(&old.outer, normal).abs(),
+                inside: interior_point_of_loops(&old.outer, &old.holes, normal),
+            })
+            .collect();
+        (!faceless.is_empty()).then(|| OldLoops {
+            shapes: RingIndex::new(
+                old_regions
+                    .iter()
+                    .map(|old| simplified_ring(&old.outer))
+                    .collect(),
+            ),
+            faceless,
+        })
+    }
+}
+
 /// A region as it was before a mutation: its id and value, and its rings
 /// as positions (its vertices may be gone once the mutation has run).
 #[derive(Debug, Clone)]
@@ -612,6 +697,11 @@ pub struct Sketch {
     /// vertex by the cell of [`vertex_cell`] it falls in, so the merge
     /// lookup of a new end probes a few cells instead of every vertex.
     bulk_vertex_cells: Option<std::collections::BTreeMap<[i64; 3], Vec<SketchVertexId>>>,
+    /// Transient bulk-insertion state, as `bulk_vertex_cells`: the edges
+    /// some segment of the bulk call was drawn over, or the fragments they
+    /// have become since. The loops they bound get their face at its end
+    /// (module docs, rule 6). Empty outside a bulk call.
+    bulk_retraced: std::collections::BTreeSet<SketchEdgeId>,
     /// Transient drafting state (never saved, ignored by equality): while
     /// set, [`Sketch::add_segment`] first moves each endpoint within
     /// [`tol::POINT_MERGE`] of existing geometry onto it — a vertex, else the
@@ -755,6 +845,7 @@ impl Sketch {
             active_curve: None,
             islands: SlotMap::with_key(),
             bulk_vertex_cells: None,
+            bulk_retraced: std::collections::BTreeSet::new(),
             snap_to_existing: false,
             seams: Vec::new(),
             plane_tol: tol::PLANE_DIST,
@@ -2019,6 +2110,9 @@ impl Sketch {
             };
             for (old, fragments) in &report.split_edges {
                 drop(&mut grid, &mut placed, *old);
+                if self.bulk_retraced.remove(old) {
+                    self.bulk_retraced.extend(fragments);
+                }
                 for &f in fragments {
                     let span = edge_span(self, f);
                     put(&mut grid, &mut placed, f, span);
@@ -2031,6 +2125,15 @@ impl Sketch {
         }
         self.bulk_vertex_cells = None;
         self.recompute_regions_with_diff(&old_regions);
+        // A loop drawn over anywhere in the call has its face, wherever in
+        // the call that was: once faced, no later segment takes it away.
+        let retraced: std::collections::BTreeSet<(SketchVertexId, SketchVertexId)> =
+            std::mem::take(&mut self.bulk_retraced)
+                .into_iter()
+                .filter_map(|e| self.edges.get(e))
+                .map(|e| (e.from.min(e.to), e.from.max(e.to)))
+                .collect();
+        self.face_retraced_loops(|a, b| retraced.contains(&(a.min(b), a.max(b))));
         self.recompute_islands();
         outcome
     }
@@ -2066,36 +2169,11 @@ impl Sketch {
     /// ([`crate::ImportSketch::filled`]). A ring matching no region changes
     /// nothing; no geometry moves.
     pub(crate) fn fill_regions_on_rings(&mut self, rings: &[Vec<Point3>]) {
-        // Two coinciding rings pair their corners within the tolerance, so
-        // their least x differ by no more than it: each region is tried
-        // only against the rings whose least x lies in a window about its
-        // own (a file's floor plan can hold thousands of filled regions
-        // in one sketch). The window is twice the tolerance, for rounding;
-        // `rings_coincide` decides.
-        let min_x = |ring: &[Point3]| ring.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-        let mut keyed: Vec<(f64, &[Point3])> = rings
-            .iter()
-            .map(|k| (min_x(k), k.as_slice()))
-            .filter(|(x, _)| x.is_finite())
-            .collect();
-        if keyed.is_empty() {
-            return;
-        }
-        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let window = 2.0 * tol::POINT_MERGE;
+        let rings = RingIndex::new(rings.to_vec());
         let vertices = &self.vertices;
         for r in self.regions.values_mut().filter(|r| r.faceless) {
             let ring: Vec<Point3> = r.outer.iter().map(|&v| vertices[v].position).collect();
-            let x = min_x(&ring);
-            if !x.is_finite() {
-                continue;
-            }
-            let from = keyed.partition_point(|(k, _)| *k < x - window);
-            if keyed[from..]
-                .iter()
-                .take_while(|(k, _)| *k <= x + window)
-                .any(|(_, k)| rings_coincide(k, &ring))
-            {
+            if rings.first_like(&ring).is_some() {
                 r.faceless = false;
             }
         }
@@ -2127,13 +2205,12 @@ impl Sketch {
         if faceless.is_empty() {
             return;
         }
+        let faceless = RingIndex::new(faceless);
+        let keep_faced = RingIndex::new(keep_faced.to_vec());
         let vertices = &self.vertices;
         for r in self.regions.values_mut().filter(|r| !r.faceless) {
             let ring: Vec<Point3> = r.outer.iter().map(|&v| vertices[v].position).collect();
-            if keep_faced.iter().any(|k| rings_coincide(k, &ring)) {
-                continue;
-            }
-            if faceless.iter().any(|f| rings_coincide(f, &ring)) {
+            if faceless.first_like(&ring).is_some() && keep_faced.first_like(&ring).is_none() {
                 r.faceless = true;
             }
         }
@@ -3860,6 +3937,9 @@ impl Sketch {
             let b = w[1];
             if let Some(eid) = edge_between(self, &report, a, b) {
                 retraced.push((a, b));
+                if defer_regions {
+                    self.bulk_retraced.insert(eid);
+                }
                 // Collinear merge: this sub-segment already exists. If a
                 // curve bracket is open and the existing edge is a plain
                 // line, ADOPT it into the curve — otherwise the drawn curve
@@ -3895,29 +3975,28 @@ impl Sketch {
         let (regions_created, regions_removed) = self.recompute_regions_with_diff(&old_regions);
         report.regions_created = regions_created;
         report.regions_removed = regions_removed;
-        // A loop drawn over gets its face (rule 6): every faceless region
-        // whose outer ring one of the retraced edges is on. (A region the
-        // edge bounds as a hole is left alone: tracing a loop inside a
-        // larger one faces that loop, not the ring around it.)
-        if !retraced.is_empty() {
-            for r in self.regions.values_mut().filter(|r| r.faceless) {
-                let bounded = r
-                    .outer
-                    .iter()
-                    .zip(r.outer.iter().cycle().skip(1))
-                    .any(|(&p, &q)| {
-                        retraced
-                            .iter()
-                            .any(|&(a, b)| (a == p && b == q) || (a == q && b == p))
-                    });
-                if bounded {
-                    r.faceless = false;
-                }
-            }
-        }
+        self.face_retraced_loops(|p, q| {
+            retraced
+                .iter()
+                .any(|&(a, b)| (a == p && b == q) || (a == q && b == p))
+        });
         self.recompute_islands();
 
         Ok(report)
+    }
+
+    /// A loop drawn over gets its face (rule 6): every faceless region
+    /// whose outer ring one of the retraced edges is on, `retraced` saying
+    /// so for the edge between two vertices. (A region the edge bounds as a
+    /// hole is left alone: tracing a loop inside a larger one faces that
+    /// loop, not the ring around it.)
+    fn face_retraced_loops(&mut self, retraced: impl Fn(SketchVertexId, SketchVertexId) -> bool) {
+        for r in self.regions.values_mut().filter(|r| r.faceless) {
+            let next = r.outer.iter().cycle().skip(1);
+            if r.outer.iter().zip(next).any(|(&p, &q)| retraced(p, q)) {
+                r.faceless = false;
+            }
+        }
     }
 
     /// Core implementation of `remove_edge`. Called on a clone so the strong
@@ -4034,6 +4113,17 @@ impl Sketch {
         old_regions: &[RegionSnapshot],
     ) -> (Vec<SketchRegionId>, Vec<SketchRegionId>) {
         let new_region_data = self.compute_all_regions();
+        // The old regions by their outer ring's least vertex, in order: only
+        // those can have the same cycle.
+        let mut old_at: std::collections::BTreeMap<SketchVertexId, Vec<&RegionSnapshot>> =
+            std::collections::BTreeMap::new();
+        for old in old_regions {
+            if let Some(&least) = old.region.outer.iter().min() {
+                old_at.entry(least).or_default().push(old);
+            }
+        }
+        // Worked out when the first region without a match asks.
+        let mut old_loops: Option<Option<OldLoops>> = None;
 
         // Identity rule: a region whose outer vertex-id cycle is unchanged
         // (cyclic equality, same orientation) KEEPS its SketchRegionId — its
@@ -4048,7 +4138,8 @@ impl Sketch {
             std::collections::BTreeSet::new();
 
         for mut new_r in new_region_data {
-            let matched = old_regions.iter().find(|old| {
+            let same_least = new_r.outer.iter().min().and_then(|v| old_at.get(v));
+            let matched = same_least.into_iter().flatten().find(|old| {
                 !reused.contains(&old.id) && cycles_equal(&old.region.outer, &new_r.outer)
             });
             match matched {
@@ -4058,7 +4149,11 @@ impl Sketch {
                     self.regions[old.id] = new_r;
                 }
                 None => {
-                    new_r.faceless = self.inherits_no_face(&new_r, old_regions);
+                    let old = old_loops
+                        .get_or_insert_with(|| OldLoops::new(old_regions, self.plane.normal()));
+                    new_r.faceless = old
+                        .as_ref()
+                        .is_some_and(|old| self.inherits_no_face(&new_r, old, old_regions));
                     regions_created.push(self.regions.insert(new_r));
                 }
             }
@@ -4085,36 +4180,29 @@ impl Sketch {
     /// never gives a face; a face next to a loop with none loses its
     /// boundary with it). Otherwise it is a loop a drawing step closed,
     /// and it has a face.
-    fn inherits_no_face(&self, new_r: &SketchRegion, old_regions: &[RegionSnapshot]) -> bool {
+    fn inherits_no_face(
+        &self,
+        new_r: &SketchRegion,
+        old: &OldLoops,
+        old_regions: &[RegionSnapshot],
+    ) -> bool {
         let normal = self.plane.normal();
-        let ring: Vec<Point3> = new_r
-            .outer
-            .iter()
-            .map(|&v| self.vertices[v].position)
-            .collect();
-        let shape = simplified_ring(&ring);
-        if let Some(old) = old_regions
-            .iter()
-            .find(|old| rings_coincide(&simplified_ring(&old.outer), &shape))
-        {
-            return old.region.faceless;
+        let positions = |vs: &[SketchVertexId]| -> Vec<Point3> {
+            vs.iter().map(|&v| self.vertices[v].position).collect()
+        };
+        let ring = positions(&new_r.outer);
+        if let Some(i) = old.shapes.first_like(&simplified_ring(&ring)) {
+            return old_regions[i].region.faceless;
         }
-        let holes: Vec<Vec<Point3>> = new_r
-            .holes
-            .iter()
-            .map(|h| h.iter().map(|&v| self.vertices[v].position).collect())
-            .collect();
+        let holes: Vec<Vec<Point3>> = new_r.holes.iter().map(|h| positions(h)).collect();
         let area = signed_area_on_plane(&ring, normal).abs();
-        old_regions
-            .iter()
-            .filter(|old| old.region.faceless)
-            .any(|old| {
-                signed_area_on_plane(&old.outer, normal).abs() <= area + tol::POINT_MERGE
-                    && interior_point_of_loops(&old.outer, &old.holes, normal).is_some_and(|p| {
-                        point_inside_polygon(p, &ring, normal)
-                            && !holes.iter().any(|h| point_inside_polygon(p, h, normal))
-                    })
-            })
+        old.faceless.iter().any(|old| {
+            old.area <= area + tol::POINT_MERGE
+                && old.inside.is_some_and(|p| {
+                    point_inside_polygon(p, &ring, normal)
+                        && !holes.iter().any(|h| point_inside_polygon(p, h, normal))
+                })
+        })
     }
 
     /// Compute all regions (CCW outer cycles + their CW hole cycles) from the

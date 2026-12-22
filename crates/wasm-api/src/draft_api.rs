@@ -213,6 +213,15 @@ fn app_ctx_numbers(e: [f64; 6]) -> Option<[f64; 6]> {
     Some([r12(nx * d), r12(ny * d), r12(nz * d), nx, ny, nz])
 }
 
+/// Who takes part on some planes of the world frame, as of one state of the
+/// document (`Scene::plane_participants`).
+pub(crate) struct PlaneParticipants {
+    /// The document's epoch and open sessions the answers are for.
+    state: (u64, Vec<kernel::NodeId>),
+    /// By the bits of a plane's context numbers ([`app_ctx_numbers`]).
+    on: std::collections::BTreeMap<[u64; 6], Vec<ObjectId>>,
+}
+
 fn world_json(pose: Option<Pose>, p: Point3) -> serde_json::Value {
     let w = pose.map_or(p, |pz| pz.to_world(p));
     serde_json::json!([w.x, w.y, w.z])
@@ -321,11 +330,52 @@ impl Scene {
     /// session frame ([`kernel::Document::draft_participants`], v1.5
     /// decisions D1), minus this session's hidden objects.
     fn draft_participants(&self, plane: Plane, frame: Option<ComponentId>) -> Vec<ObjectId> {
-        self.doc
-            .draft_participants(plane, frame)
+        self.not_hidden(self.doc.draft_participants(plane, frame))
+    }
+
+    fn not_hidden(&self, objects: Vec<ObjectId>) -> Vec<ObjectId> {
+        objects
             .into_iter()
             .filter(|o| !self.hidden_objects.contains(o))
             .collect()
+    }
+
+    fn participants_state(&self) -> (u64, Vec<kernel::NodeId>) {
+        (self.doc.document_epoch(), self.doc.session_stack())
+    }
+
+    /// Finds who takes part on every plane an object carries drawing on, at
+    /// once. The app lists those planes one by one after the whole listing,
+    /// and each of a thousand walked every face of the model.
+    fn keep_participants(&self) {
+        let mut planes: std::collections::BTreeMap<[u64; 6], Plane> = Default::default();
+        for id in self.doc.visible_object_ids() {
+            for plane in self.doc.object_drawing_planes(id) {
+                if let Some(c) = app_ctx_numbers(plane_numbers(&plane))
+                    && let Ok(named) = plane_of_ctx_numbers(c)
+                {
+                    planes.insert(c.map(f64::to_bits), named);
+                }
+            }
+        }
+        let named: Vec<Plane> = planes.values().copied().collect();
+        let on = planes
+            .into_keys()
+            .zip(self.doc.draft_participants_on_each(&named, None))
+            .collect();
+        let state = self.participants_state();
+        *self.plane_participants.borrow_mut() = Some(PlaneParticipants { state, on });
+    }
+
+    /// Who takes part on the world plane a context names by `numbers`, when
+    /// [`Scene::keep_participants`] found it and nothing changed since.
+    fn kept_participants(&self, numbers: [f64; 6]) -> Option<Vec<ObjectId>> {
+        let kept = self.plane_participants.borrow();
+        let kept = kept
+            .as_ref()
+            .filter(|k| k.state == self.participants_state())?;
+        let objects = kept.on.get(&numbers.map(f64::to_bits))?;
+        Some(self.not_hidden(objects.clone()))
     }
 
     fn ctx_plane(&self, world: [f64; 6], instance: Option<u64>) -> Result<DraftCtx, ApiError> {
@@ -344,7 +394,12 @@ impl Scene {
             }
             None => (plane, None, None),
         };
-        let objects = self.draft_participants(plane, frame);
+        let kept = if instance.is_none() {
+            self.kept_participants(world)
+        } else {
+            None
+        };
+        let objects = kept.unwrap_or_else(|| self.draft_participants(plane, frame));
         Ok(DraftCtx {
             plane,
             frame,
@@ -1599,16 +1654,19 @@ impl Scene {
     /// it is a `context: true` entry of its own. The flag is omitted
     /// otherwise.
     pub fn plane_units_all_json(&self) -> Result<String, ApiError> {
+        self.keep_participants();
         let mut out = Vec::new();
         let on = |plane: Plane| {
             app_ctx_numbers(plane_numbers(&plane))
                 .and_then(|c| plane_of_ctx_numbers(c).ok())
                 .unwrap_or(plane)
         };
-        for (listing, units) in
-            self.doc
-                .free_plane_units_on(None, &self.hidden_objects.iter().copied().collect(), on)
-        {
+        for (listing, units) in self.doc.free_plane_units_kept(
+            None,
+            &self.hidden_objects.iter().copied().collect(),
+            on,
+            &mut self.plane_units_memo.borrow_mut(),
+        ) {
             let mut entry = serde_json::json!({
                 "plane": plane_numbers(&listing.plane()),
                 "units": self.units_value(None, &units)?,
@@ -2728,6 +2786,42 @@ mod tests {
             scene.offset_region_preview(GROUND, key, -0.6).is_err(),
             "a collapse refuses"
         );
+    }
+
+    /// The whole listing leaves behind who takes part on the planes objects
+    /// carry drawing on: a single plane listed after it answers as it would
+    /// without, and after an edit from the edited model.
+    #[test]
+    fn a_plane_listed_after_the_whole_listing_answers_the_same() {
+        let mut scene = Scene::new();
+        let a = ground_box(&mut scene, 0.0, 0.0, 2.0, 2.0, 1.0);
+        let b = ground_box(&mut scene, 5.0, 0.0, 7.0, 2.0, 1.0);
+        for (o, x) in [(a, 0.5), (b, 5.5)] {
+            let f = top_face(&scene, o);
+            let d = scene.draft_begin_face(o, f, "Rectangle").unwrap();
+            rect(&mut scene, d, x, 0.5, x + 1.0, 1.5, 1.0);
+            scene.draft_end(d).unwrap();
+        }
+        let ctx = r#"{"plane":[0,0,1,0,0,1]}"#;
+        let fresh = scene.plane_units_json(ctx).unwrap();
+        scene.plane_units_all_json().unwrap();
+        assert_eq!(
+            scene.kept_participants([0.0, 0.0, 1.0, 0.0, 0.0, 1.0]),
+            Some(vec![object_id(a), object_id(b)])
+        );
+        assert_eq!(scene.plane_units_json(ctx).unwrap(), fresh);
+        scene.set_hidden(&[b], &[]);
+        let hidden = scene.plane_units_json(ctx).unwrap();
+        assert_ne!(hidden, fresh, "a hidden box takes no part");
+        scene.set_hidden(&[], &[]);
+        assert_eq!(scene.plane_units_json(ctx).unwrap(), fresh);
+        scene.delete_node(0, b).unwrap();
+        assert!(
+            scene
+                .kept_participants([0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+                .is_none()
+        );
+        assert_eq!(scene.plane_units_json(ctx).unwrap(), hidden);
     }
 
     /// An object's drawing planes come back in its own frame, and the

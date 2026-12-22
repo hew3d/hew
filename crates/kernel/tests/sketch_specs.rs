@@ -2435,6 +2435,104 @@ fn a_bulk_segment_along_a_split_edge_retraces_the_fragment() {
     assert_eq!(counts(&all), (4, 3, 0));
 }
 
+/// The sketch's edges, and its loops with whether each has a face, by
+/// position alone.
+type Drawn = (Vec<[[i64; 2]; 2]>, Vec<(Vec<[i64; 2]>, bool)>);
+
+fn drawn(s: &Sketch) -> Drawn {
+    let q = |v: kernel::SketchVertexId| {
+        let p = s.vertices()[v].position;
+        [(p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64]
+    };
+    let mut edges: Vec<[[i64; 2]; 2]> = s
+        .edges()
+        .values()
+        .map(|e| {
+            let mut pair = [q(e.from), q(e.to)];
+            pair.sort_unstable();
+            pair
+        })
+        .collect();
+    edges.sort_unstable();
+    let mut loops: Vec<(Vec<[i64; 2]>, bool)> = s
+        .regions()
+        .values()
+        .map(|r| {
+            let mut ring: Vec<[i64; 2]> = r.outer.iter().map(|&v| q(v)).collect();
+            ring.sort_unstable();
+            (ring, r.faceless)
+        })
+        .collect();
+    loops.sort_unstable();
+    (edges, loops)
+}
+
+/// Drawing over an edge of a loop with no face gives the loop its face in a
+/// bulk add too, also when a later segment of the same call cuts the edge
+/// that was drawn over.
+#[test]
+fn a_bulk_segment_over_a_faceless_loop_gives_it_its_face() {
+    let mut start = xy_sketch();
+    for (a, b) in rect_segments(0.0, 0.0, 4.0, 4.0) {
+        start.add_segment(a, b).unwrap();
+    }
+    start.make_regions_faceless();
+    let segs = [
+        (pt(1.0, 0.0), pt(3.0, 0.0)),  // over part of a side
+        (pt(2.0, -1.0), pt(2.0, 0.0)), // ends on what was drawn over
+    ];
+    let mut one = start.clone();
+    for (a, b) in segs {
+        one.add_segment(a, b).unwrap();
+    }
+    let mut bulk = start.clone();
+    bulk.add_segments_for_test(&segs).unwrap();
+    assert!(bulk.regions().values().all(|r| !r.faceless));
+    assert_eq!(drawn(&bulk), drawn(&one));
+    // Beside the loop, it stays without one.
+    let mut bulk = start;
+    bulk.add_segments_for_test(&segs[1..]).unwrap();
+    assert!(bulk.regions().values().all(|r| r.faceless));
+}
+
+proptest! {
+    /// Any drawing added at once to a sketch, its loops with or without
+    /// faces, is what adding it one by one builds: the same edges, the same
+    /// loops, the same of them with a face.
+    #[test]
+    fn segments_added_at_once_face_the_loops_one_by_one_does(
+        before in prop::collection::vec((0i32..5, 0i32..5, 1i32..4, 1i32..4), 0..5),
+        faceless in prop::collection::vec(prop::bool::ANY, 40),
+        added in prop::collection::vec(((0i32..8, 0i32..8), (0i32..8, 0i32..8)), 1..16),
+    ) {
+        let p = |(x, y): (i32, i32)| pt(f64::from(x), f64::from(y));
+        let mut start = xy_sketch();
+        for &(x, y, w, h) in &before {
+            for (a, b) in rect_segments(
+                f64::from(x), f64::from(y), f64::from(x + w), f64::from(y + h),
+            ) {
+                start.add_segment(a, b).unwrap();
+            }
+        }
+        let regions: Vec<_> = start.regions().keys().collect();
+        for (r, &off) in regions.into_iter().zip(&faceless) {
+            start.set_region_faceless(r, off).unwrap();
+        }
+        let segs: Vec<(Point3, Point3)> = added
+            .iter()
+            .filter(|(a, b)| a != b)
+            .map(|&(a, b)| (p(a), p(b)))
+            .collect();
+        let mut one = start.clone();
+        for &(a, b) in &segs {
+            one.add_segment(a, b).unwrap();
+        }
+        let mut bulk = start;
+        bulk.add_segments_for_test(&segs).unwrap();
+        prop_assert_eq!(drawn(&bulk), drawn(&one));
+    }
+}
+
 #[test]
 fn a_refused_segment_stops_the_bulk_add_with_its_refusal() {
     let mut s = xy_sketch();

@@ -52,7 +52,7 @@ pub use curves::{
 };
 pub use draft::{
     ClosingEdge, DraftCurveRun, DraftEdge, DraftRegion, DraftRegionWhy, DraftReport, DraftStore,
-    DraftUnit, PlaneListing, PlaneUnits,
+    DraftUnit, PlaneListing, PlaneUnits, PlaneUnitsMemo,
 };
 pub use history_budget::{
     DEFAULT_HISTORY_BUDGET_BYTES, DEFAULT_HISTORY_MIN_STEPS, HistoryBudget, HistoryMemory,

@@ -469,6 +469,35 @@ fn face_on_plane(obj: &Object, f: FaceId, plane: &Plane) -> bool {
             .all(|p| plane.signed_distance(p).abs() <= tol::PLANE_DIST)
 }
 
+/// A plane's bucket: its normal and offset at a grain of a millionth, a
+/// thousand times coarser than the tolerances two coincident planes are
+/// allowed to differ by. Such planes land in one bucket or in two adjacent
+/// ones, never further apart, so a lookup probes the bucket and its
+/// neighbors in every direction ([`around`]) and the exact test decides: no
+/// plane is listed twice, and no object with a face on a plane is missed at
+/// a bucket's edge.
+fn plane_bucket(pl: &Plane) -> [i64; 4] {
+    let n = pl.normal();
+    let d = -pl.signed_distance(Point3::ORIGIN);
+    let q = |x: f64| (x * 1e6).round() as i64;
+    [q(n.x), q(n.y), q(n.z), q(d)]
+}
+
+/// A bucket and its neighbors in every direction.
+fn around(k: [i64; 4]) -> Vec<[i64; 4]> {
+    let mut out = Vec::with_capacity(81);
+    for a in -1..=1 {
+        for b in -1..=1 {
+            for c in -1..=1 {
+                for e in -1..=1 {
+                    out.push([k[0] + a, k[1] + b, k[2] + c, k[3] + e]);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The face of `obj` on `plane` holding `p` strictly inside its region.
 fn face_holding(obj: &Object, plane: &Plane, p: Point3) -> Option<FaceId> {
     obj.faces()
@@ -1289,13 +1318,18 @@ impl Document {
             .copied()
             .chain(free.iter().copied())
             .collect();
-        for &s in &sketch_ids {
-            let sk = &self.sketches[s];
+        let sketches: Vec<&Sketch> = sketch_ids.iter().map(|&s| &self.sketches[s]).collect();
+        for run in runs_apart(&sketches) {
             // (A loop with no face stays one on the working sketch; a face
             // already there, a solid's, keeps its face under a wire.)
             let faced = work.faced_rings();
-            replay_sketch_into(sk, &mut work).map_err(DocumentError::Sketch)?;
-            work.carry_faceless_from(sk, &|p| p, &faced);
+            replay_sketches_into(run, &mut work).map_err(DocumentError::Sketch)?;
+            for sk in run {
+                work.carry_faceless_from(sk, &|p| p, &faced);
+            }
+        }
+        for &s in &sketch_ids {
+            let sk = &self.sketches[s];
             for e in sk.edges().values() {
                 stored.push(StoredEdge {
                     store: Store::Sketch(s),
@@ -4235,20 +4269,24 @@ fn draws_on_face(op: &KernelOp) -> bool {
 /// or touch, within [`tol::POINT_MERGE`]. One set enclosing the other is an
 /// overlap. An empty set meets nothing.
 fn extents_meet(a: impl Iterator<Item = Point3>, b: impl Iterator<Item = Point3>) -> bool {
-    fn extent(pts: impl Iterator<Item = Point3>) -> Option<(Point3, Point3)> {
-        pts.fold(None, |acc, p| {
-            Some(match acc {
-                None => (p, p),
-                Some((lo, hi)) => (
-                    Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                    Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-                ),
-            })
+    matches!((extent(a), extent(b)), (Some(a), Some(b)) if boxes_meet(a, b))
+}
+
+/// The axis-aligned box about some points, its least corner first.
+fn extent(pts: impl Iterator<Item = Point3>) -> Option<(Point3, Point3)> {
+    pts.fold(None, |acc, p| {
+        Some(match acc {
+            None => (p, p),
+            Some((lo, hi)) => (
+                Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+            ),
         })
-    }
-    let (Some((alo, ahi)), Some((blo, bhi))) = (extent(a), extent(b)) else {
-        return false;
-    };
+    })
+}
+
+/// Whether two boxes overlap or touch, within [`tol::POINT_MERGE`].
+fn boxes_meet((alo, ahi): (Point3, Point3), (blo, bhi): (Point3, Point3)) -> bool {
     let t = tol::POINT_MERGE;
     alo.x <= bhi.x + t
         && blo.x <= ahi.x + t
@@ -4289,11 +4327,93 @@ fn same_drawing(a: &Sketch, b: &Sketch) -> bool {
         && !face_state_changed(b, a)
 }
 
-/// Replays every edge of `src` into `dst` through the sticky machinery, one
-/// curve bracket per analytic chain.
-fn replay_sketch_into(src: &Sketch, dst: &mut Sketch) -> Result<(), SketchError> {
-    let edges: Vec<SketchEdgeId> = src.edges().keys().collect();
-    replay_edges(src, &edges, dst)
+/// Cuts `sketches` into runs of neighbors in the list that lie apart: no
+/// two of a run have extents that meet. Such sketches touch in no point
+/// and none holds another inside a loop, so what one of them adds to an
+/// arrangement, and whether its loops keep their faces, does not depend on
+/// the others of its run: they can go in together.
+fn runs_apart<'a, 's>(sketches: &'a [&'s Sketch]) -> Vec<&'a [&'s Sketch]> {
+    let extents: Vec<Option<(Point3, Point3)>> = sketches
+        .iter()
+        .map(|sk| extent(sk.vertices().values().map(|v| v.position)))
+        .collect();
+    let mut runs = Vec::new();
+    let mut from = 0;
+    for i in 0..sketches.len() {
+        let meets = extents[from..i]
+            .iter()
+            .any(|e| matches!((e, extents[i]), (Some(a), Some(b)) if boxes_meet(*a, b)));
+        if meets {
+            runs.push(&sketches[from..i]);
+            from = i;
+        }
+    }
+    if from < sketches.len() {
+        runs.push(&sketches[from..]);
+    }
+    runs
+}
+
+/// Replays every edge of `sources`, one after the other, into `dst` through
+/// the sticky machinery, one curve bracket per analytic chain: what
+/// [`replay_edges`] of all of them builds, in one bulk insertion. One by
+/// one, each edge copied the working sketch and found all its regions
+/// again, and an imported plan of a few thousand lines on one plane took
+/// seconds to lift.
+fn replay_sketches_into(sources: &[&Sketch], dst: &mut Sketch) -> Result<(), SketchError> {
+    let mut segs: Vec<(Point3, Point3, Option<crate::sketch::SketchCurveId>)> = Vec::new();
+    for src in sources {
+        let mut members: BTreeMap<crate::sketch::SketchCurveId, Vec<SketchEdgeId>> =
+            BTreeMap::new();
+        for (id, e) in src.edges() {
+            if let Some(c) = e.curve {
+                members.entry(c).or_default().push(id);
+            }
+        }
+        let ends = |id: SketchEdgeId| {
+            let e = src.edges()[id];
+            let (a, b) = (
+                src.vertices()[e.from].position,
+                src.vertices()[e.to].position,
+            );
+            (!a.approx_eq(b, tol::POINT_MERGE)).then_some((a, b))
+        };
+        for (id, e) in src.edges() {
+            let Some(c) = e.curve else {
+                segs.extend(ends(id).map(|(a, b)| (a, b, None)));
+                continue;
+            };
+            // The whole chain where its first edge stands.
+            let Some(chain) = members.remove(&c) else {
+                continue;
+            };
+            let d = begin_curve_like(src, c, dst)?;
+            dst.end_curve();
+            let chain = chain.into_iter().filter_map(ends);
+            segs.extend(chain.map(|(a, b)| (a, b, Some(d))));
+        }
+    }
+    dst.add_segments_on_curves(&segs)
+}
+
+/// Opens a curve bracket in `dst` for a chain like `src`'s `curve`: its
+/// analytic circle or polygon when it has one, its smooth mark when it is a
+/// drawn curve without.
+fn begin_curve_like(
+    src: &Sketch,
+    curve: crate::sketch::SketchCurveId,
+    dst: &mut Sketch,
+) -> Result<crate::sketch::SketchCurveId, SketchError> {
+    match src.curve_analytic(curve) {
+        Some(a) => dst.begin_curve_with_kind(a.geom, a.kind),
+        None => {
+            let d = dst.begin_curve();
+            if src.curve_is_smooth(curve) {
+                dst.mark_curve_smooth(d);
+            }
+            Ok(d)
+        }
+    }
 }
 
 /// Replays `edges` of `src` into `dst`, one curve bracket per source chain
@@ -4325,17 +4445,7 @@ fn replay_edges_mapped(
                 if !emitted.insert(c) {
                     continue;
                 }
-                match src.curve_analytic(c) {
-                    Some(a) => {
-                        dst.begin_curve_with_kind(a.geom, a.kind)?;
-                    }
-                    None => {
-                        let d = dst.begin_curve();
-                        if src.curve_is_smooth(c) {
-                            dst.mark_curve_smooth(d);
-                        }
-                    }
-                }
+                begin_curve_like(src, c, dst)?;
                 for &m in edges.iter().filter(|&&m| src.edges()[m].curve == Some(c)) {
                     let em = src.edges()[m];
                     if collapsed(pos(em.from), pos(em.to)) {
@@ -5026,6 +5136,34 @@ pub struct PlaneUnits {
     pub regions: Vec<DraftRegion>,
 }
 
+/// The listings [`Document::free_plane_units_kept`] made last time, each
+/// with what it was made from: a plane whose sketches and objects are still
+/// those, unchanged, is not arranged again. The Outliner lists the whole
+/// document after every edit, and an edit changes a plane or two of a
+/// thousand. Holds copies of the listed sketches, and proof about the
+/// objects rather than copies ([`crate::topo::Object::stamp`]).
+#[derive(Default)]
+pub struct PlaneUnitsMemo {
+    planes: BTreeMap<(Vec<SketchId>, Vec<ObjectId>), KeptUnits>,
+    arranged: usize,
+}
+
+impl PlaneUnitsMemo {
+    /// How many planes the last listing arranged anew.
+    pub fn arranged(&self) -> usize {
+        self.arranged
+    }
+}
+
+struct KeptUnits {
+    at: Plane,
+    frame: Option<ComponentId>,
+    sketches: Vec<Sketch>,
+    /// Per object: that it is unchanged, and the sketches it owns.
+    objects: Vec<(crate::topo::ObjectStamp, Vec<(SketchId, Sketch)>)>,
+    units: PlaneUnits,
+}
+
 /// What one entry of [`Document::free_plane_units`] lists.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlaneListing {
@@ -5149,37 +5287,27 @@ impl Document {
         excluded: &BTreeSet<ObjectId>,
         on: impl Fn(Plane) -> Plane,
     ) -> Vec<(PlaneListing, PlaneUnits)> {
-        // A plane's bucket: its normal and offset at a grain of a
-        // millionth, a thousand times coarser than the tolerances two
-        // coincident planes are allowed to differ by. Such planes land in
-        // one bucket or in two adjacent ones, never further apart, so a
-        // lookup probes the bucket and its neighbors in every direction
-        // and `planes_coincide` decides: no plane is listed twice, and no
-        // object with a face on a plane is missed at a bucket's edge.
-        let key_of = |pl: &Plane| -> [i64; 4] {
-            let n = pl.normal();
-            let d = -pl.signed_distance(Point3::ORIGIN);
-            let q = |x: f64| (x * 1e6).round() as i64;
-            [q(n.x), q(n.y), q(n.z), q(d)]
-        };
-        let around = |k: [i64; 4]| -> Vec<[i64; 4]> {
-            let mut out = Vec::with_capacity(81);
-            for a in -1..=1 {
-                for b in -1..=1 {
-                    for c in -1..=1 {
-                        for e in -1..=1 {
-                            out.push([k[0] + a, k[1] + b, k[2] + c, k[3] + e]);
-                        }
-                    }
-                }
-            }
-            out
-        };
+        self.free_plane_units_kept(frame, excluded, on, &mut PlaneUnitsMemo::default())
+    }
+
+    /// [`Document::free_plane_units_on`], arranging only the planes whose
+    /// drawing or objects changed since `memo` was last passed here, and
+    /// leaving in `memo` what this call listed. The answer is the same
+    /// with any memo, one of another document included.
+    pub fn free_plane_units_kept(
+        &self,
+        frame: Option<ComponentId>,
+        excluded: &BTreeSet<ObjectId>,
+        on: impl Fn(Plane) -> Plane,
+        memo: &mut PlaneUnitsMemo,
+    ) -> Vec<(PlaneListing, PlaneUnits)> {
+        let mut last = std::mem::take(&mut memo.planes);
+        memo.arranged = 0;
         // An open session's wall (v1.5 decisions D1): each plane lists the
         // session's arrangement and the outside one apart, each lifted
         // among itself, so a session entry's keys are the draft's.
         let wall = self.draft_session_scope(frame);
-        let mut memo = super::FreezeMemo::new();
+        let mut freeze = super::FreezeMemo::new();
         // Free sketches by plane, in sketch order (outside the session's
         // wall or frozen, then the draft's), and whether frozen drawing
         // inside the wall is among them; detached ones apart.
@@ -5200,10 +5328,10 @@ impl Document {
             // A frozen drawing (OW-1) is context too: a draft on the plane
             // leaves it out.
             let held = SessionScope::holds_sketch(wall.as_ref(), s);
-            let frozen = held && self.sketch_freeze(s, &mut memo).is_some();
+            let frozen = held && self.sketch_freeze(s, &mut freeze).is_some();
             let side = usize::from(held && !frozen);
             let plane = sk.plane();
-            let key = key_of(&plane);
+            let key = plane_bucket(&plane);
             let found = around(key).into_iter().find_map(|k| {
                 group_of
                     .get(&k)?
@@ -5232,22 +5360,15 @@ impl Document {
         // hundreds of thousands of face planes, none of them wanted.
         let wanted: BTreeSet<[i64; 4]> = groups
             .iter()
-            .flat_map(|(plane, _, _)| around(key_of(plane)))
+            .flat_map(|(plane, _, _)| around(plane_bucket(plane)))
             .collect();
         let mut objects_by_plane: BTreeMap<[i64; 4], Vec<ObjectId>> = BTreeMap::new();
         for (id, rec) in self.objects.iter() {
-            let drawable = !rec.hidden
-                && self.object_owner_component(id) == frame
-                && match rec.owner {
-                    ObjectOwner::World { parent } => parent.is_none(),
-                    ObjectOwner::Definition { .. } => true,
-                }
-                && !excluded.contains(&id);
-            if !drawable {
+            if !self.drawable_in(id, rec, frame) || excluded.contains(&id) {
                 continue;
             }
             for face in rec.object.faces().values() {
-                let key = key_of(&face.plane);
+                let key = plane_bucket(&face.plane);
                 if !wanted.contains(&key) {
                     continue;
                 }
@@ -5260,7 +5381,7 @@ impl Document {
         let mut out = Vec::with_capacity(groups.len());
         for (plane, sides, held_frozen) in groups {
             let mut objects: Vec<ObjectId> = Vec::new();
-            for k in around(key_of(&plane)) {
+            for k in around(plane_bucket(&plane)) {
                 for &o in objects_by_plane.get(&k).into_iter().flatten() {
                     if objects.contains(&o) {
                         continue;
@@ -5288,7 +5409,7 @@ impl Document {
                     .copied()
                     .filter(|&o| {
                         let takes_part = wall.as_ref().is_none_or(|w| w.objects.contains(&o))
-                            && self.node_freeze(NodeId::Object(o), &mut memo).is_none();
+                            && self.node_freeze(NodeId::Object(o), &mut freeze).is_none();
                         takes_part == inside
                     })
                     .collect();
@@ -5299,20 +5420,46 @@ impl Document {
                 if sketches.is_empty() && !(inside && held_frozen && !objects.is_empty()) {
                     continue;
                 }
-                let Ok(lifted) = self.lift_plane_in_wall(
-                    at,
-                    frame,
-                    &objects,
-                    Some(sketches),
-                    Gather::No,
-                    None,
-                    None,
-                ) else {
-                    continue;
+                let key = (sketches, objects);
+                let kept = match last.remove(&key) {
+                    Some(k) if self.still_lists(&k, at, frame, &key) => k,
+                    _ => {
+                        memo.arranged += 1;
+                        let Ok(lifted) = self.lift_plane_in_wall(
+                            at,
+                            frame,
+                            &key.1,
+                            Some(key.0.clone()),
+                            Gather::No,
+                            None,
+                            None,
+                        ) else {
+                            continue;
+                        };
+                        let Ok(units) = self.plane_units_of(&lifted) else {
+                            continue;
+                        };
+                        KeptUnits {
+                            at,
+                            frame,
+                            sketches: key.0.iter().map(|&s| self.sketches[s].clone()).collect(),
+                            objects: key
+                                .1
+                                .iter()
+                                .map(|&o| {
+                                    let owned = self.object_owned_sketches(o).into_iter();
+                                    (
+                                        self.objects[o].object.stamp(),
+                                        owned.map(|s| (s, self.sketches[s].clone())).collect(),
+                                    )
+                                })
+                                .collect(),
+                            units,
+                        }
+                    }
                 };
-                let Ok(units) = self.plane_units_of(&lifted) else {
-                    continue;
-                };
+                let units = kept.units.clone();
+                memo.planes.insert(key, kept);
                 let listing = if inside {
                     PlaneListing::Plane(plane)
                 } else {
@@ -5331,12 +5478,40 @@ impl Document {
                     sketch: s,
                     plane: self.sketches[s].plane(),
                     context: !SessionScope::holds_sketch(wall.as_ref(), s)
-                        || self.sketch_freeze(s, &mut memo).is_some(),
+                        || self.sketch_freeze(s, &mut freeze).is_some(),
                 },
                 units,
             ));
         }
         out
+    }
+
+    /// Whether lifting the plane and listing it would read what `kept` was
+    /// made from: the free sketches and the taking part objects named by
+    /// `key`, and the sketches those objects own.
+    fn still_lists(
+        &self,
+        kept: &KeptUnits,
+        at: Plane,
+        frame: Option<ComponentId>,
+        key: &(Vec<SketchId>, Vec<ObjectId>),
+    ) -> bool {
+        kept.at == at
+            && kept.frame == frame
+            && key
+                .0
+                .iter()
+                .zip(&kept.sketches)
+                .all(|(&s, was)| self.sketches[s] == *was)
+            && key.1.iter().zip(&kept.objects).all(|(&o, (stamp, owned))| {
+                let now = self.object_owned_sketches(o);
+                self.objects[o].object.has_stamp(stamp)
+                    && now.len() == owned.len()
+                    && now
+                        .iter()
+                        .zip(owned)
+                        .all(|(&s, (id, was))| s == *id && self.sketches[s] == *was)
+            })
     }
 
     /// The drawing of detached sketch `sketch` in its own context, as
@@ -5739,12 +5914,7 @@ impl Document {
         self.objects
             .iter()
             .filter(|(id, rec)| {
-                !rec.hidden
-                    && self.object_owner_component(*id) == frame
-                    && match rec.owner {
-                        ObjectOwner::World { parent } => parent.is_none(),
-                        ObjectOwner::Definition { .. } => true,
-                    }
+                self.drawable_in(*id, rec, frame)
                     && rec
                         .object
                         .faces()
@@ -5753,6 +5923,53 @@ impl Document {
             })
             .map(|(id, _)| id)
             .collect()
+    }
+
+    /// [`Document::draft_participants`] of each of `planes`, in one pass over
+    /// the frame's faces rather than one a plane.
+    pub fn draft_participants_on_each(
+        &self,
+        planes: &[Plane],
+        frame: Option<ComponentId>,
+    ) -> Vec<Vec<ObjectId>> {
+        let mut near: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
+        for (i, plane) in planes.iter().enumerate() {
+            for k in around(plane_bucket(plane)) {
+                near.entry(k).or_default().push(i);
+            }
+        }
+        let wall = self.draft_session_scope(frame);
+        let mut freeze = super::FreezeMemo::new();
+        let mut out: Vec<Vec<ObjectId>> = vec![Vec::new(); planes.len()];
+        for (id, rec) in self.objects.iter() {
+            if !self.drawable_in(id, rec, frame)
+                || wall.as_ref().is_some_and(|w| !w.objects.contains(&id))
+                || self.node_freeze(NodeId::Object(id), &mut freeze).is_some()
+            {
+                continue;
+            }
+            for (f, face) in rec.object.faces().iter() {
+                for &i in near.get(&plane_bucket(&face.plane)).into_iter().flatten() {
+                    // (Ids come in ascending order, so a plane that has this
+                    // object has it last.)
+                    if out[i].last() != Some(&id) && face_on_plane(&rec.object, f, &planes[i]) {
+                        out[i].push(id);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether drawing in `frame` can land on the object: it lives, and is
+    /// top-level in the world, or the definition's member.
+    fn drawable_in(&self, id: ObjectId, rec: &ObjectRecord, frame: Option<ComponentId>) -> bool {
+        !rec.hidden
+            && self.object_owner_component(id) == frame
+            && match rec.owner {
+                ObjectOwner::World { parent } => parent.is_none(),
+                ObjectOwner::Definition { .. } => true,
+            }
     }
 
     /// The objects a draft on `plane` in `frame` takes part with:
@@ -6054,6 +6271,63 @@ mod tests {
             }
             None => false,
         })
+    }
+
+    /// Sketches lifted in runs that lie apart make the arrangement lifting
+    /// them one at a time makes: the same edges in the same order with the
+    /// same handles, and the same loops with a face.
+    #[test]
+    fn sketches_lifted_in_runs_are_what_one_at_a_time_gives() {
+        use proptest::prelude::*;
+        let lift = |sketches: &[&Sketch], runs: Vec<&[&Sketch]>| {
+            let mut work = Sketch::on_plane(sketches[0].plane());
+            for run in runs {
+                let faced = work.faced_rings();
+                replay_sketches_into(run, &mut work).unwrap();
+                for sk in run {
+                    work.carry_faceless_from(sk, &|p| p, &faced);
+                }
+            }
+            let mut loops: Vec<(Vec<SketchVertexId>, bool)> = work
+                .regions()
+                .values()
+                .map(|r| {
+                    let mut ring = r.outer.clone();
+                    ring.sort_unstable();
+                    (ring, r.faceless)
+                })
+                .collect();
+            loops.sort_unstable();
+            let vertices: Vec<_> = work.vertices().iter().map(|(k, v)| (k, *v)).collect();
+            let edges: Vec<_> = work.edges().iter().map(|(k, e)| (k, *e)).collect();
+            (vertices, edges, loops)
+        };
+        let plane =
+            Plane::from_point_normal(Point3::ORIGIN, crate::Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        let shape = (0i32..9, 0i32..9, 1i32..3, 1i32..3, prop::bool::ANY);
+        proptest!(|(shapes in prop::collection::vec(shape, 1..9))| {
+            let sketches: Vec<Sketch> = shapes
+                .iter()
+                .map(|&(x, y, w, h, faceless)| {
+                    let mut sk = Sketch::on_plane(plane);
+                    let at = |dx: i32, dy: i32| {
+                        Point3::new(f64::from(x + dx), f64::from(y + dy), 0.0)
+                    };
+                    let ring = [at(0, 0), at(w, 0), at(w, h), at(0, h)];
+                    for i in 0..4 {
+                        sk.add_segment(ring[i], ring[(i + 1) % 4]).unwrap();
+                    }
+                    if faceless {
+                        sk.make_regions_faceless();
+                    }
+                    sk
+                })
+                .collect();
+            let refs: Vec<&Sketch> = sketches.iter().collect();
+            let runs = runs_apart(&refs);
+            prop_assert_eq!(runs.iter().map(|r| r.len()).sum::<usize>(), refs.len());
+            prop_assert_eq!(lift(&refs, runs), lift(&refs, refs.chunks(1).collect()));
+        });
     }
 
     /// A region is a sliver exactly when the kernel's face rule refuses

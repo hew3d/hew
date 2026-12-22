@@ -96,8 +96,8 @@ pub use document::{
     HistoryOrigin, IngestJob, IngestProgress, InsertOptions, InsertReport, LINKED_ATTR_KEY,
     LibraryProvenance, LinkPolicy, LinkedJoin, LinkedWrap, MAX_COMPONENT_DEPTH,
     MAX_EXPANDED_PLACEMENTS, MAX_OCCURRENCES, MaterialScope, NodeId, Occurrence, OpenEdges,
-    PendingActionKind, PlaneListing, PlaneUnits, PurgeReport, PushSite, Remap, RenderRoot,
-    WRAPPED_DEF_SID,
+    PendingActionKind, PlaneListing, PlaneUnits, PlaneUnitsMemo, PurgeReport, PushSite, Remap,
+    RenderRoot, WRAPPED_DEF_SID,
 };
 pub use document::{
     CONTENT_PRINT_SCHEME, LibraryLink, LibraryLinkState, LibraryPrints, LibraryStamp,
