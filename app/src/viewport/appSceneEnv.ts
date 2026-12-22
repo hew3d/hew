@@ -16,14 +16,16 @@ import type { SceneRendererEnv } from './SceneRenderer'
 
 declare global {
   interface Window {
-    /** Development builds only: a browser spec sets it before the app
-     *  starts to have small models drawn the way large ones are. */
+    /** Test builds only (the dev server, or a build with VITE_HEW_TEST=1, as
+     *  for the test harness): a browser spec sets it before the app starts
+     *  to have small models drawn the way large ones are. */
     __hewWorldBatchMinimum?: number
   }
 }
 
 function testWorldBatchMinimum(): number | undefined {
-  return import.meta.env.DEV && typeof window !== 'undefined' ? window.__hewWorldBatchMinimum : undefined
+  if (!(import.meta.env.DEV || import.meta.env.VITE_HEW_TEST === '1')) return undefined
+  return typeof window !== 'undefined' ? window.__hewWorldBatchMinimum : undefined
 }
 
 export function appSceneEnv(): SceneRendererEnv {
