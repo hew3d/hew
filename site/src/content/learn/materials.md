@@ -60,7 +60,7 @@ Hold `Alt` and click any face to pick up the material it's actually wearing — 
 
 `Shift`-click a face to replace its material **everywhere in the document** with the current one, in a single undoable step. It's the fast way to change your mind about a color you've already used on fifty faces.
 
-`⌘`/`Ctrl`+`Shift`-click confines the same replacement to the object you clicked.
+`⌘`/`Ctrl`+`Shift`-click confines the same replacement to the object you clicked. If that object is a linked copy, the replacement lands on every copy and Hew says "Painted all 4 copies". Click a copy from outside, without opening it, and when the copy is a single object with no paint the message offers **Only this one**, which colors that copy and leaves the others as they were. In every other case it offers **Undo**.
 
 ## Positioning a texture
 
@@ -94,7 +94,7 @@ Set the base material with `⌘`/`Ctrl`-click in the Paint tool.
 
 Click a component with the Paint tool and you paint **that copy**, not the component's faces. The copy you clicked takes the color on every face nobody has painted, and the other copies stay as they were, so the same table can stand in the room in oak and in walnut. `⌘`/`Ctrl`-click does the same thing. While the pointer is over a component, its outline lights up to show which copy a click will paint.
 
-Faces that were painted one by one, and objects with a base material, keep their own color in every copy. To paint those, edit the component: double-click into it, then click a face. That face changes in every copy, including the ones you colored from outside, because a face's own paint always wins.
+Faces that were painted one by one, and objects with a base material, keep their own color in every copy. To paint those, edit the component: double-click into it, then click a face. That face changes in every copy, including the ones you colored from outside, because a face's own paint always wins. The first few times, Hew says "Painted all 4 copies" and offers **Undo**.
 
 A component inside another component follows the closest copy that has a color. Paint the inner one and it keeps its color whatever the outer one is painted.
 

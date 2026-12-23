@@ -39,7 +39,7 @@ describe('FluentSettingsPage: Editing', () => {
     expect(localStorage.getItem('hew.settings.copiesLinked')).toBe('false')
     // The pane on the other platforms reads the same singleton.
     const pane = render(<EditingPane />)
-    expect(pane.getByRole('checkbox')).not.toBeChecked()
+    expect(pane.getByRole('checkbox', { name: LABEL })).not.toBeChecked()
     pane.unmount()
   })
 })

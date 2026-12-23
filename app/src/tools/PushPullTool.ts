@@ -385,6 +385,14 @@ export class PushPullTool implements Tool {
   private extrudeAsNewMode: boolean = false
   private onExtrudeAsNewModeChange: OnExtrudeAsNewModeChange
 
+  private onSharedShapeEdit: (instance: bigint) => void = () => {}
+
+  /** Hear of a commit through a placement (`push_pull_in_component` and
+   *  `thicken_sheet_in_instance`), before `onCommit` refreshes. */
+  setOnSharedShapeEdit(cb: (instance: bigint) => void): void {
+    this.onSharedShapeEdit = cb
+  }
+
   constructor(
     wasmScene: WasmScene,
     previewGroup: THREE.Group,
@@ -1835,6 +1843,7 @@ export class PushPullTool implements Tool {
         // kernel's ordinary refusal below.
         if (target.instance !== null) {
           this.wasmScene.thicken_sheet_in_instance(target.instance, target.objectHandle, distance)
+          this.onSharedShapeEdit(target.instance)
         } else {
           this.wasmScene.thicken_sheet(target.objectHandle, 0, distance)
         }
@@ -1862,6 +1871,7 @@ export class PushPullTool implements Tool {
               distance,
             )
         try {
+          if (target.instance !== null) this.onSharedShapeEdit(target.instance)
           // A through-cut consumes the source object and replaces it with
           // one or more new objects; commit the first of those so selection/
           // highlight lands on real geometry instead of the now-gone source.

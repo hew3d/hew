@@ -35,6 +35,7 @@ export const pushPullTool = defineTool({
     // face.
     ctx.scopeToEditContext(tool)
     tool.setFaceEligibility(ctx.pushPullEligibility)
+    tool.setOnSharedShapeEdit((instance) => ctx.sharedShapeEdited?.(instance))
     return tool
   },
 })

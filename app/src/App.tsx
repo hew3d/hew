@@ -237,7 +237,8 @@ import { routeBooleanMany } from './viewport/placementBoolean'
 import { CutScopeStrip } from './panels/CutScopeStrip'
 import { findLookAlikes, linkSimilar, linkSimilarMessage, linkSimilarScope, countLookAlikes, restrictToSelection } from './linkSimilar'
 import { useLookAlikeGroups } from './useLookAlikeGroups'
-import { blockedWhileEditing, promoteForSave, undoPromotionIfUnmoved, linkGates, linkedPlacementOf, wrapperPlacementOf, isLinkedSet, isWrapperPlacement, unlinkCopy, unlinkAllCopies, makeUniqueCopy, promoteToComponent, renameLinkedCopy } from './linkedCopies'
+import { blockedWhileEditing, promoteForSave, undoPromotionIfUnmoved, linkGates, linkedPlacementOf, wrapperPlacementOf, isLinkedSet, isWrapperPlacement, unlinkCopy, unlinkAllCopies, makeUniqueCopy, promoteToComponent } from './linkedCopies'
+import { useLinkedCopyNotices, type LinkedCopyNoticeHooks, type NoticeStamp } from './useLinkedCopyNotices'
 import { SettingsWindow } from './settings/SettingsWindow'
 import { FluentSettingsPage } from './settings/FluentSettingsPage'
 import { getDebugMode, subscribe as subscribeDebugMode } from './settings/debugMode'
@@ -362,6 +363,8 @@ interface Toast {
   /** Library save's thumbnail-render toast: 'pending' shows a spinner,
    * 'done' a checkmark. Undefined for every ordinary toast (no icon). */
   state?: 'pending' | 'done'
+  /** A linked-copy notice, with the history position it may act on. */
+  linkedNotice?: NoticeStamp
   /** True while the toast should stay up regardless of the normal 4s
    * auto-dismiss — the thumbnail-render toast's "still working" phase.
    * `updateToast` schedules its own short auto-dismiss once a patch turns
@@ -998,6 +1001,8 @@ export default function App() {
   const [docGeneration, setDocGeneration] = useState(0)
   // The clipboard's link check reads the generation of the moment, not the closure's.
   const docGenerationRef = useRef(0)
+  const linkedNoticesRef = useRef<LinkedCopyNoticeHooks | null>(null)
+  const runLinkedOpRef = useRef<(op: (scene: NonNullable<typeof sceneRef.current>) => void) => boolean>(() => false)
   docGenerationRef.current = docGeneration
   /** Currently selected material id for the Paint tool. */
   const [currentMaterialId, setCurrentMaterialId] = useState<bigint>(MATERIAL_SENTINEL)
@@ -2392,6 +2397,7 @@ export default function App() {
       }
       prevSessionStackRef.current = frames
       setSessionStack(frames)
+      linkedNoticesRef.current?.sessionChanged()
     },
     [],
   )
@@ -2785,6 +2791,7 @@ export default function App() {
     // Tell the active tool, which ends a retype window another write made
     // stale (lost-actions D37 b).
     viewportApi.current?.documentChanged?.()
+    linkedNoticesRef.current?.documentChanged()
     // The warning about data an edit would drop reads after the change landed.
     if (!suppressDirtyRef.current) newerWarnRef.current?.()
   }, [activeContext, trimContextPath, armAutosaveTick, pruneSelection])
@@ -2890,6 +2897,7 @@ export default function App() {
     pluginDisplayName: (id) => forwardRouter()?.displayName?.(id) ?? null,
     getViewportApi: () => viewportApi.current,
     reconcile: () => reconcileRef.current(),
+    noteApiChange: () => linkedNoticesRef.current?.historyStepped(),
     // A live `hew.scenes.apply` drives the SAME activation path the Scenes
     // tray uses (docs/design/scenes.md §7): the kernel state is already
     // written by the time the directive arrives; this syncs panels, the
@@ -3069,7 +3077,7 @@ export default function App() {
     pumpEvents(scene)
   }, [state?.scene, activeTool])
 
-  const handleToast = useCallback((message: string, code?: string, opts?: { persistent?: boolean; plugin?: PluginToastLook; actions?: PluginToastLook['actions']; aboveDocument?: boolean }) => {
+  const handleToast = useCallback((message: string, code?: string, opts?: { persistent?: boolean; plugin?: PluginToastLook; actions?: PluginToastLook['actions']; aboveDocument?: boolean; linkedNotice?: NoticeStamp }) => {
     // Severity lives beside the copy table in kernelErrors.ts (one source; a
     // new code gets its level where it gets its message).
     // A plugin's toast brings its own look; its words are the plugin's, so
@@ -3099,8 +3107,10 @@ export default function App() {
     // ordinary toasts (the same words and code) stacked from a repeated action.
     const isLockToast = isLockToastCode(code)
     setToasts((prev) => [
-      ...prev.filter((x) => (isLockToast ? !isLockToastCode(x.code) : !(x.sticky !== true && x.message === message && x.code === code))),
-      { id, message, code, isError, emphasis, actions, persistent, aboveDocument: opts?.aboveDocument },
+      // Nor two linked-copy notices: only the newest edit can be taken back.
+      ...prev.filter((x) => (opts?.linkedNotice === undefined || x.linkedNotice === undefined) &&
+        (isLockToast ? !isLockToastCode(x.code) : !(x.sticky !== true && x.message === message && x.code === code))),
+      { id, message, code, isError, emphasis, actions, persistent, aboveDocument: opts?.aboveDocument, linkedNotice: opts?.linkedNotice },
     ])
     if (persistent) return
     const timer = setTimeout(() => {
@@ -3111,6 +3121,26 @@ export default function App() {
   }, [])
   const handleToastRef = useRef(handleToast)
   handleToastRef.current = handleToast
+
+  // Linked-copy notices (useLinkedCopyNotices.ts). The hooks object is stable,
+  // so callbacks declared above reach it through a ref.
+  const linkedNotices = useLinkedCopyNotices({
+    sceneRef,
+    docGenerationRef,
+    activeContext,
+    show: (message, action, linkedNotice) => handleToast(message, undefined, { actions: [action], linkedNotice }),
+    close: (keep) => setToasts((prev) => {
+      const next = prev.filter((x) => x.linkedNotice === undefined || keep(x.linkedNotice))
+      return next.length === prev.length ? prev : next
+    }),
+    write: (op) => runLinkedOpRef.current(op),
+    undo: () => viewportApi.current?.runUndo(),
+    redo: () => viewportApi.current?.runRedo(),
+    held: () => pulseIfHeld(),
+  })
+  linkedNoticesRef.current = linkedNotices
+  // A new document can reuse a generation number; its stamp tells them apart.
+  useEffect(() => { linkedNotices.documentChanged() }, [docGeneration, linkedNotices])
 
   // The first time an edit leaves data from a newer Hew that this build cannot
   // update (`touched` above zero), say so once for this document. Undo can
@@ -5878,6 +5908,7 @@ export default function App() {
   // unpickable — no matter which entry point drove the history step.
   const handleHistoryChanged = useCallback(() => {
     resyncTagVisibilityRef.current()
+    linkedNoticesRef.current?.historyStepped()
   }, [])
 
   // ---------------------------------------------------------------- zoom extents
@@ -10185,6 +10216,8 @@ export default function App() {
     return true
   }
 
+  runLinkedOpRef.current = runLinkedOp
+
   /** Unlink this copy (or every copy). The copy becomes a new Object/Group, so
    *  the selection moves to what it became. `node` is the Outliner row the action came from; the Edit menu and dock
    *  act on the selection. */
@@ -10240,7 +10273,7 @@ export default function App() {
     onRename: (node, name) => {
       if (pulseIfHeld()) return
       if (blockedWhileEditing(componentFrameOpen, handleToast)) return
-      if (node.kind === 'instance' && name.trim() !== linkedLabelOf(node.id)) runLinkedOp((s) => renameLinkedCopy(s, node.id, name))
+      if (node.kind === 'instance' && name.trim() !== linkedLabelOf(node.id)) linkedNotices.rename(node.id, name)
     },
   }
 
@@ -10753,6 +10786,8 @@ export default function App() {
             onSectionChanged={handleSectionChanged}
             onCameraSettled={scenes.refreshDrift}
             onHistoryChanged={handleHistoryChanged}
+            onLinkedPaint={linkedNotices.painted}
+            onSharedShapeEdit={linkedNotices.sharedShapeEdited}
             apiRef={viewportApi}
             onMeasurement={handleMeasurement}
             onRescaleArmed={handleRescaleArmed}

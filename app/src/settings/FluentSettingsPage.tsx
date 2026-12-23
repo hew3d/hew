@@ -62,6 +62,7 @@ import { CLOUD_ORIGIN } from './server'
 import { isComposingKey } from '../input/keyboard'
 import { ControlsPane } from './ControlsPane'
 import { getCopiesLinked, setCopiesLinked, subscribeCopiesLinked } from './editing'
+import { getLinkedCopyNotices, setLinkedCopyNoticesOn, subscribeLinkedCopyNotices } from './linkedCopyNotices'
 import { useViewSetting } from './useViewSetting'
 import { isRecordingChord } from '../keymap/keymap'
 import { childPopupOpen } from '../settingsEscape'
@@ -465,6 +466,7 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
   const checkLibraryUpdates = useCheckLibraryUpdates()
   const checkSources = useCheckSources()
   const copiesLinked = useViewSetting(getCopiesLinked, subscribeCopiesLinked)
+  const linkedNotices = useViewSetting(getLinkedCopyNotices, subscribeLinkedCopyNotices)
   const [language, setLanguage] = useState<LanguageSetting>(() => getLanguageSetting())
   const libStore = libraryStore()
   const libraryAvailable = libStore.available()
@@ -616,6 +618,9 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
             description={t`Turn this off to make copies independent; you can still choose a linked copy each time.`}
           >
             <ToggleSwitch checked={copiesLinked} onChange={setCopiesLinked} ariaLabel={t`Copies are linked`} />
+          </SettingsCard>
+          <SettingsCard title={t`Tell me when a change reaches linked copies`}>
+            <ToggleSwitch checked={linkedNotices.on} onChange={setLinkedCopyNoticesOn} ariaLabel={t`Tell me when a change reaches linked copies`} />
           </SettingsCard>
 
           <div style={sectionHeaderStyle}>{t`Appearance`}</div>

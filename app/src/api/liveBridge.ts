@@ -147,6 +147,9 @@ export interface LiveBridgeDeps {
    * own "Add to palette" stamps. Optional; App.tsx wires it.
    */
   markLibraryMaterialsDirty?: () => void
+  /** The dispatch being applied changed the document: that change is not a
+   * person's own edit (linked-copy notices stay quiet). */
+  noteApiChange?: () => void
   /**
    * Re-reads the hidden state the app mirrors from the document (hidden
    * nodes, the tag registry) and pushes it to the renderer — what a load
@@ -838,6 +841,7 @@ export function directiveTargets(deps: LiveBridgeDeps): DirectiveTargets {
 /** Re-renders after a dispatch changed the document: the mounted viewport
  * refreshes its scene, else the app reconciles without one. */
 function refreshAfterMutation(deps: LiveBridgeDeps): void {
+  deps.noteApiChange?.()
   const api = deps.getViewportApi()
   if (api !== null) api.refreshScene()
   else deps.reconcile()

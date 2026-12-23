@@ -289,6 +289,14 @@ msgstr "يبقى {chordLabel} مع {ownerLabel} على جهاز Mac هذا ول�
 msgid "{copies, plural, one {# copy} other {# copies}}"
 msgstr "{copies, plural, zero {# نسخ} one {# نسخة} two {نسختان} few {# نسخ} many {# نسخةً} other {# نسخة}}"
 
+#: src/useLinkedCopyNotices.ts
+msgid "{copies, plural, one {Painted all # copy.} other {Painted all # copies.}}"
+msgstr "{copies, plural, zero {طُليت كل النسخ (#).} one {طُليت النسخة (#).} two {طُليت النسختان.} few {طُليت كل النسخ (#).} many {طُليت كل النسخ (#).} other {طُليت كل النسخ (#).}}"
+
+#: src/useLinkedCopyNotices.ts
+msgid "{copies, plural, one {Renamed all # copy.} other {Renamed all # copies.}}"
+msgstr "{copies, plural, zero {أُعيدت تسمية كل النسخ (#).} one {أُعيدت تسمية النسخة (#).} two {أُعيدت تسمية النسختين.} few {أُعيدت تسمية كل النسخ (#).} many {أُعيدت تسمية كل النسخ (#).} other {أُعيدت تسمية كل النسخ (#).}}"
+
 #: src/i18n/dialogText.ts
 msgid "{count, plural, one {…and # more} other {…and # more}}"
 msgstr "{count, plural, zero {…و# أخرى} one {…وواحدة أخرى} two {…واثنتان أخريان} few {…و# أخرى} many {…و# أخرى} other {…و# أخرى}}"
@@ -8705,6 +8713,10 @@ msgstr "لن يتغير شيء. ارجع لاختيار أحد الخيارات�
 msgid "Nothing. It asks for no permissions."
 msgstr "لا شيء. لا تطلب أي أذونات."
 
+#: src/settings/EditingPane.tsx
+msgid "Notices"
+msgstr "التنبيهات"
+
 #: src/plugins/ConsentSheet.tsx
 msgid "Now asks for"
 msgstr "تطلب الآن"
@@ -10425,6 +10437,7 @@ msgstr "إزالة تلك التداخلات ستترك قطعًا تتلامس 
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/useLinkedCopyNotices.ts
 msgid "Rename"
 msgstr "إعادة تسمية"
 
@@ -12427,6 +12440,11 @@ msgstr "تضييق تدريجي"
 msgid "Taper has no value to type right now."
 msgstr "لا توجد قيمة تُكتب لأداة «تضييق تدريجي» الآن."
 
+#: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
+msgid "Tell me when a change reaches linked copies"
+msgstr "أخبرني عندما يصل تغيير إلى النسخ المرتبطة"
+
 #: src/palette/registry.ts
 msgid "template"
 msgstr "قالب"
@@ -13510,6 +13528,10 @@ msgstr "هذا العنوان لا يحتوي على مصدر Hew."
 #: src/library/sourceMessages.ts
 msgid "This address keeps sending Hew somewhere else. Check the address and try again."
 msgstr "يواصل هذا العنوان إعادة توجيه Hew إلى مكان آخر. تحقق من العنوان وحاول مرة أخرى."
+
+#: src/useLinkedCopyNotices.ts
+msgid "This also changed {others, plural, one {# copy} other {# copies}}, {scaled, plural, one {# of them a different size} other {# of them a different size}}."
+msgstr "غيّر هذا أيضًا {others, plural, zero {# نسخة} one {نسخة واحدة} two {نسختين} few {# نسخ} many {# نسخةً} other {# نسخة}}، {scaled, plural, zero {# منها بحجم مختلف} one {واحدة منها بحجم مختلف} two {اثنتان منها بحجم مختلف} few {# منها بحجم مختلف} many {# منها بحجم مختلف} other {# منها بحجم مختلف}}."
 
 #: src/kernelErrors.ts
 msgid "This attribute value is nested too deeply to store. Flatten it and try again."
@@ -14709,6 +14731,7 @@ msgstr "تراجع"
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/useLinkedCopyNotices.ts
 msgid "Undo"
 msgstr "تراجع"
 

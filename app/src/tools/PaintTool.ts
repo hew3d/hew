@@ -54,6 +54,8 @@ import { inHistoryBracket } from './transformSelection'
 import { isLinkedSet, isWrapperPlacement } from '../linkedCopies'
 import { lockHintForPick, type LockHint } from '../lock/lockModel'
 import { leaveBehind } from '../lock/lockGate'
+import { canPaintAlone, paintLook, paintedCopies, type LinkedPaint } from '../linkedNoticeReach'
+import { linkedCopyNoticeAvailable } from '../settings/linkedCopyNotices'
 
 export type OnPaintCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
@@ -203,6 +205,31 @@ export class PaintTool implements Tool {
     this.getSessionStack = getSessionStack
     this.onInstanceCommit = onInstanceCommit
     this.onHoverInstance = onHoverInstance
+  }
+
+  private onLinkedPaint: ((paint: LinkedPaint) => void) | null = null
+
+  /** Hear of each paint that changed what linked copies show. */
+  setOnLinkedPaint(cb: (paint: LinkedPaint) => void): void {
+    this.onLinkedPaint = cb
+  }
+
+  /** Call before a write to `objects` and `instances`; run what it returns
+   *  once the write has landed. A paint that changes nothing on screen, or
+   *  reaches one thing only, reports nothing. */
+  private _watchLinked(
+    objects: readonly bigint[],
+    instances: readonly bigint[] = [],
+    alone: LinkedPaint['alone'] = null,
+  ): () => void {
+    // With no notice to follow, the meshes are not read at all.
+    const listening = this.onLinkedPaint !== null && linkedCopyNoticeAvailable('paint')
+    const copies = listening ? paintedCopies(this.wasmScene, objects, instances) : 0
+    if (copies < 2) return () => {}
+    const before = paintLook(this.wasmScene, objects, instances)
+    return () => {
+      if (paintLook(this.wasmScene, objects, instances) !== before) this.onLinkedPaint?.({ copies, alone })
+    }
   }
 
   /** The placement a pick paints, or undefined: the pick's instance, unless
@@ -394,9 +421,12 @@ export class PaintTool implements Tool {
       // with one copy reads as a plain Object: it says nothing.
       const wrapper = isWrapperPlacement(this.wasmScene, instance)
       const linked = isLinkedSet(this.wasmScene, instance)
+      // Reaches other copies only when the placement is inside one that is open.
+      const landed = this._watchLinked([], [instance])
       const touched = this.wasmScene.set_instance_material(instance, this.currentMaterialId)
       const def = wrapper ? this.wasmScene.instance_def(instance) : undefined
       this.onInstanceCommit(touched.length > 0 ? [...touched] : [instance], def !== undefined ? [def] : [])
+      landed()
       if (wrapper && !linked) {
         // Nothing to explain.
       } else if (linked) {
@@ -419,8 +449,10 @@ export class PaintTool implements Tool {
 
   private _commit(objectHandle: bigint, faceHandle: bigint): void {
     try {
+      const landed = this._watchLinked([objectHandle])
       this.wasmScene.paint_logical_face(objectHandle, faceHandle, this.currentMaterialId)
       this.onCommit(objectHandle)
+      landed()
     } catch (err) {
       this._handleError(err)
     }
@@ -448,6 +480,7 @@ export class PaintTool implements Tool {
     try {
       const touchedInstances: bigint[] = []
       const linkedDefs = new Set<bigint>()
+      const landed = this._watchLinked(objects, instances)
       inHistoryBracket(this.wasmScene, t`Paint`, () => {
         for (const instance of instances) {
           const linked = this.wasmScene.is_linked(instance)
@@ -466,6 +499,7 @@ export class PaintTool implements Tool {
       if (touchedInstances.length > 0) this.onInstanceCommit(touchedInstances, [...linkedDefs])
       if (objects.length === 1) this.onCommit(objects[0])
       else if (objects.length > 1) this.onFill(objects)
+      landed()
       if (message !== null) this.onToast(message)
     } catch (err) {
       this._handleError(err)
@@ -510,8 +544,20 @@ export class PaintTool implements Tool {
     }
     if (from === MATERIAL_SENTINEL && instance !== undefined) from = this._inheritedAt(instance, objectHandle)
     try {
+      // "Everywhere" is what was asked: no notice for a document-wide replace.
+      const landed =
+        scope === 'document'
+          ? () => {}
+          : this._watchLinked(
+              [objectHandle],
+              [],
+              canPaintAlone(this.wasmScene, objectHandle, instance, from)
+                ? { instance: instance as bigint, material: this.currentMaterialId }
+                : null,
+            )
       this.wasmScene.replace_material(scope === 'document', objectHandle, from, this.currentMaterialId)
       this.onReplace(scope, objectHandle)
+      landed()
     } catch (err) {
       this._handleError(err)
     }

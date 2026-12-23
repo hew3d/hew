@@ -87,6 +87,7 @@ import { unlinkedLabel, unlinkedToJoin, cutOnlyThisOne, cutOneSolidAtATime } fro
 import { DEFAULT_POLYGON_SIDES } from '../tools/PolygonTool'
 import type { TouchedIds } from '../tools/offsetShared'
 import { PaintTool, MATERIAL_SENTINEL, type PaintFillPlan } from '../tools/PaintTool'
+import type { LinkedPaint } from '../linkedNoticeReach'
 import { PositionTextureTool } from '../tools/PositionTextureTool'
 import { MoveTool } from '../tools/MoveTool'
 import { RotateTool } from '../tools/RotateTool'
@@ -658,6 +659,10 @@ interface Props {
    *  makes the sampled id current (`setCurrentMaterialId`), so the palette
    *  selection follows exactly like picking the swatch directly. */
   onSampleMaterial?: (id: bigint) => void
+  /** A paint changed what linked copies show (the linked-copy notice). */
+  onLinkedPaint?: (paint: LinkedPaint) => void
+  /** A tool changed a shape through one copy's placement. */
+  onSharedShapeEdit?: (instance: bigint) => void
   /**
    * Fly (docs/design/fly-navigation.md §4): fired whenever the flight state
    * changes — engaged by a right-button hold, latched on from Camera ▸ Fly,
@@ -2612,6 +2617,8 @@ export default function Viewport({
   onProjectionChange,
   onToolReverted,
   onSampleMaterial,
+  onLinkedPaint,
+  onSharedShapeEdit,
   onFlyChange,
   onTapeMeasurePoints,
 }: Props) {
@@ -2702,6 +2709,10 @@ export default function Viewport({
   onInternalToolChangeRef.current = onInternalToolChange
   const onSampleMaterialRef = useRef(onSampleMaterial)
   onSampleMaterialRef.current = onSampleMaterial
+  const onLinkedPaintRef = useRef(onLinkedPaint)
+  onLinkedPaintRef.current = onLinkedPaint
+  const onSharedShapeEditRef = useRef(onSharedShapeEdit)
+  onSharedShapeEditRef.current = onSharedShapeEdit
   const onTapeMeasurePointsRef = useRef(onTapeMeasurePoints)
   onTapeMeasurePointsRef.current = onTapeMeasurePoints
   // Latest context path, readable inside the stable event closures.
@@ -8761,6 +8772,7 @@ export default function Viewport({
       refreshSketches: () => { sceneRenderer.refreshAllSketches() },
       refreshGuides: () => { sceneRenderer.refreshGuides() },
       documentChanged: () => { onDocumentChangedRef.current?.() },
+      sharedShapeEdited: (instance) => { onSharedShapeEditRef.current?.(instance) },
       scheduleRender,
       reportToolHint,
       toast: handleToast,
@@ -8876,6 +8888,7 @@ export default function Viewport({
         },
       )
       tool.setSelectionFill(paintFillForClick)
+      tool.setOnLinkedPaint((paint) => { onLinkedPaintRef.current?.(paint) })
       return tool
     }
 

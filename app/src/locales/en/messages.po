@@ -310,6 +310,14 @@ msgstr "{chordLabel} stays with {ownerLabel} on this Mac and can’t be a shortc
 msgid "{copies, plural, one {# copy} other {# copies}}"
 msgstr "{copies, plural, one {# copy} other {# copies}}"
 
+#: src/useLinkedCopyNotices.ts
+msgid "{copies, plural, one {Painted all # copy.} other {Painted all # copies.}}"
+msgstr "{copies, plural, one {Painted all # copy.} other {Painted all # copies.}}"
+
+#: src/useLinkedCopyNotices.ts
+msgid "{copies, plural, one {Renamed all # copy.} other {Renamed all # copies.}}"
+msgstr "{copies, plural, one {Renamed all # copy.} other {Renamed all # copies.}}"
+
 #: src/i18n/dialogText.ts
 msgid "{count, plural, one {…and # more} other {…and # more}}"
 msgstr "{count, plural, one {…and # more} other {…and # more}}"
@@ -8790,6 +8798,10 @@ msgstr "Nothing will change. Go back to make a choice, or close this window."
 msgid "Nothing. It asks for no permissions."
 msgstr "Nothing. It asks for no permissions."
 
+#: src/settings/EditingPane.tsx
+msgid "Notices"
+msgstr "Notices"
+
 #: src/plugins/ConsentSheet.tsx
 msgid "Now asks for"
 msgstr "Now asks for"
@@ -10538,6 +10550,7 @@ msgstr "Removing those overlaps would leave parts touching at one point. Turn on
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/useLinkedCopyNotices.ts
 msgid "Rename"
 msgstr "Rename"
 
@@ -12575,6 +12588,11 @@ msgstr "Taper"
 msgid "Taper has no value to type right now."
 msgstr "Taper has no value to type right now."
 
+#: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
+msgid "Tell me when a change reaches linked copies"
+msgstr "Tell me when a change reaches linked copies"
+
 #: src/palette/registry.ts
 msgid "template"
 msgstr "template"
@@ -13674,6 +13692,10 @@ msgstr "This address does not have a Hew source."
 #: src/library/sourceMessages.ts
 msgid "This address keeps sending Hew somewhere else. Check the address and try again."
 msgstr "This address keeps sending Hew somewhere else. Check the address and try again."
+
+#: src/useLinkedCopyNotices.ts
+msgid "This also changed {others, plural, one {# copy} other {# copies}}, {scaled, plural, one {# of them a different size} other {# of them a different size}}."
+msgstr "This also changed {others, plural, one {# copy} other {# copies}}, {scaled, plural, one {# of them a different size} other {# of them a different size}}."
 
 #: src/kernelErrors.ts
 msgid "This attribute value is nested too deeply to store. Flatten it and try again."
@@ -14891,6 +14913,7 @@ msgstr "undo"
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/useLinkedCopyNotices.ts
 msgid "Undo"
 msgstr "Undo"
 

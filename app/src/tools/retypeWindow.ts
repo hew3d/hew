@@ -63,6 +63,21 @@ export interface RetypeMark {
 
 export type RetypeOutcome = 'ok' | 'stale' | 'failed' | 'closed'
 
+/** A history step a window takes that no commit or Undo reports: the commit
+ *  was `retracted` with nothing in its place, or a refused re-commit was
+ *  rolled back and the original is `restored`. */
+export type RetypeStep = 'retracted' | 'restored'
+
+const stepListeners = new Set<(step: RetypeStep) => void>()
+
+/** Hear of every window's `RetypeStep`s; returns the unsubscribe. */
+export function subscribeRetypeSteps(listener: (step: RetypeStep) => void): () => void {
+  stepListeners.add(listener)
+  return () => { stepListeners.delete(listener) }
+}
+
+const stepTaken = (step: RetypeStep): void => stepListeners.forEach((listener) => listener(step))
+
 /** `open`: a commit can be retyped. `ended`: the window is over but the tool
  *  still takes typed keys and shows them blocked (lost-actions D35, D39).
  *  `none`: nothing. */
@@ -311,6 +326,7 @@ export class RetypeWindow<Spec> {
     this.ownWrite(() => {
       for (let i = 0; i < hot.entries; i += 1) this.scene.scene_undo().free()
     })
+    stepTaken('retracted')
     return 'ok'
   }
 
@@ -377,6 +393,7 @@ export class RetypeWindow<Spec> {
         entries = this.entriesFor(hot.entries, restored)
       }
       this.hot = { spec: hot.spec, historyGen: this.gen(), entries, depth: this.depth() }
+      stepTaken('restored')
     } catch {
       this.hot = null
     }

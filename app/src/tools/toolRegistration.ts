@@ -50,6 +50,9 @@ export interface ToolContext {
   refreshGuides(): void
   /** Tell the app the document changed (dirty flag, panels). */
   documentChanged(): void
+  /** A commit changed a shape through one copy's placement (the linked-copy
+   *  notice for a shape edit with nothing entered). */
+  sharedShapeEdited?(instance: bigint): void
   /** Ask for a frame (a preview that moves outside any pointer event). */
   scheduleRender(): void
   /** Re-poll the status-bar hint for the active tool. */

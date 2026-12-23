@@ -41,6 +41,8 @@ The View pane is about how the viewport feels. Everything in it starts out the w
 
 **Copies are linked** is on by default. A copy made with Move, Rotate, Paste, or an array shares its shape with the original, so editing one changes all of them ([Linked copies](/learn/groups-and-components/#linked-copies)). Turn it off and copies come out independent; you can still ask for a linked copy each time (the second tap of the copy key in Move and Rotate, or **Edit ▸ Paste linked**). Either way the copy key cycles Copy, the other kind of copy, and back to moving. The choice is yours alone and isn't saved in the file.
 
+**Tell me when a change reaches linked copies** is on by default. When a rename or a paint lands on every copy, or a shape edit changes a copy of a different size, Hew says so and offers a button that takes it back ([Linked copies](/learn/groups-and-components/#linked-copies)). Each of the three messages shows three times and then stays quiet. Turn the switch off to stop them now. Turn it back on and the count starts over. This choice is also yours alone and isn't saved in the file.
+
 ## Theme
 
 **Auto** follows your operating system's light/dark appearance, live. Pick **Light** or **Dark** to override.

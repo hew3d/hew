@@ -310,6 +310,14 @@ msgstr ""
 msgid "{copies, plural, one {# copy} other {# copies}}"
 msgstr ""
 
+#: src/useLinkedCopyNotices.ts
+msgid "{copies, plural, one {Painted all # copy.} other {Painted all # copies.}}"
+msgstr ""
+
+#: src/useLinkedCopyNotices.ts
+msgid "{copies, plural, one {Renamed all # copy.} other {Renamed all # copies.}}"
+msgstr ""
+
 #: src/i18n/dialogText.ts
 msgid "{count, plural, one {…and # more} other {…and # more}}"
 msgstr ""
@@ -8777,6 +8785,10 @@ msgstr ""
 msgid "Nothing. It asks for no permissions."
 msgstr ""
 
+#: src/settings/EditingPane.tsx
+msgid "Notices"
+msgstr ""
+
 #: src/plugins/ConsentSheet.tsx
 msgid "Now asks for"
 msgstr ""
@@ -10525,6 +10537,7 @@ msgstr ""
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/useLinkedCopyNotices.ts
 msgid "Rename"
 msgstr ""
 
@@ -12560,6 +12573,11 @@ msgstr ""
 msgid "Taper has no value to type right now."
 msgstr "Taper には、今入力できる値がありません。"
 
+#: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
+msgid "Tell me when a change reaches linked copies"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "template"
 msgstr ""
@@ -13651,6 +13669,10 @@ msgstr ""
 
 #: src/library/sourceMessages.ts
 msgid "This address keeps sending Hew somewhere else. Check the address and try again."
+msgstr ""
+
+#: src/useLinkedCopyNotices.ts
+msgid "This also changed {others, plural, one {# copy} other {# copies}}, {scaled, plural, one {# of them a different size} other {# of them a different size}}."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -14869,6 +14891,7 @@ msgstr ""
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/useLinkedCopyNotices.ts
 msgid "Undo"
 msgstr ""
 

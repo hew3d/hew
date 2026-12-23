@@ -278,6 +278,14 @@ msgstr "{chordLabel} закреплено за {ownerLabel} на этом Mac и
 msgid "{copies, plural, one {# copy} other {# copies}}"
 msgstr "{copies, plural, one {# копия} few {# копии} many {# копий} other {# копии}}"
 
+#: src/useLinkedCopyNotices.ts
+msgid "{copies, plural, one {Painted all # copy.} other {Painted all # copies.}}"
+msgstr "{copies, plural, one {Окрашены все копии (#).} few {Окрашены все копии (#).} many {Окрашены все копии (#).} other {Окрашены все копии (#).}}"
+
+#: src/useLinkedCopyNotices.ts
+msgid "{copies, plural, one {Renamed all # copy.} other {Renamed all # copies.}}"
+msgstr "{copies, plural, one {Переименованы все копии (#).} few {Переименованы все копии (#).} many {Переименованы все копии (#).} other {Переименованы все копии (#).}}"
+
 #: src/i18n/dialogText.ts
 msgid "{count, plural, one {…and # more} other {…and # more}}"
 msgstr "{count, plural, one {…и ещё #} few {…и ещё #} many {…и ещё #} other {…и ещё #}}"
@@ -8570,6 +8578,10 @@ msgstr "Ничего не изменится. Вернитесь, чтобы с�
 msgid "Nothing. It asks for no permissions."
 msgstr "Ничего. Разрешения не запрашиваются."
 
+#: src/settings/EditingPane.tsx
+msgid "Notices"
+msgstr "Уведомления"
+
 #: src/plugins/ConsentSheet.tsx
 msgid "Now asks for"
 msgstr "Теперь запрашивает"
@@ -10258,6 +10270,7 @@ msgstr "После удаления этих наложений части ос�
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
+#: src/useLinkedCopyNotices.ts
 msgid "Rename"
 msgstr "Переименовать"
 
@@ -12239,6 +12252,11 @@ msgstr "Сужение"
 msgid "Taper has no value to type right now."
 msgstr "Для инструмента «Сужение» сейчас нечего вводить."
 
+#: src/settings/EditingPane.tsx
+#: src/settings/FluentSettingsPage.tsx
+msgid "Tell me when a change reaches linked copies"
+msgstr "Сообщать, когда изменение затрагивает связанные копии"
+
 #: src/palette/registry.ts
 msgid "template"
 msgstr "шаблон"
@@ -13298,6 +13316,10 @@ msgstr "У этого адреса нет источника Hew."
 #: src/library/sourceMessages.ts
 msgid "This address keeps sending Hew somewhere else. Check the address and try again."
 msgstr "Этот адрес постоянно перенаправляет Hew куда-то ещё. Проверьте адрес и повторите попытку."
+
+#: src/useLinkedCopyNotices.ts
+msgid "This also changed {others, plural, one {# copy} other {# copies}}, {scaled, plural, one {# of them a different size} other {# of them a different size}}."
+msgstr "Это изменило ещё {others, plural, one {# копию} few {# копии} many {# копий} other {# копии}}, {scaled, plural, one {из них # другого размера} few {из них # другого размера} many {из них # другого размера} other {из них # другого размера}}."
 
 #: src/kernelErrors.ts
 msgid "This attribute value is nested too deeply to store. Flatten it and try again."
@@ -14469,6 +14491,7 @@ msgstr "отменить"
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/useLinkedCopyNotices.ts
 msgid "Undo"
 msgstr "Отменить"
 
