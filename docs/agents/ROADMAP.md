@@ -652,6 +652,17 @@ below.
   instead of tiling. A transform that would squash a frame past what it can
   hold is refused before anything moves; a frame that was already invalid
   does not block a move
+- A texture on a face without a frame stands upright on walls and slopes and
+  points along +Y on level faces, SketchUp's rule, and its pattern moves,
+  turns and mirrors with its Object (`Object::texture_axes`,
+  `kernel::TextureAxes`; the file feature `hefty-texture-axes`). Scaling
+  keeps the tile size. The first texture on an Object starts in the model's
+  axes; later paint keeps the lay it has. An Object with a texture from an
+  older file keeps the older lay until none of its old textures is left. A
+  combine takes the first operand's axes and gives a painted face of the
+  others a frame only where its picture would otherwise turn. Not there yet:
+  a texture that runs on around a curved surface (each facet is projected by
+  itself)
 - Loops of a face may share isolated vertices (never an edge, and each loop
   stays simple), so a circle tangent to a face's edge at exactly one point,
   two circles touching at a point, or a circle touching an imprint's corner

@@ -626,6 +626,9 @@ pub struct Object {
     /// color/texture "throughout". `None` here means the renderer's neutral
     /// default.
     pub(crate) default_material: FaceMaterial,
+    /// Where a texture lies on the faces that have no [`Face::uv_frame`]
+    /// ([`crate::texture_axes`]): rides with every transform.
+    pub(crate) texture_axes: crate::texture_axes::TextureAxes,
     /// Per-object planarity invariant tolerance (meters). Native
     /// geometry built by exact kernel construction uses [`tol::PLANE_DIST`] (the
     /// default). Objects built from *imported* foreign geometry carry
@@ -667,6 +670,7 @@ pub(crate) struct ObjectStamp {
     shells: Watch<SlotMap<ShellId, Shell>>,
     watertight: WatertightState,
     default_material: FaceMaterial,
+    texture_axes: crate::texture_axes::TextureAxes,
     planarity_tol: u64,
     blend_records: Watch<BTreeMap<BlendId, crate::blend::BlendRecord>>,
     attr_dicts: Watch<AttrTable>,
@@ -699,6 +703,7 @@ impl Object {
             shells,
             watertight,
             default_material,
+            texture_axes,
             planarity_tol,
             blend_records,
             attr_dicts,
@@ -712,6 +717,7 @@ impl Object {
             shells: shells.watch(),
             watertight: *watertight,
             default_material: *default_material,
+            texture_axes: *texture_axes,
             planarity_tol: planarity_tol.to_bits(),
             blend_records: blend_records.watch(),
             attr_dicts: attr_dicts.watch(),
@@ -730,6 +736,7 @@ impl Object {
             shells,
             watertight,
             default_material,
+            texture_axes,
             planarity_tol,
             blend_records,
             attr_dicts,
@@ -742,6 +749,7 @@ impl Object {
             && shells.is_watched_by(&stamp.shells)
             && *watertight == stamp.watertight
             && *default_material == stamp.default_material
+            && *texture_axes == stamp.texture_axes
             && planarity_tol.to_bits() == stamp.planarity_tol
             && blend_records.is_watched_by(&stamp.blend_records)
             && attr_dicts.is_watched_by(&stamp.attr_dicts)
@@ -761,6 +769,7 @@ impl Object {
             shells: Shared::new(SlotMap::with_key()),
             watertight: WatertightState::Open,
             default_material: None,
+            texture_axes: crate::texture_axes::TextureAxes::default(),
             planarity_tol: crate::tol::PLANE_DIST,
             blend_records: Shared::new(BTreeMap::new()),
             attr_dicts: Shared::new(AttrTable::default()),
@@ -846,6 +855,11 @@ impl Object {
     /// own material resolves to. `None` = the renderer's neutral default.
     pub fn default_material(&self) -> FaceMaterial {
         self.default_material
+    }
+
+    /// Where a texture lies on the faces that have no [`Face::uv_frame`].
+    pub fn texture_axes(&self) -> &crate::texture_axes::TextureAxes {
+        &self.texture_axes
     }
 
     /// The dictionary `slot` names in this Object's table, or `None` for

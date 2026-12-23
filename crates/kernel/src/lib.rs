@@ -63,6 +63,7 @@ pub mod station;
 pub mod style;
 pub mod subdiv;
 pub mod surface;
+pub mod texture_axes;
 pub mod tol;
 pub mod topo;
 pub mod transform;
@@ -155,6 +156,7 @@ pub use sketch::{
 pub use sketch_corner::{CornerBlendReport, CornerProfile};
 pub use style::{SectionLook, ViewStyle};
 pub use surface::{EdgeSmoothness, RailGap};
+pub use texture_axes::{TextureAxes, TextureProjection};
 pub use topo::{
     AnalyticRim, AttrSlot, BlendId, BlendKind, BlendRole, BlendTag, FaceAttrs, Object, SurfaceRef,
     WatertightState,

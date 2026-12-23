@@ -1005,11 +1005,12 @@ impl Document {
             // Already that material: no undo step, and Redo is kept.
             return Ok(DocChange::default());
         }
+        let looks = self.texture_looks([object]);
+        let object_mut = &mut self.objects[object].object;
         let mut actions = Vec::with_capacity(faces.len());
         for f in faces {
-            let face_ref = super::FaceRef::of(&rec.object, f);
-            let slot = rec
-                .object
+            let face_ref = super::FaceRef::of(object_mut, f);
+            let slot = object_mut
                 .faces
                 .get_mut(f)
                 .expect("a logical face's face is live");
@@ -1022,6 +1023,7 @@ impl Document {
                 next: material,
             });
         }
+        actions.extend(self.renew_texture_axes(looks));
         self.undo.push(DocAction::Compound {
             actions,
             meta: None,

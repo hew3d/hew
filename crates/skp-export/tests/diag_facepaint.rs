@@ -170,15 +170,12 @@ fn drawn(d: &Document) -> Vec<String> {
                     .collect();
                 let uv: Vec<[i64; 2]> = match m.and_then(|m| m.texture.as_ref()) {
                     Some(t) => {
-                        let (a, b) = tessellate::plane_basis(f.plane.normal());
+                        let own = ob.texture_axes().projection(f.plane.normal());
                         pts.iter()
                             .map(|&q| {
                                 let w = match f.uv_frame {
                                     Some(fr) => fr.apply(q),
-                                    None => [
-                                        q.to_vec().dot(a) / t.world_size[0],
-                                        q.to_vec().dot(b) / t.world_size[1],
-                                    ],
+                                    None => own.uv(q, t.world_size),
                                 };
                                 [(w[0] * 1e4).round() as i64, (w[1] * 1e4).round() as i64]
                             })

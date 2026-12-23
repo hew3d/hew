@@ -17,8 +17,7 @@ import {
   translateLocal,
   scaleRotateLocal,
   shearScaleLocal,
-  tessellatePlaneBasis,
-  planarDefaultFrame,
+  frameBasis,
   frameToArray,
   arrayToFrame,
   writeFrameUvs,
@@ -26,6 +25,7 @@ import {
   type UvFrameComponents,
   type Local2,
 } from './uvFrameMath'
+import { planarDefaultFrame } from '../test/defaultUvFrame'
 import { planeBasis } from './transformMath'
 
 /** Applies a UvFrameComponents to a world point, mirroring the kernel's
@@ -466,68 +466,33 @@ describe('shearScaleLocal (blue-handle shear+scale about the fixed pin, paint-pl
   })
 })
 
-describe('tessellatePlaneBasis / planarDefaultFrame', () => {
-  it('produces an orthonormal basis with u x v = normal', () => {
-    const normal: [number, number, number] = [0, 0, 1]
-    const { u, v } = tessellatePlaneBasis(normal)
-    const lenU = Math.hypot(...u)
-    const lenV = Math.hypot(...v)
-    expect(lenU).toBeCloseTo(1)
-    expect(lenV).toBeCloseTo(1)
-    expect(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]).toBeCloseTo(0, 5)
-    const cross: [number, number, number] = [
-      u[1] * v[2] - u[2] * v[1],
-      u[2] * v[0] - u[0] * v[2],
-      u[0] * v[1] - u[1] * v[0],
-    ]
-    expect(cross[0]).toBeCloseTo(normal[0])
-    expect(cross[1]).toBeCloseTo(normal[1])
-    expect(cross[2]).toBeCloseTo(normal[2])
+describe('frameBasis', () => {
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+  it('is orthonormal with u x v = normal, and u runs along the U gradient', () => {
+    const normal: [number, number, number] = [0, -0.6, 0.8]
+    const frame = planarDefaultFrame(normal, 0.5, 2)
+    const { u, v } = frameBasis(frame, normal)
+    expect(dot(u, u)).toBeCloseTo(1)
+    expect(dot(v, v)).toBeCloseTo(1)
+    expect(dot(u, v)).toBeCloseTo(0)
+    expect(dot(u, [frame.sx, frame.sy, frame.sz])).toBeCloseTo(1 / 0.5)
+    expect(u[1] * v[2] - u[2] * v[1]).toBeCloseTo(normal[0])
+    expect(u[2] * v[0] - u[0] * v[2]).toBeCloseTo(normal[1])
+    expect(u[0] * v[1] - u[1] * v[0]).toBeCloseTo(normal[2])
   })
 
-  it('picks the Y helper when |nx| >= 0.9 (matching the Rust threshold exactly)', () => {
-    const normal: [number, number, number] = [0.95, 0, Math.sqrt(1 - 0.95 * 0.95)]
-    const { u } = tessellatePlaneBasis(normal)
-    // helper = (0,1,0); u = normalize(helper x n) = normalize((1*nz-0*0, 0*nx-0*nz, 0*0-1*nx))
-    // = normalize((nz, 0, -nx))
-    const expectedRaw = [normal[2], 0, -normal[0]]
-    const len = Math.hypot(...expectedRaw)
-    expect(u[0]).toBeCloseTo(expectedRaw[0] / len)
-    expect(u[1]).toBeCloseTo(expectedRaw[1] / len)
-    expect(u[2]).toBeCloseTo(expectedRaw[2] / len)
-  })
-
-  it('pins the exact threshold BOUNDARY (0.899 / 0.9 / 0.901) against tessellate\'s `< 0.9`', () => {
-    // `tessellate::plane_basis` (crates/tessellate/src/lib.rs) branches on
-    // `n.x.abs() < 0.9`: strictly less picks the X helper, everything else
-    // (including exactly 0.9) picks Y. `tessellatePlaneBasis` above must
-    // agree at the boundary itself, not just comfortably on either side —
-    // a `<=` vs `<` typo would only show up exactly at 0.9.
-    function helperIsX(nx: number): boolean {
-      const nz = Math.sqrt(Math.max(0, 1 - nx * nx))
-      const { u } = tessellatePlaneBasis([nx, 0, nz])
-      // helper=(1,0,0) -> u = normalize(helper x n) = normalize((0, -nz, 0)):
-      // u.x is EXACTLY 0 for the X-helper branch. helper=(0,1,0) -> u =
-      // normalize((nz,0,-nx)) = (nz,0,-nx) (already unit, since nx²+nz²=1):
-      // u.x = nz, nonzero whenever nx < 1. That's the discriminator.
-      return Math.abs(u[0]) < 1e-9
-    }
-
-    expect(helperIsX(0.899), '0.899 < 0.9 -> X helper').toBe(true)
-    expect(helperIsX(0.9), '0.9 is NOT < 0.9 -> Y helper').toBe(false)
-    expect(helperIsX(0.901), '0.901 >= 0.9 -> Y helper').toBe(false)
-  })
-
-  it('planarDefaultFrame divides by world size and has zero offset, matching tessellate\'s fallback formula', () => {
+  it('reads a default frame as angle 0 and scale 1, a mirrored one too', () => {
     const normal: [number, number, number] = [0, 0, 1]
     const frame = planarDefaultFrame(normal, 2, 4)
-    expect(frame.u0).toBe(0)
-    expect(frame.v0).toBe(0)
-    const { u, v } = tessellatePlaneBasis(normal)
-    expect(frame.sx).toBeCloseTo(u[0] / 2)
-    expect(frame.sy).toBeCloseTo(u[1] / 2)
-    expect(frame.tx).toBeCloseTo(v[0] / 4)
-    expect(frame.ty).toBeCloseTo(v[1] / 4)
+    const mirrored: UvFrameComponents = { ...frame, sx: -frame.sx, sy: -frame.sy, sz: -frame.sz }
+    for (const f of [frame, mirrored]) {
+      const { u, v } = frameBasis(f, normal)
+      const abs = frameAbsolute(frameToLocal2D(f, [0, 0, 0], u, v), 2, 4)!
+      expect(abs.angle).toBeCloseTo(0)
+      expect(abs.scaleU).toBeCloseTo(1)
+      expect(abs.scaleV).toBeCloseTo(1)
+    }
   })
 })
 

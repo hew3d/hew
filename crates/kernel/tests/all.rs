@@ -288,6 +288,7 @@ mod tag_many_specs;
 mod tag_rename_specs;
 mod takes_part_specs;
 mod tangent_loop_specs;
+mod texture_axes_specs;
 mod touching_holes_cause_specs;
 mod touching_holes_opposite_pocket_specs;
 mod touching_holes_reach_specs;

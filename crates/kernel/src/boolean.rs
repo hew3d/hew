@@ -657,6 +657,7 @@ fn execute_near(
         // subtract's carved walls from an unpainted cutter resolve to the carved
         // solid's color, and a union keeps the primary operand's base.
         result.default_material = a.default_material;
+        result.texture_axes = a.texture_axes;
         return Ok((result, None));
     };
 
@@ -791,6 +792,7 @@ fn execute_near(
         .map_err(|_| BooleanError::DegenerateContact)?;
     result.check_invariants();
     result.default_material = a.default_material;
+    result.texture_axes = a.texture_axes;
     Ok((
         result,
         Some(BooleanTouch {

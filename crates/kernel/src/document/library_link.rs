@@ -903,6 +903,23 @@ impl Document {
         }
         s.i(i64::from(self.smooth_level(oid)));
         s.i(paint(obj.default_material()));
+        // Only where they show, and not for the rule files used before the
+        // axes: a print taken then still matches its Object.
+        let textured = index
+            .keys()
+            .copied()
+            .filter(|&m| self.materials.get(m).is_some_and(|m| m.texture.is_some()))
+            .collect();
+        if obj.texture_axes != crate::texture_axes::TextureAxes::legacy()
+            && super::texture_axes::shows_axes(obj, &textured, false)
+        {
+            let (legacy, origin, axes) = obj.texture_axes.parts();
+            s.i(1 + i64::from(legacy));
+            s.ints(&qp(origin));
+            for a in axes {
+                s.ints(&[qf(a.x), qf(a.y), qf(a.z)]);
+            }
+        }
         s.0
     }
 

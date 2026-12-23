@@ -603,8 +603,8 @@ by itself make the file 34.
 
 Hew 1.5.1 defines no feature of its own, so it writes container 34 only
 when it saves a file that arrived with data from a newer Hew. The first
-defined features are `blend-picks` and `blend-sides`, both from Hew
-1.6.0 (Defined features, below).
+defined features are `blend-picks`, `blend-sides` and
+`hefty-texture-axes`, all from Hew 1.6.0 (Defined features, below).
 
 #### The order of a reader's checks
 
@@ -760,6 +760,7 @@ data. Saving to `.skp` and every export write none of it.
 |---|---|---|---|---|
 | `blend-picks` | `1.6.0` | `tied` | false | `objects.blend_picks` |
 | `blend-sides` | `1.6.0` | `tied` | false | `objects.blend_sides` |
+| `hefty-texture-axes` | `1.6.0` | `keep` | false | `objects.texture_axes` |
 
 `blend-sides` records which face each edge of an asymmetric chamfer or a
 custom profile treats as side A (§4.3, `blend_sides`). A file that holds
@@ -788,6 +789,44 @@ the file then reads as one written without it. For `blend-sides` that
 is Hew 1.5.1. For `blend-picks` it is Hew 1.5.1, 1.5.2 and the 1.6.0
 pre-releases that came before it. Hew 1.5.0 and older refuse the
 container.
+
+`hefty-texture-axes` records where a texture lies on the faces of an object
+that have no `uv_frame` (§4.5, Texture axes). A file that holds it is
+container 34 with `needs_hew` `"1.5.1"` and this declaration:
+
+```json
+"features": { "hefty-texture-axes": { "since": "1.6.0", "rule": "keep",
+                                      "claims": ["objects.texture_axes"] } }
+```
+
+The key on an object entry is an object with these members, all optional:
+
+```json
+"texture_axes": { "legacy": true, "origin": [0, 0, 0.5],
+                  "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1] }
+```
+
+- `legacy`: `true` for the older rule. Absent means `false`.
+- `origin`, `x`, `y`, `z`: the point the texture is measured from and the
+  images of the model's three axes, in the object's own coordinates. All
+  four are there or none is. None means the model's origin and axes. The
+  three directions are orthonormal within 1e-6, left-handed for a mirrored
+  object.
+
+`{}` therefore says: the current rule, on an object that has not moved. A
+writer writes the key only on an object that shows a texture through these
+axes: some face without a `uv_frame` whose front or back resolves to a
+textured material, its own, the object's base, or one a placement passes
+down. It leaves the key out when it would say `{"legacy": true}`, because a
+reader takes that for an object that shows a texture so and has no key. An
+object that shows none gets the current rule and the model's axes. An older
+file therefore looks as it did and is written back byte for byte.
+
+Hew 1.5.1 and 1.5.2 keep the key with the object and draw the texture
+by the older rule. Moving the object there leaves the key as it was, so the
+pattern starts elsewhere when a newer build opens the file. A value the
+reader cannot read keeps the item as a leftover, and the object is read as
+one without the key.
 
 #### Data no feature claims
 
@@ -1074,8 +1113,8 @@ serialize to identical bytes regardless of the writer's mutation history.
 point `p` on the face's plane, `uv = (s·p + u0, t·p + v0)`, where `s`/`t`
 are (not necessarily unit or orthogonal) world-space vectors and `u0`/`v0`
 are scalar offsets. A face with no `uv_frame` instead uses its material's
-`world_size` planar projection when textured () — mutually exclusive
-paths, selected by this flag.
+`world_size` planar projection on the object's texture axes when textured
+(§4.5) — mutually exclusive paths, selected by this flag.
 
 `surface` (v4+), when present, is the face's **analytic surface
 reference**: the face is a planar chord facet of an analytic surface —
@@ -1791,6 +1830,22 @@ height]` meters per image tile). A textured face with no per-face
 that does carry a `uv_frame` ignores `world_size` and uses the frame's
 affine mapping instead. A material with no `texture` renders as a flat
 `color` fill.
+
+**Texture axes.** The planar projection of a face with unit normal `n` takes
+a point `p` to `uv = ((p − o)·u / width, (p − o)·v / height)`. `u` and `v`
+are the picture's right and up on the face. The current rule is SketchUp's:
+on a level face (`|n.z| > 1 − 1e-9`) `v` is `+Y`, on any other it is `+Z`
+laid into the face's plane and normalized, and `u = v × n`. The older rule,
+the only one before `hefty-texture-axes`, is `u = normalize(h × n)` and
+`v = n × u`, where `h` is `+X` if `|n.x| < 0.9` and `+Y` otherwise. It lays a
+picture on its side on a wall.
+
+The rule works in the object's texture axes: `n` is taken into them, and `u`
+and `v` are taken back out. They start as the model's origin `o` and axes and
+ride with the object. A turn, a move and a reflection carry them, so the
+pattern stays put on the solid. A stretch does not change them, so a scaled
+solid shows more tiles, not larger ones. A file holds them as
+`objects[].texture_axes` (Container 34, Defined features).
 
 A material may also carry `pbr` (v26+, optional, omitted when plain): its
 physically based surface. `metallic` and `roughness` (f32, 0 to 1) and

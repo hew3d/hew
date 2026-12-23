@@ -92,7 +92,7 @@ Hold `Alt` and click any face to pick up the material it's actually wearing — 
 
 ## Positioning a texture
 
-A texture lands on a face at its default size and orientation, which is rarely where you want it. Choose **Position Texture** (Tools menu, or search it in the palette) and click a textured face. Three pins appear at the corners of one texture tile, right where you clicked, with the tile outlined between them:
+A texture lands on a face at its real size. On walls and slopes the top of the picture points up, and on level faces it points along the green axis. It moves and turns with its object. To place it exactly, choose **Position Texture** (Tools menu, or search it in the palette) and click a textured face. Three pins appear at the corners of one texture tile, right where you clicked, with the tile outlined between them:
 
 - **Red** sits at the tile corner nearest your click. Drag it to put that corner exactly where you want — it follows the cursor and snaps to endpoints, midpoints, and the rest of the usual inference points. Dragging anywhere else on the face slides the texture too.
 - **Green** is the next corner along the tile's width. Drag it to rotate and scale the texture around the red pin; the corner stays under your cursor, so the tile edge points where you point.

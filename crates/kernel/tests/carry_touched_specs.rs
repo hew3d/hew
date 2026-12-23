@@ -261,6 +261,9 @@ fn d13_texture_bytes_are_hashed_only_for_a_tied_material_that_uses_them() {
     let oak = plain.add_material(textured("Oak", 2));
     let face = plain.object(b).unwrap().faces().keys().next().unwrap();
     plain.paint_face(b, face, Some(wood)).unwrap();
+    // A frame of its own, so the file needs no feature of this build.
+    let frame = plain.face_default_uv_frame(b, face, [0.5, 1.5]);
+    plain.set_face_uv_frame(b, face, frame).unwrap();
     let b_sid = ff::sid(&plain, EntityRef::Object(b));
     let oak_sid = ff::sid(&plain, EntityRef::Material(oak));
     let kit = crate::common::future_file::Kit::from_saved(&plain.save());

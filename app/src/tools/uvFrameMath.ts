@@ -58,7 +58,7 @@
  * The user-facing rotation and scale are ABSOLUTE, not relative to a drag's
  * start: rotation is the angle of the tile's U edge measured against the
  * face's own planar axes (the axes an untextured face's default projection
- * aligns to — callers pass {@link tessellatePlaneBasis} as the session
+ * aligns to — callers pass {@link frameBasis} of that frame as the session
  * basis so local +a IS that reference), and scale is the tile edge length
  * over the material's natural world size (`1` = the texture renders at its
  * natural size). Typing `45` or `2x` targets these absolute quantities.
@@ -293,7 +293,7 @@ export function vHandleLocal(local: Local2): [number, number] | null {
 /**
  * The ABSOLUTE, user-facing decomposition of a frame (see the module doc
  * comment): everything is measured against fixed references the user can
- * see — the local basis axes (callers pass {@link tessellatePlaneBasis}, the
+ * see — the local basis axes (callers pass {@link frameBasis} of the default frame, the
  * axes a default/untextured projection aligns to) and the material's natural
  * tile size — never against a drag's own starting state.
  */
@@ -444,57 +444,24 @@ export function shearScaleLocal(
   return { m: mPrime, off: pivotPreservingOff(local, pivot, mPrime) }
 }
 
-// ────────────────────────────────────────────────────── planar default
+// ───────────────────────────────────────────────────── the default lay
 
 /**
- * Builds the orthonormal in-plane basis `tessellate::plane_basis` uses for
- * an UNTEXTURED-frame face's planar UV fallback — the EXACT Rust algorithm
- * (helper axis = X unless `|nx| >= 0.9`, then Y), so
- * {@link planarDefaultFrame} reproduces byte-identical UVs to what's already
- * on screen when entering positioning mode on a face with no explicit frame
- * (no visual jump at gesture start). This is DELIBERATELY not the same
- * "least-parallel-axis" convention as `planeBasis` in transformMath.ts —
- * that one is fine for gesture-internal math (basis-invariant, see the
- * module doc comment) but would NOT match tessellate's actual rendered UVs.
+ * The orthonormal in-plane basis whose `u` runs along `frame`'s U gradient,
+ * with `u x v = normal`. For the frame a face shows without one of its own
+ * (`scene.face_default_uv_frame`) this is the reference rotation is measured
+ * against: angle 0 is the default lay.
  */
-export function tessellatePlaneBasis(normal: Vec3Tuple): { u: [number, number, number]; v: [number, number, number] } {
+export function frameBasis(frame: UvFrameComponents, normal: Vec3Tuple): { u: [number, number, number]; v: [number, number, number] } {
   const [nx, ny, nz] = normal
-  const helper: Vec3Tuple = Math.abs(nx) < 0.9 ? [1, 0, 0] : [0, 1, 0]
-  // u = normalize(helper × n)
-  const cx = helper[1] * nz - helper[2] * ny
-  const cy = helper[2] * nx - helper[0] * nz
-  const cz = helper[0] * ny - helper[1] * nx
-  const len = Math.sqrt(cx * cx + cy * cy + cz * cz)
-  const u: [number, number, number] = len > 1e-12 ? [cx / len, cy / len, cz / len] : [1, 0, 0]
-  // v = n × u
+  const len = Math.hypot(frame.sx, frame.sy, frame.sz)
+  const u: [number, number, number] = [frame.sx / len, frame.sy / len, frame.sz / len]
   const v: [number, number, number] = [
     ny * u[2] - nz * u[1],
     nz * u[0] - nx * u[2],
     nx * u[1] - ny * u[0],
   ]
   return { u, v }
-}
-
-/**
- * The explicit `UvFrameComponents` equivalent to a face with NO explicit
- * `UvFrame` (the planar-projection default `tessellate` applies): `s =
- * uAx/worldW`, `t = vAx/worldH`, `u0 = v0 = 0`, where `uAx`/`vAx` come from
- * {@link tessellatePlaneBasis}. Seeding a positioning session with this
- * (rather than starting from `M = I`) means the live preview starts
- * byte-identical to what's already rendered.
- */
-export function planarDefaultFrame(normal: Vec3Tuple, worldW: number, worldH: number): UvFrameComponents {
-  const { u, v } = tessellatePlaneBasis(normal)
-  return {
-    sx: u[0] / worldW,
-    sy: u[1] / worldW,
-    sz: u[2] / worldW,
-    tx: v[0] / worldH,
-    ty: v[1] / worldH,
-    tz: v[2] / worldH,
-    u0: 0,
-    v0: 0,
-  }
 }
 
 // ─────────────────────────────────────────────────── wasm array <-> frame
@@ -527,7 +494,7 @@ export function arrayToFrame(a: ArrayLike<number>): UvFrameComponents {
  * already-uploaded, already-f32-truncated three.js `BufferAttribute` array
  * — the only position source available at this renderer-local call site,
  * with no re-tessellation. This differs from the COMMITTED render path
- * (`tessellate::plane_basis`'s caller, in `crates/tessellate/src/lib.rs`),
+ * (`crates/tessellate/src/lib.rs`),
  * which evaluates `frame.apply(Point3)` against the kernel's full f64
  * vertex positions and only casts the resulting small UV value to f32 —
  * so the committed UVs stay precise (~1e-7 relative) at any distance from
@@ -568,11 +535,7 @@ export function writeFrameUvs(
 // Ray/plane intersection and an in-plane orthonormal basis for GESTURE math
 // (screen-drag -> local delta) are NOT duplicated here — the tool imports
 // `rayPlaneIntersect`/`facePlaneBasis` from `../viewport/geoHelpers` (already
-// used by RectangleTool/PushPullTool for the same purpose). Only
-// `tessellatePlaneBasis` above is a deliberate near-duplicate: it must match
-// `tessellate::plane_basis`'s EXACT helper-axis threshold byte-for-byte (see
-// its doc comment), which is a different job than `facePlaneBasis`'s
-// "any valid orthonormal basis" contract.
+// used by RectangleTool/PushPullTool for the same purpose).
 
 /** Re-exported for callers that want the neutral starting matrix (a fresh
  *  `Local2` with `M = I`, `off = [0, 0]`) — not currently needed by the tool

@@ -116,6 +116,7 @@ impl Object {
         }
         out.planarity_tol = self.planarity_tol;
         out.default_material = self.default_material;
+        out.texture_axes = self.texture_axes;
         out.validate().map_err(|_| ShapeError::ShapeDegenerate)?;
         Ok(out)
     }

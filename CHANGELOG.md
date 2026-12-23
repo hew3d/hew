@@ -52,6 +52,9 @@ files altogether says so under **Changed**.
 - A rectangle size typed in the Measurements box reads as the live size does: after the comma or `x`, it shows `4.3 m × ` and the next digits follow the `×`. (@mumpelmat)
 - Move on selected lines stretches the lines meeting them instead of detaching them, so a shape stays joined. (@mumpelmat)
 - Rotating a selected line keeps its length and stretches the lines meeting it, so a closed shape stays closed. Scale, Flip and copies still take the line alone. (@mumpelmat)
+- Textures stand upright on walls. Rows of bricks run level and boards stand on end, as in SketchUp. On floors the top of the picture points along the green axis. Solids with a texture in an existing file keep the look they have, and change once you repaint them completely. (@mumpelmat)
+- A texture moves with its solid. Move, Rotate, and Flip carry the pattern along, where it used to stay in place and slide over the solid. Scale keeps the tiles at their real size. (@mumpelmat)
+- A file saved with a solid textured this way needs Hew 1.5.1 or later to open. Hew 1.5.1 and 1.5.2 draw those textures the old way and keep the new data when they save. (@mumpelmat)
 
 ### Fixed
 

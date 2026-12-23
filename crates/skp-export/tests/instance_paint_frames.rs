@@ -9,8 +9,8 @@
 //! frame of its own, a function of the face's normal in definition space
 //! (frame-facts section 1: +Z u=+X v=+Y, -Z u=-X v=+Y, +X u=+Y v=+Z,
 //! -X u=-Y v=+Z, +Y u=-X v=+Z, -Y u=+X v=+Z; u = (p . u_axis) / tile, origin
-//! at the definition's origin). Hew's default is `plane_basis`, which turns
-//! every one of those frames. The importer writes SketchUp's frame as
+//! at the definition's origin). A solid drawn in Hew has the same rule, in axes
+//! that ride with it. The importer writes SketchUp's frame as
 //! per-corner UVs where it keeps the paint as an instance material:
 //!
 //! * case 1 (clause 1): every textured placement paint of the definition has

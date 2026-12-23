@@ -397,8 +397,11 @@ fn tessellate_filtered(
             std::collections::BTreeMap::new()
         };
 
-        // Build the orthonormal 2D basis (u, v) such that u × v = normal.
+        // Build the orthonormal 2D basis (u, v) such that u × v = normal, for
+        // the triangulation only.
         let (u_ax, v_ax) = plane_basis(normal);
+        // Where a texture lies on a face that has no UV frame.
+        let projection = object.texture_axes().projection(normal);
 
         // Resolve the *effective* material for color, UV world_size, AND the
         // group key: a face with no own material falls back to the object's
@@ -435,7 +438,7 @@ fn tessellate_filtered(
         let base = (mesh.positions.len() / 3) as u32;
 
         // Append polygon vertices (positions, normals, colors, UVs).
-        for &[x, y, z, u2d, v2d] in &poly {
+        for &[x, y, z, ..] in &poly {
             mesh.positions.extend([x as f32, y as f32, z as f32]);
             let vertex_normal = match smooth {
                 _ if blend_at.contains_key(&[x.to_bits(), y.to_bits(), z.to_bits()]) => {
@@ -476,16 +479,14 @@ fn tessellate_filtered(
             mesh.normals.extend(vertex_normal);
             mesh.colors.extend([cr, cg, cb]);
             // UV: if the face has an oriented UV frame (imported texcoords), use
-            // it — `uv = frame.apply(p)`. Otherwise fall back to the planar
-            // projection divided by world_size. Untextured/Hew-drawn faces
-            // (no frame) produce byte-identical output to previous behaviour.
-            let (fu, fv) = if let Some(frame) = face.uv_frame {
-                let uv = frame.apply(kernel::Point3::new(x, y, z));
-                (uv[0] as f32, uv[1] as f32)
-            } else {
-                ((u2d / world_size[0]) as f32, (v2d / world_size[1]) as f32)
+            // it — `uv = frame.apply(p)`. Otherwise fall back to the Object's
+            // own projection, one tile per world_size.
+            let p = kernel::Point3::new(x, y, z);
+            let uv = match face.uv_frame {
+                Some(frame) => frame.apply(p),
+                None => projection.uv(p, world_size),
             };
-            mesh.uvs.extend([fu, fv]);
+            mesh.uvs.extend([uv[0] as f32, uv[1] as f32]);
         }
         mesh.face_ranges.push((face_id, base, poly.len() as u32));
 
@@ -512,7 +513,7 @@ fn tessellate_filtered(
                 None => (DEFAULT_MATERIAL_RGBA, [1.0, 1.0]),
             };
             let front_normals = mesh.normals[base as usize * 3..].to_vec();
-            for (k, &[x, y, z, u2d, v2d]) in poly.iter().enumerate() {
+            for (k, &[x, y, z, ..]) in poly.iter().enumerate() {
                 mesh.positions.extend([x as f32, y as f32, z as f32]);
                 mesh.normals
                     .extend(front_normals[k * 3..k * 3 + 3].iter().map(|c| -c));
@@ -521,13 +522,12 @@ fn tessellate_filtered(
                     bcolor.g as f32 / 255.0,
                     bcolor.b as f32 / 255.0,
                 ]);
-                let (fu, fv) = if let Some(frame) = face.uv_frame {
-                    let uv = frame.apply(kernel::Point3::new(x, y, z));
-                    (uv[0] as f32, uv[1] as f32)
-                } else {
-                    ((u2d / bws[0]) as f32, (v2d / bws[1]) as f32)
+                let p = kernel::Point3::new(x, y, z);
+                let uv = match face.uv_frame {
+                    Some(frame) => frame.apply(p),
+                    None => projection.uv(p, bws),
                 };
-                mesh.uvs.extend([fu, fv]);
+                mesh.uvs.extend([uv[0] as f32, uv[1] as f32]);
             }
             face_data.push(FaceData {
                 material: Some(back),
@@ -759,7 +759,7 @@ pub fn tessellate_smoothed_with(
             continue;
         };
         let normal = face.plane.normal();
-        let (u_ax, v_ax) = kernel::triangulate::plane_basis(normal);
+        let projection = object.texture_axes().projection(normal);
         let material_id = face.material.or(object.default_material()).or(inherited);
         let (color, world_size) = match material_id.and_then(|id| palette.get(id)) {
             Some(mat) => (
@@ -796,20 +796,11 @@ pub fn tessellate_smoothed_with(
                 // The point projected onto the source face's plane, mapped
                 // as the flat tessellation maps a point of that face.
                 let on = p - normal * face.plane.signed_distance(p);
-                let (fu, fv) = match face.uv_frame {
-                    Some(frame) => {
-                        let uv = frame.apply(on);
-                        (uv[0] as f32, uv[1] as f32)
-                    }
-                    None => {
-                        let v = on.to_vec();
-                        (
-                            (v.dot(u_ax) / world_size[0]) as f32,
-                            (v.dot(v_ax) / world_size[1]) as f32,
-                        )
-                    }
+                let uv = match face.uv_frame {
+                    Some(frame) => frame.apply(on),
+                    None => projection.uv(on, world_size),
                 };
-                mesh.uvs.extend([fu, fv]);
+                mesh.uvs.extend([uv[0] as f32, uv[1] as f32]);
             }
             let run = &mut buckets[bi].1;
             for k in 1..f.len() as u32 - 1 {

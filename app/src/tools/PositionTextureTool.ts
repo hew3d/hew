@@ -22,7 +22,7 @@
  *
  * Rotation and scale are ABSOLUTE (see `frameAbsolute` in uvFrameMath.ts):
  * the angle is measured against the face's own planar axes — the session's
- * local basis IS `tessellatePlaneBasis(normal)`, the axes an untextured
+ * local basis IS `frameBasis` of the face's default frame, the axes an unpositioned
  * face's default projection aligns to, so 0° means "as the default lays
  * it" and typing `45` puts the texture at 45° regardless of where any drag
  * started. Scale 1 means the tile renders at the material's natural world
@@ -121,8 +121,7 @@ import {
   scaleRotateLocal,
   shearScaleLocal,
   frameAbsolute,
-  tessellatePlaneBasis,
-  planarDefaultFrame,
+  frameBasis,
   frameToArray,
   arrayToFrame,
   matVec,
@@ -229,7 +228,7 @@ interface Session {
   face: bigint
   anchor: V3
   normal: V3
-  /** The session's in-plane basis — ALWAYS `tessellatePlaneBasis(normal)`,
+  /** The session's in-plane basis — ALWAYS `frameBasis` of the default frame,
    *  the axes an untextured face's default projection aligns to, so the
    *  local `+a` axis IS the absolute-rotation reference the user sees
    *  (angle 0 = the default lay). In DEFINITION-local space for an
@@ -651,12 +650,16 @@ export class PositionTextureTool implements Tool {
       const normal: V3 = [planeArr[3], planeArr[4], planeArr[5]]
       // The session basis IS the absolute-rotation reference — see the
       // Session doc comment.
-      const basis = tessellatePlaneBasis(normal)
+      const defaultRaw = this.wasmScene.face_default_uv_frame(
+        object, face, texture.worldW > 0 ? texture.worldW : 1, texture.worldH > 0 ? texture.worldH : 1,
+      )
+      if (defaultRaw === undefined) return
+      const defaultFrame = arrayToFrame(defaultRaw)
+      const basis = frameBasis(defaultFrame, normal)
 
       const raw = this.wasmScene.face_uv_frame(object, face)
       if (raw === undefined) return
-      const frame: UvFrameComponents =
-        raw.length === 8 ? arrayToFrame(raw) : planarDefaultFrame(normal, texture.worldW, texture.worldH)
+      const frame: UvFrameComponents = raw.length === 8 ? arrayToFrame(raw) : defaultFrame
       const local = frameToLocal2D(frame, anchor, basis.u, basis.v)
 
       // RED pin placement: the lower-left corner of the texture tile that

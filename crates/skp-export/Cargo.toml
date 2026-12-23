@@ -10,9 +10,6 @@ license.workspace = true
 [dependencies]
 kernel = { workspace = true }
 skpwright = { workspace = true }
-# The tessellator's plane basis: Hew's own texture placement on a face
-# without a UV frame, written out as an explicit placement.
-tessellate = { workspace = true }
 # The importer's provenance types: a save back to a .skp builds on where
 # each node came from in it.
 skp-import = { workspace = true }
@@ -25,3 +22,5 @@ png = { workspace = true }
 jpeg-decoder = { workspace = true }
 
 [dev-dependencies]
+# The plane basis a test poses its own frames on.
+tessellate = { workspace = true }

@@ -18,13 +18,13 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import {
   frameToArray,
-  planarDefaultFrame,
   frameToLocal2D,
   frameAbsolute,
-  tessellatePlaneBasis,
+  frameBasis,
   local2ToWorld,
   type UvFrameComponents,
 } from './uvFrameMath'
+import { planarDefaultFrame } from '../test/defaultUvFrame'
 import { applyAffine3x4, applyAffine3x4Linear, type V3 } from '../viewport/geoHelpers'
 
 /** Minimal KeyboardEvent-shaped fake — onKey only reads `.key` and (for
@@ -112,10 +112,10 @@ const asTool = (t: PositionTextureTool): Tool => t
 /** lost-actions D42: what the cursor shows after the session ended on a model change. */
 const ENDED_HINT = 'Position Texture ended because the model changed. Click the face to start again.'
 
-/** The session basis the tool uses — `tessellatePlaneBasis`, the ABSOLUTE
+/** The session basis the tool uses — `frameBasis` of the default frame, the ABSOLUTE
  *  rotation reference (the axes an untextured face's default projection
  *  aligns to). For the fixture normal: u = (0,-1,0), v = (1,0,0). */
-const TESS = tessellatePlaneBasis(FACE_NORMAL)
+const TESS = frameBasis(planarDefaultFrame(FACE_NORMAL, 1, 1), FACE_NORMAL)
 
 /** Decomposes a committed/previewed frame into the user-facing absolute
  *  quantities, exactly as the tool derives them. */
@@ -134,6 +134,8 @@ function makeWasmScene(opts: SceneOpts = {}): WasmScene {
       return new Float64Array([...anchor, ...normal])
     }),
     face_uv_frame: vi.fn(() => (opts.uvFrame === undefined ? undefined : new Float64Array(opts.uvFrame))),
+    face_default_uv_frame: vi.fn((_o: bigint, _f: bigint, w: number, h: number) =>
+      new Float64Array(frameToArray(planarDefaultFrame((opts.facePlane?.normal ?? FACE_NORMAL) as [number, number, number], w, h)))),
     set_face_uv_frame: vi.fn(() => {
       if (opts.setFrameThrows !== undefined) throw new Error(opts.setFrameThrows)
     }),

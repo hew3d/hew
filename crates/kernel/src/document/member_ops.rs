@@ -622,9 +622,20 @@ impl Document {
         // Keep the coplanar edges either operand already had (imprints), in
         // the definition's frame; dissolve the seams the boolean added.
         let mut tidy = crate::ops::BooleanTidy::default();
-        let result =
-            Object::boolean_product_reported(op, &rec_host.object, tool_object, &to_def, &mut tidy)
-                .map_err(DocumentError::Boolean)?;
+        let tool_object = self.keeping_textures(
+            &rec_host.object,
+            tool_object,
+            &to_def,
+            op == BooleanOp::Subtract,
+        );
+        let result = Object::boolean_product_reported(
+            op,
+            &rec_host.object,
+            &tool_object,
+            &to_def,
+            &mut tidy,
+        )
+        .map_err(DocumentError::Boolean)?;
         // The tidy's sites are in the definition's frame; the report's are
         // world.
         self.boolean_tidy.absorb(&tidy, &pose);

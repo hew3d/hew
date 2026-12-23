@@ -721,6 +721,7 @@ impl Document {
             | DocAction::GroupSessionClosed { reanchored, .. } => b.reanchored(reanchored),
             DocAction::PaintFace { object, .. }
             | DocAction::SetObjectMaterial { object, .. }
+            | DocAction::SetTextureAxes { object, .. }
             | DocAction::SetFaceUvFrame { object, .. } => b.object(Modified, *object),
             DocAction::SetInstanceMaterial {
                 instance,

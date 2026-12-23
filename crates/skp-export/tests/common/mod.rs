@@ -183,15 +183,12 @@ impl Digester<'_> {
                 let mut uv: Vec<[i64; 2]> = match tex {
                     Some(t) => {
                         let n = f.plane.normal();
-                        let (a, b) = tessellate::plane_basis(n);
+                        let own = obj.texture_axes().projection(n);
                         pts.iter()
                             .map(|&p| {
                                 let w = match f.uv_frame {
                                     Some(fr) => fr.apply(p),
-                                    None => [
-                                        p.to_vec().dot(a) / t.world_size[0],
-                                        p.to_vec().dot(b) / t.world_size[1],
-                                    ],
+                                    None => own.uv(p, t.world_size),
                                 };
                                 [(w[0] * 1e4).round() as i64, (w[1] * 1e4).round() as i64]
                             })

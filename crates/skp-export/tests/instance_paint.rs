@@ -270,7 +270,7 @@ fn textured_component() -> Document {
 #[test]
 fn a_textured_instance_paint_keeps_its_frame_through_a_round_trip() {
     // Ruling d1: a reopened case-1 file draws SketchUp's default frame (not
-    // Hew's plane_basis), so the first reopen is the reference; a second
+    // the solid's own axes), so the first reopen is the reference; a second
     // trip must not move it.
     let doc = textured_component();
     let w = export(&doc, Target::ByContent, WriteEnv::system()).unwrap();

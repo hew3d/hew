@@ -26,6 +26,7 @@ function setup() {
     material_info: vi.fn(() => ({ has_texture: () => true, world_w: () => 1, world_h: () => 1, free: vi.fn() })),
     face_plane: vi.fn(() => new Float64Array([0, 0, 0, 0, 0, 1])),
     face_uv_frame: vi.fn(() => new Float64Array([])),
+    face_default_uv_frame: vi.fn(() => new Float64Array([1, 0, 0, 0, 1, 0, 0, 0])),
     // The tool's own undoable write: it moves the history generation, as the kernel does.
     set_face_uv_frame: vi.fn(() => { gen += 1n }),
     face_boundary: vi.fn(() => new Float32Array([])),

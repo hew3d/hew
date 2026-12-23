@@ -1772,6 +1772,7 @@ fn build(
     }
     apply_edge_claims(&mut obj, claims);
     obj.default_material = source.default_material;
+    obj.texture_axes = source.texture_axes;
     Ok((obj, ids, used))
 }
 

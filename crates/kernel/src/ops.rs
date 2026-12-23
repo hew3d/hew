@@ -1160,6 +1160,7 @@ impl Object {
         // uniform scale — the maps that keep a cylinder a cylinder) and DROP
         // under anything else (map-or-drop, the true-curves design).
         let scale = transform.similarity_scale();
+        self.texture_axes = self.texture_axes.moved(transform);
         // A dropped claim leaves soft seams (E1): mark them while the claims
         // that make an edge a seam or a tangent rail still exist.
         if scale.is_none() {
@@ -1405,6 +1406,7 @@ impl Object {
             v.position = pose.apply_point(v.position);
         }
         let scale = pose.similarity_scale();
+        self.texture_axes = self.texture_axes.moved(pose);
         for (f, plane) in self.faces.values_mut().zip(planes) {
             f.plane = plane;
             f.surface = map_surface(f.surface, pose, scale);
@@ -7917,6 +7919,7 @@ impl Object {
         obj.apply_edge_claims(claims);
         // Carry over object-level state the rebuild path does not know about.
         obj.default_material = self.default_material;
+        obj.texture_axes = self.texture_axes;
         obj.planarity_tol = self.planarity_tol;
         // The records of the blends this piece carries.
         obj.set_blend_records(self.blend_records().clone());

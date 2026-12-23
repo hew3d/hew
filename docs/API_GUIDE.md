@@ -840,17 +840,18 @@ hew-cli dispatch hew.material.set_default \
   '{"id": "obj_7", "material": "mat_9"}' --file table.hew
 ```
 
-On a face that points up, the image's height runs along x, so an image
-with up-and-down grain follows the tabletop's 1.2 m length. To turn it,
-scale it, or slide it on one face, do what the Position Texture tool
-does: pin the corners of one tile. `origin` is a corner, `u` is one tile
-along the image's width, and `v` is one tile along its height. This
-turns the grain a quarter turn, across the top:
+On a wall the image stands upright. On a face that points up, its height
+runs along y, so an image with up-and-down grain runs across the
+tabletop's 1.2 m length. To turn it, scale it, or slide it on one face,
+do what the Position Texture tool does: pin the corners of one tile.
+`origin` is a corner, `u` is one tile along the image's width, and `v` is
+one tile along its height. This turns the grain a quarter turn, along the
+top:
 
 ```sh
 hew-cli dispatch hew.material.position_texture \
   '{"face": {"object": "obj_7", "at": [0.6, 0.4, 0.76]},
-    "pins": {"origin": [0, 0, 0.76], "u": [0.2, 0, 0.76], "v": [0, 1.0, 0.76]}}' \
+    "pins": {"origin": [0, 0.2, 0.76], "u": [0, 0, 0.76], "v": [1.0, 0.2, 0.76]}}' \
   --file table.hew
 ```
 

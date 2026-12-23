@@ -648,18 +648,15 @@ impl<'d> Builder<'d> {
                     .and_then(|m| m.texture.as_ref());
                 let pts = corners(f.outer_loop);
                 // The UV each outer corner renders with: the face's frame,
-                // else Hew's planar projection of the texture.
+                // else the Object's own projection of the texture.
                 let uv: Vec<Option<[f64; 2]>> = match tex {
                     Some(t) => {
-                        let (a, b) = tessellate::plane_basis(f.plane.normal());
+                        let own = obj.texture_axes().projection(f.plane.normal());
                         pts.iter()
                             .map(|&p| {
                                 Some(match f.uv_frame {
                                     Some(fr) => fr.apply(p),
-                                    None => [
-                                        p.to_vec().dot(a) / t.world_size[0],
-                                        p.to_vec().dot(b) / t.world_size[1],
-                                    ],
+                                    None => own.uv(p, t.world_size),
                                 })
                             })
                             .collect()

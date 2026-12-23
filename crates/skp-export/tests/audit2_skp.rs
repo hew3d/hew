@@ -246,9 +246,9 @@ fn saving_back_a_file_with_a_persistent_id_near_the_maximum_keeps_ids_unique() {
     assert_eq!(reopen(&out.export.bytes).live_object_ids().len(), 2);
 }
 
-// SKP-17: a textured back gets no placement of its own.
-#[test]
-fn a_textured_back_face_is_written_with_its_texture_position() {
+/// A box whose top face has one texture on its front and another of the
+/// same tile size on its back, with `frame` as the face's frame.
+fn two_sided_panel(frame: Option<UvFrame>) -> Document {
     let tex = |name: &str, shade: u8| {
         let mut image = Vec::new();
         {
@@ -301,12 +301,7 @@ fn a_textured_back_face_is_written_with_its_texture_position() {
     mesh.face_materials[1] = 0;
     mesh.extra.face_back_materials = vec![NO_MATERIAL; 6];
     mesh.extra.face_back_materials[1] = 1;
-    mesh.face_uv_frames[1] = Some(UvFrame {
-        s: Vec3::new(1.0 / 0.254, 0.0, 0.0),
-        t: Vec3::new(0.0, 1.0 / 0.508, 0.0),
-        u0: 0.25,
-        v0: 0.5,
-    });
+    mesh.face_uv_frames[1] = frame;
     let mut d = Document::new();
     d.ingest(
         ImportScene {
@@ -325,8 +320,12 @@ fn a_textured_back_face_is_written_with_its_texture_position() {
         Vec::new(),
     )
     .unwrap();
+    d
+}
 
-    let out = export(&d, R2017, env()).unwrap();
+/// Both sides of the one placed face of `d`'s export lie alike.
+fn assert_sides_lie_alike(d: &Document) {
+    let out = export(d, R2017, env()).unwrap();
     let m = Model::parse(&out.bytes).unwrap();
     let t = m
         .geometry
@@ -344,4 +343,28 @@ fn a_textured_back_face_is_written_with_its_texture_position() {
         "back texture placement {:?}, front {:?}",
         t.back, t.front
     );
+}
+
+// SKP-17: a textured back gets no placement of its own.
+#[test]
+fn a_textured_back_face_is_written_with_its_texture_position() {
+    assert_sides_lie_alike(&two_sided_panel(Some(UvFrame {
+        s: Vec3::new(1.0 / 0.254, 0.0, 0.0),
+        t: Vec3::new(0.0, 1.0 / 0.508, 0.0),
+        u0: 0.25,
+        v0: 0.5,
+    })));
+}
+
+/// Without a frame both sides lie by the Object's texture axes, wherever it
+/// was turned to.
+#[test]
+fn a_textured_back_without_a_frame_is_written_on_the_solids_own_axes() {
+    let mut d = two_sided_panel(None);
+    let turn = Transform::rotation(Vec3::new(1.0, 2.0, 3.0), 0.7)
+        .unwrap()
+        .then(&Transform::translation(Vec3::new(0.1, 0.2, 0.3)));
+    let o = first_object(&d);
+    d.transform_object(o, &turn).unwrap();
+    assert_sides_lie_alike(&d);
 }

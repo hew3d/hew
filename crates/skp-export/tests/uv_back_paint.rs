@@ -223,15 +223,12 @@ fn uvs(d: &Document) -> Vec<(String, [f64; 2])> {
                 else {
                     continue;
                 };
-                let (a, b) = tessellate::plane_basis(f.plane.normal());
+                let own = ob.texture_axes().projection(f.plane.normal());
                 for h in ob.loop_half_edges(f.outer_loop) {
                     let q = pose.apply_point(v[he[h].origin].position);
                     let w = match f.uv_frame {
                         Some(fr) => fr.apply(q),
-                        None => [
-                            q.to_vec().dot(a) / t.world_size[0],
-                            q.to_vec().dot(b) / t.world_size[1],
-                        ],
+                        None => own.uv(q, t.world_size),
                     };
                     out.push((format!("{:.4},{:.4},{:.4}", q.x, q.y, q.z), w));
                 }

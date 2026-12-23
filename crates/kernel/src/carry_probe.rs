@@ -115,6 +115,7 @@ pub static FEATURES: &[FeatureDef] = &[
         label_key: "format-probe.tied",
         validate: None,
     },
+    crate::carry::TEXTURE_AXES,
 ];
 
 /// `format-probe-ref`'s `validate`: the item is a key whose value is the

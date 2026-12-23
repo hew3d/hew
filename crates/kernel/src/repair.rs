@@ -711,6 +711,7 @@ impl Object {
         }
         let mut obj = Object::from_faces_with_holes(&positions, &specs);
         obj.default_material = self.default_material;
+        obj.texture_axes = self.texture_axes;
         obj.planarity_tol = self.planarity_tol;
         // The sheet's edges keep their curve claims and soft flags on both
         // copies, each claim's center moved with its copy.

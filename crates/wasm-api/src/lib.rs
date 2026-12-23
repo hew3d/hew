@@ -13454,6 +13454,25 @@ impl Scene {
         })
     }
 
+    /// The frame that draws a `world_w` x `world_h` meter texture on `face`
+    /// just as the face shows it with no explicit frame — where a Position
+    /// Texture session on such a face starts. 8 floats, same layout as
+    /// [`Self::face_uv_frame`]; `undefined` if `object`/`face` is stale or a
+    /// size is not positive.
+    pub fn face_default_uv_frame(
+        &self,
+        object: u64,
+        face: u64,
+        world_w: f64,
+        world_h: f64,
+    ) -> Option<Vec<f64>> {
+        let fid = FaceId::from(KeyData::from_ffi(face));
+        let f = self
+            .doc
+            .face_default_uv_frame(object_id(object), fid, [world_w, world_h])?;
+        Some(vec![f.s.x, f.s.y, f.s.z, f.t.x, f.t.y, f.t.z, f.u0, f.v0])
+    }
+
     /// Sets `face`'s UV positioning frame — the kernel commit for one
     /// Position Texture gesture (paint-tool design §3). `frame: None` (or the
     /// JS `undefined`) resets the face to the planar-projection default;

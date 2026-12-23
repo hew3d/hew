@@ -46,6 +46,7 @@ mod library_link;
 mod member_ops;
 mod occurrences;
 mod push_check_memo;
+pub(crate) mod texture_axes;
 pub use cells::{CellDecline, CellDeclineReason, CellOutcome, CellScope, CellSeed, OpenEdges};
 pub use clipboard::{DrawingInsert, DrawnInsert, DrawnSource};
 pub use curves::{
@@ -1793,6 +1794,7 @@ fn audit_exempt(action: &DocAction) -> Vec<EntityRef> {
         | DocAction::SetObjectMaterial { .. }
         | DocAction::SetInstanceMaterial { .. }
         | DocAction::SetFaceUvFrame { .. }
+        | DocAction::SetTextureAxes { .. }
         | DocAction::ReplaceMaterial { .. }
         | DocAction::SetMaterialAlpha { .. }
         | DocAction::SetMaterialPbr { .. }
@@ -3064,6 +3066,13 @@ enum DocAction {
         prev: Option<UvFrame>,
         next: Option<UvFrame>,
     },
+    /// A paint gave an Object its first texture, so its texture axes start
+    /// afresh (`document/texture_axes.rs`). Always recorded with that paint.
+    SetTextureAxes {
+        object: ObjectId,
+        prev: crate::texture_axes::TextureAxes,
+        next: crate::texture_axes::TextureAxes,
+    },
     /// `replace_material` swapped every face/object-default assignment equal
     /// to `from` (within `scope`) to `to` in one atomic step — the
     /// Shift-click "replace everywhere" gesture (paint-tool design §2).
@@ -3732,6 +3741,7 @@ impl DocAction {
                 moved_base.iter().map(|m| m.keeper).collect()
             }
             DocAction::SetFaceUvFrame { object, .. } => vec![*object],
+            DocAction::SetTextureAxes { object, .. } => vec![*object],
             DocAction::ReplaceMaterial {
                 faces,
                 back_faces,
@@ -3913,6 +3923,7 @@ impl DocAction {
             | DocAction::SetObjectMaterial { .. }
             | DocAction::SetInstanceMaterial { .. }
             | DocAction::SetFaceUvFrame { .. }
+            | DocAction::SetTextureAxes { .. }
             | DocAction::ReplaceMaterial { .. }
             | DocAction::SetMaterialAlpha { .. }
             | DocAction::SetMaterialPbr { .. }
@@ -8071,6 +8082,9 @@ impl Document {
                 }
             }
         }
+        // ── Texture axes: `hefty-texture-axes`, or the older rule ─────────
+        let axes = doc.adopt_texture_axes();
+        doc.settle_texture_axes(axes);
 
         // Undo/redo stacks are empty by construction (Document::new() gives empty).
         Ok(doc)
@@ -8122,6 +8136,20 @@ impl Document {
             rec.object.set_blend_records(records);
         }
         true
+    }
+
+    /// Takes the `hefty-texture-axes` data that passed its check out of the
+    /// carried data, by the stable id of its object: this build reads the
+    /// feature, so the Objects own it and a save writes it from them.
+    fn adopt_texture_axes(&mut self) -> Vec<(u64, crate::texture_axes::TextureAxes)> {
+        if self.carry.is_empty() {
+            return Vec::new();
+        }
+        let taken = crate::carry::CarryTable::take_texture_axes(self.carry_mut());
+        if !taken.is_empty() && !self.carry.is_empty() {
+            self.take_load_fingerprints();
+        }
+        taken
     }
 
     /// One imported scene (`ImportSceneRecipe`): a `Scene` whose captured
@@ -12436,19 +12464,23 @@ impl Document {
             return Err(DocumentError::UnknownFace);
         }
         let face_ref = FaceRef::of(&rec.object, face);
-        let f = &mut rec.object.faces[face];
-        let prev = f.material;
+        let prev = rec.object.faces[face].material;
         if prev == material {
             // Already that material: no undo step, and Redo is kept.
             return Ok(DocChange::default());
         }
-        f.material = material;
-        self.undo.push(DocAction::PaintFace {
-            object,
-            face: face_ref,
-            prev,
-            next: material,
-        });
+        let looks = self.texture_looks([object]);
+        self.objects[object].object.faces[face].material = material;
+        let renewed = self.renew_texture_axes(looks);
+        self.push_with_followups(
+            DocAction::PaintFace {
+                object,
+                face: face_ref,
+                prev,
+                next: material,
+            },
+            renewed,
+        );
         self.commit_new_action();
         self.debug_validate();
         Ok(self.paint_change(object))
@@ -12485,12 +12517,17 @@ impl Document {
             // Already that material: no undo step, and Redo is kept.
             return Ok(DocChange::default());
         }
-        rec.object.default_material = material;
-        self.undo.push(DocAction::SetObjectMaterial {
-            object,
-            prev,
-            next: material,
-        });
+        let looks = self.texture_looks([object]);
+        self.objects[object].object.default_material = material;
+        let renewed = self.renew_texture_axes(looks);
+        self.push_with_followups(
+            DocAction::SetObjectMaterial {
+                object,
+                prev,
+                next: material,
+            },
+            renewed,
+        );
         self.commit_new_action();
         self.debug_validate();
         Ok(self.paint_change(object))
@@ -12586,19 +12623,31 @@ impl Document {
         if let Some(m) = &moved_base {
             self.apply_join_material_move(m.keeper, m.cleared_base, &m.restamped);
         }
+        let looks = self.texture_looks(self.objects_given_material_by(instance));
         let rec = &mut self.instances[instance];
         let prev = rec.material;
         rec.material = material;
+        let renewed = self.renew_texture_axes(looks);
         let mut change = self.instance_material_change(instance);
         if let Some(m) = &moved_base {
             self.merge_linked_base_move_change(&mut change, instance, m);
         }
-        self.undo.push(DocAction::SetInstanceMaterial {
-            instance,
-            prev,
-            next: material,
-            moved_base,
-        });
+        merge_unique(
+            &mut change.objects_touched,
+            renewed
+                .iter()
+                .flat_map(DocAction::touched_objects)
+                .collect(),
+        );
+        self.push_with_followups(
+            DocAction::SetInstanceMaterial {
+                instance,
+                prev,
+                next: material,
+                moved_base,
+            },
+            renewed,
+        );
         self.commit_new_action();
         self.debug_validate();
         Ok(change)
@@ -12724,6 +12773,7 @@ impl Document {
             .collect();
         self.refuse_frozen_objects(&repainted)?;
         let mut actions = Vec::new();
+        let looks = self.texture_looks(owned.iter().copied());
         for &o in &owned {
             let rec = &mut self.objects[o];
             let prev = rec.object.default_material;
@@ -12741,6 +12791,7 @@ impl Document {
         if actions.is_empty() {
             return Ok(change);
         }
+        actions.extend(self.renew_texture_axes(looks));
         change.objects_touched = actions
             .iter()
             .flat_map(DocAction::touched_objects)
@@ -12981,6 +13032,7 @@ impl Document {
         let mut faces: Vec<(ObjectId, FaceId)> = Vec::new();
         let mut back_faces: Vec<(ObjectId, FaceId)> = Vec::new();
         let mut defaults: Vec<ObjectId> = Vec::new();
+        let looks = self.texture_looks(object_ids.iter().copied());
         for oid in object_ids {
             let rec = self
                 .objects
@@ -13038,16 +13090,25 @@ impl Document {
             return Ok(DocChange::default());
         }
 
+        let renewed = self.renew_texture_axes(looks);
         let mut change = self.replace_material_change(&with_backs(&faces, &back_faces), &defaults);
         self.merge_instance_material_change(&mut change, &instances);
-        self.undo.push(DocAction::ReplaceMaterial {
+        merge_unique(
+            &mut change.objects_touched,
+            renewed
+                .iter()
+                .flat_map(DocAction::touched_objects)
+                .collect(),
+        );
+        let action = DocAction::ReplaceMaterial {
             from,
             to,
             faces: self.face_refs(&faces),
             back_faces: self.face_refs(&back_faces),
             defaults,
             instances,
-        });
+        };
+        self.push_with_followups(action, renewed);
         self.commit_new_action();
         self.debug_validate();
         Ok(change)
@@ -19007,10 +19068,16 @@ impl Document {
         // drawn but not yet extruded, not seams. Runs BEFORE the result is
         // inserted, so undo/redo of the boolean is untouched.
         let mut tidy = BooleanTidy::default();
+        let tool = self.keeping_textures(
+            &rec_a.object,
+            &rec_b.object,
+            &Transform::IDENTITY,
+            op == BooleanOp::Subtract,
+        );
         let result = Object::boolean_product_reported(
             op,
             &rec_a.object,
-            &rec_b.object,
+            &tool,
             &Transform::IDENTITY,
             &mut tidy,
         )
@@ -19176,6 +19243,8 @@ impl Document {
         }
 
         let mut tidy = BooleanTidy::default();
+        let members = self.keeping_textures_of_first(&members, op);
+        let members: Vec<&Object> = members.iter().map(|m| &**m).collect();
         let mut result = combine_all(op, &members, &mut tidy)?;
         self.boolean_tidy.absorb(&tidy, &Transform::IDENTITY);
 
@@ -19372,9 +19441,15 @@ impl Document {
         let mut tidy = BooleanTidy::default();
         let composites: Vec<Object> = leaves
             .iter()
-            .map(|l| self.compose_operand_union(l, &mut tidy))
+            .enumerate()
+            .map(|(i, l)| {
+                let cutter = i > 0 && op == BooleanOp::Subtract;
+                self.compose_operand_union(l, cutter, &mut tidy)
+            })
             .collect::<Result<_, _>>()?;
         let refs: Vec<&Object> = composites.iter().collect();
+        let refs = self.keeping_textures_of_first(&refs, op);
+        let refs: Vec<&Object> = refs.iter().map(|m| &**m).collect();
         let mut result = combine_all(op, &refs, &mut tidy)?;
         self.boolean_tidy.absorb(&tidy, &Transform::IDENTITY);
 
@@ -19559,9 +19634,17 @@ impl Document {
     fn compose_operand_union(
         &self,
         leaves: &[ObjectId],
+        cutter: bool,
         tidy: &mut BooleanTidy,
     ) -> Result<Object, DocumentError> {
         let objects: Vec<&Object> = leaves.iter().map(|&o| &self.objects[o].object).collect();
+        // A cutter's faces will be seen from their other side, so any frame
+        // laid here is laid for that side.
+        let objects: Vec<_> = objects
+            .iter()
+            .map(|&o| self.keeping_textures(objects[0], o, &Transform::IDENTITY, cutter))
+            .collect();
+        let objects: Vec<&Object> = objects.iter().map(|o| &**o).collect();
         let (first, rest) = objects.split_first().expect("operand leaves are non-empty");
         combine_piecewise(BooleanOp::Union, first, rest, tidy)
     }
@@ -32463,6 +32546,8 @@ impl Document {
             DocAction::SetObjectMaterial { .. } => k("paint-object"),
             DocAction::SetInstanceMaterial { .. } => k("paint-instance"),
             DocAction::SetFaceUvFrame { .. } => k("position-texture"),
+            // Never the first of its entry: the paint before it names it.
+            DocAction::SetTextureAxes { .. } => k("paint-object"),
             DocAction::ReplaceMaterial {
                 faces,
                 defaults,
@@ -35463,6 +35548,12 @@ impl Document {
                 self.objects[object].object.faces[fid].uv_frame = prev;
                 self.paint_change(object)
             }
+            &DocAction::SetTextureAxes { object, prev, .. } => {
+                if let Some(rec) = self.objects.get_mut(object) {
+                    rec.object.texture_axes = prev;
+                }
+                self.paint_change(object)
+            }
             DocAction::ReplaceMaterial {
                 from,
                 faces,
@@ -37304,6 +37395,12 @@ impl Document {
                     return Err(DocumentError::UnknownFace);
                 };
                 self.objects[object].object.faces[fid].uv_frame = next;
+                self.paint_change(object)
+            }
+            &DocAction::SetTextureAxes { object, next, .. } => {
+                if let Some(rec) = self.objects.get_mut(object) {
+                    rec.object.texture_axes = next;
+                }
                 self.paint_change(object)
             }
             DocAction::ReplaceMaterial {

@@ -655,7 +655,10 @@ optional texture. Textures are stored as opaque, already-encoded image bytes
 — the kernel never decodes an image, keeping image codecs out of a crate
 that must stay dependency-light and pure — mapped onto a face by an affine
 UV frame precise enough to reproduce an imported model's original texture
-scale and orientation, not just a generic planar projection.
+scale and orientation, not just a generic planar projection. A face without
+a frame of its own takes its picture from its Object's texture axes
+(`kernel::TextureAxes`): SketchUp's rule for the picture's up on a plane,
+in axes that ride with the Object through every rigid transform.
 
 Attribute dictionaries (client data the kernel stores and never
 interprets, docs/agents/HEW_API.md §8) live on the document and its

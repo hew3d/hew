@@ -476,8 +476,8 @@ fn resolve_color(material_id: Option<MaterialId>, palette: &MaterialPalette) -> 
 }
 
 /// A point's UV under a face's own mapping: its `UvFrame` when the face has
-/// one (imported texcoords), else the planar projection divided by the
-/// material's texture `world_size` (1×1 m for an untextured/unpainted
+/// one (imported texcoords), else the Object's own projection
+/// (`kernel::TextureAxes`), one tile per the material's texture `world_size` (1×1 m for an untextured/unpainted
 /// face) — the identical two-branch resolution `tessellate()` applies per
 /// vertex (crates/tessellate/src/lib.rs), evaluated here at whatever
 /// position the caller has (a stored facet's own vertex, or a re-faceted
@@ -494,17 +494,16 @@ fn resolve_uv(
         let uv = frame.apply(p);
         return [uv[0] as f32, uv[1] as f32];
     }
-    let (u_ax, v_ax) = tessellate::plane_basis(face.plane.normal());
     let world_size = material_id
         .and_then(|id| palette.get(id))
         .and_then(|m| m.texture.as_ref())
         .map(|t| t.world_size)
         .unwrap_or([1.0, 1.0]);
-    let pv = p.to_vec();
-    [
-        (pv.dot(u_ax) / world_size[0]) as f32,
-        (pv.dot(v_ax) / world_size[1]) as f32,
-    ]
+    let uv = object
+        .texture_axes()
+        .projection(face.plane.normal())
+        .uv(p, world_size);
+    [uv[0] as f32, uv[1] as f32]
 }
 
 /// Resolves color/material/UV for every triangle in `raw` (9 `f64`s each,

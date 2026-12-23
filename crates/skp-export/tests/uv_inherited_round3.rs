@@ -161,17 +161,14 @@ fn drawn(d: &Document) -> Vec<String> {
                 else {
                     continue;
                 };
-                let (a, b) = tessellate::plane_basis(f.plane.normal());
+                let own = ob.texture_axes().projection(f.plane.normal());
                 let mut rows: Vec<(String, [i64; 2])> = ob
                     .loop_half_edges(f.outer_loop)
                     .map(|h| pose.apply_point(v[he[h].origin].position))
                     .map(|q| {
                         let w = match f.uv_frame {
                             Some(fr) => fr.apply(q),
-                            None => [
-                                q.to_vec().dot(a) / t.world_size[0],
-                                q.to_vec().dot(b) / t.world_size[1],
-                            ],
+                            None => own.uv(q, t.world_size),
                         };
                         (
                             format!("{:.4},{:.4},{:.4}", q.x, q.y, q.z),

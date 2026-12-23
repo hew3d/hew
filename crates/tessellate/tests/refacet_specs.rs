@@ -584,7 +584,8 @@ fn unattributed_objects_are_unchanged_by_the_edge_split() {
     // pre-smooth-shading tessellator emitted. The fixture was generated at
     // commit 0d213cd (the last commit before smooth shading landed) by
     // building this same box and dumping every buffer through a serializer
-    // textually identical to `mesh_golden_bytes`. The box uses only exact
+    // textually identical to `mesh_golden_bytes`; its `uvs` section alone was
+    // replaced when texture axes brought the upright rule. The box uses only exact
     // dyadic coordinates and axis-aligned planes, so the bytes are
     // machine-stable. If a deliberate tessellation change ever breaks this,
     // regenerate the fixture with a dump of the new output and account for
