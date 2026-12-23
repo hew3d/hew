@@ -240,8 +240,10 @@ export function Uninstall({ rows, installer, id, label }: { rows: Rows; installe
 }
 
 /** The refusal at the top of a screen. The plugins an install needs are
- *  named, and with `onOpen`, one the plugin list has is a link to its card. */
-export function Refusal({ rows, onOpen }: { rows: Rows; onOpen?: (id: string) => void }) {
+ *  named, and with `onOpen`, one the plugin list has is a link to its card.
+ *  A screen that leaves some listed plugins without a card says so with
+ *  `hasCard`. */
+export function Refusal({ rows, onOpen, hasCard }: { rows: Rows; onOpen?: (id: string) => void; hasCard?: (id: string) => boolean }) {
   const { error, missing, list, nameOf } = rows
   if (missing === undefined) return <>{error}</>
   const listed = list.view === null || list.view.state === 'off' ? [] : list.view.plugins
@@ -250,7 +252,7 @@ export function Refusal({ rows, onOpen }: { rows: Rows; onOpen?: (id: string) =>
       {missing.map((id, i) => (
         <Fragment key={id}>
           {i > 0 && ', '}
-          {onOpen !== undefined && listed.some((p) => p.id === id) ? (
+          {onOpen !== undefined && listed.some((p) => p.id === id) && (hasCard?.(id) ?? true) ? (
             <a
               href="#"
               style={{ color: 'var(--accent-base, #5b8cff)', textDecoration: 'underline' }}
@@ -282,7 +284,7 @@ export function unreadableLine(reason: string): string {
 /** An install Hew cannot read, which can only be removed. */
 export function UnreadableCard({ rows, installer, id, reason }: { rows: Rows; installer: PluginInstaller; id: string; reason: string }) {
   return (
-    <li data-plugin-row={id} style={cardStyle}>
+    <li data-plugin-row={id} tabIndex={-1} style={cardStyle}>
       <GenericGlyph />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ color: 'var(--text-primary, #eee)', overflowWrap: 'anywhere' }}>{id}</div>

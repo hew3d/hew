@@ -279,8 +279,8 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
   // window anyway.
   const tier = platform === 'shop' ? null : windowTier(platform, { isMac, isWindows })
   const windowGate = tier === null ? undefined : windowGateFor(tier)
-  // R45: on the Linux desktop windows stay shut until the shell says link
-  // preconnect is off in this webview.
+  // On the Linux desktop the plugin-window warning shows until the shell says
+  // link preconnect is off in this webview.
   if (tier === 'linux-desktop' && isTauri) void checkLinuxPreconnect((command) => invokeShell(command))
   // Who puts a plugin's request to the person: the shell's own
   // confirmation on the desktop, the page's sheet on the web, nobody on

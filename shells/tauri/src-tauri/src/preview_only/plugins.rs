@@ -425,9 +425,10 @@ pub trait Ui {
         self.confirm(title, body, accept)
     }
     /// Whether this build warns that a plugin's window can send. The app
-    /// decides from its own target platform and nothing the page says.
+    /// decides from its own target platform and its webview's link
+    /// preconnect, and nothing the page says.
     fn warns_window_send(&self) -> bool {
-        window_send_warned(std::env::consts::OS)
+        window_send_warned(std::env::consts::OS, None)
     }
     /// Tells every window the store changed.
     fn changed(&self);
@@ -450,10 +451,11 @@ pub trait Ui {
 }
 
 /// Whether the build for `os` warns that a plugin's window may be able to
-/// send what the plugin reads: everywhere but Linux, the one desktop where
-/// that route was measured closed.
-fn window_send_warned(os: &str) -> bool {
-    os != "linux"
+/// send what the plugin reads: everywhere but Linux with link preconnect
+/// known to be off (`preconnect_off`) in the asking webview, the one case
+/// where that route was measured closed.
+fn window_send_warned(os: &str, preconnect_off: Option<bool>) -> bool {
+    os != "linux" || preconnect_off != Some(true)
 }
 
 /// Adds the window warning to `body` where this build gives it and
@@ -3291,6 +3293,13 @@ pub(crate) struct WindowUi {
 }
 
 impl Ui for WindowUi {
+    fn warns_window_send(&self) -> bool {
+        window_send_warned(
+            std::env::consts::OS,
+            super::frame_guard::PRECONNECT.get(self.window.label()),
+        )
+    }
+
     fn locale(&self) -> String {
         let config = self.window.app_handle().path().app_config_dir().ok();
         crate::menu_labels::read_persisted_locale(config.as_deref())

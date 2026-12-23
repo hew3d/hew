@@ -23,8 +23,8 @@ describe('ImageUnusable ledger row', () => {
     expect(row?.slice(1, 5)).toEqual(['app:ImageUnusable', 'io', 'environment', 'Place Image:toast'])
   })
 
-  it('counts in the environment budget, which the plugin index later raised by three (38 to 41) and the Linux preconnect refusal by one (42)', () => {
+  it('counts in the environment budget, which the plugin index later raised by three (38 to 41)', () => {
     const row = lines(read('corpus/refusals/BUDGET.tsv')).find((c) => c[0] === 'environment')
-    expect(row?.[1]).toBe('42')
+    expect(row?.[1]).toBe('41')
   })
 })

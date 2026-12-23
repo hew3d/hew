@@ -36,7 +36,7 @@ impl Stub {
     fn new(locale: &'static str) -> Stub {
         Stub {
             locale,
-            warns: window_send_warned(std::env::consts::OS),
+            warns: window_send_warned(std::env::consts::OS, None),
             asked: RefCell::new(Vec::new()),
         }
     }
@@ -647,18 +647,23 @@ fn a_review_warns_only_for_a_first_window() {
     }
 }
 
-/// The shell decides from its own target platform: the Linux app is closed,
-/// and anything it does not know warns.
+/// The shell decides from its own target platform and, on Linux, from what
+/// became of link preconnect in the asking webview: only a known "off" is
+/// closed. Anything it does not know warns.
 #[test]
-fn the_shells_rule_is_by_target_platform() {
-    assert!(!window_send_warned("linux"));
+fn the_shells_rule_is_by_target_platform_and_on_linux_by_preconnect() {
+    assert!(!window_send_warned("linux", Some(true)));
+    assert!(window_send_warned("linux", Some(false)));
+    assert!(window_send_warned("linux", None));
     for os in ["macos", "windows", "freebsd", ""] {
-        assert!(window_send_warned(os), "{os}");
+        for off in [Some(true), Some(false), None] {
+            assert!(window_send_warned(os, off), "{os} {off:?}");
+        }
     }
 }
 
 #[test]
-fn the_app_takes_the_rule_and_nothing_from_the_page() {
+fn the_app_takes_the_rule_from_its_own_webview_and_nothing_from_the_page() {
     let source = include_str!("plugins.rs");
     let ui = source
         .split_once("impl Ui for WindowUi {")
@@ -667,7 +672,22 @@ fn the_app_takes_the_rule_and_nothing_from_the_page() {
         .split_once("\n}\n")
         .expect("its end")
         .0;
-    assert!(!ui.contains("warns_window_send"), "{ui}");
+    let rule = ui
+        .split_once("fn warns_window_send(&self) -> bool {")
+        .expect("the app's Ui answers for its webview")
+        .1
+        .split_once("\n    }\n")
+        .expect("its end")
+        .0;
+    let rule: String = rule.split_whitespace().collect();
+    assert!(
+        rule.contains("window_send_warned(std::env::consts::OS,"),
+        "{rule}"
+    );
+    assert!(
+        rule.contains("PRECONNECT.get(self.window.label())"),
+        "{rule}"
+    );
 }
 
 /// One `platform` module per system, and each build compiles only its own,

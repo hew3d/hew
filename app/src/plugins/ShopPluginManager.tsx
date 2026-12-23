@@ -61,6 +61,7 @@ function ShopPlugins({ orientation, containerRef, onClose, installer }: ShopPlug
   const fileInput = useRef<HTMLInputElement>(null)
   const picking = busy || sheetBusy
   const errorBox = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   // A refusal is said at the top; the button pressed may be far below it.
   useEffect(() => {
     if (error !== null) errorBox.current?.scrollIntoView?.({ block: 'nearest' })
@@ -68,6 +69,13 @@ function ShopPlugins({ orientation, containerRef, onClose, installer }: ShopPlug
 
   const forShop = shopListed(list.view?.plugins ?? [])
   const offered = items === null ? [] : forShop.filter((p) => !items.some((l) => l.kind === 'installed' && l.installed.id === p.id))
+  const hasCard = (id: string): boolean =>
+    offered.some((p) => p.id === id) || (items ?? []).some((l) => (l.kind === 'installed' ? l.installed.id : l.id) === id)
+  const openCard = (id: string): void => {
+    const card = content.current?.querySelector<HTMLElement>(`[data-plugin-listed="${id}"], [data-plugin-row="${id}"]`)
+    card?.scrollIntoView?.({ block: 'nearest' })
+    card?.focus({ preventScroll: true })
+  }
 
   return (
     // One element in both orientations, so a rotation keeps what is open.
@@ -131,12 +139,13 @@ function ShopPlugins({ orientation, containerRef, onClose, installer }: ShopPlug
         <style>{`.hew-shop-plugins button, .hew-shop-plugins label, .hew-shop-plugins summary { min-height: var(--hit-min); }
 .hew-shop-plugins summary { display: flex; align-items: center; }`}</style>
         <div
+          ref={content}
           className="hew-shop-plugins"
           style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px 16px', fontFamily: 'var(--font-family-ui)', fontSize: '13px', color: 'var(--text-secondary, #ddd)' }}
         >
           {error !== null && (
             <div ref={errorBox} role="alert" style={{ color: 'var(--danger-base, #e0574f)' }}>
-              <Refusal rows={rows} />
+              <Refusal rows={rows} onOpen={openCard} hasCard={hasCard} />
             </div>
           )}
           {notice !== null && <div role="status">{notice}</div>}
@@ -157,7 +166,7 @@ function ShopPlugins({ orientation, containerRef, onClose, installer }: ShopPlug
                 const name = displayName(l.manifest, langs[id])
                 const state = cardState(list.view, l)
                 return (
-                  <li key={id} data-plugin-row={id} style={cardStyle}>
+                  <li key={id} data-plugin-row={id} tabIndex={-1} style={cardStyle}>
                     {icons[id] !== undefined ? (
                       <img src={icons[id]} alt="" width={32} height={32} style={{ flexShrink: 0, objectFit: 'contain' }} />
                     ) : (

@@ -26,19 +26,17 @@
  *    there, and no real PC has been tried. Plugin windows must be checked on
  *    a real Windows PC before the feature leaves Preview.
  *
- * On the Linux desktop a second condition holds windows shut whatever the
- * constant says (R45, R49): the shell must report that WebKitGTK's link
- * preconnect is off in this webview (`plugin_link_preconnect_off`). Until
- * it says so, or where it cannot (a WebKitGTK older than 2.42), plugin
- * windows are refused on that run.
+ * On the Linux desktop the shell also says whether WebKitGTK's link
+ * preconnect is off in this webview (`plugin_link_preconnect_off`; R49).
+ * Windows open either way. Until it says so, or where it cannot (a
+ * WebKitGTK older than 2.42), the plugin-window warning shows
+ * (`windowWarning.ts`).
  *
  * A change to the boot script, the all-frames guard or the frame policy
  * does not turn a tier off. The rows it affects are added to the untested
  * record in docs/agents/PLUGINS.md, which names the run that would show
  * them. Only a host told its tier reads these.
  */
-
-import { logRefusal, PluginError } from './pluginError'
 
 /** A place Hew runs plugin windows in. Shop Mode refuses them all and is
  *  not a tier. */
@@ -95,50 +93,43 @@ export function pluginWindowsOnWindows(constant: boolean = PLUGIN_WINDOWS_ON_WIN
   return pluginWindowsOn('windows-desktop', constant)
 }
 
-/** What a plugin is told on a Linux desktop whose webview could not turn
- *  link preconnect off. */
-export const LINUX_PRECONNECT_REFUSAL =
-  'Plugin windows are not available on this system: its WebKitGTK cannot turn off link preconnect (WebKitGTK 2.42 or newer is needed).'
-
-/** The same refusal under its name in the ledger, for the log. A plugin is
- *  still answered `host_capability_missing`. */
-const PRECONNECT_STAYS_OPEN = new PluginError('linux_link_preconnect', LINUX_PRECONNECT_REFUSAL)
-
-/** R45 on the Linux desktop: whether the shell turned WebKitGTK's link
- *  preconnect off in this webview. Unknown until it answers. */
+/** Whether the shell turned WebKitGTK's link preconnect off in this webview.
+ *  Unknown until it answers. */
 let linuxPreconnect: 'unknown' | 'off' | 'open' = 'unknown'
+let preconnectAsked = false
+/** Moves on at a reset, so an answer asked for before it is dropped. */
+let generation = 0
 
-/** Whether `tier`'s engine closes what a window's page could otherwise
- *  reach on its own: only the Linux desktop has a condition, and only the
- *  shell's plain yes meets it. */
-export function engineBarrierHeld(tier: WindowTier): boolean {
-  return tier !== 'linux-desktop' || linuxPreconnect === 'off'
+/** Whether the shell has said link preconnect is off in this webview. */
+export function linuxPreconnectOff(): boolean {
+  return linuxPreconnect === 'off'
+}
+
+/** Whether the shell has been asked, answered or not. */
+export function linuxPreconnectAsked(): boolean {
+  return preconnectAsked
 }
 
 /** Asks the shell whether link preconnect is off in this webview; any
- *  answer but `true`, or no answer, keeps the Linux desktop's windows
- *  shut for this run. */
+ *  answer but `true`, or no answer, counts as not off. */
 export async function checkLinuxPreconnect(invoke: (command: string) => Promise<unknown>): Promise<void> {
+  preconnectAsked = true
+  const asked = generation
   let off = false
   try {
     off = (await invoke('plugin_link_preconnect_off')) === true
   } catch {
     off = false
   }
+  if (asked !== generation) return
   linuxPreconnect = off ? 'off' : 'open'
-  if (!off) logRefusal(PRECONNECT_STAYS_OPEN)
   for (const fn of listeners) fn()
 }
 
 /** A host's gate for `tier`: the tier's constant (or the session's
- *  override) and its engine's condition, with what a plugin is told. */
+ *  override), with what a plugin is told. */
 export function windowGateFor(tier: WindowTier): { pluginWindows(): boolean; readonly refusal: string } {
-  return {
-    pluginWindows: () => pluginWindowsOn(tier) && engineBarrierHeld(tier),
-    get refusal(): string {
-      return pluginWindowsOn(tier) && !engineBarrierHeld(tier) ? LINUX_PRECONNECT_REFUSAL : WINDOWS_REFUSAL[tier]
-    },
-  }
+  return { pluginWindows: () => pluginWindowsOn(tier), refusal: WINDOWS_REFUSAL[tier] }
 }
 
 /** The harness call (`__hew_test.plugins.allowPluginWindows`, also under
@@ -157,8 +148,10 @@ export function onPluginWindowsGate(fn: () => void): () => void {
 }
 
 /** For specs: the session's override back off, and the Linux desktop's
- *  engine condition unknown again. */
+ *  preconnect answer and request forgotten. */
 export function resetPluginWindowsGate(): void {
   allowedForSession = false
   linuxPreconnect = 'unknown'
+  preconnectAsked = false
+  generation += 1
 }

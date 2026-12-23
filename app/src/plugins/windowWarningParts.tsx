@@ -4,9 +4,13 @@
  * whether any, is the build's (`windowWarning.ts`).
  */
 
-import { createContext, useContext, type CSSProperties, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { i18n } from '@lingui/core'
 import { msg, t } from '@lingui/core/macro'
+import { isTauri } from '../io/fileHost'
+import { isMac, isWindows } from '../platform'
+import { invokeShell } from './storeAccess'
+import { checkLinuxPreconnect, linuxPreconnectAsked, onPluginWindowsGate } from './windowsGate'
 import { currentWindowWarning, type WindowWarning } from './windowWarning'
 
 /** The warning code for a manifest that declares a window. */
@@ -15,8 +19,14 @@ export const WINDOW_CAN_SEND = 'window_can_send'
 /** Set around Shop Mode's plugin screens, where no window opens. */
 export const InShop = createContext(false)
 
+/** The warning for this window, redrawn when the Linux shell answers. Only
+ *  the main window runs a host, so the others ask the shell from here. */
 export function useWindowWarning(): WindowWarning {
-  return currentWindowWarning(useContext(InShop))
+  const shop = useContext(InShop)
+  useEffect(() => {
+    if (!shop && isTauri && !isMac && !isWindows && !linuxPreconnectAsked()) void checkLinuxPreconnect((command) => invokeShell(command))
+  }, [shop])
+  return useSyncExternalStore(onPluginWindowsGate, () => currentWindowWarning(shop))
 }
 
 /** The sentences a sheet shows before the person says yes, or null. */

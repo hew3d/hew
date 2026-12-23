@@ -25,8 +25,8 @@
 //! up. No Hew document uses the hint. Where that fails (a WebKitGTK older
 //! than 2.42, no such feature, or no webview to reach), the webview is
 //! recorded as open to the hint, and `plugin_link_preconnect_off` tells the
-//! app so: plugin windows are refused on that run (CB-RULINGS R45, fail
-//! closed).
+//! app so: plugin windows still open on that run, and the app and the
+//! shell's own confirmations warn that a window may be able to send.
 
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
@@ -101,10 +101,11 @@ pub static PRECONNECT: PreconnectRecord = PreconnectRecord::new();
 /// be recorded before it answers that the hint is not off.
 const PRECONNECT_WAIT_MS: u64 = 3_000;
 
-/// Whether the outcome `recorded` lets plugin windows open: only a known
-/// success does. Linux alone has the hint to close; elsewhere it is not
-/// this guard's to answer.
-pub fn plugin_windows_allowed(recorded: Option<bool>) -> bool {
+/// Whether the outcome `recorded` shows WebKitGTK's link preconnect is known
+/// off: only a known success does. Off Linux there is no hint to close, so
+/// the answer is true there. It gates no window; the answer only decides
+/// whether a plugin window shows the warning.
+pub fn link_preconnect_known_off(recorded: Option<bool>) -> bool {
     if !cfg!(target_os = "linux") {
         return true;
     }
@@ -112,8 +113,8 @@ pub fn plugin_windows_allowed(recorded: Option<bool>) -> bool {
 }
 
 /// `plugin_link_preconnect_off`: whether the calling webview has WebKitGTK's
-/// link preconnect off, so its plugin windows may open (R45, R49). Waits a
-/// moment for a webview that is still coming up; fails closed.
+/// link preconnect off, so its plugin windows need no warning (R49). Waits a
+/// moment for a webview that is still coming up; no record counts as not off.
 #[tauri::command]
 pub async fn plugin_link_preconnect_off(webview: tauri::Webview) -> bool {
     let label = webview.label().to_string();
@@ -124,7 +125,7 @@ pub async fn plugin_link_preconnect_off(webview: tauri::Webview) -> bool {
             if recorded.is_some()
                 || start.elapsed() >= std::time::Duration::from_millis(PRECONNECT_WAIT_MS)
             {
-                return plugin_windows_allowed(recorded);
+                return link_preconnect_known_off(recorded);
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -271,22 +272,21 @@ mod tests {
         assert!(init.contains("PRECONNECT.record(&label, false)"));
     }
 
-    /// R45: plugin windows open on Linux only where link preconnect is
-    /// known to be off in the webview; a failure, a later success after
-    /// one, or no word at all keeps them shut.
+    /// Linux counts link preconnect as off only where it is known to be; a
+    /// failure, a later success after one, or no word at all does not.
     #[test]
-    fn plugin_windows_fail_closed_unless_link_preconnect_is_known_off() {
+    fn link_preconnect_known_off_fails_closed() {
         let record = PreconnectRecord::new();
         let linux = cfg!(target_os = "linux");
-        assert_eq!(plugin_windows_allowed(record.get("main")), !linux);
+        assert_eq!(link_preconnect_known_off(record.get("main")), !linux);
         record.record("main", true);
-        assert!(plugin_windows_allowed(record.get("main")));
+        assert!(link_preconnect_known_off(record.get("main")));
         record.record("settings", false);
-        assert_eq!(plugin_windows_allowed(record.get("settings")), !linux);
+        assert_eq!(link_preconnect_known_off(record.get("settings")), !linux);
         record.record("settings", true);
         assert_eq!(record.get("settings"), Some(false));
         record.record("main", false);
-        assert_eq!(plugin_windows_allowed(record.get("main")), !linux);
+        assert_eq!(link_preconnect_known_off(record.get("main")), !linux);
     }
 
     /// The command answers from the record and is registered with the

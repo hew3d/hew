@@ -2,7 +2,8 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- user-agent strings and test names. */
 // The one table of which builds show the plugin-window warning. A plugin's
 // window has a route to the internet that was measured closed in two places
-// only (Firefox on the web, the Linux app); any doubt shows the warning.
+// only (Firefox on the web, the Linux app whose webview has link preconnect
+// off); any doubt shows the warning.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requiresPreview } from '../test/requiresPreview'
@@ -25,6 +26,7 @@ const web = (over: Partial<BuildFacts> = {}): BuildFacts => ({
   brands: undefined,
   windowChrome: false,
   geckoFeature: false,
+  linkPreconnectOff: false,
   ...over,
 })
 
@@ -40,7 +42,9 @@ const table: [string, BuildFacts, WindowWarning][] = [
   ['a user agent that says Firefox without the Gecko feature', web({ userAgent: UA.firefox }), 'soft'],
   ['the Gecko feature without a Firefox user agent', web({ userAgent: UA.safari, geckoFeature: true }), 'soft'],
   ['Chrome claiming to be Firefox', web({ userAgent: UA.firefox, brands: ['Chromium'], windowChrome: true }), 'firm'],
-  ['the Linux app', web({ tier: 'linux-desktop', userAgent: UA.safari }), 'none'],
+  ['the Linux app with link preconnect off', web({ tier: 'linux-desktop', userAgent: UA.safari, linkPreconnectOff: true }), 'none'],
+  ['the Linux app with link preconnect on, or not yet known', web({ tier: 'linux-desktop', userAgent: UA.safari }), 'soft'],
+  ['Shop Mode on a Linux tier', web({ shop: true, tier: 'linux-desktop' }), 'none'],
   ['the Mac app', web({ tier: 'macos-desktop', userAgent: UA.safari }), 'soft'],
   ['the Windows app, though its engine is Chromium', web({ tier: 'windows-desktop', userAgent: UA.edge, brands: ['Chromium'], windowChrome: true }), 'soft'],
   ['Shop Mode in Chrome', web({ shop: true, userAgent: UA.chrome, brands: ['Chromium'], windowChrome: true }), 'none'],

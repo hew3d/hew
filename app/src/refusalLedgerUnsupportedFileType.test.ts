@@ -25,8 +25,8 @@ describe('UnsupportedFileType ledger row', () => {
     expect(surfaces).toEqual(['Drop:toast', 'Handoff:toast', 'Import:toast', 'Open:toast', 'Shop Open:toast'])
   })
 
-  it('counts in the environment budget, which the plugin index later raised by three (38 to 41) and the Linux preconnect refusal by one (42)', () => {
+  it('counts in the environment budget, which the plugin index later raised by three (38 to 41)', () => {
     const row = lines(read('corpus/refusals/BUDGET.tsv')).find((c) => c[0] === 'environment')
-    expect(row?.[1]).toBe('42')
+    expect(row?.[1]).toBe('41')
   })
 })

@@ -1,7 +1,8 @@
 /**
  * The plugin window gate, one constant per tier (CB-RULINGS R43, R45): the
  * constants as committed, and the test-hook build's way to turn windows on
- * for a session.
+ * for a session. A Linux webview that cannot turn link preconnect off opens
+ * windows too, and warns (windowWarning.ts).
  */
 
 import { readFileSync } from 'node:fs'
@@ -12,8 +13,6 @@ import * as LogStore from '../log/LogStore'
 import {
   allowPluginWindowsForSession,
   checkLinuxPreconnect,
-  engineBarrierHeld,
-  LINUX_PRECONNECT_REFUSAL,
   onPluginWindowsGate,
   PLUGIN_WINDOWS,
   PLUGIN_WINDOWS_ON_LINUX_DESKTOP,
@@ -96,48 +95,51 @@ describe('plugin windows, per tier', () => {
   })
 })
 
-describe('plugin windows on the Linux desktop, and link preconnect (R45, F5)', () => {
+describe('plugin windows on the Linux desktop, and link preconnect', () => {
   afterEach(() => {
     resetPluginWindowsGate()
     LogStore.clear()
   })
 
-  it('stay shut until the shell says link preconnect is off in this webview', async () => {
+  const logged = () => LogStore.getEntries().map((e) => e.message)
+
+  it('are open before the shell has answered', () => {
     const gate = windowGateFor('linux-desktop')
-    expect(engineBarrierHeld('linux-desktop')).toBe(false)
-    expect(gate.pluginWindows()).toBe(false)
-    expect(gate.refusal).toBe(LINUX_PRECONNECT_REFUSAL)
-    const heard = vi.fn()
-    const stop = onPluginWindowsGate(heard)
-    const invoke = vi.fn(async () => true)
-    await checkLinuxPreconnect(invoke)
-    expect(invoke).toHaveBeenCalledWith('plugin_link_preconnect_off')
-    expect(heard).toHaveBeenCalledTimes(1)
     expect(gate.pluginWindows()).toBe(PLUGIN_WINDOWS_ON_LINUX_DESKTOP)
-    stop()
+    expect(gate.refusal).toBe(WINDOWS_REFUSAL['linux-desktop'])
   })
 
   for (const [label, invoke] of [
+    ['the shell says it is off', async () => true],
     ['the shell says it is not', async () => false],
     ['the shell answers anything but true', async () => 'yes'],
     ['the shell has no such command', async () => Promise.reject(new Error('command plugin_link_preconnect_off not found'))],
   ] as const) {
-    it(`are refused on that run when ${label}, with the reason, even in a test-hook session`, async () => {
-      allowPluginWindowsForSession()
-      await checkLinuxPreconnect(invoke as (command: string) => Promise<unknown>)
+    it(`stay open when ${label}, and nothing is refused; whoever shows the warning hears of the answer`, async () => {
+      const asked = vi.fn(invoke as (command: string) => Promise<unknown>)
+      const heard = vi.fn()
+      const stop = onPluginWindowsGate(heard)
+      await checkLinuxPreconnect(asked)
+      expect(asked).toHaveBeenCalledWith('plugin_link_preconnect_off')
+      expect(heard).toHaveBeenCalled()
       const gate = windowGateFor('linux-desktop')
-      expect(gate.pluginWindows()).toBe(false)
-      expect(gate.refusal).toBe(LINUX_PRECONNECT_REFUSAL)
-      expect(LogStore.getEntries().map((e) => e.message)).toContain('[linux_link_preconnect]')
+      expect(gate.pluginWindows()).toBe(PLUGIN_WINDOWS_ON_LINUX_DESKTOP)
+      expect(gate.refusal).toBe(WINDOWS_REFUSAL['linux-desktop'])
+      expect(logged()).not.toContain('[linux_link_preconnect]')
+      stop()
     })
   }
 
-  it('do not touch the other tiers', async () => {
-    await checkLinuxPreconnect(async () => false)
-    for (const tier of ['web', 'macos-desktop', 'windows-desktop'] as const) {
-      expect(engineBarrierHeld(tier)).toBe(true)
-      expect(windowGateFor(tier).pluginWindows()).toBe(PLUGIN_WINDOWS[tier])
-      expect(windowGateFor(tier).refusal).toBe(WINDOWS_REFUSAL[tier])
+  it('leave no linux_link_preconnect refusal behind: not in the app, the ledger or its copy', () => {
+    for (const path of [join(HERE, 'windowsGate.ts'), join(HERE, 'errorCopy.ts'), join(HERE, '../../../corpus/refusals/LEDGER.tsv')]) {
+      expect(readFileSync(path, 'utf8'), path).not.toContain('linux_link_preconnect')
     }
+  })
+
+  it('are not described as refused on an old WebKitGTK', () => {
+    const guide = readFileSync(join(HERE, '../../../docs/agents/PLUGINS.md'), 'utf8').replace(/\s+/g, ' ')
+    expect(guide).not.toMatch(/refuses plugin windows where it cannot/)
+    expect(guide).not.toMatch(/on, with WebKitGTK 2\.42 or newer/)
+    expect(guide).not.toMatch(/2\.42 the answer says so/)
   })
 })

@@ -1338,7 +1338,7 @@ command there answers `not_available_in_shop`.
 | Where Hew runs | Plugin windows |
 |---|---|
 | The web app, in any browser on any system | on |
-| Linux desktop | on, with WebKitGTK 2.42 or newer |
+| Linux desktop | on |
 | macOS desktop | on |
 | Windows desktop | on, not yet checked on a real PC |
 
@@ -1351,9 +1351,15 @@ window was open. Where windows are off, `hew.ui.open`
 answers `host_capability_missing` with the reason ("Plugin windows are not
 available on macOS yet."), actions that open a window are hidden as in Shop
 Mode, and the other window commands find nothing open. Everything else a
-plugin does works there. On a Linux desktop whose WebKitGTK is older than
-2.42 the answer says so: that version cannot turn off link preconnect, which
-a page could use to reach the network.
+plugin does works there.
+
+On a Linux desktop whose WebKitGTK is older than 2.42 windows open too, but
+that version cannot turn off link preconnect, which a page could use to reach
+the network. Hew says so before the plugin is turned on: the consent sheets,
+the plugin's cards and page, and the shell's own confirmations carry the
+warning that its window may be able to send what the plugin reads to the
+internet. The same warning shows until the shell has answered that link
+preconnect is off.
 
 To try windows where they are off, use a test build (`VITE_HEW_TEST=1`
 with `HEW_PREVIEW=1`) and call `__hew_test.plugins.allowPluginWindows()` in
@@ -1534,6 +1540,12 @@ tightening the host page's `frame-src` (measured with `'none'` and `'self'`)
 does not stop the connection. Firefox, measured in the web app, and WebKit and
 the Linux desktop, measured in the probe with a single navigation, connect to
 nothing. macOS, Windows and Safari have not been measured.
+
+**On a Linux desktop with a WebKitGTK older than 2.42, a window's page can
+open a connection with link preconnect.** A `<link rel="preconnect">` that
+gets past the window's guard connects to a host and port of the page's
+choosing, sending nothing else, and Hew cannot turn the feature off there.
+The window still opens, with the warning described above.
 
 What the host page's policy does stop is every such document and request: it
 allows no frame but Hew's own origin, so a window cannot turn into a `data:`,
@@ -4182,7 +4194,7 @@ that need those are skipped or recorded as not exercised there.
 - Linux WebKitGTK, ipc-surface and ipc-background: the engine's raw message channel (`window.webkit.messageHandlers.ipc`) exists inside a sandboxed realm frame and accepts a message. The frame has none of the shell's bridge (`__TAURI_INTERNALS__`, the invoke key) and cannot read the host page, and the shell dropped an invoke-shaped message that lacked its key. What keeps a realm frame from the shell's commands on this engine is therefore the key alone, so every desktop command a plugin feature adds checks the calling window's label and the plugin id on the host side, and consent is confirmed outside the webview. A realm Worker has no channel at all. On macOS WKWebView a realm frame has no bridge either, and a keyless post to the raw channel is ignored.
 - Windows WebView2, ipc-surface and ipc-background: the shell's bridge (`__TAURI_INTERNALS__`, `window.ipc`, `chrome.webview`) is injected into every frame, sandboxed plugin frames included, and five of its names cannot be removed. The invoke key is not what protects the shell's commands there: reading the source, a frame could capture it. What stands between a frame and a command, by the same reading, is that a sandboxed frame's requests carry no usable origin, that only local pages are allowed any command, and that WebView2 delivers a frame's messages to a channel nothing listens on. No command has been run from a frame. Hew adds two guards on every platform: its boot script, and a script the shell runs first in every frame, make the names the bridge depends on inert before any plugin code runs, in frames a plugin creates itself too. Both are built and pass on Chromium and on the Linux desktop. The Windows measurement has not been run yet; until it passes, Windows desktop refuses to open plugin windows.
 - Chromium, a plugin window's page: the frame policy's `webrtc 'block'` is ignored, and before Hew's lock a page could send text of its choosing to any address in WebRTC's connection checks. With `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` and `RTCIceCandidate` locked by the boot script, a listener received nothing, from the page, from a frame the page made, or from a Worker. The lock is the only barrier on this engine. WebKitGTK exposes no WebRTC to the page.
-- Linux WebKitGTK, a plugin window's page: a Worker started by the page had a working Cache API that was shared between plugins and outlived an uninstall, so a page starts no Workers on any engine (`worker-src 'none'` in the window's frame policy). A `<link rel="preconnect">` added by script opened a connection to a host of the page's choosing, sending nothing; the desktop app turns link preconnect off in its webviews, and refuses plugin windows where it cannot (WebKitGTK older than 2.42).
+- Linux WebKitGTK, a plugin window's page: a Worker started by the page had a working Cache API that was shared between plugins and outlived an uninstall, so a page starts no Workers on any engine (`worker-src 'none'` in the window's frame policy). A `<link rel="preconnect">` added by script opened a connection to a host of the page's choosing, sending nothing; the desktop app turns link preconnect off in its webviews. Where it cannot (WebKitGTK older than 2.42) this route is open: plugin windows still open, with a warning.
 - Chromium and Linux WebKitGTK, keyboard focus: `inert` on a frame does not stop the page's own `focus()`. Hew's boot script makes the focus calls do nothing while the window is not in use, returns any focus a page still takes, and stops the plugin the third time it takes it from the person's typing. Typing 30 characters into a Hew field against a page taking the focus every 20 ms: on the Linux desktop none reached the page in any run and 1 to 4 were lost to both; on Chromium at most 1 reached the page in 110 runs. The limit Hew holds to is 3 keys before the plugin is stopped.
 - A plugin window's script-made navigation to a remote address: Chromium (web) opens a TCP connection, with a TLS hello for `https`, and sends no request. Firefox (web), WebKit and the Linux desktop (probe) open none. A link hint, a frame and a `<meta http-equiv>` added by script, which before the window's guard reached the network (preconnect on Chromium, Firefox, WebKit and unguarded WebKitGTK; `prerender`, `<iframe>`, `<frame>` and meta refresh on Chromium), no longer do in the runs recorded. See "What a window can still reach" under "Windows".
 - macOS WKWebView: the three checks above (WebRTC, Workers and storage, keyboard focus) have not been run, so the macOS desktop app refuses to open plugin windows.

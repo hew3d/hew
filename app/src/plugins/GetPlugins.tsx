@@ -142,6 +142,7 @@ export function ListedRow({
   return (
     <li
       data-plugin-listed={plugin.id}
+      tabIndex={-1}
       style={{
         display: 'flex',
         gap: '12px',

@@ -229,7 +229,6 @@ const AUTHOR = [
   'invalid_level',
   'invalid_params',
   'invalid_state',
-  'linux_link_preconnect',
   'menu_bad_id',
   'menu_too_large',
   'menu_unknown_root',
