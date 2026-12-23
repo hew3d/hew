@@ -13,9 +13,12 @@ Camera navigation never interrupts your work. With any tool active, at any momen
 | Action | Input |
 |---|---|
 | Orbit | Drag with the **middle mouse button** |
-| Pan | Hold `Shift` and drag with the **middle mouse button** |
+| Pan | Drag with the **right mouse button**, or hold `Shift` and drag with the middle button |
 | Zoom | **Scroll wheel** — zooms toward the cursor |
-| Fly | Hold the **right mouse button** and press `W` to move forward — see [Fly](#fly) below |
+| Fly | Choose **Camera ▸ Fly** and press `W` to move forward — see [Fly](#fly) below |
+
+Right-drag pans by default; hold Shift to orbit instead. To use right-drag
+for Fly instead, turn off **Pan with the right mouse button** in Settings ▸ View.
 
 Zooming follows the cursor, so point at what you want to get closer to and scroll. Orbiting pivots around whatever is under the cursor when you start the drag, and each scroll step covers a fixed fraction of the distance to the surface you're pointing at — so a small detail on a large model is a few scrolls away, and orbiting around it keeps it on screen. The camera has gentle inertia. Hold `⌘` (Mac) or `Ctrl` (Windows, Linux) during a drag for a precise orbit or pan instead: the camera tracks the pointer 1:1 with no inertia for as long as the key is held. Pressing it while the view is still coasting from a released drag stops it dead.
 
@@ -43,7 +46,7 @@ Eye height defaults to 1.68 m (SketchUp's classic 5′6″) and is shared across
 
 ## Fly
 
-Walk keeps your feet on the ground. Fly is for moving through a house the way a game spectator does: hold the **right mouse button** anywhere in the viewport, move the mouse to look, and use the keys to move. The cursor disappears while you fly and comes back where it was when you let go, so a long look never runs it into the edge of the screen. Let go and you are back in whatever tool you were using. It works under every tool, in the middle of any gesture, and the left button stays with the tool the whole time — fly up to a window, then click its sill with Push/Pull without letting go.
+Walk keeps your feet on the ground. Fly is for moving through a house the way a game spectator does: choose **Camera ▸ Fly**, move the mouse to look, and use the keys to move. Press `Esc` to leave Fly. To use the right-button hold gesture described below, turn off **Pan with the right mouse button** in Settings ▸ View.
 
 | Key | Motion |
 |---|---|
@@ -60,7 +63,7 @@ If you would rather not hold a button, **Camera ▸ Fly** (or "Fly" in the comma
 
 If the browser will not hide the cursor (it has to be asked from a click or a key press, and some will not do it at all), Fly still switches on: a two-finger scroll looks around and a pinch sets the speed, and the status bar says to click the view to lock the mouse. That click is for the lock, not the tool. Switching to another window gives the cursor back; click the view when you return.
 
-Right-drag used to pan. Pan is now `Shift` plus a middle-button drag, or the Pan tool (`H`).
+Pan is also available with `Shift` plus a middle-button drag, or with the Pan tool (`H`).
 
 ## Parallel projection
 

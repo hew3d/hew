@@ -63,6 +63,23 @@ function eyeDir(cam: { position: [number, number, number]; target: [number, numb
   return [d[0] / len, d[1] / len, d[2] / len]
 }
 
+test('right-button pan moves the target by default and Shift changes to orbit', async ({ page }) => {
+  const { cx, cy } = await setup(page)
+  await page.mouse.move(cx, cy)
+  await page.mouse.down({ button: 'right' })
+  const before = await getCam(page)
+  await page.mouse.move(cx + 100, cy, { steps: 10 })
+  const panned = await getCam(page)
+  expect(dist(panned.target, before.target)).toBeGreaterThan(0.01)
+  await page.keyboard.down('Shift')
+  const atShift = await getCam(page)
+  await page.mouse.move(cx + 200, cy, { steps: 10 })
+  const orbited = await getCam(page)
+  expect(dist(eyeDir(orbited), eyeDir(atShift))).toBeGreaterThan(0.01)
+  await page.keyboard.up('Shift')
+  await page.mouse.up({ button: 'right' })
+})
+
 test('Orbit tool (left-drag): Shift mid-drag switches orbit to pan, and back on release', async ({ page }) => {
   const { cx, cy } = await setup(page)
   await page.keyboard.press('o')

@@ -96,13 +96,13 @@ export function orbitDragState(controls: OrbitControls): OrbitDragState {
  * "base" a Shift press inverts. `leftBinding` is the live
  * `controls.mouseButtons.LEFT` (null under Select and the draw tools, ROTATE
  * under Orbit, PAN under Pan, DOLLY under Zoom). Middle is always orbit;
- * right is Fly's (`configureControls` sets RIGHT: null) and starts no
- * switchable drag. Null when the button starts no switchable drag at all.
+ * right is Fly by default, or pan when the user opts in. Null when the
+ * button starts no switchable drag at all.
  */
-export function baseBindingFor(button: number, leftBinding: MOUSE | null | undefined): SwitchableDrag | null {
+export function baseBindingFor(button: number, leftBinding: MOUSE | null | undefined, rightPan = false): SwitchableDrag | null {
   if (button === 1) return 'rotate'
-  // The right button is Fly's (docs/design/fly-navigation.md §3.1), not a
-  // pan: it never starts a switchable drag.
+  if (button === 2 && rightPan) return 'pan'
+  // Otherwise right belongs to Fly and starts no switchable drag.
   if (button === 2) return null
   if (button !== 0) return null
   if (leftBinding === MOUSE.ROTATE) return 'rotate'
@@ -181,9 +181,9 @@ export interface OrbitPressKeys {
  * when it switched. A Shift press — with or without Ctrl/⌘ — is a genuine
  * invert request and is left alone.
  */
-export function forceBaseAfterPress(controls: OrbitControls, ev: OrbitPressKeys, leftBinding: MOUSE | null | undefined): boolean {
+export function forceBaseAfterPress(controls: OrbitControls, ev: OrbitPressKeys, leftBinding: MOUSE | null | undefined, rightPan = false): boolean {
   if (ev.shiftKey || !(ev.ctrlKey || ev.metaKey)) return false
-  const base = baseBindingFor(ev.button, leftBinding)
+  const base = baseBindingFor(ev.button, leftBinding, rightPan)
   if (base === null) return false
   return switchDragTo(controls, base, ev.clientX, ev.clientY)
 }

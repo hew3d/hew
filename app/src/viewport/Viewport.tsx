@@ -6,8 +6,7 @@
  *   - OrbitControls with SketchUp-style bindings:
  *       middle-drag  → orbit
  *       wheel        → dolly toward cursor
- *     (right-drag is Fly — docs/design/fly-navigation.md — not a pan;
- *      pan is Shift+middle-drag or the Pan tool)
+ *     (right-drag pans by default; it can instead be assigned to Fly)
  *   - CueLayer (snap-point overlay, rebuilt each pointer move)
  *   - SnapService (wraps Scene.snap with ground-plane fallback)
  *   - SceneRenderer (live object + sketch geometry, refreshed after commits)
@@ -209,6 +208,8 @@ import {
   subscribeShowToolPointer,
   getSmoothCamera,
   subscribeSmoothCamera,
+  getRightButtonPan,
+  subscribeRightButtonPan,
   getZoomWheelSpeed,
   subscribeZoomWheelStop,
   shouldAnimateCamera,
@@ -9807,16 +9808,13 @@ export default function Viewport({
     // tools' hover highlight stays off until every button is up.
     let heldButtons = 0
     function configureControls(c: OrbitControls): void {
-      // RIGHT is null, not PAN: the right button is Fly's (docs/design/
-      // fly-navigation.md §3.1, §5 — "configureControls sets RIGHT: null so
-      // OrbitControls never starts a pan on the button Fly owns"). Pan stays
-      // on Shift+middle (OrbitControls' own modifier inversion) and the Pan
-      // tool. A projection toggle rebuilds the instance through this same
-      // function, so the binding survives it.
+      // Right-drag pans by default. The setting can give it to Fly instead;
+      // OrbitControls owns it outside latched Fly mode when pan is enabled.
+      // Projection changes rebuild the controls through this function.
       c.mouseButtons = {
         LEFT: null,
         MIDDLE: THREE.MOUSE.ROTATE,
-        RIGHT: null,
+        RIGHT: getRightButtonPan() ? THREE.MOUSE.PAN : null,
       }
       // OrbitControls reads `camera.up` once, at construction; every update
       // must follow it or a rebuild while `up` is not +Z (a plan scene)
@@ -9872,6 +9870,9 @@ export default function Viewport({
     const unsubscribeSmoothCamera = subscribeSmoothCamera(() => {
       controls.enableDamping = inertiaEnabled(preciseOrbitHeld, getSmoothCamera())
     })
+    const unsubscribeRightButtonPan = subscribeRightButtonPan((pan) => {
+      controls.mouseButtons.RIGHT = pan ? THREE.MOUSE.PAN : null
+    })
     const unsubscribeToolPointer = subscribeShowToolPointer(() => {
       // A live Shift-pan / Shift-fov / fov drag / eyedropper cursor wins; its
       // own restore reads the setting when the gesture ends.
@@ -9908,7 +9909,7 @@ export default function Viewport({
       if (isViewerEvent(ev)) return
       if (cameraPointerDown) return
       cameraPointerDown = true
-      activeDragBase = baseBindingFor(ev.button, controls.mouseButtons.LEFT)
+      activeDragBase = baseBindingFor(ev.button, controls.mouseButtons.LEFT, getRightButtonPan())
     }
     function onCameraPointerUp(ev: PointerEvent): void {
       if (ev.type === 'pointerup' && ev.pointerType === 'mouse' && ev.buttons !== 0) return
@@ -9952,8 +9953,8 @@ export default function Viewport({
     // or Push/Pull's extrude-as-new mode as a side effect.
     function onOrbitPressForceBase(ev: PointerEvent): void {
       if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey) return
-      if (baseBindingFor(ev.button, controls.mouseButtons.LEFT) === null) return
-      forceBaseAfterPress(controls, ev, controls.mouseButtons.LEFT)
+      if (baseBindingFor(ev.button, controls.mouseButtons.LEFT, getRightButtonPan()) === null) return
+      forceBaseAfterPress(controls, ev, controls.mouseButtons.LEFT, getRightButtonPan())
       ctrlTap.reset()
       modeModifierTap.reset()
     }
@@ -10078,9 +10079,8 @@ export default function Viewport({
       retargetToCursorDepth(ev.clientX, ev.clientY)
     }
     function onRetargetPointerDownCapture(ev: PointerEvent): void {
-      // Middle button = orbit (configureControls), and the left button
-      // drives OrbitControls while a camera tool is active; the right button
-      // is Fly (its own block below), which has no pivot to retarget. A pan
+      // Middle orbits, optional right-drag pans, and the left button drives
+      // OrbitControls while a camera tool is active. A pan
       // moves by the eye-to-target distance per pixel, so it too needs the
       // target at the depth under the cursor: a camera whose target sits a
       // hand's width from the eye (a SketchUp scene placed with Look Around)
@@ -10088,7 +10088,7 @@ export default function Viewport({
       // (Zoom Window draws its own rectangle and scales from the distance it
       // finds afterwards; OrbitControls does not drive that press.)
       const drivesControls =
-        ev.button === 1 ||
+        ev.button === 1 || (ev.button === 2 && getRightButtonPan()) ||
         (ev.button === 0 && activeCameraTool !== null && activeCameraTool !== 'ZoomWindow')
       if (!drivesControls) return
       retargetToCursorDepth(ev.clientX, ev.clientY)
@@ -13273,7 +13273,7 @@ export default function Viewport({
 
     function onFlyPointerDownCapture(ev: PointerEvent): void {
       if (ev.pointerType === 'touch') return
-      if (ev.button === 2) {
+      if (ev.button === 2 && (!getRightButtonPan() || flyLatched)) {
         flyHoldBegin(ev)
         return
       }
@@ -13306,7 +13306,7 @@ export default function Viewport({
       const rightNow = (ev.buttons & 2) !== 0
       const rightWas = (prev & 2) !== 0
       // A chorded right press (another button was already down).
-      if (!flyHold && rightNow && !rightWas && ev.button === 2) {
+      if ((!getRightButtonPan() || flyLatched) && !flyHold && rightNow && !rightWas && ev.button === 2) {
         flyHoldBegin(ev)
         return
       }
@@ -13671,6 +13671,7 @@ export default function Viewport({
       unsubscribeTheme()
       unsubscribeZoomWheelSpeed()
       unsubscribeSmoothCamera()
+      unsubscribeRightButtonPan()
       unsubscribeToolPointer()
       unsubscribeLengthUnit()
       disposeOriginAxes(originAxes)
