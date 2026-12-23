@@ -1621,6 +1621,19 @@ pub(crate) mod tests {
         assert!(overlaps(&obj), "{:?}", obj.validate());
     }
 
+    /// Two holes in a pinwheel share a square though every contact is a
+    /// vertex of one on an edge of the other.
+    #[test]
+    fn two_holes_in_a_pinwheel_are_refused() {
+        let cw = |pts: &[(f64, f64)]| -> Vec<(f64, f64)> {
+            pts.iter().rev().map(|&(x, y)| (x + 5.0, y + 5.0)).collect()
+        };
+        let a = cw(&[(1.0, 0.0), (1.0, 3.0), (0.0, 1.0), (0.0, -2.0)]);
+        let b = cw(&[(0.0, 0.0), (3.0, 0.0), (1.0, 1.0), (-2.0, 1.0)]);
+        let obj = face_with_holes_moved_onto(&[a, b], true);
+        assert!(overlaps(&obj), "{:?}", obj.validate());
+    }
+
     #[test]
     fn disjoint_and_touching_holes_validate() {
         for holes in [

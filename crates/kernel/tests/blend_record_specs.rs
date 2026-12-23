@@ -720,6 +720,80 @@ fn a_material_only_a_record_carries_counts_as_used_and_clears_on_delete() {
     );
 }
 
+fn faces_painted(doc: &Document, o: ObjectId, m: kernel::MaterialId) -> usize {
+    doc.object(o)
+        .unwrap()
+        .faces()
+        .values()
+        .filter(|f| f.material == Some(m))
+        .count()
+}
+
+#[test]
+fn removing_a_blend_brings_the_consumed_paint_back() {
+    let mut doc = Document::new();
+    let (o, red, id) = painted_bullnose(&mut doc);
+    doc.remove_blend(o, id).unwrap();
+    assert_eq!(faces_painted(&doc, o, red), 1);
+}
+
+#[test]
+fn undo_of_delete_material_restores_the_saved_bytes_of_a_painted_blend() {
+    let mut doc = Document::new();
+    let _ = painted_bullnose(&mut doc);
+    let red = doc.material_ids()[0];
+    let before = doc.save();
+    doc.delete_material(red).unwrap();
+    doc.undo().unwrap();
+    assert!(
+        doc.save() == before,
+        "undo of delete_material changed the saved bytes"
+    );
+}
+
+#[test]
+fn undo_of_delete_material_gives_the_paint_back_to_a_blend_record() {
+    let mut doc = Document::new();
+    let (o, red, id) = painted_bullnose(&mut doc);
+    doc.delete_material(red).unwrap();
+    doc.undo().unwrap();
+    assert!(doc.material_ids().contains(&red));
+    doc.remove_blend(o, id).unwrap();
+    assert_eq!(
+        faces_painted(&doc, o, red),
+        1,
+        "consumed face came back unpainted"
+    );
+}
+
+#[test]
+fn redo_of_delete_material_clears_the_blend_record_paint_again() {
+    let mut doc = Document::new();
+    let (o, red, id) = painted_bullnose(&mut doc);
+    let before = doc.save();
+    doc.delete_material(red).unwrap();
+    let deleted = doc.save();
+    doc.undo().unwrap();
+    doc.redo().unwrap();
+    assert!(doc.save() == deleted, "redo differs from the first delete");
+    doc.undo().unwrap();
+    assert!(doc.save() == before, "second undo differs from the start");
+    doc.remove_blend(o, id).unwrap();
+    assert_eq!(faces_painted(&doc, o, red), 1);
+}
+
+#[test]
+fn delete_material_during_a_component_session_then_close_and_save() {
+    let mut doc = Document::new();
+    let (o, red, _) = painted_bullnose(&mut doc);
+    let (_, inst, _) = doc.make_component(&[kernel::NodeId::Object(o)]).unwrap();
+    doc.open_explode_session(inst).unwrap();
+    doc.delete_material(red).unwrap();
+    doc.close_explode_session().unwrap();
+    let bytes = doc.save();
+    Document::load(&bytes).unwrap();
+}
+
 #[test]
 fn a_record_s_materials_follow_the_object_into_another_document() {
     let mut src = Document::new();

@@ -5850,3 +5850,282 @@ fn a_concave_far_wall_does_not_fake_a_through_cut_for_a_face_in_its_notch() {
         );
     }
 }
+
+// ---- stop, anchor and seam edge cases --------------------------------------
+
+#[test]
+fn follow_me_partial_sweep_refuses_a_nan_stop() {
+    // A NaN stop is no length at all. Every comparison the truncation makes
+    // is false for NaN, so it must be refused typed up front rather than
+    // fall through to the untruncated sweep. Its siblings: a stop of
+    // nothing is EmptyPath, and a non-finite twist or scale is
+    // SweepDegenerate.
+    let path = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+        Point3::new(10.0, 6.0, 0.0),
+        Point3::new(0.0, 6.0, 0.0),
+    ];
+    let profile = yz_profile_at(5.0, -2.0, -1.0, 2.0, 1.0);
+    Object::from_follow_me(&profile, &path, true, &[]).expect("the full sweep is sound");
+    for closed in [true, false] {
+        for stop in [f64::NAN, -f64::NAN] {
+            let r = Object::from_follow_me_to(&profile, &path, closed, &[], stop);
+            assert!(
+                matches!(
+                    r,
+                    Err(kernel::FollowMeError::SweepDegenerate | kernel::FollowMeError::EmptyPath)
+                ),
+                "closed={closed}: a NaN stop must refuse typed, got {:?}",
+                r.map(|o| o.faces().len())
+            );
+        }
+    }
+    // The twist-and-scale entry point takes the same stop.
+    let r = Object::from_follow_me_with(
+        &profile,
+        &path,
+        true,
+        &[],
+        Some(f64::NAN),
+        kernel::SweepOptions::default(),
+    );
+    assert!(
+        matches!(
+            r,
+            Err(kernel::FollowMeError::SweepDegenerate | kernel::FollowMeError::EmptyPath)
+        ),
+        "a NaN stop must refuse typed, got {:?}",
+        r.map(|o| o.faces().len())
+    );
+}
+
+#[test]
+fn follow_me_open_path_starts_from_the_end_the_profile_sits_at() {
+    // A U-shaped open path whose two ends both lie on the profile plane
+    // x = 0 and are both square to it. The profile sits on the (0, 2) end,
+    // so the sweep starts there whichever end the path happens to list
+    // first (sketch-vertex order, i.e. drawing order) — the nearest-to-
+    // profile rule the closed-path anchor already follows.
+    let far_first = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(4.0, 0.0, 0.0),
+        Point3::new(4.0, 2.0, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+    ];
+    let mut near_first = far_first.to_vec();
+    near_first.reverse();
+
+    // On the plane through both ends.
+    let attached = yz_profile(1.9, 0.0, 2.1, 0.2);
+    let reference =
+        Object::from_follow_me(&attached, &near_first, false, &[]).expect("listed from its end");
+    let swept = Object::from_follow_me(&attached, &far_first, false, &[]);
+    let swept = swept.unwrap_or_else(|e| panic!("listed from the far end: {e:?}"));
+    swept.validate().unwrap();
+    assert!(objects_equivalent(&swept, &reference));
+
+    // Detached at x = −0.5, the same distance from both ends' planes but
+    // laterally at the (0, 2) end.
+    let detached = yz_profile_at(-0.5, 1.9, 0.0, 2.1, 0.2);
+    let reference =
+        Object::from_follow_me(&detached, &near_first, false, &[]).expect("listed from its end");
+    let swept = Object::from_follow_me(&detached, &far_first, false, &[]);
+    let swept = swept.unwrap_or_else(|e| panic!("detached, listed from the far end: {e:?}"));
+    swept.validate().unwrap();
+    assert!(objects_equivalent(&swept, &reference));
+}
+
+/// A closed D: a 120° arc of radius 2 about the origin from (2, 0, 0) in
+/// 12 attributed facets, closed by its unattributed chord.
+fn arc_and_chord_path() -> (Vec<Point3>, Vec<Option<kernel::CurveGeom>>) {
+    let n = 12;
+    let pts: Vec<Point3> = (0..=n)
+        .map(|i| {
+            let a = std::f64::consts::TAU / 3.0 * i as f64 / n as f64;
+            Point3::new(2.0 * trig::cos(a), 2.0 * trig::sin(a), 0.0)
+        })
+        .collect();
+    let mut curves = vec![
+        Some(kernel::CurveGeom {
+            center: Point3::ORIGIN,
+            radius: 2.0,
+        });
+        n
+    ];
+    curves.push(None);
+    (pts, curves)
+}
+
+/// A rectangle on the radial plane at angle `a` about the Z axis: radial
+/// extent `[r0, r1]`, z in `[0, 0.1]`.
+fn corner_radial_profile(a: f64, r0: f64, r1: f64) -> Profile {
+    let (c, s) = (trig::cos(a), trig::sin(a));
+    let at = |r: f64, z: f64| Point3::new(r * c, r * s, z);
+    let ring = vec![at(r0, 0.0), at(r0, 0.1), at(r1, 0.1), at(r1, 0.0)];
+    let plane = Plane::from_polygon(&ring).unwrap();
+    Profile::new(plane, ring, vec![]).unwrap()
+}
+
+#[test]
+fn follow_me_closed_path_seams_at_a_corner_square_to_an_arc_end() {
+    // A profile at the corner where a drawn arc meets the straight chord,
+    // square to the arc's tangent there, is a corner seam (design §2b) —
+    // the same as at a corner of two straight sides, and the same
+    // placement the open arc alone sweeps from. It must not be refused as
+    // detached from the path.
+    let (pts, curves) = arc_and_chord_path();
+    let n = curves.len() - 1;
+    let start = 0.0;
+    let end = std::f64::consts::TAU / 3.0;
+    for (label, a) in [("arc start", start), ("arc end", end)] {
+        // Inside, the 0.15-deep profile's inset corner (the r = 1.85 circle
+        // meeting the chord's inset line) lands 8.4° along the arc, within
+        // the first 10° facet.
+        for (side, r0, r1) in [("outside", 2.05, 2.2), ("inside", 1.85, 1.95)] {
+            let profile = corner_radial_profile(a, r0, r1);
+            Object::from_follow_me(&profile, &pts, false, &curves[..n])
+                .unwrap_or_else(|e| panic!("{label} {side}: the open arc sweeps: {e:?}"));
+            let o = Object::from_follow_me(&profile, &pts, true, &curves)
+                .unwrap_or_else(|e| panic!("{label} {side}: the closed D sweeps: {e:?}"));
+            o.validate().unwrap();
+            assert_eq!(o.watertight(), WatertightState::Watertight);
+        }
+        // 0.2 deep, the inset corner lands 11.8° along the arc, past the
+        // first facet's end: the profile is too wide for the corner.
+        let err = Object::from_follow_me(&corner_radial_profile(a, 1.8, 1.95), &pts, true, &curves)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            kernel::FollowMeError::ProfileTooWideForCorner,
+            "{label} too deep inside"
+        );
+        // Straddling the corner folds, exactly as at a straight corner.
+        let err = Object::from_follow_me(&corner_radial_profile(a, 1.9, 2.1), &pts, true, &curves)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            kernel::FollowMeError::PathTooTight,
+            "{label} straddling"
+        );
+    }
+}
+
+/// A closed stadium: straights y = 0 and y = 1 from x = −1 to 1, joined
+/// tangentially by attributed semicircles of radius 0.5 in `n` facets each.
+/// The loop is listed starting `shift` vertices along.
+fn stadium_path(n: usize, shift: usize) -> (Vec<Point3>, Vec<Option<kernel::CurveGeom>>) {
+    let pi = std::f64::consts::PI;
+    let right = Some(kernel::CurveGeom {
+        center: Point3::new(1.0, 0.5, 0.0),
+        radius: 0.5,
+    });
+    let left = Some(kernel::CurveGeom {
+        center: Point3::new(-1.0, 0.5, 0.0),
+        radius: 0.5,
+    });
+    let mut pts = vec![Point3::new(-1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
+    let mut curves = vec![None];
+    for i in 1..n {
+        let a = -pi / 2.0 + pi * i as f64 / n as f64;
+        curves.push(right);
+        pts.push(Point3::new(
+            1.0 + 0.5 * trig::cos(a),
+            0.5 + 0.5 * trig::sin(a),
+            0.0,
+        ));
+    }
+    curves.push(right);
+    pts.push(Point3::new(1.0, 1.0, 0.0));
+    curves.push(None);
+    pts.push(Point3::new(-1.0, 1.0, 0.0));
+    for i in 1..n {
+        let a = pi / 2.0 + pi * i as f64 / n as f64;
+        curves.push(left);
+        pts.push(Point3::new(
+            -1.0 + 0.5 * trig::cos(a),
+            0.5 + 0.5 * trig::sin(a),
+            0.0,
+        ));
+    }
+    curves.push(left);
+    let m = pts.len();
+    (
+        (0..m).map(|i| pts[(i + shift) % m]).collect(),
+        (0..m).map(|i| curves[(i + shift) % m]).collect(),
+    )
+}
+
+#[test]
+fn follow_me_tangent_arc_joint_seams_on_the_straight_whatever_the_listing() {
+    // A profile on the plane x = 1, through a tangent joint of a stadium,
+    // is square to the straight there; the arc's tangent at its end is the
+    // same direction, so the joint is no corner. The straight's own seam
+    // owns it: the straight sides keep the drawn section exactly, and
+    // neither the full sweep nor a partial one depends on which vertex the
+    // loop is listed from. Every joint of both semicircles is tried as the
+    // listing start, so the arc is scanned before the straight at the seam
+    // joint for some of them.
+    for n in [8usize, 12] {
+        let m = 2 * n + 2;
+        // Inside and outside the loop, at the bottom (y = 0) and top
+        // (y = 1) tangent joints.
+        for (y0, y1) in [(0.05, 0.15), (-0.15, -0.05), (0.85, 0.95), (1.05, 1.15)] {
+            let ring = vec![
+                Point3::new(1.0, y0, 0.0),
+                Point3::new(1.0, y1, 0.0),
+                Point3::new(1.0, y1, 0.1),
+                Point3::new(1.0, y0, 0.1),
+            ];
+            let plane = Plane::from_point_normal(ring[0], Vec3::new(1.0, 0.0, 0.0)).unwrap();
+            let profile = Profile::new(plane, ring, vec![]).unwrap();
+            let (path0, curves0) = stadium_path(n, 0);
+            let reference = Object::from_follow_me(&profile, &path0, true, &curves0)
+                .unwrap_or_else(|e| panic!("n={n} y[{y0},{y1}] listing 0: {e:?}"));
+            let partial_reference: Vec<_> = [0.4, -0.4]
+                .iter()
+                .map(|&stop| Object::from_follow_me_to(&profile, &path0, true, &curves0, stop).ok())
+                .collect();
+            for shift in 0..m {
+                let (path, curves) = stadium_path(n, shift);
+                let label = format!("n={n} y[{y0},{y1}] listing from {shift}");
+                let full = Object::from_follow_me(&profile, &path, true, &curves)
+                    .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                full.validate().unwrap();
+                // Near the far tangent joints (−1, ·), whose miter rings
+                // tilt by half a facet: the straights' section there is the
+                // drawn one, not narrowed by half a facet.
+                let mut ys: Vec<f64> = full
+                    .vertices()
+                    .values()
+                    .map(|v| v.position)
+                    .filter(|q| (q.x + 1.0).abs() < 0.05 && q.z.abs() < 1e-9)
+                    .map(|q| q.y)
+                    .collect();
+                ys.sort_by(f64::total_cmp);
+                for want in [y0, y1, 1.0 - y1, 1.0 - y0] {
+                    assert!(
+                        ys.iter().any(|y| (y - want).abs() < 1e-9),
+                        "{label}: the straight sides lost y = {want}: {ys:?}"
+                    );
+                }
+                assert!(
+                    objects_equivalent(&full, &reference),
+                    "{label}: the full sweep depends on the listing"
+                );
+                for (stop, want) in [0.4, -0.4].iter().zip(&partial_reference) {
+                    let got = Object::from_follow_me_to(&profile, &path, true, &curves, *stop).ok();
+                    let same = match (&got, want) {
+                        (Some(g), Some(w)) => objects_equivalent(g, w),
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    assert!(
+                        same,
+                        "{label}: the stop {stop} sweep depends on the listing"
+                    );
+                }
+            }
+        }
+    }
+}

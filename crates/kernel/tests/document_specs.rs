@@ -9180,6 +9180,7 @@ fn follow_me_sweeps_around_an_instanced_face_in_world_space() {
         instance: inst2,
         object: member,
         face: top,
+        occurrence: None,
     };
     let (swept, _) = doc
         .follow_me(ps, region, &path)
@@ -9213,12 +9214,373 @@ fn follow_me_sweeps_around_an_instanced_face_in_world_space() {
                 instance: inst3,
                 object: member,
                 face: top,
+                occurrence: None,
             },
         )
         .expect("a mirrored instance's face loop sweeps");
     let ms = doc.object(mirrored_sweep).expect("mirrored molding live");
     assert_eq!(ms.watertight(), WatertightState::Watertight);
     assert!(ms.signed_volume() > 0.0, "mirrored sweep is outward");
+}
+
+/// A box component placed at +10x and wrapped in an outer component, as a
+/// face pick through the outer instance reports it: (outer world instance,
+/// nested leaf, leaf's top face). Returns (doc, inner component, inner
+/// instance, outer component, outer instance, leaf, top face).
+fn nested_box_placement() -> (
+    Document,
+    kernel::ComponentId,
+    kernel::InstanceId,
+    kernel::ComponentId,
+    kernel::InstanceId,
+    ObjectId,
+    FaceId,
+) {
+    let (mut doc, cube) = boxed_document();
+    let (inner, inner_inst, _) = doc
+        .make_component(&[NodeId::Object(cube)])
+        .expect("inner component");
+    doc.transform_instance(
+        inner_inst,
+        &Transform::translation(Vec3::new(10.0, 0.0, 0.0)),
+    )
+    .expect("move inner placement");
+    let (outer, outer_inst, _) = doc
+        .make_component(&[NodeId::Instance(inner_inst)])
+        .expect("outer component");
+    let leaf = doc.def_members(inner).expect("inner members")[0];
+    let top = doc
+        .object(leaf)
+        .expect("leaf live")
+        .faces()
+        .iter()
+        .find(|(_, f)| f.plane.normal().z > 0.9)
+        .map(|(id, _)| id)
+        .expect("top face");
+    (doc, inner, inner_inst, outer, outer_inst, leaf, top)
+}
+
+/// A square profile on the y = `y` plane spanning `[x0, x1] x [z0, z1]`.
+fn profile_on_y_plane(
+    doc: &mut Document,
+    y: f64,
+    x0: f64,
+    z0: f64,
+    x1: f64,
+    z1: f64,
+) -> (SketchId, SketchRegionId) {
+    let s = doc.add_sketch(
+        Plane::from_polygon(&[
+            Point3::new(0.0, y, 0.0),
+            Point3::new(1.0, y, 0.0),
+            Point3::new(0.0, y, 1.0),
+        ])
+        .expect("vertical plane"),
+    );
+    {
+        let sk = doc.sketch_mut(s).expect("sketch live");
+        let c = [
+            Point3::new(x0, y, z0),
+            Point3::new(x1, y, z0),
+            Point3::new(x1, y, z1),
+            Point3::new(x0, y, z1),
+        ];
+        for i in 0..4 {
+            sk.add_segment(c[i], c[(i + 1) % 4])
+                .expect("profile segment");
+        }
+    }
+    (s, only_region(doc, s))
+}
+
+#[test]
+fn follow_me_around_a_nested_placement_face_sweeps_where_the_face_is() {
+    // The inference pick of a face inside a nested component reports the
+    // OUTER world instance and the nested leaf. The leaf's loop must ride
+    // the nested placement's pose AND the outer pose (nested first, then
+    // outer), so the molding lands around the face the user clicked.
+    let (mut doc, _inner, _inner_inst, _outer, outer_inst, leaf, top) = nested_box_placement();
+    let path = kernel::FollowMePath::InstanceFaceLoop {
+        instance: outer_inst,
+        object: leaf,
+        face: top,
+        occurrence: None,
+    };
+
+    // Identity outer pose: the face really spans world x 10..14. A
+    // profile on its y = 0 rim at x = 12 sweeps there.
+    let ps = doc.add_sketch(profile_plane_x(12.0));
+    draw_profile_rect(&mut doc, ps, 12.0, -0.3, 1.0, 0.0, 1.3);
+    let region = only_region(&doc, ps);
+    let (swept, _) = doc
+        .follow_me(ps, region, &path)
+        .expect("a profile on the visible rim of the nested face sweeps");
+    let ring = doc.object(swept).expect("molding live");
+    assert_eq!(ring.watertight(), WatertightState::Watertight);
+    for v in ring.vertices().values() {
+        assert!(
+            v.position.x > 9.0 && v.position.x < 15.0,
+            "molding must ride the nested placement, got x={}",
+            v.position.x
+        );
+    }
+
+    // A profile at x = 2, the definition-local spot where nothing is
+    // drawn in world space, must not find a path there.
+    let ps2 = doc.add_sketch(profile_plane_x(2.0));
+    draw_profile_rect(&mut doc, ps2, 2.0, -0.3, 1.0, 0.0, 1.3);
+    let r2 = only_region(&doc, ps2);
+    if let Ok((ghost, _)) = doc.follow_me(ps2, r2, &path) {
+        let xs: Vec<f64> = doc
+            .object(ghost)
+            .expect("ghost live")
+            .vertices()
+            .values()
+            .map(|v| v.position.x)
+            .collect();
+        panic!("swept around a face that is not there: molding x {xs:?}");
+    }
+}
+
+#[test]
+fn follow_me_around_a_nested_placement_face_composes_nested_then_outer_pose() {
+    // A rotated outer instance pins the composition order: the leaf maps
+    // through the nested +10x translation first, then the outer 90° turn
+    // about z, landing at world x -2..0, y 10..14 (the reverse order would
+    // put it at x 8..10, y 0..4).
+    let (mut doc, _inner, _inner_inst, _outer, outer_inst, leaf, top) = nested_box_placement();
+    let turn = Transform::from_affine(&[
+        0.0, -1.0, 0.0, 0.0, //
+        1.0, 0.0, 0.0, 0.0, //
+        0.0, 0.0, 1.0, 0.0,
+    ]);
+    doc.transform_instance(outer_inst, &turn)
+        .expect("turn outer");
+    // The leaf's local y = 0 side now faces world +x at x = 0; a profile
+    // just outside it on the plane y = 12.
+    let (ps, region) = profile_on_y_plane(&mut doc, 12.0, 0.0, 1.0, 0.3, 1.3);
+    let (swept, _) = doc
+        .follow_me(
+            ps,
+            region,
+            &kernel::FollowMePath::InstanceFaceLoop {
+                instance: outer_inst,
+                object: leaf,
+                face: top,
+                occurrence: None,
+            },
+        )
+        .expect("the turned nested face sweeps");
+    let ring = doc.object(swept).expect("molding live");
+    assert_eq!(ring.watertight(), WatertightState::Watertight);
+    for v in ring.vertices().values() {
+        assert!(
+            v.position.x > -2.5 && v.position.x < 0.5 && v.position.y > 9.5 && v.position.y < 14.5,
+            "molding must ride nested-then-outer pose, got ({}, {})",
+            v.position.x,
+            v.position.y
+        );
+    }
+}
+
+#[test]
+fn follow_me_instance_face_loop_refuses_a_definition_owned_instance() {
+    // A nested member instance is not a world operand: its pose is in the
+    // owning definition's frame. With the outer instance moved +20y, the
+    // nested box shows at world y 20..22; resolving through the member
+    // instance alone would sweep at y 0..2, where nothing is. Refused
+    // typed, as every other world-path instance operand is.
+    let (mut doc, _inner, inner_inst, _outer, outer_inst, leaf, top) = nested_box_placement();
+    doc.transform_instance(
+        outer_inst,
+        &Transform::translation(Vec3::new(0.0, 20.0, 0.0)),
+    )
+    .expect("move outer");
+    let ps = doc.add_sketch(profile_plane_x(12.0));
+    draw_profile_rect(&mut doc, ps, 12.0, -0.3, 1.0, 0.0, 1.3);
+    let region = only_region(&doc, ps);
+    let res = doc.follow_me(
+        ps,
+        region,
+        &kernel::FollowMePath::InstanceFaceLoop {
+            instance: inner_inst,
+            object: leaf,
+            face: top,
+            occurrence: None,
+        },
+    );
+    assert!(
+        matches!(res, Err(DocumentError::UnknownInstance)),
+        "a definition-owned instance is not a world path operand, got {res:?}"
+    );
+}
+
+#[test]
+fn follow_me_instance_face_loop_refuses_an_object_outside_the_instance() {
+    // The path object must be placed by the instance (directly or through
+    // nested placements). A member of an unrelated definition, paired
+    // with some other instance's pose, names no face the user can see.
+    let (mut doc, cube) = boxed_document();
+    let (comp_b, _inst_b, _) = doc
+        .make_component(&[NodeId::Object(cube)])
+        .expect("component B");
+    let member_b = doc.def_members(comp_b).expect("B members")[0];
+    let top_b = doc
+        .object(member_b)
+        .expect("B member live")
+        .faces()
+        .iter()
+        .find(|(_, f)| f.plane.normal().z > 0.9)
+        .map(|(id, _)| id)
+        .expect("top face");
+    // An unrelated component A (a small cube), placed at +10x.
+    let gs = doc.add_sketch(ground());
+    {
+        let sk = doc.sketch_mut(gs).expect("sketch live");
+        let c = [
+            Point3::new(0.0, 5.0, 0.0),
+            Point3::new(1.0, 5.0, 0.0),
+            Point3::new(1.0, 6.0, 0.0),
+            Point3::new(0.0, 6.0, 0.0),
+        ];
+        for i in 0..4 {
+            sk.add_segment(c[i], c[(i + 1) % 4]).expect("segment");
+        }
+    }
+    let region = only_region(&doc, gs);
+    let (cube_a, _) = doc.extrude_region(gs, region, 1.0).expect("cube A");
+    let (_comp_a, inst_a, _) = doc
+        .make_component(&[NodeId::Object(cube_a)])
+        .expect("component A");
+    doc.transform_instance(inst_a, &Transform::translation(Vec3::new(10.0, 0.0, 0.0)))
+        .expect("move A");
+    // A profile where B's face would land under A's pose (x 10..14).
+    let ps = doc.add_sketch(profile_plane_x(12.0));
+    draw_profile_rect(&mut doc, ps, 12.0, -0.3, 1.0, 0.0, 1.3);
+    let pr = only_region(&doc, ps);
+    let res = doc.follow_me(
+        ps,
+        pr,
+        &kernel::FollowMePath::InstanceFaceLoop {
+            instance: inst_a,
+            object: member_b,
+            face: top_b,
+            occurrence: None,
+        },
+    );
+    assert!(
+        matches!(res, Err(DocumentError::UnknownObject)),
+        "an object the instance does not place is refused, got {res:?}"
+    );
+}
+
+#[test]
+fn follow_me_instance_face_loop_refuses_an_ambiguous_nested_leaf() {
+    // The outer definition places the inner component twice (+10x and
+    // +30x), so (outer instance, leaf, face) names two different faces.
+    // Without the placement path the kernel cannot tell which one was
+    // picked: it refuses at path resolution rather than sweeping around
+    // either one, or around the definition-local loop.
+    let (mut doc, cube) = boxed_document();
+    let (inner, first, _) = doc
+        .make_component(&[NodeId::Object(cube)])
+        .expect("inner component");
+    doc.transform_instance(first, &Transform::translation(Vec3::new(10.0, 0.0, 0.0)))
+        .expect("move first");
+    let (second, _) = doc
+        .place_instance(inner, Transform::translation(Vec3::new(30.0, 0.0, 0.0)))
+        .expect("second placement");
+    let (_outer, outer_inst, _) = doc
+        .make_component(&[NodeId::Instance(first), NodeId::Instance(second)])
+        .expect("outer component");
+    let leaf = doc.def_members(inner).expect("inner members")[0];
+    let top = doc
+        .object(leaf)
+        .expect("leaf live")
+        .faces()
+        .iter()
+        .find(|(_, f)| f.plane.normal().z > 0.9)
+        .map(|(id, _)| id)
+        .expect("top face");
+    let path = kernel::FollowMePath::InstanceFaceLoop {
+        instance: outer_inst,
+        object: leaf,
+        face: top,
+        occurrence: None,
+    };
+    for x in [2.0, 12.0, 32.0] {
+        let ps = doc.add_sketch(profile_plane_x(x));
+        draw_profile_rect(&mut doc, ps, x, -0.3, 1.0, 0.0, 1.3);
+        let region = only_region(&doc, ps);
+        let res = doc.follow_me(ps, region, &path);
+        assert!(
+            matches!(res, Err(ref e) if !matches!(e, DocumentError::FollowMe(_))),
+            "profile at x={x}: an ambiguous nested leaf is refused at path resolution, got {res:?}"
+        );
+    }
+}
+
+#[test]
+fn follow_me_instance_face_loop_resolves_the_one_shown_nested_leaf() {
+    // The outer definition places the inner component twice (+10x and
+    // +30x), but the +30x member is hidden: only one copy of the leaf's
+    // face can be seen or picked, so (outer instance, leaf, face) names
+    // exactly that one and the path resolves to it, rather than being
+    // refused as ambiguous.
+    let (mut doc, cube) = boxed_document();
+    let (inner, first, _) = doc
+        .make_component(&[NodeId::Object(cube)])
+        .expect("inner component");
+    doc.transform_instance(first, &Transform::translation(Vec3::new(10.0, 0.0, 0.0)))
+        .expect("move first");
+    let (second, _) = doc
+        .place_instance(inner, Transform::translation(Vec3::new(30.0, 0.0, 0.0)))
+        .expect("second placement");
+    let (outer, outer_inst, _) = doc
+        .make_component(&[NodeId::Instance(first), NodeId::Instance(second)])
+        .expect("outer component");
+    doc.open_explode_session(outer_inst).expect("enter outer");
+    doc.set_node_user_hidden(NodeId::Instance(second), true);
+    doc.close_explode_session().expect("leave outer");
+    assert_eq!(
+        doc.expanded_def_placements_shown(outer)
+            .iter()
+            .filter(|s| **s)
+            .count(),
+        1,
+        "one of the two placements is shown"
+    );
+    let leaf = doc.def_members(inner).expect("inner members")[0];
+    let top = doc
+        .object(leaf)
+        .expect("leaf live")
+        .faces()
+        .iter()
+        .find(|(_, f)| f.plane.normal().z > 0.9)
+        .map(|(id, _)| id)
+        .expect("top face");
+    let path = kernel::FollowMePath::InstanceFaceLoop {
+        instance: outer_inst,
+        object: leaf,
+        face: top,
+        occurrence: None,
+    };
+    let (points, closed) = doc
+        .follow_me_path_points(&path)
+        .expect("the one shown placement resolves");
+    assert!(closed);
+    assert!(
+        points
+            .iter()
+            .all(|q| (10.0 - 1e-9..=14.0 + 1e-9).contains(&q.x) && (q.z - 1.0).abs() < 1e-9),
+        "the loop is the shown +10x copy's top face: {points:?}"
+    );
+    // A sweep around that face runs where it is seen.
+    let ps = doc.add_sketch(profile_plane_x(12.0));
+    draw_profile_rect(&mut doc, ps, 12.0, -0.3, 1.0, 0.0, 1.3);
+    let region = only_region(&doc, ps);
+    doc.follow_me(ps, region, &path)
+        .expect("sweep around the shown nested leaf");
 }
 
 #[test]

@@ -192,6 +192,12 @@ pub enum RecordedCall {
         end_scale: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stations: Option<u32>,
+        /// Which placement of the leaf the person picked (index among all
+        /// of the member's placements, hidden ones counted); absent for the
+        /// unique-leaf call, so existing records stay byte-identical and
+        /// replay as `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        occurrence: Option<u32>,
     },
     /// `follow_me_merged_around_face(...)` — the merged molding gesture
     /// (design §3b). Additive variant, same posture as

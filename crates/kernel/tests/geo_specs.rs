@@ -232,3 +232,35 @@ fn an_import_does_not_adopt_a_geo_reference_that_fails_validation() {
     doc.ingest(scene_with(Some(bad)), Vec::new()).unwrap();
     assert_eq!(doc.geo_reference(), None);
 }
+
+#[test]
+fn undoing_an_import_keeps_a_geo_reference_the_user_had_set() {
+    // The user's record is an undoable document datum; the import that
+    // follows it must not leave a different record behind once undone.
+    let mut users = a_reference();
+    users.name = "Site grid".to_string();
+    users.easting = 1.0;
+    let mut doc = Document::new();
+    doc.set_geo_reference(Some(users.clone())).unwrap();
+    doc.ingest(scene_with(Some(a_reference())), Vec::new())
+        .unwrap();
+    doc.undo().unwrap();
+    assert_eq!(doc.geo_reference(), Some(&users));
+}
+
+#[test]
+fn redoing_an_import_over_a_set_geo_reference_adopts_the_file_s_again() {
+    let mut users = a_reference();
+    users.name = "Site grid".to_string();
+    users.easting = 1.0;
+    let mut doc = Document::new();
+    doc.set_geo_reference(Some(users.clone())).unwrap();
+    doc.ingest(scene_with(Some(a_reference())), Vec::new())
+        .unwrap();
+    let imported = doc.geo_reference().cloned();
+    doc.undo().unwrap();
+    doc.redo().unwrap();
+    assert_eq!(doc.geo_reference().cloned(), imported);
+    doc.undo().unwrap();
+    assert_eq!(doc.geo_reference(), Some(&users));
+}

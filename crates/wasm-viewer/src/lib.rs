@@ -173,6 +173,7 @@ fn face_pick(source: SnapSource, depth: f64) -> Option<FacePickJs> {
             object: source.object.data().as_ffi(),
             face: f.data().as_ffi(),
             instance: source.instance.map(|i| i.data().as_ffi()),
+            occurrence: source.occurrence,
             depth,
         }),
         _ => None,
@@ -365,6 +366,7 @@ pub struct FacePickJs {
     object: u64,
     face: u64,
     instance: Option<u64>,
+    occurrence: u32,
     depth: f64,
 }
 
@@ -382,6 +384,11 @@ impl FacePickJs {
     /// geometry; `undefined` for a world object.
     pub fn instance(&self) -> Option<u64> {
         self.instance
+    }
+    /// Which placement of the picked member inside `instance` was hit; 0
+    /// for a world object. Mirrors the app kernel's pick.
+    pub fn occurrence(&self) -> u32 {
+        self.occurrence
     }
     /// Distance along the ray to the hit.
     pub fn depth(&self) -> f64 {

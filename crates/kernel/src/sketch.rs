@@ -985,9 +985,10 @@ impl Sketch {
     /// onto the solid (the true-curves design).
     ///
     /// # Errors
-    /// [`SketchError::PointOffPlane`] (`which: 0`) if `geom.center` is
-    /// farther than [`tol::PLANE_DIST`](crate::tol::PLANE_DIST) from the
-    /// sketch plane; [`SketchError::DegenerateCurve`] if `geom.radius` is
+    /// [`SketchError::PointOffPlane`] (`which: 0`) if `geom.center` has a
+    /// coordinate that is not finite or is farther than
+    /// [`tol::PLANE_DIST`](crate::tol::PLANE_DIST) from the sketch plane;
+    /// [`SketchError::DegenerateCurve`] if `geom.radius` is
     /// not finite or not larger than
     /// [`tol::POINT_MERGE`](crate::tol::POINT_MERGE). On error no curve is
     /// minted and no bracket opens (strong guarantee).
@@ -1002,15 +1003,17 @@ impl Sketch {
     ///
     /// # Errors
     /// Same as [`Sketch::begin_curve_with`]: [`SketchError::PointOffPlane`]
-    /// (`which: 0`) for an off-plane center, [`SketchError::DegenerateCurve`]
-    /// for a non-finite or too-small radius. On error no curve is minted and
-    /// no bracket opens (strong guarantee).
+    /// (`which: 0`) for a non-finite or off-plane center,
+    /// [`SketchError::DegenerateCurve`] for a non-finite or too-small radius.
+    /// On error no curve is minted and no bracket opens (strong guarantee).
     pub fn begin_curve_with_kind(
         &mut self,
         geom: CurveGeom,
         kind: SketchCurveKind,
     ) -> Result<SketchCurveId, SketchError> {
-        if self.plane.signed_distance(geom.center).abs() > tol::PLANE_DIST {
+        if !is_finite_point(geom.center)
+            || self.plane.signed_distance(geom.center).abs() > tol::PLANE_DIST
+        {
             return Err(SketchError::PointOffPlane { which: 0 });
         }
         if !geom.radius.is_finite() || geom.radius <= tol::POINT_MERGE {
@@ -1543,7 +1546,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::UnknownIsland`] for any stale island id;
-    /// [`SketchError::PointOffPlane`] for an off-plane landing; any typed
+    /// [`SketchError::PointOffPlane`] for an off-plane landing or one with a
+    /// coordinate that is not finite; any typed
     /// refusal of the replay (a tolerance-collapsing transform merging a
     /// moved edge's ends) propagates. Strong guarantee: untouched on `Err`.
     pub fn apply_transform_islands(
@@ -1569,7 +1573,7 @@ impl Sketch {
         let mut s = self.clone();
         for &v in &island_verts {
             let p = t.apply_point(s.vertices[v].position);
-            if s.plane.signed_distance(p).abs() > tol::PLANE_DIST {
+            if !is_finite_point(p) || s.plane.signed_distance(p).abs() > tol::PLANE_DIST {
                 return Err(SketchError::PointOffPlane { which: 0 });
             }
             s.vertices[v].position = p;
@@ -1647,6 +1651,11 @@ impl Sketch {
                 }),
                 _ => None,
             };
+            // A center can overflow where every vertex stays finite: it
+            // lies off the chain it describes.
+            if s.curves[cid].is_some_and(|a| !is_finite_curve(a.geom)) {
+                return Err(SketchError::PointOffPlane { which: 0 });
+            }
             if stretched_circle {
                 s.mark_curve_smooth(cid);
             }
@@ -1973,24 +1982,37 @@ impl Sketch {
         let bracket = self.active_curve;
         let outcome = self.add_segments_on_curves_inner(segs);
         self.active_curve = bracket;
+        outcome.map_err(|(_, e)| e)
+    }
+
+    /// [`Sketch::add_segments`], a refusal also naming the index in `segs`
+    /// of the segment refused.
+    pub(crate) fn add_segments_indexed(
+        &mut self,
+        segs: &[(Point3, Point3)],
+    ) -> Result<(), (usize, SketchError)> {
+        let curve = self.active_curve;
+        let segs: Vec<(Point3, Point3, Option<SketchCurveId>)> =
+            segs.iter().map(|&(a, b)| (a, b, curve)).collect();
+        let outcome = self.add_segments_on_curves_inner(&segs);
+        self.active_curve = curve;
         outcome
     }
 
     fn add_segments_on_curves_inner(
         &mut self,
         segs: &[(Point3, Point3, Option<SketchCurveId>)],
-    ) -> Result<(), SketchError> {
+    ) -> Result<(), (usize, SketchError)> {
         // A coordinate that is not a number would be refused by the
         // insertion below, but the grid is built first, and a coordinate
         // of infinity would give it a span of every cell there is. Refuse
         // such a point before any of that, as the one-by-one path does.
-        let finite = |p: Point3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
-        for &(a, b, _) in segs {
-            if !finite(a) {
-                return Err(SketchError::PointOffPlane { which: 0 });
+        for (i, &(a, b, _)) in segs.iter().enumerate() {
+            if !is_finite_point(a) {
+                return Err((i, SketchError::PointOffPlane { which: 0 }));
             }
-            if !finite(b) {
-                return Err(SketchError::PointOffPlane { which: 1 });
+            if !is_finite_point(b) {
+                return Err((i, SketchError::PointOffPlane { which: 1 }));
             }
         }
         let old_regions = self.region_snapshot();
@@ -2088,7 +2110,7 @@ impl Sketch {
         }
         self.bulk_vertex_cells = Some(vcells);
         let mut outcome = Ok(());
-        for &(a, b, curve) in segs {
+        for (i, &(a, b, curve)) in segs.iter().enumerate() {
             self.active_curve = curve;
             let span = cells_of(proj(a), proj(b));
             let mut scan: Vec<SketchEdgeId> = Vec::new();
@@ -2104,7 +2126,7 @@ impl Sketch {
             let report = match self.add_segment_inner_with(a, b, Some(&scan), true) {
                 Ok(r) => r,
                 Err(e) => {
-                    outcome = Err(e);
+                    outcome = Err((i, e));
                     break;
                 }
             };
@@ -2255,7 +2277,8 @@ impl Sketch {
     /// from that normal; region ids are kept.
     ///
     /// Validated up front so the mutation is transactional: a singular linear
-    /// part is [`TransformError::Singular`], refused
+    /// part, or a map that would leave the plane, a vertex or a curve with a
+    /// value that is not finite, is [`TransformError::Singular`], refused
     /// before any vertex moves, so the sketch is never left half-transformed.
     ///
     /// [`Object::apply_transform`]: crate::Object::apply_transform
@@ -2263,8 +2286,8 @@ impl Sketch {
         &mut self,
         transform: &crate::Transform,
     ) -> Result<(), crate::TransformError> {
-        // Reject before mutating. `inverse()` fails iff the linear part is
-        // singular.
+        // Reject before mutating. `inverse()` fails when the linear part is
+        // singular or any entry of the pose or its inverse is not finite.
         transform.inverse()?;
         // The plane first: an invertible but extremely anisotropic map can
         // still squash it to no direction, refused before anything moves.
@@ -2281,6 +2304,24 @@ impl Sketch {
         // stops claiming an analytic ancestry it no longer has
         // (the true-curves design). Chain identity always survives.
         let scale = in_plane_similarity_scale(transform, self.plane.normal());
+        // The result is what is stored, so it is what must be finite: a
+        // finite map can still carry a coordinate past the largest float.
+        let lands_finite = is_finite_point(plane.point())
+            && self
+                .vertices
+                .values()
+                .all(|v| is_finite_point(transform.apply_point(v.position)))
+            && scale.is_none_or(|s| {
+                self.curves.values().flatten().all(|a| {
+                    is_finite_curve(CurveGeom {
+                        center: transform.apply_point(a.geom.center),
+                        radius: a.geom.radius * s,
+                    })
+                })
+            });
+        if !lands_finite {
+            return Err(crate::TransformError::Singular);
+        }
         // E1: a circle chain whose record is about to drop stays smooth.
         if scale.is_none() {
             let circles: Vec<SketchCurveId> = self
@@ -2434,6 +2475,7 @@ impl Sketch {
         let Some((e, a, b, c)) = found else {
             return Ok(false);
         };
+        let before = self.region_snapshot();
         self.remove_edge_inner(e);
         let saved = self.active_curve;
         self.active_curve = Some(c);
@@ -2442,6 +2484,7 @@ impl Sketch {
             .and_then(|_| self.add_segment_inner(p, b));
         self.active_curve = saved;
         added?;
+        self.settle_faces_against(&before);
         Ok(true)
     }
 
@@ -2490,6 +2533,7 @@ impl Sketch {
             return Ok(false);
         }
         let mut s = self.clone();
+        let before = s.region_snapshot();
         s.remove_edge_inner(e1);
         s.remove_edge_inner(e2);
         let saved = s.active_curve;
@@ -2497,8 +2541,31 @@ impl Sketch {
         let added = s.add_segment_inner(a, c);
         s.active_curve = saved;
         added?;
+        s.settle_faces_against(&before);
         *self = s;
         Ok(true)
+    }
+
+    /// After an edit made of a removal and re-insertions that together
+    /// redraw edges already there (splitting or merging them), decides
+    /// whether each region that came out of it has a face by comparing it
+    /// with the regions as they stood `before` the whole edit, not with the
+    /// open loop the removal left in between. A loop with no face that is
+    /// only re-split or re-joined so keeps having none (module docs, rule
+    /// 6); one with a face keeps it.
+    fn settle_faces_against(&mut self, before: &[RegionSnapshot]) {
+        let fresh: Vec<SketchRegionId> = self
+            .regions
+            .keys()
+            .filter(|id| !before.iter().any(|old| old.id == *id))
+            .collect();
+        let old = OldLoops::new(before, self.plane.normal());
+        for id in fresh {
+            let faceless = old
+                .as_ref()
+                .is_some_and(|old| self.inherits_no_face(&self.regions[id], old, before));
+            self.regions[id].faceless = faceless;
+        }
     }
 
     /// Removes one edge (the eraser tool), deleting vertices that become
@@ -2814,13 +2881,18 @@ impl Sketch {
     ///
     /// # Errors
     /// - [`SketchError::UnknownVertex`] if `v` is stale.
-    /// - [`SketchError::PointOffPlane`] (`which: 0`) if `new_pos` is farther
-    ///   than [`tol::PLANE_DIST`] from the sketch plane (we don't project).
+    /// - [`SketchError::PointOffPlane`] (`which: 0`) if `new_pos` has a
+    ///   coordinate that is not finite or is farther than [`tol::PLANE_DIST`]
+    ///   from the sketch plane (we don't project).
     /// - [`SketchError::DegenerateSegment`] if the move would collapse an
     ///   incident edge below [`tol::POINT_MERGE`].
     /// - [`SketchError::WouldRetopologize`] if after the move an incident edge
-    ///   would cross or collinearly overlap another edge, or `v` would land on
-    ///   another vertex (a merge).
+    ///   would cross or collinearly overlap another edge, `v` would land on
+    ///   another vertex (a merge), or a region's outer cycle would change.
+    ///
+    /// Region nesting is re-derived: a loop the drag encloses becomes a hole
+    /// of the enlarged region, and a hole the drag leaves outside stops
+    /// being one, exactly as drawing the same edges would give.
     ///
     /// On any error the sketch is unchanged (strong guarantee). On success
     /// returns the vertex's **old** position, so the document layer can record
@@ -2836,11 +2908,15 @@ impl Sketch {
             .ok_or(SketchError::UnknownVertex)?
             .position;
 
-        if self.plane.signed_distance(new_pos).abs() > tol::PLANE_DIST {
+        if !is_finite_point(new_pos) || self.plane.signed_distance(new_pos).abs() > tol::PLANE_DIST
+        {
             return Err(SketchError::PointOffPlane { which: 0 });
         }
 
-        // Validate on a clone; swap in only once every check passes.
+        // Validate on a clone; swap in only once every check passes. The
+        // regions as they stand before the move are kept to re-derive
+        // nesting against below.
+        let before = self.region_snapshot();
         let mut s = self.clone();
         s.vertices[v].position = new_pos;
 
@@ -2922,15 +2998,31 @@ impl Sketch {
             }
         }
 
-        // (d) Topology is unchanged, so the region cycles still reference the
-        //     same vertex ids and now read the moved geometry automatically.
+        // (d) The edge graph is unchanged, but which loop lies inside which
+        //     is not: a dragged loop can sweep around a separate loop (which
+        //     becomes its hole) or pull away from one of its holes (which
+        //     stops being one). Re-derive the regions as drawing the same
+        //     edges would give them. Every outer cycle stays the same vertex
+        //     cycle, so each region keeps its id and whether it has a face;
+        //     a drag that changes an outer cycle (an edge swinging past
+        //     another at a shared vertex) does re-form regions, and is left
+        //     to the rearranging path like any other re-topologizing drag.
+        let (created, removed) = s.recompute_regions_with_diff(&before);
+        if !created.is_empty() || !removed.is_empty() {
+            return Err(SketchError::WouldRetopologize);
+        }
         //     Belt-and-suspenders: every region must still be a valid profile
         //     (a reflex drag could in principle pinch a boundary). Surfaced as
         //     a typed error rather than silently accepted. A region whose
         //     rings touch at a shared vertex is a region the tracer makes on
         //     purpose (it is not extrudable as one piece, but the drag did not
         //     make it so: topology is unchanged), so it is no refusal here.
+        //     A loop with no face is never a profile: the drag has nothing
+        //     to validate there and must not be refused for it.
         for region in s.regions.keys().collect::<Vec<_>>() {
+            if s.regions[region].faceless {
+                continue;
+            }
             match s.profile(region) {
                 Ok(_) | Err(SketchError::RegionTouchesHole) => {}
                 Err(e) => return Err(e),
@@ -2985,6 +3077,7 @@ impl Sketch {
             Err(e) => return Err(e),
         }
         let old_pos = self.vertices[v].position;
+        let before = self.region_snapshot();
         let incident: Vec<(SketchEdgeId, SketchEdge)> = self
             .edges
             .iter()
@@ -3015,6 +3108,9 @@ impl Sketch {
                 s.curves[cid] = None;
             }
         }
+        // A loop rebuilt from the dragged loop's own vertices is that loop
+        // still (rule 6); one the replayed lines split is new.
+        s.settle_faces_against(&before);
         *self = s;
         Ok(VertexMoved {
             old_pos,
@@ -3585,6 +3681,19 @@ impl PartialEq for Sketch {
     }
 }
 
+/// Whether every coordinate of `p` is a finite number. A distance test
+/// cannot stand in for this: a coordinate that is not a number is off every
+/// plane, yet nothing compares greater than a tolerance when one side is not
+/// a number.
+fn is_finite_point(p: Point3) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+}
+
+/// Whether a curve record holds only finite numbers, as a saved file needs.
+fn is_finite_curve(g: CurveGeom) -> bool {
+    is_finite_point(g.center) && g.radius.is_finite()
+}
+
 /// The uniform scale factor of `transform` restricted to the plane with unit
 /// `normal`, or `None` if the restriction is not a similarity (it maps the
 /// plane's circles to ellipses). Both in-plane basis directions must map to
@@ -3630,14 +3739,10 @@ impl Sketch {
         scan: Option<&[SketchEdgeId]>,
         defer_regions: bool,
     ) -> Result<SegmentAdded, SketchError> {
-        // (A coordinate that is not a number is off every plane; the
-        // distance test below would let it through, as nothing compares
-        // greater than a tolerance when one side is not a number.)
-        let finite = |p: Point3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
-        if !finite(from) {
+        if !is_finite_point(from) {
             return Err(SketchError::PointOffPlane { which: 0 });
         }
-        if !finite(to) {
+        if !is_finite_point(to) {
             return Err(SketchError::PointOffPlane { which: 1 });
         }
         // ── Step 1: validate planarity ────────────────────────────────────────
@@ -3827,6 +3932,30 @@ impl Sketch {
             }
         };
 
+        // An edge already joining two vertices of this insertion. With a
+        // scan list, such an edge lies along the segment, so it is in the
+        // list, or it is a fragment this insertion just cut.
+        let edge_between = |s: &Sketch,
+                            report: &SegmentAdded,
+                            a: SketchVertexId,
+                            b: SketchVertexId|
+         -> Option<SketchEdgeId> {
+            let joins = |e: &SketchEdge| (e.from == a && e.to == b) || (e.from == b && e.to == a);
+            match scan {
+                Some(list) => list
+                    .iter()
+                    .copied()
+                    .chain(
+                        report
+                            .split_edges
+                            .iter()
+                            .flat_map(|(_, f)| f.iter().copied()),
+                    )
+                    .chain(report.new_edges.iter().copied())
+                    .find(|&id| s.edges.get(id).is_some_and(joins)),
+                None => s.edges.iter().find(|(_, e)| joins(e)).map(|(id, _)| id),
+            }
+        };
         // ── Step 6: split existing edges at their interior intersection points ──
         for esplit in existing_splits {
             // Deduplicate and sort split points by s param.
@@ -3870,8 +3999,24 @@ impl Sketch {
             // Insert fragment edges.  Fragments of split *existing* edges go into
             // split_edges only, not new_edges (new_edges is for the inserted segment
             // fragments).
+            // Split points of two near-coincident edges can weld to one
+            // vertex, so a fragment may join two vertices an edge already
+            // joins (a fragment of another edge this insertion split), or
+            // collapse onto one vertex. The existing edge stands for the
+            // fragment, as step 8 does for the segment's own fragments, and
+            // a collapsed fragment is no edge.
             let mut fragments: Vec<SketchEdgeId> = Vec::new();
             for w in chain.windows(2) {
+                if w[0] == w[1] {
+                    continue;
+                }
+                if let Some(eid) = edge_between(self, &report, w[0], w[1]) {
+                    if self.edges[eid].curve.is_none() {
+                        self.edges[eid].curve = split_curve;
+                    }
+                    fragments.push(eid);
+                    continue;
+                }
                 let frag_id = self.edges.insert(SketchEdge {
                     from: w[0],
                     to: w[1],
@@ -3879,6 +4024,31 @@ impl Sketch {
                 });
                 fragments.push(frag_id);
             }
+            // An earlier step may have reused this very edge as the
+            // stand-in for a fragment: it is gone now, so what it stood
+            // for is its fragments.
+            let gone = esplit.edge_id;
+            let swap = |list: &mut Vec<SketchEdgeId>| {
+                if list.contains(&gone) {
+                    let mut out = Vec::with_capacity(list.len() + fragments.len());
+                    for &e in list.iter() {
+                        if e == gone {
+                            for &f in fragments.iter() {
+                                if !out.contains(&f) {
+                                    out.push(f);
+                                }
+                            }
+                        } else if !out.contains(&e) {
+                            out.push(e);
+                        }
+                    }
+                    *list = out;
+                }
+            };
+            for (_, earlier) in report.split_edges.iter_mut() {
+                swap(earlier);
+            }
+            swap(&mut report.new_edges);
             report.split_edges.push((esplit.edge_id, fragments));
         }
 
@@ -3910,27 +4080,6 @@ impl Sketch {
         // With a scan list, an edge already between two of the segment's
         // vertices lies along the segment, so it is in the list, or it is
         // a fragment this insertion just cut from a collinear edge.
-        let edge_between = |s: &Sketch,
-                            report: &SegmentAdded,
-                            a: SketchVertexId,
-                            b: SketchVertexId|
-         -> Option<SketchEdgeId> {
-            let joins = |e: &SketchEdge| (e.from == a && e.to == b) || (e.from == b && e.to == a);
-            match scan {
-                Some(list) => list
-                    .iter()
-                    .copied()
-                    .chain(
-                        report
-                            .split_edges
-                            .iter()
-                            .flat_map(|(_, f)| f.iter().copied()),
-                    )
-                    .chain(report.new_edges.iter().copied())
-                    .find(|&id| s.edges.get(id).is_some_and(joins)),
-                None => s.edges.iter().find(|(_, e)| joins(e)).map(|(id, _)| id),
-            }
-        };
         let mut retraced: Vec<(SketchVertexId, SketchVertexId)> = Vec::new();
         for w in seg_vids.windows(2) {
             let a = w[0];
@@ -4202,7 +4351,22 @@ impl Sketch {
                     point_inside_polygon(p, &ring, normal)
                         && !holes.iter().any(|h| point_inside_polygon(p, h, normal))
                 })
-        })
+        }) || old_regions
+            .iter()
+            .filter(|old| old.region.faceless)
+            .any(|old| {
+                // A loop that keeps every vertex of the old one, in
+                // order, and only gains vertices between them is that
+                // loop with an edge bent (a line ending on an arc facet
+                // adds a vertex off the chord, which can shrink the
+                // concave side), not a piece the insertion cut out of it.
+                old.region.holes == new_r.holes
+                    && cycle_extends(&old.region.outer, &new_r.outer, |p, q| {
+                        self.edges
+                            .values()
+                            .any(|e| (e.from == p && e.to == q) || (e.from == q && e.to == p))
+                    })
+            })
     }
 
     /// Compute all regions (CCW outer cycles + their CW hole cycles) from the
@@ -4766,9 +4930,16 @@ fn seg_seg_intersections_2d(
 /// its position at the grain of [`tol::POINT_MERGE`], so two points within
 /// the tolerance are in one cell or neighboring ones.
 fn vertex_cell(p: Point3) -> [i64; 3] {
-    // Clamped short of the integer range, so a neighbor of the cell a
-    // far-off coordinate falls in can still be named.
-    let cell = |x: f64| (x / tol::POINT_MERGE).round().clamp(-4.0e18, 4.0e18) as i64;
+    // Cells are twice the tolerance wide, so two points exactly the
+    // tolerance apart (even after rounding in the division) are never more
+    // than one cell apart. Clamped short of the integer range, so a
+    // neighbor of the cell a far-off coordinate falls in can still be
+    // named.
+    let cell = |x: f64| {
+        (x / (2.0 * tol::POINT_MERGE))
+            .floor()
+            .clamp(-4.0e18, 4.0e18) as i64
+    };
     [cell(p.x), cell(p.y), cell(p.z)]
 }
 
@@ -5114,6 +5285,50 @@ fn profile_check_simple(pts: &[Point3]) -> Result<(), ProfileError> {
 }
 
 // ═════════════════════════════════════════════════════════════════════ tests
+
+/// True when every vertex of `old` appears in `new` in the same cyclic
+/// order (and orientation), `new` possibly having more between them, and
+/// every old edge that gained vertices is gone (`has_edge` says whether
+/// an edge joins two vertices): it was split. An old edge that survives
+/// beside the added vertices was bypassed, which cuts a notch out of
+/// the loop.
+fn cycle_extends(
+    old: &[SketchVertexId],
+    new: &[SketchVertexId],
+    has_edge: impl Fn(SketchVertexId, SketchVertexId) -> bool,
+) -> bool {
+    if old.is_empty() || new.len() < old.len() {
+        return false;
+    }
+    let Some(start) = new.iter().position(|&v| v == old[0]) else {
+        return false;
+    };
+    let mut at = vec![0usize];
+    let mut next = 1;
+    for k in 1..new.len() {
+        if next < old.len() && new[(start + k) % new.len()] == old[next] {
+            at.push(k);
+            next += 1;
+        }
+    }
+    if next != old.len() {
+        return false;
+    }
+    for i in 0..old.len() {
+        let end = if i + 1 < old.len() {
+            at[i + 1]
+        } else {
+            new.len()
+        };
+        if end - at[i] > 1
+            && old[i] != old[(i + 1) % old.len()]
+            && has_edge(old[i], old[(i + 1) % old.len()])
+        {
+            return false;
+        }
+    }
+    true
+}
 
 #[cfg(test)]
 mod tests {

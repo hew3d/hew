@@ -499,3 +499,186 @@ describe('followMeStart — a rebate profile inside the loop at a corner (#75)',
     }
   })
 })
+
+describe('followMeStart — a corner seam where a drawn arc meets a straight', () => {
+  // The closed D from `follow_me_closed_path_seams_at_a_corner_square_to_an_arc_end`
+  // (op_specs.rs): a 120° arc of radius 2 in 12 attributed facets, closed by
+  // its plain chord. A profile on the radial plane at either arc end is square
+  // to the arc's tangent there and touches the corner the arc makes with the
+  // chord — a corner seam the kernel sweeps.
+  const END = (2 * Math.PI) / 3
+  function dPath(): PathPolyline {
+    const at = (i: number): Vec3 => {
+      const t = (END * i) / 12
+      return [2 * Math.cos(t), 2 * Math.sin(t), 0]
+    }
+    const segments: PathSegment[] = []
+    for (let i = 0; i < 12; i++) {
+      segments.push({ a: at(i), b: at(i + 1), curve: { center: [0, 0, 0], radius: 2 } })
+    }
+    segments.push({ a: at(12), b: at(0), curve: null })
+    const c = chainPath(segments)!
+    return { ...c, exact: true }
+  }
+  /** `corner_radial_profile`: radial extent [r0, r1], z in [0, 0.1]. */
+  function radial(a: number, r0: number, r1: number): { plane: PlaneDef; ring: Vec3[] } {
+    const [c, s] = [Math.cos(a), Math.sin(a)]
+    const at = (r: number, z: number): Vec3 => [r * c, r * s, z]
+    return {
+      plane: plane(at(r0, 0), [-s, c, 0]),
+      ring: [at(r0, 0), at(r0, 0.1), at(r1, 0.1), at(r1, 0)],
+    }
+  }
+
+  it('never calls a placement the kernel sweeps "refused"', () => {
+    for (const a of [0, END]) {
+      for (const [r0, r1] of [
+        [2.05, 2.2],
+        [1.85, 1.95],
+      ]) {
+        const { plane: p, ring } = radial(a, r0, r1)
+        const v = evaluateStart(dPath(), p, ring)
+        expect(v.kind, `angle ${a}, r ${r0}..${r1}: ${JSON.stringify(v)}`).not.toBe('refused')
+        expect(v.kind).not.toBe('orient')
+      }
+    }
+  })
+
+  it('never names detachment for a profile that touches the arc-end corner', () => {
+    // The kernel refuses these for the corner itself — ProfileTooWideForCorner
+    // (too deep inside) and PathTooTight (straddling) — not for detachment.
+    for (const a of [0, END]) {
+      for (const [r0, r1] of [
+        [1.8, 1.95],
+        [1.9, 2.1],
+      ]) {
+        const { plane: p, ring } = radial(a, r0, r1)
+        expect(evaluateStart(dPath(), p, ring)).not.toEqual({ kind: 'refused', reason: 'detached' })
+      }
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// APP-SPEC (lane followme) — S-F9(a): `evaluateStart(path, plane, ring)` on an
+// OPEN path refuses with reason 'last-leg-short' when the leg at the far end
+// (the end the sweep does not start from) is shorter than the profile's inner
+// extent times tan(turn/2) at the last corner — the kernel's `path_too_tight`
+// rule, same span helper as the stop snap. Without a ring it stays as before.
+// ---------------------------------------------------------------------------
+describe('followMeStart — a last leg too short for the profile (S-F9a)', () => {
+  /** (0,0,0) -> (10,0,0) -> (10,L,0), profile plane x = 0. */
+  const longL = (last: number): PathPolyline => ({
+    segments: [
+      { a: [0, 0, 0], b: [10, 0, 0], curve: null },
+      { a: [10, 0, 0], b: [10, last, 0], curve: null },
+    ],
+    closed: false,
+    exact: true,
+  })
+  /** 2 x 2 profile centered on the start: inner extent 1. */
+  const ring2: Vec3[] = [[0, -1, -1], [0, 1, -1], [0, 1, 1], [0, -1, 1]]
+  const planeX = plane([0, 0, 0], [1, 0, 0])
+  const REFUSED = { kind: 'refused', reason: 'last-leg-short' }
+
+  it('refuses a 90 degree last leg shorter than the inner extent', () => {
+    expect(evaluateStart(longL(0.5), planeX, ring2)).toEqual(REFUSED)
+    expect(evaluateStart(longL(0.99), planeX, ring2)).toEqual(REFUSED)
+  })
+
+  it('accepts one that is long enough', () => {
+    expect(evaluateStart(longL(1.01), planeX, ring2).kind).toBe('ok')
+    expect(evaluateStart(longL(5), planeX, ring2).kind).toBe('ok')
+  })
+
+  it('uses tan(turn / 2): a 45 degree bend needs 0.414 of the inner extent', () => {
+    const bend = (len: number): PathPolyline => ({
+      segments: [
+        { a: [0, 0, 0], b: [10, 0, 0], curve: null },
+        { a: [10, 0, 0], b: [10 + len * Math.SQRT1_2, len * Math.SQRT1_2, 0], curve: null },
+      ],
+      closed: false,
+      exact: true,
+    })
+    expect(evaluateStart(bend(0.40), planeX, ring2)).toEqual(REFUSED)
+    expect(evaluateStart(bend(0.43), planeX, ring2).kind).toBe('ok')
+  })
+
+  it('measures the inner extent along the turn, not the profile\'s other side', () => {
+    const wideInZ: Vec3[] = [[0, -0.1, -5], [0, 0.1, -5], [0, 0.1, 5], [0, -0.1, 5]]
+    expect(evaluateStart(longL(0.5), planeX, wideInZ).kind).toBe('ok')
+  })
+
+  it('reads the same whichever end the path was listed from', () => {
+    const rev = (p: PathPolyline): PathPolyline => ({
+      ...p,
+      segments: [...p.segments].reverse().map((s) => ({ a: s.b, b: s.a, curve: s.curve })),
+    })
+    expect(evaluateStart(rev(longL(0.5)), planeX, ring2)).toEqual(REFUSED)
+    expect(evaluateStart(rev(longL(1.01)), planeX, ring2).kind).toBe('ok')
+  })
+
+  it('has nothing to say at a straight joint, a one-leg path, or with no ring', () => {
+    const straight: PathPolyline = {
+      segments: [
+        { a: [0, 0, 0], b: [10, 0, 0], curve: null },
+        { a: [10, 0, 0], b: [10.1, 0, 0], curve: null },
+      ],
+      closed: false,
+      exact: true,
+    }
+    expect(evaluateStart(straight, planeX, ring2).kind).toBe('ok')
+    const one: PathPolyline = { segments: [{ a: [0, 0, 0], b: [0.2, 0, 0], curve: null }], closed: false, exact: true }
+    expect(evaluateStart(one, planeX, ring2).kind).toBe('ok')
+    expect(evaluateStart(longL(0.5), planeX).kind).toBe('ok')
+  })
+
+  it('says what to do in plain words', () => {
+    expect(refusalGuidance('last-leg-short' as never)).toMatch(/last (leg|segment)/i)
+    expect(refusalGuidance('last-leg-short' as never)).toMatch(/longer|lengthen|shorter|smaller/i)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// REVFIX-SPEC (lane followme) — guiding-haiku-1: the kernel measures the last
+// leg from the last REAL corner, after dropping straight vertices. A short
+// last leg after a collinear vertex is refused (path_too_tight) and so must
+// be shown blocked before the click. Rule: the leg from the last real corner
+// to the end must be at least inner extent x tan(turn / 2) there (a 2 x 2
+// profile at a 90 degree turn: 1.0).
+// ---------------------------------------------------------------------------
+describe('followMeStart — a short last leg after a straight joint (REVFIX-SPEC)', () => {
+  const ring2: Vec3[] = [[0, -1, -1], [0, 1, -1], [0, 1, 1], [0, -1, 1]]
+  const planeX = plane([0, 0, 0], [1, 0, 0])
+  const REFUSED = { kind: 'refused', reason: 'last-leg-short' }
+  /** (0,0,0) -> (10,0,0) -> (10,m,0) -> (10,e,0): a straight vertex at (10,m,0). */
+  const viaStraight = (m: number, e: number): PathPolyline => ({
+    segments: [
+      { a: [0, 0, 0], b: [10, 0, 0], curve: null },
+      { a: [10, 0, 0], b: [10, m, 0], curve: null },
+      { a: [10, m, 0], b: [10, e, 0], curve: null },
+    ],
+    closed: false,
+    exact: true,
+  })
+
+  it('is refused when the whole leg after the real corner is shorter than the span', () => {
+    // Kernel: Err(PathTooTight) for (10,0.5) -> (10,0.6): the leg is 0.6 < 1.
+    expect(evaluateStart(viaStraight(0.5, 0.6), planeX, ring2)).toEqual(REFUSED)
+    expect(evaluateStart(viaStraight(0.3, 0.99), planeX, ring2)).toEqual(REFUSED)
+  })
+
+  it('is fine when the leg after the real corner is long enough', () => {
+    // Kernel: OK for (10,0.5) -> (10,1.1).
+    expect(evaluateStart(viaStraight(0.5, 1.1), planeX, ring2).kind).toBe('ok')
+  })
+
+  it('reads the same whichever end the path was listed from', () => {
+    const rev = (p: PathPolyline): PathPolyline => ({
+      ...p,
+      segments: [...p.segments].reverse().map((s) => ({ a: s.b, b: s.a, curve: s.curve })),
+    })
+    expect(evaluateStart(rev(viaStraight(0.5, 0.6)), planeX, ring2)).toEqual(REFUSED)
+    expect(evaluateStart(rev(viaStraight(0.5, 1.1)), planeX, ring2).kind).toBe('ok')
+  })
+})

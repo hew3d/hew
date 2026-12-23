@@ -404,3 +404,161 @@ fn revolve_then_boolean_keeps_claims_and_seams() {
         "seams survive ({soft_after} of {soft_before})"
     );
 }
+
+/// A 24-facet drawn circle of radius `r` about the Z axis, with its curve
+/// attribution — the lathe path Follow Me recovers an axis from.
+fn drawn_ground_circle(r: f64) -> (Vec<Point3>, Vec<Option<CurveGeom>>) {
+    let n = 24;
+    let path = (0..n)
+        .map(|i| {
+            let a = TAU * (i as f64 + 0.5) / n as f64;
+            p3(r * trig::cos(a), r * trig::sin(a), 0.0)
+        })
+        .collect();
+    let g = CurveGeom {
+        center: p3(0.0, 0.0, 0.0),
+        radius: r,
+    };
+    (path, vec![Some(g); n])
+}
+
+/// A profile in the XZ plane from `(x, z)` corners, as `kernel::Profile`.
+fn xz_profile(pts: &[(f64, f64)]) -> kernel::Profile {
+    let ring: Vec<Point3> = pts.iter().map(|&(x, z)| p3(x, 0.0, z)).collect();
+    let plane = Plane::from_polygon(&ring).unwrap();
+    kernel::Profile::new(plane, ring, vec![]).unwrap()
+}
+
+/// The size of every edge-connected fan of faces around each vertex that
+/// has more than one — a vertex shared by two fans is a pinch, which no
+/// closed 2-manifold has.
+fn pinched_vertices(o: &Object) -> Vec<(Point3, Vec<usize>)> {
+    let mut bad = Vec::new();
+    for (v, vert) in o.vertices().iter() {
+        let out: Vec<_> = o
+            .half_edges()
+            .iter()
+            .filter(|(_, h)| h.origin == v)
+            .map(|(k, _)| k)
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut fans = Vec::new();
+        for &h in &out {
+            if seen.contains(&h) {
+                continue;
+            }
+            let (mut c, mut count) = (h, 0);
+            loop {
+                seen.insert(c);
+                count += 1;
+                let t = o.half_edges()[c].twin.expect("a watertight solid");
+                c = o.half_edges()[t].next;
+                if c == h {
+                    break;
+                }
+            }
+            fans.push(count);
+        }
+        if fans.len() > 1 {
+            bad.push((vert.position, fans));
+        }
+    }
+    bad
+}
+
+#[test]
+fn rectangle_whose_axis_side_is_split_by_a_vertex_still_lathes() {
+    // The axis side of a rectangle drawn as two segments leaves a profile
+    // vertex between two on-axis edges. It is a pole of no wall: the sweep
+    // must give the same cylinder as the rectangle drawn with one axis
+    // edge, not refuse because that vertex is left unreferenced.
+    let (path, curves) = drawn_ground_circle(2.0);
+    let plain = [(0.0, -1.0), (2.0, -1.0), (2.0, 1.0), (0.0, 1.0)];
+    let split = [(0.0, -1.0), (2.0, -1.0), (2.0, 1.0), (0.0, 1.0), (0.0, 0.0)];
+    let reference = Object::from_follow_me(&xz_profile(&plain), &path, true, &curves)
+        .expect("the plain rectangle lathes");
+    let o = Object::from_follow_me(&xz_profile(&split), &path, true, &curves)
+        .expect("a split axis side lathes like the plain rectangle");
+    assert_valid_solid(&o);
+    assert!(pinched_vertices(&o).is_empty());
+    assert!((signed_volume(&o) - signed_volume(&reference)).abs() <= 1e-9);
+
+    // Two extra vertices on the axis side, and the same through Revolve
+    // from a drawn region (the sketch keeps the split vertex).
+    let split2 = [
+        (0.0, -1.0),
+        (2.0, -1.0),
+        (2.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 0.5),
+        (0.0, -0.5),
+    ];
+    let o2 = Object::from_follow_me(&xz_profile(&split2), &path, true, &curves)
+        .expect("two split vertices on the axis side lathe too");
+    assert_valid_solid(&o2);
+    let (doc, id) = revolve_region(|sk| polygon(sk, &split), z_axis(TAU, 48))
+        .expect("Revolve of a region with a split axis side succeeds");
+    assert_valid_solid(doc.object(id).unwrap());
+}
+
+/// A profile whose axis side holds a notch: it touches the axis along two
+/// separate stretches (z 0..1 and z 2..3) and the notch between them
+/// (x up to 0.5, z 1..2) lathes into a sealed cavity inside the solid.
+const ENCLOSED_AXIS_SLOT: [(f64, f64); 8] = [
+    (0.0, 0.0),
+    (1.0, 0.0),
+    (1.0, 3.0),
+    (0.0, 3.0),
+    (0.0, 2.0),
+    (0.5, 2.0),
+    (0.5, 1.0),
+    (0.0, 1.0),
+];
+
+/// Area of the 24-sided polygon with apothem 1: the drawn circle's vertices
+/// sit half a facet off the profile plane, so the section there is mid-facet
+/// and the lathe is the circumscribed polygon, area n * tan(pi / n).
+fn facet_disc_area() -> f64 {
+    24.0 * trig::tan(PI / 24.0)
+}
+
+#[test]
+fn enclosed_axis_slot_lathes_to_one_solid_with_a_cavity() {
+    // The slot closes inside the profile, so the lathe is one solid with a
+    // sealed cavity: the same shape as a profile with a hole around the
+    // cavity. It must build, not be refused as if severed.
+    let (path, curves) = drawn_ground_circle(1.0);
+    let o = Object::from_follow_me(&xz_profile(&ENCLOSED_AXIS_SLOT), &path, true, &curves)
+        .expect("an enclosed axis slot lathes");
+    assert_valid_solid(&o);
+    assert_eq!(o.watertight(), kernel::WatertightState::Watertight);
+    assert_eq!(o.split_solids().len(), 1, "the cavity stays with its host");
+    assert!(pinched_vertices(&o).is_empty());
+    let a = facet_disc_area();
+    let want = a * 3.0 - a * 0.25 * 1.0;
+    assert!(
+        (signed_volume(&o).abs() - want).abs() <= 1e-6,
+        "volume {} is outer minus cavity {want}",
+        signed_volume(&o)
+    );
+}
+
+#[test]
+fn enclosed_axis_slot_revolves_from_a_drawn_region() {
+    // The same profile through Revolve (the 48-segment lathe of a drawn
+    // region), full turn: Ok, valid, watertight, one solid, volume of the
+    // outer cylinder minus the cavity's.
+    let (doc, id) = revolve_region(|sk| polygon(sk, &ENCLOSED_AXIS_SLOT), z_axis(TAU, 48))
+        .expect("Revolve of a region with an enclosed axis slot succeeds");
+    let o = doc.object(id).unwrap();
+    assert_valid_solid(o);
+    assert_eq!(o.watertight(), kernel::WatertightState::Watertight);
+    assert_eq!(o.split_solids().len(), 1);
+    let a = 0.5 * 48.0 * trig::sin(TAU / 48.0);
+    let want = a * 3.0 - a * 0.25 * 1.0;
+    assert!(
+        (signed_volume(o).abs() - want).abs() <= 1e-6,
+        "volume {} is outer minus cavity {want}",
+        signed_volume(o)
+    );
+}

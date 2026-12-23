@@ -19,9 +19,10 @@
  * that are actually legal starts — reproducing that exactly means
  * reproducing the whole candidate scan `followMeStart.ts` already does. For
  * an OPEN path the anchor is always exactly one of the two ends (never a
- * midpoint), so `openSeamWalk` picks between them with the same priority the
- * kernel uses (design §2a: on-plane-and-square wins outright, else the
- * nearer of the two). For a CLOSED path, `closedSeamWalk` uses the single
+ * midpoint), so `openSeamWalk` picks between them by the kernel's priority
+ * (design §2a: an end on the profile plane wins, else the square end, else
+ * the one nearer the plane; ends equally placed go to the one nearer the
+ * profile). For a CLOSED path, `closedSeamWalk` uses the single
  * nearest point on the WHOLE loop to the profile centroid — the kernel's own
  * tie-break rule, just applied without the candidate-eligibility filter —
  * which coincides with the true anchor whenever the profile is actually
@@ -97,16 +98,18 @@ function signedDistance(plane: PlaneDef, p: Vec3): number {
 // -------------------------------------------------------------------- build
 
 /** Build the seam-relative walk for `path` under `plane`, or `null` for an
- *  empty path. `profileCentroid` is only consulted for a CLOSED path (the
- *  mean of the hovered profile's own boundary vertices — the same point
- *  `FollowMeTool` already computes for its verdict badge). */
+ *  empty path. `profileCentroid` is the mean of the hovered profile's own
+ *  boundary vertices: a closed path's seam is nearest it, and it decides
+ *  between two equally placed ends of an open path. */
 export function seamWalk(
   path: PathPolyline,
   plane: PlaneDef,
   profileCentroid: Vec3,
 ): SeamWalk | null {
   if (path.segments.length === 0) return null
-  return path.closed ? closedSeamWalk(path, plane, profileCentroid) : openSeamWalk(path, plane)
+  return path.closed
+    ? closedSeamWalk(path, plane, profileCentroid)
+    : openSeamWalk(path, plane, profileCentroid)
 }
 
 function pointsToWalk(points: Vec3[]): SeamWalk {
@@ -119,7 +122,7 @@ function pointsToWalk(points: Vec3[]): SeamWalk {
   return { points, cumulative, total: acc }
 }
 
-function openSeamWalk(path: PathPolyline, plane: PlaneDef): SeamWalk {
+function openSeamWalk(path: PathPolyline, plane: PlaneDef, centroid: Vec3): SeamWalk {
   const n = plane.normal
   const m = path.segments.length
   const first = path.segments[0]
@@ -144,13 +147,19 @@ function openSeamWalk(path: PathPolyline, plane: PlaneDef): SeamWalk {
   // end the preview walks from, a best-effort choice either way.
   const firstOnPlane = fs.sd <= 1e-6
   const lastOnPlane = ls.sd <= 1e-6
-  const useFirst = firstOnPlane
-    ? true
-    : lastOnPlane
-      ? false
-      : fs.align !== ls.align
-        ? fs.align > ls.align
-        : fs.sd <= ls.sd
+  const firstSquare = fs.align >= 1 - 1e-9
+  const lastSquare = ls.align >= 1 - 1e-9
+  // The kernel's tie-break between equally placed ends: the one nearer the
+  // profile, so the path's listing order does not decide it.
+  const distSq = (p: Vec3): number => dot(sub(p, centroid), sub(p, centroid))
+  const firstNearer = distSq(first.a) <= distSq(last.b)
+  let useFirst: boolean
+  if (firstOnPlane !== lastOnPlane) useFirst = firstOnPlane
+  else if (firstSquare !== lastSquare) useFirst = firstSquare
+  else if (firstOnPlane) useFirst = firstNearer
+  else if (!firstSquare && fs.align !== ls.align) useFirst = fs.align > ls.align
+  else if (Math.abs(fs.sd - ls.sd) <= 1e-6) useFirst = firstNearer
+  else useFirst = fs.sd < ls.sd
 
   const points: Vec3[] = useFirst ? [first.a] : [last.b]
   const ordered = useFirst ? path.segments : [...path.segments].reverse()
@@ -288,4 +297,169 @@ export function subWalkTo(walk: SeamWalk, arcLen: number): Vec3[] {
 export function pointAtArcLength(walk: SeamWalk, arcLen: number): Vec3 {
   const sub_ = subWalkTo(walk, arcLen)
   return sub_[sub_.length - 1]
+}
+
+// ------------------------------------------------------------ corner snap
+
+/** A generated sweep's twist (total, radians) and end scale, as the
+ *  kernel's `SweepOptions` (defaults 0 and 1). */
+export interface SpanSweepOpts {
+  twist?: number
+  endScale?: number
+}
+
+function cross(a: Vec3, b: Vec3): Vec3 {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/** Rodrigues rotation of `p` about the line through `c` along unit `axis`
+ *  (the kernel's `station::rotate_about`). */
+function rotateAbout(p: Vec3, c: Vec3, axis: Vec3, angle: number): Vec3 {
+  const v = sub(p, c)
+  const co = Math.cos(angle)
+  const si = Math.sin(angle)
+  const r = add(add(scale(v, co), scale(cross(axis, v), si)), scale(axis, dot(axis, v) * (1 - co)))
+  return add(c, r)
+}
+
+/** The area centroid of a planar ring (fan about its first vertex), the
+ *  kernel's twist pivot (`station::area_centroid`); the first vertex for a
+ *  zero-area ring. */
+function areaCentroid(ring: readonly Vec3[]): Vec3 {
+  let n: Vec3 = [0, 0, 0]
+  for (let i = 0; i < ring.length; i++) n = add(n, cross(ring[i], ring[(i + 1) % ring.length]))
+  const o = ring[0]
+  let area = 0
+  let acc: Vec3 = [0, 0, 0]
+  for (let i = 1; i + 1 < ring.length; i++) {
+    const ar = dot(cross(sub(ring[i], o), sub(ring[i + 1], o)), n) * 0.5
+    area += ar
+    acc = add(acc, scale(add(add(o, ring[i]), ring[i + 1]), ar / 3))
+  }
+  if (!(Math.abs(area) > 1e-12)) return [o[0], o[1], o[2]]
+  return scale(acc, 1 / area)
+}
+
+/**
+ * How far past corner `corner` (a `walk.points` index) the carried profile
+ * reaches along the outgoing leg — the mirror of `ops.rs` `miter_span_at`.
+ * The ring is carried leg by leg onto each joint's bisector plane (the
+ * sweep's own transport) and the largest component along the outgoing
+ * direction is the span. Zero at a straight joint. `ring` is the profile
+ * boundary in world space.
+ *
+ * With a twist or end scale, the corner ring is turned and scaled the way
+ * the kernel builds it: by the twist and scale at the corner's arc-length
+ * fraction of `points` (the sweep's path; pass the path cut at the stop
+ * for a partial sweep), about the carried area centroid, in the section
+ * square to the incoming leg and carried back onto the miter plane. The
+ * span is never less than the untransformed carried ring's reach, which
+ * the kernel's advance check reads.
+ */
+export function miterSpanAt(
+  points: readonly Vec3[],
+  corner: number,
+  ring: readonly Vec3[],
+  opts?: SpanSweepOpts,
+): number {
+  const twist = opts?.twist ?? 0
+  const endScale = opts?.endScale ?? 1
+  const turned = (twist !== 0 || endScale !== 1) && ring.length > 0
+  let cur: Vec3[] = ring.map((v) => [v[0], v[1], v[2]] as Vec3)
+  // The pivot rides along as one more carrier (the last).
+  if (turned) cur.push(areaCentroid(ring))
+  let f = 0
+  if (turned) {
+    let total = 0
+    let atCorner = 0
+    for (let j = 0; j + 1 < points.length; j++) {
+      total += length(sub(points[j + 1], points[j]))
+      if (j + 1 === corner) atCorner = total
+    }
+    f = total > 0 ? atCorner / total : 0
+  }
+  const dirs: { j: number; d: Vec3 }[] = []
+  for (let j = 0; j <= Math.min(corner, points.length - 2); j++) {
+    const d = unit(sub(points[j + 1], points[j]))
+    if (d !== null) dirs.push({ j, d })
+  }
+  let span = 0
+  for (let w = 0; w + 1 < dirs.length; w++) {
+    const dIn = dirs[w].d
+    const { j, d: dOut } = dirs[w + 1]
+    const bis = unit(add(dIn, dOut))
+    if (bis === null) return 0
+    const denom = dot(dIn, bis)
+    if (Math.abs(denom) <= 1e-12) return 0
+    cur = cur.map((v) => add(v, scale(dIn, -dot(bis, sub(v, points[j])) / denom)))
+    if (j === corner) {
+      let placed = cur
+      if (turned) {
+        const c = cur[cur.length - 1]
+        const angle = twist * f
+        const k = 1 + (endScale - 1) * f
+        const axis = dot(bis, dIn) < 0 ? scale(bis, -1) : bis
+        placed = cur.slice(0, -1).map((p) => {
+          const square = sub(p, scale(dIn, dot(sub(p, c), dIn)))
+          let r = rotateAbout(square, c, dIn, angle)
+          r = add(c, scale(sub(r, c), k))
+          return sub(r, scale(dIn, dot(sub(r, c), axis) / dot(dIn, axis)))
+        })
+      }
+      // The kernel's advance check reads the carried ring before any turn
+      // or scale, so the span is the farther of the two reaches.
+      const carried = turned ? cur.slice(0, -1) : cur
+      span = [...placed, ...carried].reduce((m, v) => Math.max(m, dot(sub(v, points[j]), dOut)), 0)
+    }
+  }
+  return span
+}
+
+/** Merge distance below which a stop counts as sitting on a joint: the
+ *  kernel's `tol::POINT_MERGE` (1e-9) exactly, so the preview and the
+ *  "ended at the corner" note agree with the kernel's snap at every stop. */
+const JOINT_MERGE = 1e-9
+
+/** The kernel's `tol::MAKING` (0.01 mm): the slack the snap gives the miter
+ *  span, so a stop a rounding hair past it still ends at the corner. */
+const SPAN_SLACK = 1e-5
+
+/**
+ * The effective stop the kernel will build for `stopLen` — a stop that lies
+ * just past a corner, within the corner's miter span, ends AT the corner.
+ * Same rule as the kernel's snap. `walk` is the forward seam walk and `ring`
+ * the profile boundary; the result is the effective stop and the walk vertex
+ * index snapped to (`null` = unchanged). A negative stop (closed path, other
+ * direction) snaps on the reversed walk and keeps its sign. `opts` is the
+ * sweep's twist and end scale (kernel `SweepOptions`), which widen the span.
+ */
+export function snapStopToCorner(
+  walk: SeamWalk,
+  ring: readonly Vec3[],
+  stopLen: number,
+  opts?: SpanSweepOpts,
+): { stopLen: number; corner: number | null } {
+  const unchanged = { stopLen, corner: null }
+  if (!Number.isFinite(stopLen) || ring.length === 0) return unchanged
+  const w = stopLen < 0 ? reverseWalk(walk) : walk
+  const stop = Math.abs(stopLen)
+  if (stop >= w.total - JOINT_MERGE) return unchanged
+  for (let i = 0; i < w.points.length - 1; i++) {
+    const len = w.cumulative[i + 1] - w.cumulative[i]
+    if (len <= JOINT_MERGE) continue
+    if (w.cumulative[i] + len >= stop) {
+      const into = stop - w.cumulative[i]
+      if (i < 1 || into <= JOINT_MERGE || len - into <= JOINT_MERGE) return unchanged
+      // The kernel cuts the path at the stop, so a twist or end scale is
+      // spread over the cut path: measure the span on that path.
+      const q = add(w.points[i], scale(sub(w.points[i + 1], w.points[i]), into / len))
+      const cutPath = [...w.points.slice(0, i + 1), q]
+      if (into <= miterSpanAt(cutPath, i, ring, opts) + SPAN_SLACK) {
+        const snapped = w.cumulative[i]
+        return { stopLen: stopLen < 0 ? -snapped : snapped, corner: i }
+      }
+      return unchanged
+    }
+  }
+  return unchanged
 }

@@ -478,6 +478,59 @@ fn an_emptied_explode_close_names_what_it_deletes() {
     );
 }
 
+/// An ordinary (not emptied) component close takes the session's members
+/// back into the definition, so an annotation anchored to a member
+/// detaches. The close's change set names that annotation, and so do the
+/// change sets of its undo (which reattaches it) and its redo.
+#[test]
+fn an_explode_close_names_the_annotations_it_detaches() {
+    let mut doc = Document::new();
+    let m = boxed(&mut doc, 0.0);
+    let (_, instance, _) = doc.make_component(&[NodeId::Object(m)]).unwrap();
+    doc.open_explode_session(instance).unwrap();
+    let note = doc
+        .add_leader_text(
+            kernel::Anchor {
+                node: Some(NodeId::Object(m)),
+                point: Point3::new(0.5, 0.5, 0.5),
+            },
+            Vec3::new(1.0, 1.0, 1.0),
+            "member note".into(),
+        )
+        .unwrap();
+    assert_eq!(doc.annotation_detached(note), Some(false));
+
+    doc.close_explode_session().unwrap();
+    assert_eq!(doc.annotation_detached(note), Some(true));
+    let r = last(&doc);
+    assert_eq!(r.kind, ChangeKind::Commit);
+    assert!(
+        names(&r.changes.modified).contains(&EntityRef::Annotation(note)),
+        "close: {:?}",
+        r.changes
+    );
+
+    doc.undo().unwrap();
+    assert_eq!(doc.annotation_detached(note), Some(false));
+    let r = last(&doc);
+    assert_eq!(r.kind, ChangeKind::Undo);
+    assert!(
+        names(&r.changes.modified).contains(&EntityRef::Annotation(note)),
+        "undo of the close: {:?}",
+        r.changes
+    );
+
+    doc.redo().unwrap();
+    assert_eq!(doc.annotation_detached(note), Some(true));
+    let r = last(&doc);
+    assert_eq!(r.kind, ChangeKind::Redo);
+    assert!(
+        names(&r.changes.modified).contains(&EntityRef::Annotation(note)),
+        "redo of the close: {:?}",
+        r.changes
+    );
+}
+
 /// Exploding an instance inside a group rewrites the group's member list,
 /// so the group is modified.
 #[test]

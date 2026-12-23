@@ -113,15 +113,18 @@ fn measure_json(object: &Object, with_centroid: bool) -> Value {
 }
 
 /// The volume centroid by the divergence theorem: every face loop fanned
-/// into triangles, each the base of a tetrahedron to the origin, weighted
-/// by its signed volume (holes wind opposite and subtract, as in
+/// into triangles, each the base of a tetrahedron to a vertex of the
+/// solid, weighted by its signed volume (holes wind opposite and subtract, as in
 /// `Object::signed_volume`).
 fn centroid(object: &Object) -> Option<Point3> {
+    // Summed about a vertex of the solid, so a small solid far from the
+    // origin keeps its centroid.
+    let r = object.vertices().values().next()?.position;
     let mut six_v = 0.0;
     let mut acc = Vec3::new(0.0, 0.0, 0.0);
     for f in object.faces().values() {
         for l in std::iter::once(f.outer_loop).chain(f.inner_loops.iter().copied()) {
-            let p: Vec<Vec3> = object.loop_positions(l).map(|q| q.to_vec()).collect();
+            let p: Vec<Vec3> = object.loop_positions(l).map(|q| q - r).collect();
             for i in 1..p.len().saturating_sub(1) {
                 let w = p[0].dot(p[i].cross(p[i + 1]));
                 six_v += w;
@@ -131,7 +134,7 @@ fn centroid(object: &Object) -> Option<Point3> {
     }
     (six_v.abs() > f64::EPSILON).then(|| {
         let c = acc * (1.0 / (4.0 * six_v));
-        Point3::new(c.x, c.y, c.z)
+        Point3::new(r.x + c.x, r.y + c.y, r.z + c.z)
     })
 }
 

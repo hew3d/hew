@@ -1963,3 +1963,285 @@ fn an_imported_groups_drawing_resizes_and_an_imports_loose_drawing_stays() {
     assert_resize_history(&mut doc, before, "import");
     assert_eq!(doc.sketch_owner_group(loose), None, "after history");
 }
+
+/// **Undoing a group close is exact for the drawing it folded in**: the
+/// close gives the group every free line drawn while it was open (and any
+/// a mid-session ungroup released), and undoing the close must give them
+/// back their free state — they were not the group's before the close.
+/// Redo folds them in again.
+#[test]
+fn undoing_a_group_close_returns_the_drawing_it_folded_in() {
+    let mut doc = Document::new();
+    let a = box_at(&mut doc, 0.0);
+    let b = box_at(&mut doc, 3.0);
+    let (inner, _) = doc.group_nodes(&[NodeId::Object(b)]).unwrap();
+    let in_inner = drawn_line(&mut doc, 1.0);
+    doc.set_sketch_group(in_inner, Some(inner)).unwrap();
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Object(a), NodeId::Group(inner)])
+        .unwrap();
+
+    doc.open_group_session(g).unwrap();
+    let drawn = drawn_line(&mut doc, 5.0);
+    doc.ungroup(inner).unwrap();
+    assert_eq!(doc.sketch_owner_group(drawn), None);
+    assert_eq!(doc.sketch_owner_group(in_inner), None, "released");
+
+    doc.close_group_session().unwrap();
+    assert_eq!(doc.sketch_owner_group(drawn), Some(g), "folded in");
+    assert_eq!(doc.sketch_owner_group(in_inner), Some(g), "folded in");
+
+    doc.undo().unwrap();
+    assert_eq!(doc.session_stack(), vec![NodeId::Group(g)], "reopened");
+    assert_eq!(
+        doc.sketch_owner_group(drawn),
+        None,
+        "undoing the close must undo its fold of the line drawn inside"
+    );
+    assert_eq!(
+        doc.sketch_owner_group(in_inner),
+        None,
+        "undoing the close must undo its fold of the released line"
+    );
+
+    doc.redo().unwrap();
+    assert_eq!(doc.sketch_owner_group(drawn), Some(g), "redo folds again");
+    assert_eq!(doc.sketch_owner_group(in_inner), Some(g));
+}
+
+/// The user-visible consequence of an inexact close undo: a line drawn on a
+/// member's face, moved off it (freed), the group closed (the line folds
+/// in), then both steps undone. The line is the box's again and must not
+/// also be held by the group; Ungroup must then keep it, and it must save.
+#[test]
+fn a_line_returned_to_its_box_by_undo_survives_ungroup_and_save() {
+    let mut doc = Document::new();
+    let o = box_at(&mut doc, 0.0);
+    let (g, _) = doc.group_nodes(&[NodeId::Object(o)]).unwrap();
+    doc.open_group_session(g).unwrap();
+    let top = Plane::from_polygon(&[
+        Point3::new(0.0, 0.0, 1.0),
+        Point3::new(1.0, 0.0, 1.0),
+        Point3::new(0.0, 1.0, 1.0),
+    ])
+    .unwrap();
+    doc.draft(top, None, &[o], "Line", |w| {
+        w.add_segment(Point3::new(0.2, 0.2, 1.0), Point3::new(0.5, 0.5, 1.0))
+            .map(|_| ())
+    })
+    .unwrap();
+    let s = doc.object_owned_sketches(o)[0];
+    assert_eq!(doc.sketch_owner_object(s), Some(o));
+
+    // Lift the line off the face: it is released to free drawing.
+    let islands: Vec<_> = doc.sketch(s).unwrap().islands().keys().collect();
+    doc.transform_sketch_islands(
+        s,
+        &islands,
+        &kernel::Transform::translation(kernel::Vec3::new(0.0, 0.0, 0.5)),
+    )
+    .unwrap();
+    assert_eq!(doc.sketch_owner_object(s), None, "freed by the move");
+
+    doc.close_group_session().unwrap();
+    assert_eq!(doc.sketch_owner_group(s), Some(g), "folded in");
+
+    doc.undo().unwrap(); // the close
+    doc.undo().unwrap(); // the move
+    assert_eq!(doc.sketch_owner_object(s), Some(o), "the box's again");
+    assert_eq!(
+        doc.sketch_owner_group(s),
+        None,
+        "a line the box owns is not also held by the group"
+    );
+
+    doc.close_group_session().unwrap();
+    doc.ungroup(g).unwrap();
+    assert!(doc.object(o).is_some());
+    assert!(doc.sketch(s).is_some(), "Ungroup erased the box's line");
+    let reloaded = Document::load(&doc.save()).expect("reopens");
+    assert_eq!(reloaded.sketch_ids().len(), 1, "the line is in the file");
+}
+
+/// **A drawing a group holds resizes with the group's edit, whichever way
+/// the edit is entered**: every vertex of it, about the anchor, and undo
+/// and redo restore it exactly. Covered: the group's own edit (a line it
+/// holds), an outer group's edit where a member group holds the line (drawn
+/// inside it, and put there before the edit opened), and a component edit
+/// whose member group holds it.
+#[test]
+fn a_held_drawing_resizes_exactly_with_every_edit_that_entered_its_group() {
+    // The group's own edit.
+    let mut doc = Document::new();
+    let a = box_at(&mut doc, 0.0);
+    let (g, _) = doc.group_nodes(&[NodeId::Object(a)]).unwrap();
+    let held = drawn_line(&mut doc, 6.0);
+    doc.set_sketch_group(held, Some(g)).unwrap();
+    doc.open_group_session(g).unwrap();
+    resized_with_history(&mut doc, held, "own edit");
+
+    // An outer group's edit, the member group's line drawn in its edit.
+    let mut doc = Document::new();
+    let a = box_at(&mut doc, 0.0);
+    let b = box_at(&mut doc, 3.0);
+    let (h, _) = doc.group_nodes(&[NodeId::Object(a)]).unwrap();
+    doc.open_group_session(h).unwrap();
+    let drawn = drawn_line(&mut doc, 6.0);
+    doc.close_group_session().unwrap();
+    assert_eq!(doc.sketch_owner_group(drawn), Some(h));
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Group(h), NodeId::Object(b)])
+        .unwrap();
+    doc.open_group_session(g).unwrap();
+    resized_with_history(&mut doc, drawn, "member group, drawn in its edit");
+
+    // An outer group's edit, the member group's line put there beforehand.
+    let mut doc = Document::new();
+    let a = box_at(&mut doc, 0.0);
+    let b = box_at(&mut doc, 3.0);
+    let (h, _) = doc.group_nodes(&[NodeId::Object(a)]).unwrap();
+    let put = drawn_line(&mut doc, 6.0);
+    doc.set_sketch_group(put, Some(h)).unwrap();
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Group(h), NodeId::Object(b)])
+        .unwrap();
+    doc.open_group_session(g).unwrap();
+    resized_with_history(&mut doc, put, "member group, put there beforehand");
+
+    // A component edit whose member group holds the line.
+    let mut doc = Document::new();
+    let a = box_at(&mut doc, 0.0);
+    let (h, _) = doc.group_nodes(&[NodeId::Object(a)]).unwrap();
+    let held = drawn_line(&mut doc, 6.0);
+    doc.set_sketch_group(held, Some(h)).unwrap();
+    let (_, i, _) = doc.make_component(&[NodeId::Group(h)]).unwrap();
+    doc.open_explode_session(i).unwrap();
+    resized_with_history(&mut doc, held, "component edit");
+}
+
+/// Resizes the innermost frame and checks that `s` went exactly to its
+/// resized place, was reported, and that undo and redo restore it.
+fn resized_with_history(doc: &mut Document, s: kernel::SketchId, ctx: &str) {
+    let before = positions(doc, s);
+    let change = doc.rescale_session(FACTOR, anchor()).expect("rescale");
+    let after = positions(doc, s);
+    assert!(
+        resized(&before, &after),
+        "{ctx}: the held line did not resize: {before:?} -> {after:?}"
+    );
+    assert!(change.sketches_touched.contains(&s), "{ctx}: not reported");
+    doc.undo().unwrap();
+    assert_eq!(positions(doc, s), before, "{ctx}: undo");
+    doc.redo().unwrap();
+    assert_eq!(positions(doc, s), after, "{ctx}: redo");
+}
+
+/// Whether some live, shown sketch holds the segment `line(y)` draws.
+fn line_is_drawn(doc: &Document, y: f64) -> bool {
+    let (a, b) = (Point3::new(10.0, y, 0.0), Point3::new(12.0, y, 0.0));
+    let near = |u: Point3, v: Point3| (u.to_vec() - v.to_vec()).length() < 1e-9;
+    doc.sketch_ids().into_iter().any(|s| {
+        let sk = doc.sketch(s).unwrap();
+        doc.sketch_shown(s)
+            && sk.edges().values().any(|e| {
+                let (p, q) = (sk.vertices()[e.from].position, sk.vertices()[e.to].position);
+                (near(p, a) && near(q, b)) || (near(p, b) && near(q, a))
+            })
+    })
+}
+
+#[test]
+fn a_boolean_that_consumes_a_group_keeps_the_drawing_it_held() {
+    // A Boolean consumes its operands, but drawing a consumed group held
+    // is not part of any solid: like an Object's drawing, which a Boolean
+    // carries (`carry_owned_sketches`), and like an ungroup's release, it
+    // stays in the model. Deleting the group is the only thing that takes
+    // its drawing with it. Group as the first operand of a Union, as the
+    // cutter of a Subtract, and nested inside a consumed group.
+    for case in ["union", "cutter", "nested"] {
+        let mut doc = Document::new();
+        let a = box_at(&mut doc, 0.0);
+        let b = box_at(&mut doc, 3.0);
+        let c = box_at(&mut doc, 0.5);
+        let s = line(&mut doc, 0.0);
+        let (holder, consumed) = if case == "nested" {
+            let (inner, _) = doc.group_nodes(&[NodeId::Object(a)]).unwrap();
+            let (outer, _) = doc
+                .group_nodes(&[NodeId::Group(inner), NodeId::Object(b)])
+                .unwrap();
+            (inner, outer)
+        } else {
+            let (g, _) = doc
+                .group_nodes(&[NodeId::Object(a), NodeId::Object(b)])
+                .unwrap();
+            (g, g)
+        };
+        doc.set_sketch_group(s, Some(holder)).unwrap();
+        assert!(line_is_drawn(&doc, 0.0));
+        let ids_before = doc.sketch_ids();
+
+        let (x, y) = match case {
+            "cutter" => (NodeId::Object(c), NodeId::Group(consumed)),
+            _ => (NodeId::Group(consumed), NodeId::Object(c)),
+        };
+        let op = match case {
+            "cutter" => kernel::BooleanOp::Subtract,
+            _ => kernel::BooleanOp::Union,
+        };
+        doc.boolean_nodes(op, x, y)
+            .unwrap_or_else(|e| panic!("{case}: {e}"));
+        assert!(
+            line_is_drawn(&doc, 0.0),
+            "{case}: the line the group held vanished with the Boolean"
+        );
+        for sid in doc.sketch_ids() {
+            if let Some(g) = doc.sketch_owner_group(sid) {
+                assert!(
+                    doc.group_ids().contains(&g),
+                    "{case}: a live sketch is held by a consumed group"
+                );
+            }
+        }
+
+        // One undo puts the group and its drawing back exactly.
+        doc.undo().unwrap();
+        assert_eq!(doc.sketch_ids(), ids_before, "{case}");
+        assert_eq!(doc.sketch_owner_group(s), Some(holder), "{case}");
+        doc.redo().unwrap();
+        assert!(line_is_drawn(&doc, 0.0), "{case}: after redo");
+    }
+}
+
+#[test]
+fn drawing_of_a_group_consumed_mid_session_stays_with_the_open_group() {
+    // Inside a group, a Boolean that consumes a nested group releases that
+    // group's drawing into the open frame, as an ungroup there does, so the
+    // close keeps it with the group being edited.
+    let mut doc = Document::new();
+    let a = box_at(&mut doc, 0.0);
+    let c = box_at(&mut doc, 0.5);
+    let s = line(&mut doc, 0.0);
+    let (inner, _) = doc.group_nodes(&[NodeId::Object(a)]).unwrap();
+    let (outer, _) = doc
+        .group_nodes(&[NodeId::Group(inner), NodeId::Object(c)])
+        .unwrap();
+    doc.set_sketch_group(s, Some(inner)).unwrap();
+
+    doc.open_group_session(outer).unwrap();
+    doc.boolean_nodes(
+        kernel::BooleanOp::Union,
+        NodeId::Group(inner),
+        NodeId::Object(c),
+    )
+    .unwrap();
+    assert!(line_is_drawn(&doc, 0.0));
+    assert_eq!(doc.sketch_owner_group(s), None);
+    doc.close_group_session().unwrap();
+    assert!(line_is_drawn(&doc, 0.0));
+    assert_eq!(doc.sketch_owner_group(s), Some(outer));
+
+    doc.undo().unwrap();
+    doc.undo().unwrap();
+    doc.undo().unwrap();
+    assert_eq!(doc.sketch_owner_group(s), Some(inner));
+}

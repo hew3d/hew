@@ -102,7 +102,9 @@
  * partial otherwise. Typing a length and pressing Enter commits a partial
  * sweep directly, with or without a drag first — always FORWARD, regardless
  * of drag direction (see K2 below); Esc during a drag cancels back to the
- * profile stage, keeping the picked path.
+ * profile stage, keeping the picked path. Inside an unevenly scaled component
+ * instance the kernel refuses every partial sweep, dragged or typed; only the
+ * full sweep works there.
  *
  * DIRECTION-AWARE DRAG (K2). A closed loop's seam has two directions; the
  * kernel's `stop_len` accepts NEGATIVE to mean "sweep |stop| the OTHER way
@@ -143,17 +145,14 @@
  * is posed into world space the same way an un-entered instance's face
  * already was (`_faceLoopWorld`, generalized to take an explicit instance).
  *
- * Sketch-EDGE paths carry their own world coordinates for a WORLD sketch
- * (`sketch_edge_endpoints`) but that accessor explicitly REFUSES a def-owned
- * sketch (K1's fix, `component-edit-parity.md`'s "guides stay world-space in
- * v1" boundary) — there is no instance-aware sibling, and no app-side gate
- * catches this at PICK time either (edge picks were never context-gated, on
- * purpose — sketch edges carry their own coordinates regardless of context).
- * A def-owned sketch's edges therefore still ARM as a path (no highlight,
- * since the endpoint read comes back empty) but the kernel's own
- * `resolve_follow_me_path` chokepoint refuses the def-owned path sketch typed
- * at COMMIT (the same K1 fix) — safe (no wrong geometry, no crash) but not
- * yet a polished UX; a scoped gap, matching the group-birth gap below.
+ * Sketch-EDGE paths are not context-gated at PICK time. Inside a component
+ * instance a sketch-region profile with an edge path commits through
+ * `follow_me_along_edges_in_instance`, which takes a path sketch owned by
+ * the same definition and refuses any other, typed. This tool reads edge
+ * coordinates only through `sketch_edge_endpoints`, which refuses a
+ * def-owned sketch, so such a path arms with no highlight, start verdict or
+ * partial-sweep drag; the profile click sweeps it in full, and a typed
+ * length stops it short.
  *
  * A GROUP editing context is fully legal (unrelated to the above):
  * `follow_me_grouped`/the trailing `group` arg births the result inside the
@@ -203,9 +202,9 @@ import {
   type Vec3,
 } from './followMeStart'
 import { isDraftRef, resolveDraft } from './planeUnits'
-import { pickRegionAt, pickFaceAt, regionRing, ringSegments, rayAtProfile } from './profilePick'
+import { pickRegionAt, pickFaceAt, regionRing, ringSegments, rayAtProfile, facePickOccurrence } from './profilePick'
 import { pickEdgePath } from './edgePathPick'
-import { seamWalk, nearestOnWalk, subWalkTo, reverseWalk, type SeamWalk } from './followMeDrag'
+import { seamWalk, nearestOnWalk, subWalkTo, reverseWalk, snapStopToCorner, type SeamWalk } from './followMeDrag'
 
 /**
  * Twist and end scale are a Preview feature (src/preview, `follow-me-twist`).
@@ -218,6 +217,53 @@ const editBuffer = (buf: string, key: string, format: ReturnType<typeof getLengt
   TWIST ? editShapeBuffer(buf, key, format) : editLengthBuffer(buf, key, format)
 const parseToken = (buf: string): ReturnType<typeof parseShapeToken> => (TWIST ? parseShapeToken(buf) : null)
 
+/** `outer` x `inner`, both row-major 3x4 affine poses. */
+function composePose(outer: ArrayLike<number>, inner: ArrayLike<number>): number[] {
+  const out = new Array<number>(12)
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) {
+      out[r * 4 + c] =
+        outer[r * 4] * inner[c] +
+        outer[r * 4 + 1] * inner[4 + c] +
+        outer[r * 4 + 2] * inner[8 + c] +
+        (c === 3 ? outer[r * 4 + 3] : 0)
+    }
+  }
+  return out
+}
+
+/** `p` mapped by a row-major 3x4 affine pose. */
+function posePoint(pose: ArrayLike<number>, p: readonly number[]): Vec3 {
+  return [
+    pose[0] * p[0] + pose[1] * p[1] + pose[2] * p[2] + pose[3],
+    pose[4] * p[0] + pose[5] * p[1] + pose[6] * p[2] + pose[7],
+    pose[8] * p[0] + pose[9] * p[1] + pose[10] * p[2] + pose[11],
+  ]
+}
+
+/** A plane normal mapped by a pose's linear part (inverse transpose, via
+ *  the cofactors), normalized. */
+function poseNormal(pose: ArrayLike<number>, n: readonly number[]): Vec3 {
+  const a = [pose[0], pose[1], pose[2]]
+  const b = [pose[4], pose[5], pose[6]]
+  const c = [pose[8], pose[9], pose[10]]
+  const cr = (u: number[], v: number[]): number[] => [
+    u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0],
+  ]
+  // det * L^-T has rows b x c, c x a, a x b; the det's sign keeps a
+  // mirroring pose's normal on the mapped plane's same side.
+  const dot3 = (u: number[], v: readonly number[]): number => u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+  const bc = cr(b, c)
+  const sign = dot3(a, bc) < 0 ? -1 : 1
+  const m: Vec3 = [sign * dot3(bc, n), sign * dot3(cr(c, a), n), sign * dot3(cr(a, b), n)]
+  const len = Math.hypot(m[0], m[1], m[2])
+  return len > 0 ? [m[0] / len, m[1] / len, m[2] / len] : m
+}
+
+function sweepEndedAtCorner(): string {
+  return t`Sweep ended at the corner.`
+}
+
 export type PathTarget =
   | { kind: 'edges'; sketchHandle: bigint; edgeHandles: bigint[] }
   // `instance` is `undefined` for a plain, top-level (or group-member) face —
@@ -227,7 +273,15 @@ export type PathTarget =
   // (which takes the instance handle too, and poses the loop into world space
   // kernel-side) can sweep AS A PATH — never as a PROFILE, which has no
   // instance-aware entry point at all.
-  | { kind: 'face'; objectHandle: bigint; faceHandle: bigint; instance: bigint | undefined }
+  // `occurrence` says which placement of the member inside `instance` was
+  // picked (hidden ones counted); undefined for a world face.
+  | {
+      kind: 'face'
+      objectHandle: bigint
+      faceHandle: bigint
+      instance: bigint | undefined
+      occurrence: number | undefined
+    }
 
 /** A solid face picked as the PROFILE (design §3a) — a plain, non-instanced
  *  object OUTSIDE any instance context, or a definition MEMBER while editing
@@ -291,7 +345,11 @@ interface DraggingStage {
   pathSource: PathSource
   sketchHandle: bigint
   regionHandle: bigint
+  /** The world ray of the press that picked the profile region. */
+  pickRay: Ray
   walk: SeamWalk
+  /** The profile's boundary, for the corner snap of a stop near a corner. */
+  ring: Vec3[]
   /** `walk` re-oriented to run the OTHER way from the seam (K2 —
    *  `followMeDrag.reverseWalk`), built once at arm time; non-null only for
    *  a CLOSED path (`closed`) — an open path has no "other way" to walk
@@ -564,7 +622,7 @@ export class FollowMeTool implements Tool {
   /** The region currently under the cursor at the profile stage (or null),
    *  kept live so typing a length + Enter can commit a partial sweep against
    *  it WITHOUT requiring a drag to have armed first (E4). */
-  private hoveredRegion: { sketchHandle: bigint; regionHandle: bigint } | null = null
+  private hoveredRegion: { sketchHandle: bigint; regionHandle: bigint; pickRay: Ray } | null = null
   /** The eligible solid face currently under the cursor at the profile stage,
    *  when no sketch region is hit (design §3a's fallback profile) — drives
    *  the hover highlight and status hint. Only ever set while `pathSource`
@@ -727,6 +785,10 @@ export class FollowMeTool implements Tool {
       return t`Click the path to follow — a drawn line or curve, or a solid face to run around.`
     }
     if (this.stage.kind === 'dragging') {
+      const { walk, ring, liveLen } = this.stage
+      if (snapStopToCorner(walk, ring, this._clampedDragLen(liveLen), this.opts).corner !== null) {
+        return sweepEndedAtCorner()
+      }
       return t`Drag along the path for a partial sweep, or type a length — release to commit. Esc backs up.`
     }
     // A predicted verdict outranks the generic stage copy: the whole point of
@@ -1144,7 +1206,7 @@ export class FollowMeTool implements Tool {
     if (regionHit === null) {
       const faceHit = pickFaceAt(this.wasmScene, ray)
       if (faceHit === null) return
-      const { objectHandle: object, faceHandle: face, instance } = faceHit
+      const { objectHandle: object, faceHandle: face, instance, occurrence } = faceHit
       if (this.stage.pathSource === 'preselection') {
         // Same frame guard as the path stage: a stale-preselection recovery
         // must not adopt an instanced/in-context face the sweep can't place.
@@ -1156,7 +1218,7 @@ export class FollowMeTool implements Tool {
         }
         // The recovered face is now a deliberate pick — mark it in-tool so a
         // further stray graze can't re-target it in turn.
-        const path: PathTarget = { kind: 'face', objectHandle: object, faceHandle: face, instance }
+        const path: PathTarget = { kind: 'face', objectHandle: object, faceHandle: face, instance, occurrence }
         this.stage = { kind: 'pick-profile', path, pathSource: 'in-tool' }
         this._highlightPath(path)
         return
@@ -1207,7 +1269,7 @@ export class FollowMeTool implements Tool {
    */
   onPointerUp(_snap: Snap | null, ray: Ray): void {
     if (this.stage.kind !== 'dragging') return
-    const { path, sketchHandle, regionHandle, walk, armLen } = this.stage
+    const { path, pathSource, sketchHandle, regionHandle, pickRay, walk, armLen } = this.stage
     const { arcLen: rawU } = nearestOnWalk(walk, ray.origin, ray.direction)
     // Same signed accumulator as every `onPointerMove` frame (K2) — the
     // release is just one more sample of the same drag history, not a
@@ -1217,10 +1279,46 @@ export class FollowMeTool implements Tool {
     // unclamped while only the value sent onward is bounded.
     const signedLen = this._clampedDragLen(this._advanceDragLen(rawU))
     const stopLen = Math.abs(signedLen - armLen) < MIN_PARTIAL_SWEEP_LEN ? undefined : signedLen
+    if (this._releaseOnRed(sketchHandle, this.stage.ring, stopLen, walk.total, path, pathSource, pickRay)) return
     // The Viewport reads the real release event's Ctrl/Cmd state into
     // `_mergeModifier` immediately before calling this (see its doc) — a
     // fresh, commit-time read, not whatever was held at the arming press.
-    this._commit(path, sketchHandle, regionHandle, stopLen, this._mergeModifier)
+    this._commit(path, sketchHandle, regionHandle, pickRay, stopLen, this._mergeModifier)
+  }
+
+  /**
+   * A release on a red start verdict does nothing. The verdict is recomputed
+   * here, for the region that was pressed (a tap with no hover has none
+   * stored). Gated: `detached` (the kernel refuses every stop) and
+   * `last-leg-short` for a full-length release only (every shorter stop
+   * builds). `corner-overhang` is not gated: its verdict does not yet agree
+   * with the kernel on every placement. Nothing is committed, no toast shows,
+   * and the tool goes back to the profile stage with the red outline and its
+   * reason restored. Typed lengths never come through here. Returns true when
+   * the release was swallowed.
+   */
+  private _releaseOnRed(
+    sketchHandle: bigint,
+    ring: readonly Vec3[],
+    stopLen: number | undefined,
+    total: number | null,
+    path: PathTarget,
+    pathSource: PathSource,
+    pickRay: Ray,
+  ): boolean {
+    const verdict = this._startVerdict(sketchHandle, ring)
+    if (verdict.kind !== 'refused') return false
+    const fullLength = stopLen === undefined || total === null || stopLen >= total - 1e-9
+    const gated =
+      verdict.reason === 'detached' || (verdict.reason === 'last-leg-short' && fullLength)
+    if (!gated) return false
+    this.stage = { kind: 'pick-profile', path, pathSource }
+    this._clearDragPreview()
+    this.typed = ''
+    this.onMeasurementCb('')
+    this.profileHoverKey = null
+    this._hoverProfile(pickRay)
+    return true
   }
 
   /**
@@ -1244,7 +1342,12 @@ export class FollowMeTool implements Tool {
       // No drag preview possible — commit outright, exactly as a plain click
       // would. `_mergeModifier` was just set by the Viewport from this same
       // press event (see its doc), so this is still a live, commit-time read.
-      this._commit(path, sketchHandle, regionHandle, undefined, this._mergeModifier)
+      if (
+        this._releaseOnRed(sketchHandle, this._profileRing(sketchHandle, regionHandle), undefined, null, path, pathSource, ray)
+      ) {
+        return
+      }
+      this._commit(path, sketchHandle, regionHandle, ray, undefined, this._mergeModifier)
       return
     }
     const { arcLen } = nearestOnWalk(walk, ray.origin, ray.direction)
@@ -1256,7 +1359,9 @@ export class FollowMeTool implements Tool {
       pathSource,
       sketchHandle,
       regionHandle,
+      pickRay: ray,
       walk,
+      ring: this._profileRing(sketchHandle, regionHandle),
       reverse: closed ? reverseWalk(walk) : null,
       closed,
       armLen: arcLen,
@@ -1271,16 +1376,47 @@ export class FollowMeTool implements Tool {
     this._reportDragMeasurement(arcLen)
   }
 
+  /** The active instance's pose, or null outside one (or unreadable). */
+  private _profilePose(): ArrayLike<number> | null {
+    const instance = this._activeInstance
+    if (instance === null) return null
+    try {
+      const pose = this.wasmScene.instance_pose(instance)
+      return pose !== undefined && pose.length >= 12 ? pose : null
+    } catch {
+      return null // a stale instance mid-query: nothing to pose by
+    }
+  }
+
+  /** A profile region's boundary in the world frame the path walk uses. A
+   *  definition-owned region reads back in definition coordinates, so inside
+   *  an instance it is posed like `_faceLoopWorld` poses a member face. */
+  private _profileRing(sketchHandle: bigint, regionHandle: bigint): Vec3[] {
+    const ring = regionRing(this.wasmScene, sketchHandle, regionHandle)
+    const pose = this._profilePose()
+    return pose === null ? ring : ring.map((p) => posePoint(pose, p))
+  }
+
+  /** A profile sketch's plane in the world frame (see `_profileRing`). */
+  private _profilePlane(sketchHandle: bigint): PlaneDef | null {
+    const pl = this.wasmScene.sketch_plane(sketchHandle)
+    if (pl === undefined || pl.length < 6) return null
+    const point: Vec3 = [pl[0], pl[1], pl[2]]
+    const normal: Vec3 = [pl[3], pl[4], pl[5]]
+    const pose = this._profilePose()
+    if (pose === null) return { point, normal }
+    return { point: posePoint(pose, point), normal: poseNormal(pose, normal) }
+  }
+
   /** The seam-relative arc-length walk for a profile region — see
    *  `followMeDrag.ts` for what this approximates and why. Null when the
    *  path can't be chained or the plane/boundary can't be read. */
   private _buildWalk(sketchHandle: bigint, regionHandle: bigint): SeamWalk | null {
     if (this.pathPoly === null) return null
     try {
-      const pl = this.wasmScene.sketch_plane(sketchHandle)
-      if (pl === undefined || pl.length < 6) return null
-      const plane: PlaneDef = { point: [pl[0], pl[1], pl[2]], normal: [pl[3], pl[4], pl[5]] }
-      const loop = this.wasmScene.region_boundary(sketchHandle, regionHandle)
+      const plane = this._profilePlane(sketchHandle)
+      if (plane === null) return null
+      const loop = this._profileRing(sketchHandle, regionHandle).flat()
       if (loop.length < 9) return null
       const centroid = _centroidOfFlat(loop)
       return seamWalk(this.pathPoly, plane, centroid)
@@ -1444,6 +1580,7 @@ export class FollowMeTool implements Tool {
           this.stage.path,
           this.stage.sketchHandle,
           this.stage.regionHandle,
+          this.stage.pickRay,
           stopLen,
           merge,
         )
@@ -1458,6 +1595,7 @@ export class FollowMeTool implements Tool {
           this.stage.path,
           this.hoveredRegion.sketchHandle,
           this.hoveredRegion.regionHandle,
+          this.hoveredRegion.pickRay,
           stopLen,
           merge,
         )
@@ -1654,17 +1792,19 @@ export class FollowMeTool implements Tool {
       let object: bigint
       let face: bigint
       let instance: bigint | undefined
+      let occurrence: number | undefined
       try {
         object = facePick.object()
         face = facePick.face()
         instance = facePick.instance()
+        occurrence = instance === undefined ? undefined : facePickOccurrence(facePick)
       } finally {
         facePick.free()
       }
       if (!this._faceFollowable(object, instance, false)) {
         return { kind: 'ineligible-face', message: this._ineligibleFaceHint(instance, false) }
       }
-      return { kind: 'target', path: { kind: 'face', objectHandle: object, faceHandle: face, instance } }
+      return { kind: 'target', path: { kind: 'face', objectHandle: object, faceHandle: face, instance, occurrence } }
     }
     return { kind: 'none' }
   }
@@ -1686,6 +1826,7 @@ export class FollowMeTool implements Tool {
     path: PathTarget,
     sketchHandle: bigint,
     regionHandle: bigint,
+    pickRay: Ray,
     stopLen?: number,
     merge = false,
   ): void {
@@ -1696,17 +1837,28 @@ export class FollowMeTool implements Tool {
     const opts = { ...this.opts }
     // A retype replays the sweep after an undo, which re-keys the profile's
     // handles: find the same profile again by looking at it, not by handle.
-    const lookRay = this._profileRay(sketchHandle, regionHandle)
+    // A definition-owned region reads back in definition coordinates, so
+    // inside an instance the world ray that picked it is the one to repeat.
+    const activeInstance = this._activeInstance
+    const lookRay = activeInstance !== null ? pickRay : this._profileRay(sketchHandle, regionHandle)
     const replay = (o: SweepOpts, merged: boolean): bigint => {
-      const hit = lookRay === null ? null : pickRegionAt(this.wasmScene, lookRay, null)
+      const hit = lookRay === null ? null : pickRegionAt(this.wasmScene, lookRay, activeInstance)
       return this._invokeFollowMe(
         path, hit?.sketchHandle ?? sketchHandle, hit?.regionHandle ?? regionHandle, stopLen, merged, o,
       )
+    }
+    // Read before the commit consumes the profile and the path is cleared.
+    const endsAtCorner = this._stopSnapsToCorner(sketchHandle, regionHandle, stopLen)
+    const sayCorner = (): void => {
+      if (!endsAtCorner) return
+      this.note = sweepEndedAtCorner()
+      this.noteRay = this.lastMoveRay
     }
     try {
       this._guardClosedPath(path, stopLen, opts)
       const objectId = this._invokeFollowMe(path, sketchHandle, regionHandle, stopLen, merge, opts)
       this._finishCommit(objectId, { invoke: (o) => replay(o, merge), opts })
+      sayCorner()
     } catch (err) {
       // MERGE FALLBACK (K4): a corner/edge-only contact refuses the MERGE
       // itself (`DegenerateContact` — the boolean step found no real
@@ -1740,6 +1892,7 @@ export class FollowMeTool implements Tool {
         try {
           const objectId = this._invokeFollowMe(path, sketchHandle, regionHandle, stopLen, false, opts)
           this._finishCommit(objectId, { invoke: (o) => replay(o, false), opts })
+          sayCorner()
           this.onToast(
             code === 'DegenerateContact'
               ? t`The profile only touches the solid at an edge or corner — left as a separate object.`
@@ -1763,11 +1916,25 @@ export class FollowMeTool implements Tool {
     }
   }
 
-  /** A ray looking at the profile region from its plane's normal side, kept
-   *  to find the region again after an undo re-keys its handle. Null for a
-   *  stale region or a def-owned one (instance contexts replay by handle). */
+  /** Whether `stopLen` falls inside a corner's miter span, so the kernel
+   *  ends the sweep at the corner (the same rule, mirrored in
+   *  `followMeDrag.snapStopToCorner`). False for a full sweep. */
+  private _stopSnapsToCorner(sketchHandle: bigint, regionHandle: bigint, stopLen: number | undefined): boolean {
+    if (stopLen === undefined) return false
+    try {
+      const walk = this._buildWalk(sketchHandle, regionHandle)
+      if (walk === null) return false
+      const ring = this._profileRing(sketchHandle, regionHandle)
+      return snapStopToCorner(walk, ring, stopLen, this.opts).corner !== null
+    } catch {
+      return false
+    }
+  }
+
+  /** A ray looking at a world profile region from its plane's normal side,
+   *  kept to find the region again after an undo re-keys its handle. Null for
+   *  a stale region. */
   private _profileRay(sketchHandle: bigint, regionHandle: bigint): Ray | null {
-    if (this._activeInstance !== null) return null
     try {
       const ring = regionRing(this.wasmScene, sketchHandle, regionHandle)
       const pl = this.wasmScene.sketch_plane(sketchHandle)
@@ -1830,7 +1997,21 @@ export class FollowMeTool implements Tool {
   ): bigint {
     const plain = isDefaultSweepOpts(opts)
     const { twist, endScale, stations } = opts
+    const activeInstance = this._activeInstance
     if (path.kind === 'edges') {
+      if (activeInstance !== null) {
+        // Inside a component instance the profile region is owned by the
+        // definition, which only the `_in_instance` family accepts.
+        const edges = new BigUint64Array(path.edgeHandles)
+        return plain
+          ? this.wasmScene.follow_me_along_edges_in_instance(
+              activeInstance, sketchHandle, regionHandle, path.sketchHandle, edges, stopLen,
+            )
+          : this.wasmScene.follow_me_along_edges_in_instance_with(
+              activeInstance, sketchHandle, regionHandle, path.sketchHandle, edges, stopLen,
+              twist, endScale, stations,
+            )
+      }
       return plain
         ? this.wasmScene.follow_me_along_edges(
             sketchHandle,
@@ -1852,7 +2033,6 @@ export class FollowMeTool implements Tool {
             stations,
           )
     }
-    const activeInstance = this._activeInstance
     if (activeInstance !== null) {
       // Editing INSIDE a component instance's own definition (component-
       // edit-parity.md phase A2): `_faceFollowable` already scoped the path
@@ -1882,7 +2062,9 @@ export class FollowMeTool implements Tool {
     if (path.instance !== undefined) {
       // No group-birth surface on the instance-face entry point — always
       // top-level, regardless of `_activeGroup` (the kernel scoped it that
-      // way; see the field doc).
+      // way; see the field doc). The picked placement rides along; a pick
+      // that cannot name one sends nothing and the kernel's own rule applies.
+      const occ: [number] | [] = path.occurrence === undefined ? [] : [path.occurrence]
       return plain
         ? this.wasmScene.follow_me_around_instance_face(
             sketchHandle,
@@ -1891,6 +2073,7 @@ export class FollowMeTool implements Tool {
             path.objectHandle,
             path.faceHandle,
             stopLen,
+            ...occ,
           )
         : this.wasmScene.follow_me_around_instance_face_with(
             sketchHandle,
@@ -1902,6 +2085,7 @@ export class FollowMeTool implements Tool {
             twist,
             endScale,
             stations,
+            ...occ,
           )
     }
     if (merge) {
@@ -2080,6 +2264,23 @@ export class FollowMeTool implements Tool {
     if (stopLen !== undefined && stopLen < 0 && code === 'PathTooTight') {
       return t`This path can't be swept in reverse from here — it either only closes going one direction, or bends too tightly to walk backward. Drag forward instead, or start the profile somewhere with more room to reverse.`
     }
+    // The shared copy suggests dragging; a drag sends the same partial
+    // length here and is refused the same way.
+    if (code === 'AmbiguousInstanceScale') {
+      return t`This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Click the profile to sweep the whole path instead.`
+    }
+    // Through an instance entered from outside, a face pick always carries
+    // its occurrence, so an unknown object whose face still reads back is a
+    // stale pick: the component's placements changed since the click.
+    if (
+      code === 'UnknownObject' &&
+      path.kind === 'face' &&
+      path.instance !== undefined &&
+      this._activeInstance === null &&
+      this._faceStillReads(path.objectHandle, path.faceHandle)
+    ) {
+      return t`That component changed after you picked the face. Pick the face again.`
+    }
     if (path.kind === 'face') {
       if (code === 'ProfileNotPerpendicular') {
         return t`That face is parallel to the profile — pick the flat face the profile stands across, not one it runs along.`
@@ -2089,6 +2290,15 @@ export class FollowMeTool implements Tool {
       }
     }
     return kernelErrorMessage(code ?? 'Unknown', rawMsg)
+  }
+
+  /** Whether the face's boundary can still be read (false once it is gone). */
+  private _faceStillReads(object: bigint, face: bigint): boolean {
+    try {
+      return this.wasmScene.face_boundary(object, face).length > 0
+    } catch {
+      return false
+    }
   }
 
   /** Toast a path-stage miss once per run of empty clicks (anti-spam). */
@@ -2161,7 +2371,7 @@ export class FollowMeTool implements Tool {
     this.hoveredProfileFace = null
     // Kept live even when the region is unchanged (below), so a typed
     // Enter can commit against it at any moment (E4).
-    this.hoveredRegion = { sketchHandle, regionHandle }
+    this.hoveredRegion = { sketchHandle, regionHandle, pickRay: ray }
     const key = `region:${sketchHandle}:${regionHandle}`
     if (key === this.profileHoverKey) return // same region — verdict still current
     this.profileHoverKey = key
@@ -2171,7 +2381,7 @@ export class FollowMeTool implements Tool {
     // profile geometry to judge, not just its plane (see followMeStart.ts).
     // A stale region yields no ring; the verdict below degrades gracefully
     // (a corner placement reads 'unknown' without ring data).
-    const ring: Vec3[] = regionRing(this.wasmScene, sketchHandle, regionHandle)
+    const ring: Vec3[] = this._profileRing(sketchHandle, regionHandle)
     this.profileVerdict = this._startVerdict(sketchHandle, ring)
 
     const points = ringSegments(ring)
@@ -2303,12 +2513,8 @@ export class FollowMeTool implements Tool {
   private _startVerdict(profileSketch: bigint, ring: readonly Vec3[]): StartVerdict {
     if (this.pathPoly === null) return { kind: 'unknown' }
     try {
-      const pl = this.wasmScene.sketch_plane(profileSketch)
-      if (pl === undefined || pl.length < 6) return { kind: 'unknown' }
-      const plane: PlaneDef = {
-        point: [pl[0], pl[1], pl[2]],
-        normal: [pl[3], pl[4], pl[5]],
-      }
+      const plane = this._profilePlane(profileSketch)
+      if (plane === null) return { kind: 'unknown' }
       return evaluateStart(this.pathPoly, plane, ring)
     } catch {
       return { kind: 'unknown' }
@@ -2369,7 +2575,7 @@ export class FollowMeTool implements Tool {
         this.pathPoly = { ...chained, exact: true }
         return
       }
-      const loop = this._faceLoopWorld(path.objectHandle, path.faceHandle, path.instance)
+      const loop = this._faceLoopWorld(path.objectHandle, path.faceHandle, path.instance, path.occurrence)
       if (loop.length < 9) return
       const segments: PathSegment[] = []
       for (let i = 0; i < loop.length; i += 3) {
@@ -2480,9 +2686,12 @@ export class FollowMeTool implements Tool {
   private _drawDragPreview(signedLen: number): void {
     if (this.stage.kind !== 'dragging') return
     this._clearDragPreview()
-    const { walk, reverse } = this.stage
+    const { walk, reverse, ring } = this.stage
+    // A stop inside a corner's miter span ends AT the corner: draw the
+    // sweep the kernel will build, not the cursor.
+    const shown = snapStopToCorner(walk, ring, signedLen, this.opts).stopLen
     const sub =
-      signedLen < 0 && reverse !== null ? subWalkTo(reverse, -signedLen) : subWalkTo(walk, signedLen)
+      shown < 0 && reverse !== null ? subWalkTo(reverse, -shown) : subWalkTo(walk, shown)
     const points: number[] = []
     for (let i = 0; i < sub.length - 1; i++) {
       const a = sub[i]
@@ -2573,7 +2782,7 @@ export class FollowMeTool implements Tool {
         const key = `edges:${path.sketchHandle}:${[...path.edgeHandles].sort().join(',')}`
         return { key, points }
       }
-      const loop = this._faceLoopWorld(path.objectHandle, path.faceHandle, path.instance)
+      const loop = this._faceLoopWorld(path.objectHandle, path.faceHandle, path.instance, path.occurrence)
       for (let i = 0; i < loop.length; i += 3) {
         const j = (i + 3) % loop.length
         points.push(loop[i], loop[i + 1], loop[i + 2], loop[j], loop[j + 1], loop[j + 2])
@@ -2581,7 +2790,7 @@ export class FollowMeTool implements Tool {
       // The instance is part of the key so a definition's several placements
       // — each posing the same face loop to a DIFFERENT world position —
       // never collide on one cached highlight.
-      const at = path.instance === undefined ? 'world' : path.instance.toString()
+      const at = path.instance === undefined ? 'world' : `${path.instance}#${path.occurrence ?? ''}`
       return { key: `face:${path.objectHandle}:${path.faceHandle}:${at}`, points }
     } catch {
       return { key: 'stale', points: [] }
@@ -2603,11 +2812,26 @@ export class FollowMeTool implements Tool {
     objectHandle: bigint,
     faceHandle: bigint,
     instance: bigint | undefined,
+    occurrence?: number,
   ): number[] {
     const loop = this.wasmScene.face_boundary(objectHandle, faceHandle)
     if (instance === undefined) return Array.from(loop)
-    const pose = this.wasmScene.instance_pose(instance)
+    let pose: ArrayLike<number> | undefined = this.wasmScene.instance_pose(instance)
     if (pose === undefined || pose.length < 12) return []
+    if (occurrence !== undefined) {
+      // A nested placement: the member's own def-local pose sits between the
+      // instance and the face. The occurrence counts per member over the
+      // full expanded list, hidden entries included (the picker's own count).
+      const members = this.wasmScene.instance_expanded_members(instance)
+      const locals = this.wasmScene.instance_expanded_local_poses(instance)
+      let seen = 0
+      for (let k = 0; k < members.length; k++) {
+        if (members[k] !== objectHandle) continue
+        if (seen++ !== occurrence) continue
+        if (locals.length >= (k + 1) * 12) pose = composePose(pose, locals.subarray(k * 12, k * 12 + 12))
+        break
+      }
+    }
     const out: number[] = []
     for (let i = 0; i < loop.length; i += 3) {
       const x = loop[i]

@@ -51,7 +51,8 @@ use crate::sketch::Profile;
 use crate::surface::kept_claim;
 use crate::tol;
 use crate::topo::{
-    AttrSlot, Edge, Face, HalfEdge, Loop, LoopKind, Object, SurfaceRef, Vertex, WatertightState,
+    AttrSlot, BlendId, Edge, Face, HalfEdge, Loop, LoopKind, Object, SurfaceRef, Vertex,
+    WatertightState,
 };
 use crate::transform::{Transform, TransformError};
 use crate::trig;
@@ -1263,7 +1264,8 @@ impl Object {
         transform: &Transform,
         reopen_check: bool,
     ) -> Result<Vec<Plane>, TransformError> {
-        // `inverse()` fails iff the linear part is singular. A negative
+        // `inverse()` fails when the linear part is singular or any entry of
+        // the pose or its inverse is not finite. A negative
         // determinant is accepted: `apply_transform` turns the faces over.
         transform.inverse()?;
         let reflects = transform.determinant() < 0.0;
@@ -1475,9 +1477,14 @@ impl Object {
     }
 
     /// Forgets material `id` wherever a blend record carries it (the face
-    /// comes back unpainted): how many record faces changed.
-    pub(crate) fn clear_blend_record_material(&mut self, id: MaterialId) -> usize {
-        let mut n = 0;
+    /// comes back unpainted): the slots cleared, as (blend, index into the
+    /// record's consumed faces, back paint), so a replay can put them back
+    /// with [`Object::set_blend_record_material`].
+    pub(crate) fn clear_blend_record_material(
+        &mut self,
+        id: MaterialId,
+    ) -> Vec<(BlendId, usize, bool)> {
+        let mut cleared = Vec::new();
         // The record table is copy-on-write: write it only when some record
         // carries `id`.
         let carries = self.blend_records.values().any(|r| {
@@ -1486,21 +1493,50 @@ impl Object {
                 .any(|f| f.attrs.material == Some(id) || f.attrs.back_material == Some(id))
         });
         if !carries {
-            return 0;
+            return cleared;
         }
-        for rec in self.blend_records.values_mut() {
-            for face in &mut rec.consumed {
+        for (&blend, rec) in self.blend_records.iter_mut() {
+            for (i, face) in rec.consumed.iter_mut().enumerate() {
                 if face.attrs.material == Some(id) {
                     face.attrs.material = None;
-                    n += 1;
+                    cleared.push((blend, i, false));
                 }
                 if face.attrs.back_material == Some(id) {
                     face.attrs.back_material = None;
-                    n += 1;
+                    cleared.push((blend, i, true));
                 }
             }
         }
-        n
+        cleared
+    }
+
+    /// Sets the paint of one blend-record slot (the replay of
+    /// [`Object::clear_blend_record_material`]); a slot that no longer
+    /// exists is skipped.
+    pub(crate) fn set_blend_record_material(
+        &mut self,
+        slot: (BlendId, usize, bool),
+        material: Option<MaterialId>,
+    ) {
+        let (blend, i, back) = slot;
+        if !self
+            .blend_records
+            .get(&blend)
+            .is_some_and(|r| i < r.consumed.len())
+        {
+            return;
+        }
+        if let Some(face) = self
+            .blend_records
+            .get_mut(&blend)
+            .and_then(|r| r.consumed.get_mut(i))
+        {
+            if back {
+                face.attrs.back_material = material;
+            } else {
+                face.attrs.material = material;
+            }
+        }
     }
 
     /// The birth of every solid: sweeps a closed [`Profile`] by `distance`
@@ -1916,7 +1952,8 @@ impl Object {
     /// §10a) — an open path has one direction from its seam and refuses,
     /// and a corner seam closes in one direction only and refuses through
     /// the anchor ladder. A stop of nothing at all
-    /// (`<= POINT_MERGE`) is [`FollowMeError::EmptyPath`]. A pole-closing
+    /// (`<= POINT_MERGE`) is [`FollowMeError::EmptyPath`], and a NaN stop
+    /// is [`FollowMeError::SweepDegenerate`]. A pole-closing
     /// lathe (a profile touching its revolution axis) cannot be cut open
     /// — the poles exist only in the closed revolution — and refuses
     /// [`FollowMeError::PartialSweepOnPole`].
@@ -2029,11 +2066,40 @@ impl Object {
             // surfaces if every rung refuses.
             let mut first_err = None;
             for skip in 0..64usize {
+                // A partial sweep checks only the walk up to its stop, so a
+                // farther crossing can pass that check while the profile's
+                // ring sits on the far side of a corner the walk never
+                // reaches. Past the first rung, a partial sweep is taken only
+                // where the same rung's whole sweep also clears the fold
+                // checks; otherwise the rung refuses like a folding one.
+                if skip > 0
+                    && stop_len.is_some()
+                    && let Err(
+                        e @ (FollowMeError::PathTooTight
+                        | FollowMeError::ProfileTooWideForCorner
+                        | FollowMeError::PathReverses),
+                    ) = Self::from_follow_me_impl(
+                        profile,
+                        path,
+                        closed,
+                        path_curves,
+                        None,
+                        stop_len,
+                        skip,
+                        opts,
+                    )
+                {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                    continue;
+                }
                 match Self::from_follow_me_impl(
                     profile,
                     path,
                     closed,
                     path_curves,
+                    stop_len,
                     stop_len,
                     skip,
                     opts,
@@ -2063,16 +2129,37 @@ impl Object {
                 };
                 ladder(&oriented)
             }
+            // A whole closed sweep does not depend on where its seam sits.
+            // A profile on a tangent joint whose ring straddles the joint
+            // plane folds at either corner seam there; carried along the
+            // adjacent straight to the straight's midpoint, the same section
+            // seams mid-run and sweeps the same solid.
+            Err(
+                e @ (FollowMeError::PathTooTight
+                | FollowMeError::ProfileTooWideForCorner
+                | FollowMeError::PathReverses),
+            ) if closed && stop_len.is_none() => {
+                match carry_off_tangent_joint(profile, path, path_curves) {
+                    Some(carried) => ladder(&carried).map_err(|_| e),
+                    None => Err(e),
+                }
+            }
             r => r,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn from_follow_me_impl(
         profile: &Profile,
         path: &[Point3],
         closed: bool,
         path_curves: &[Option<crate::sketch::CurveGeom>],
         stop_len: Option<f64>,
+        // The stop the closed-seam ranking reads (see the tangent-joint
+        // preference below). Equal to `stop_len` except for the ladder's
+        // whole-sweep check of a partial sweep's rung, which must rank the
+        // candidates exactly as the partial sweep itself does.
+        rank_stop: Option<f64>,
         skip_anchors: usize,
         opts: &SweepOptions,
     ) -> Result<Object, FollowMeError> {
@@ -2090,6 +2177,12 @@ impl Object {
             {
                 return Err(FollowMeError::SweepDegenerate);
             }
+        }
+        // A NaN stop is no length at all: every comparison the truncation
+        // makes is false for it, so it is refused here, like a non-finite
+        // twist or scale. Infinite stops keep their documented meaning.
+        if stop_len.is_some_and(f64::is_nan) {
+            return Err(FollowMeError::SweepDegenerate);
         }
         // A NEGATIVE stop (design §10a) sweeps |stop| the OTHER way from
         // the seam — the closed-loop drag direction. An open path has one
@@ -2169,6 +2262,7 @@ impl Object {
         let (pts, band_curves): (Vec<Point3>, Vec<Option<crate::sketch::CurveGeom>>) = if closed {
             let m = path.len();
             /// Where the seam sits on the rotated path.
+            #[derive(Clone, Copy)]
             enum Anchor {
                 /// Split segment `k` at this crossing point: the seam sits
                 /// mid-run and the two collinear halves share the profile
@@ -2218,8 +2312,25 @@ impl Object {
             // Every perpendicular/strictly-crossed candidate and its seam
             // point, gathered in path order — the nearest to the profile is
             // chosen after the scan, not the first one found.
-            let mut candidates: Vec<(Anchor, Point3)> = Vec::new();
+            // The flag marks the curve-side corner of a TANGENT joint (an arc
+            // meeting a straight square to the profile plane): the straight
+            // offers the same seam point from its own scan, so the arc's
+            // corner is kept only as a fallback the ladder reaches when the
+            // straight's corner folds.
+            let mut candidates: Vec<(Anchor, Point3, bool)> = Vec::new();
             let mut any_perp = false;
+            // Whether path segment `j` is a straight (no curve attribution)
+            // square to the profile plane: such a segment offers its own
+            // corner seam at either end.
+            let square_straight = |j: usize| -> Result<bool, FollowMeError> {
+                if seg_curve(j).is_some() {
+                    return Ok(false);
+                }
+                let d = (path[(j + 1) % m] - path[j])
+                    .normalized()
+                    .map_err(|_| FollowMeError::PathSegmentTooShort)?;
+                Ok(n.dot(d).abs() >= 1.0 - tol::NORMAL_DIRECTION)
+            };
             for k in 0..m {
                 let a = path[k];
                 let b = path[(k + 1) % m];
@@ -2246,6 +2357,12 @@ impl Object {
                         continue;
                     }
                     any_perp = true;
+                    let on_this_curve = |j: usize| {
+                        seg_curve(j).is_some_and(|gj| {
+                            gj.center.approx_eq(g.center, tol::POINT_MERGE)
+                                && (gj.radius - g.radius).abs() <= tol::POINT_MERGE
+                        })
+                    };
                     if sd_a.abs() <= tol::POINT_MERGE {
                         // The plane passes through this facet's start
                         // vertex. When the incoming facet belongs to the
@@ -2256,21 +2373,56 @@ impl Object {
                         // identically. This is the natural lathe seam (the
                         // profile snapped onto a drawn rim vertex).
                         let prev = (k + m - 1) % m;
-                        let same_curve = seg_curve(prev).is_some_and(|gp| {
-                            gp.center.approx_eq(g.center, tol::POINT_MERGE)
-                                && (gp.radius - g.radius).abs() <= tol::POINT_MERGE
-                        });
-                        if same_curve {
+                        let same_curve = on_this_curve(prev);
+                        if !same_curve {
+                            // The curve ends here at a genuine corner, and
+                            // the profile is square to the curve's tangent:
+                            // a corner seam, as for a straight flank. At a
+                            // tangent joint (the incoming straight is itself
+                            // square to the profile plane and offers this
+                            // same seam point from its own scan) it is the
+                            // fallback.
+                            let tangent = square_straight(prev)?;
+                            candidates.push((
+                                Anchor::Corner {
+                                    vertex: k,
+                                    forward: true,
+                                },
+                                a,
+                                tangent,
+                            ));
+                        } else {
                             let d_prev = (a - path[prev])
                                 .normalized()
                                 .map_err(|_| FollowMeError::PathSegmentTooShort)?;
                             if let Ok(bisector) = (d_prev + dir).normalized()
                                 && n.dot(bisector).abs() >= 1.0 - tol::NORMAL_DIRECTION
                             {
-                                candidates.push((Anchor::Vertex(k), a));
+                                candidates.push((Anchor::Vertex(k), a, false));
                             }
                         }
-                    } else if sd_b.abs() > tol::POINT_MERGE && sd_a * sd_b < 0.0 {
+                    } else if sd_b.abs() <= tol::POINT_MERGE {
+                        // The plane passes through this facet's end vertex.
+                        // Where the curve continues, the next facet's own
+                        // start-vertex case above owns the seam; where the
+                        // curve ends at a corner, it is a corner seam left
+                        // against path order. An outgoing straight square
+                        // to the plane makes the joint tangent; that
+                        // straight offers the seam itself and this corner
+                        // is the fallback.
+                        let next = (k + 1) % m;
+                        if !on_this_curve(next) {
+                            let tangent = square_straight(next)?;
+                            candidates.push((
+                                Anchor::Corner {
+                                    vertex: (k + 1) % m,
+                                    forward: false,
+                                },
+                                b,
+                                tangent,
+                            ));
+                        }
+                    } else if sd_a * sd_b < 0.0 {
                         // A radial plane crossing the facet mid-run: split
                         // there. Station 0 tilts from the chord by up to
                         // half a facet angle — sound, because the wrap
@@ -2278,7 +2430,7 @@ impl Object {
                         // still composes to the identity (design §1).
                         let t = sd_a / (sd_a - sd_b);
                         let q = a + (b - a) * t;
-                        candidates.push((Anchor::Split(k, q), q));
+                        candidates.push((Anchor::Split(k, q), q, false));
                     }
                     continue;
                 }
@@ -2299,6 +2451,7 @@ impl Object {
                             forward: true,
                         },
                         a,
+                        false,
                     ));
                     continue;
                 }
@@ -2309,6 +2462,7 @@ impl Object {
                             forward: false,
                         },
                         b,
+                        false,
                     ));
                     continue;
                 }
@@ -2317,7 +2471,7 @@ impl Object {
                 }
                 let t = sd_a / (sd_a - sd_b);
                 let q = a + (b - a) * t;
-                candidates.push((Anchor::Split(k, q), q));
+                candidates.push((Anchor::Split(k, q), q, false));
             }
             // Seam at the candidate NEAREST the profile. A radial profile
             // plane through a full circle's center is perpendicular to the
@@ -2333,20 +2487,70 @@ impl Object {
             // centered on the axis — which the advance check refuses anyway)
             // break to the lowest path index, keeping the choice
             // deterministic (bit-for-bit reproducibility, §7).
-            let mut ranked = candidates;
-            ranked.sort_by(|(anchor_a, pt_a), (anchor_b, pt_b)| {
+            //
+            // A tangent joint offers two corners at one point, one leaving
+            // along the straight and one into the arc. Which comes first is
+            // the kind priority between distance and index: a whole sweep
+            // takes the straight's corner and keeps the arc's as the
+            // fallback; a partial sweep takes the one that leaves the way
+            // its stop walks (a positive stop along +n, a negative one
+            // against it), the way the drag preview walks.
+            let leave_sign = |anchor: &Anchor| -> f64 {
+                match *anchor {
+                    Anchor::Corner { vertex, forward } => {
+                        let next = if forward {
+                            path[(vertex + 1) % m]
+                        } else {
+                            path[(vertex + m - 1) % m]
+                        };
+                        n.dot(next - path[vertex]).signum()
+                    }
+                    _ => 0.0,
+                }
+            };
+            let paired = |anchor: &Anchor| -> bool {
+                match *anchor {
+                    Anchor::Corner { vertex, .. } => candidates.iter().any(|(c, _, fallback)| {
+                        *fallback && matches!(c, Anchor::Corner { vertex: v, .. } if *v == vertex)
+                    }),
+                    _ => false,
+                }
+            };
+            let priority = |anchor: &Anchor, fallback: bool| -> u8 {
+                match rank_stop {
+                    Some(s) if paired(anchor) => {
+                        let want = if s < 0.0 { -1.0 } else { 1.0 };
+                        u8::from(leave_sign(anchor) != want)
+                    }
+                    _ => u8::from(fallback),
+                }
+            };
+            let mut ranked: Vec<(Anchor, Point3, bool, bool)> = candidates
+                .iter()
+                .map(|&(anchor, pt, fallback)| {
+                    let pair = paired(&anchor);
+                    (anchor, pt, fallback, pair)
+                })
+                .collect();
+            let keyed: Vec<u8> = ranked.iter().map(|(a, _, f, _)| priority(a, *f)).collect();
+            let mut order: Vec<usize> = (0..ranked.len()).collect();
+            order.sort_by(|&i, &j| {
+                let (anchor_a, pt_a, ..) = &ranked[i];
+                let (anchor_b, pt_b, ..) = &ranked[j];
                 let da = (*pt_a - profile_centroid).length_squared();
                 let db = (*pt_b - profile_centroid).length_squared();
                 da.partial_cmp(&db)
                     .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| keyed[i].cmp(&keyed[j]))
                     .then_with(|| anchor_a.index().cmp(&anchor_b.index()))
             });
+            ranked = order.into_iter().map(|i| ranked[i]).collect();
             // The (skip_anchors)-nth nearest candidate: the retry ladder
             // (design §2d) walks past a candidate whose transport folds —
             // a straddled corner beside the profile must not shadow a
             // clean crossing farther along. Selection stays deterministic:
             // distance, then path index.
-            let Some((anchor, _)) = ranked.into_iter().nth(skip_anchors) else {
+            let Some((anchor, _, _, anchor_paired)) = ranked.into_iter().nth(skip_anchors) else {
                 return Err(if skip_anchors > 0 {
                     // Exhausted the ladder: reported to the retry loop,
                     // which surfaces the FIRST candidate's own error.
@@ -2428,7 +2632,9 @@ impl Object {
                         // cannot use this anchor — refuse as the fold it
                         // would be and let the ladder try the next
                         // candidate (design §10a).
-                        if reverse {
+                        // One of a tangent joint's pair that leaves against
+                        // +n IS the reversed walk: it is walked as listed.
+                        if reverse && !(anchor_paired && leave_sign(&anchor) < 0.0) {
                             return Err(FollowMeError::PathTooTight);
                         }
                         // The corner appears at BOTH ends of the working path:
@@ -2508,9 +2714,26 @@ impl Object {
                 }
                 b
             };
-            if leave_first.is_some() && sd_first.abs() <= tol::PLANE_DIST {
+            // When both ends qualify equally (both on the plane, or both
+            // detached at the same plane distance), the sweep starts at the
+            // end nearer the profile, as the closed-path anchor ranking
+            // does, so the path's listing order cannot decide it. An exact
+            // distance tie still breaks to the path's first end.
+            let first_nearer = {
+                let outer = profile.outer();
+                let mut acc = Vec3::ZERO;
+                for p in outer {
+                    acc = acc + p.to_vec();
+                }
+                let centroid = Point3::ORIGIN + acc / outer.len() as f64;
+                (path[0] - centroid).length_squared()
+                    <= (path[path.len() - 1] - centroid).length_squared()
+            };
+            let on_first = leave_first.is_some() && sd_first.abs() <= tol::PLANE_DIST;
+            let on_last = leave_last.is_some() && sd_last.abs() <= tol::PLANE_DIST;
+            if on_first && (!on_last || first_nearer) {
                 (path.to_vec(), fwd_bands(false))
-            } else if leave_last.is_some() && sd_last.abs() <= tol::PLANE_DIST {
+            } else if on_last {
                 (path.iter().rev().copied().collect(), fwd_bands(true))
             } else if let Some((dir, sd, use_first)) = match (leave_first, leave_last) {
                 // Perpendicular but detached: the sweep starts where the
@@ -2520,13 +2743,21 @@ impl Object {
                 // on the profile plane; lateral offset needs no correction
                 // at all, because station planes are infinite and the ring
                 // sweeps wherever the profile sits. The nearer
-                // perpendicular end anchors the carry (a tie breaks to the
-                // path's first end), keeping the choice deterministic.
-                (Some(df), Some(dl)) => Some(if sd_first.abs() <= sd_last.abs() {
-                    (df, sd_first, true)
-                } else {
-                    (dl, sd_last, false)
-                }),
+                // perpendicular end anchors the carry (a tie goes to the end
+                // nearer the profile), keeping the choice deterministic.
+                (Some(df), Some(dl)) => Some(
+                    if (sd_first.abs() - sd_last.abs()).abs() <= tol::PLANE_DIST {
+                        if first_nearer {
+                            (df, sd_first, true)
+                        } else {
+                            (dl, sd_last, false)
+                        }
+                    } else if sd_first.abs() < sd_last.abs() {
+                        (df, sd_first, true)
+                    } else {
+                        (dl, sd_last, false)
+                    },
+                ),
                 (Some(df), None) => Some((df, sd_first, true)),
                 (None, Some(dl)) => Some((dl, sd_last, false)),
                 (None, None) => None,
@@ -2606,6 +2837,40 @@ impl Object {
                                 b
                             } else {
                                 a + (b - a) * (remain / len)
+                            };
+                            // A stop inside the miter span of the corner it
+                            // just passed would leave the square end cap
+                            // behind part of the carried ring, which reads
+                            // as a fold. The sweep ends at the corner
+                            // instead, which builds. The span gets the
+                            // making slack: a stop a rounding hair past it
+                            // (a typed stop at exactly the span) would
+                            // otherwise leave the ring's farthest vertex
+                            // unadvanced and refuse over a sub-0.01 mm
+                            // difference.
+                            //
+                            // The span is the ring as the sweep builds it at
+                            // the corner: turned and scaled by the twist and
+                            // end scale at the corner's arc fraction of the
+                            // truncated path (the cut at `q` is its end).
+                            let turn = generated.then(|| {
+                                let f = acc / (acc + (q - a).length());
+                                (
+                                    opts.twist * f,
+                                    1.0 + (opts.end_scale - 1.0) * f,
+                                    crate::station::area_centroid(profile.outer(), n)
+                                        .unwrap_or(profile.outer()[0]),
+                                )
+                            });
+                            let q = if i >= 1
+                                && !q.approx_eq(a, tol::POINT_MERGE)
+                                && !q.approx_eq(b, tol::POINT_MERGE)
+                                && (q - a).length()
+                                    <= miter_span_at(&pts, i, profile, turn) + tol::MAKING
+                            {
+                                a
+                            } else {
+                                q
                             };
                             cut = Some((i, q));
                             break;
@@ -2718,12 +2983,99 @@ impl Object {
             {
                 return Err(FollowMeError::SweepDegenerate);
             }
+            // Miter spans: a joint's station plane is tilted from a segment's
+            // square section, so near the joint it reaches back along the
+            // segment by up to (ring offset) × tan(tilt). An inserted station
+            // inside that span would put the next plane behind part of its
+            // ring, which the advance check reads as a fold. No station is
+            // inserted there: the band from the last kept station to the
+            // joint is the same planar mitered band an uninserted segment
+            // has. Conservative offset: the ring's largest distance from the
+            // path start, where it was drawn (or carried onto a miter).
+            let seg_dirs: Vec<Option<Vec3>> = (0..segs)
+                .map(|i| (pts[i + 1] - pts[i]).normalized().ok())
+                .collect();
+            let reach = profile
+                .outer()
+                .iter()
+                .chain(profile.holes().iter().flatten())
+                .map(|&v| (v - pts[0]).length())
+                .fold(0.0f64, f64::max);
+            // A growing sweep places a larger ring than it was drawn: each
+            // station turns and scales about its carried centroid, up to the
+            // end scale, so the offset is bounded by the centroid's own plus
+            // the scaled radius about it.
+            let reach = if opts.end_scale > 1.0 {
+                let c =
+                    crate::station::area_centroid(profile.outer(), n).unwrap_or(profile.outer()[0]);
+                let radius = profile
+                    .outer()
+                    .iter()
+                    .chain(profile.holes().iter().flatten())
+                    .map(|&v| (v - c).length())
+                    .fold(0.0f64, f64::max);
+                reach.max((c - pts[0]).length() + opts.end_scale * radius)
+            } else {
+                reach
+            };
+            let tilt_tan = |d: Vec3, n: Option<Vec3>| -> f64 {
+                match n {
+                    Some(n) => {
+                        let c = d.dot(n).abs();
+                        if c <= tol::NORMALIZE_MIN_LENGTH {
+                            f64::INFINITY
+                        } else {
+                            d.cross(n).length() / c
+                        }
+                    }
+                    None => 0.0,
+                }
+            };
+            let bisect =
+                |a: Option<Vec3>, b: Option<Vec3>| -> Option<Vec3> { (a? + b?).normalized().ok() };
+            // The station-plane normal at joint j (0..=segs), as the station
+            // planes below will build it: the seam plane at 0, a bisector
+            // inside, and at the far end the wrap bisector (closed), the
+            // arc's radial plane (open, on a drawn arc) or the square end.
+            let joint_normal = |j: usize| -> Option<Vec3> {
+                if j == 0 {
+                    Some(seam_plane.normal())
+                } else if j < segs {
+                    bisect(seg_dirs[j - 1], seg_dirs[j])
+                } else if closed {
+                    let wrap = if corner_seam {
+                        seg_dirs[0]
+                    } else {
+                        (pts[0] - pts[segs]).normalized().ok().or(seg_dirs[0])
+                    };
+                    bisect(seg_dirs[segs - 1], wrap)
+                } else if let Some(g) = band_curves.get(segs - 1).copied().flatten() {
+                    let d = seg_dirs[segs - 1]?;
+                    let axis = (pts[segs - 1] - g.center).cross(d).normalized().ok()?;
+                    axis.cross(pts[segs] - g.center).normalized().ok()
+                } else {
+                    seg_dirs[segs - 1]
+                }
+            };
             let mut out = vec![pts[0]];
             let mut bands = Vec::new();
             let mut inserted = vec![false];
             for i in 0..segs {
                 let k = per_segment[i];
+                let (span_a, span_b) = match seg_dirs[i] {
+                    Some(d) => (
+                        reach * tilt_tan(d, joint_normal(i)) + tol::POINT_MERGE,
+                        reach * tilt_tan(d, joint_normal(i + 1)) + tol::POINT_MERGE,
+                    ),
+                    None => (0.0, 0.0),
+                };
                 for t in 1..=k {
+                    if t < k {
+                        let at = lens[i] * (t as f64 / k as f64);
+                        if at <= span_a || lens[i] - at <= span_b {
+                            continue;
+                        }
+                    }
                     out.push(if t == k {
                         pts[i + 1]
                     } else {
@@ -3157,10 +3509,26 @@ impl Object {
             // it to a triangle fanning to the pole, two collapse it away (the
             // profile's axis boundary — interior to the solid). No caps: a
             // closed path never carries them.
+            //
+            // Each on-axis vertex is classed by how many of its two profile
+            // edges lie on the axis. One: a true pole, its single off-axis
+            // wall fanning around it. Two: a vertex splitting the axis
+            // boundary, which no surviving wall references, so it gets no
+            // position. None: both neighboring walls fan around the same
+            // point (a pinch); it is built as a pole with one shared
+            // position, as before this classing existed. The pinch is a
+            // known held defect (audit held items G3 / F21).
+            let mut on_axis_edges = vec![0usize; ring_size];
+            for we in &wall_edges {
+                if on_axis[we.a] && on_axis[we.b] {
+                    on_axis_edges[we.a] += 1;
+                    on_axis_edges[we.b] += 1;
+                }
+            }
             let mut positions: Vec<Point3> = Vec::new();
             let mut pole_gid: Vec<Option<usize>> = vec![None; ring_size];
             for j in 0..ring_size {
-                if on_axis[j] {
+                if on_axis[j] && on_axis_edges[j] < 2 {
                     pole_gid[j] = Some(positions.len());
                     positions.push(stations[0][j]);
                 }
@@ -3176,7 +3544,7 @@ impl Object {
             }
             let gidx = |s: usize, j: usize| -> usize {
                 if on_axis[j] {
-                    pole_gid[j].expect("every on-axis vertex has a pole index")
+                    pole_gid[j].expect("every on-axis vertex a wall references is a pole")
                 } else {
                     off_gid[s % m][j].expect("every off-axis vertex has a station index")
                 }
@@ -3185,6 +3553,9 @@ impl Object {
             for s in 0..seg_count {
                 let s_next = (s + 1) % m;
                 for (wei, we) in wall_edges.iter().enumerate() {
+                    if on_axis[we.a] && on_axis[we.b] {
+                        continue; // fully on-axis wall: interior, suppressed.
+                    }
                     let quad = [
                         gidx(s, we.a),
                         gidx(s, we.b),
@@ -3192,8 +3563,7 @@ impl Object {
                         gidx(s_next, we.a),
                     ];
                     // Drop corners a collapsed pole duplicated (consecutive and
-                    // wrap-around), leaving a quad, a pole-fan triangle, or —
-                    // for a fully on-axis wall — fewer than three vertices.
+                    // wrap-around), leaving a quad or a pole-fan triangle.
                     let mut ring: Vec<usize> = Vec::with_capacity(4);
                     for &g in &quad {
                         if ring.last() != Some(&g) {
@@ -3204,7 +3574,7 @@ impl Object {
                         ring.pop();
                     }
                     if ring.len() < 3 {
-                        continue; // fully on-axis wall: interior, suppressed.
+                        continue;
                     }
                     let ring_pts: Vec<Point3> = ring.iter().map(|&g| positions[g]).collect();
                     let wall_plane =
@@ -3488,8 +3858,10 @@ impl Object {
         // walls could, if an up-front check ever missed a case, sever a pole
         // solid into disconnected shells packed into one Object. Refuse that
         // typed rather than emit it (rule 4), independent of the faithful-split
-        // gate above.
-        if has_poles && obj.face_components().len() != 1 {
+        // gate above. Shells are counted as solids, so a cavity nested in
+        // the solid (a slot enclosed against the axis) is one solid and
+        // builds.
+        if has_poles && obj.split_solids().len() != 1 {
             return Err(FollowMeError::SweepDegenerate);
         }
 
@@ -3577,11 +3949,30 @@ impl Object {
             let c = stations[s][pivot];
             let angle = opts.twist * f;
             let scale = 1.0 + (opts.end_scale - 1.0) * f;
+            let along = along.normalized().unwrap_or(axis);
+            // A station plane tilted from the path (a corner's miter) holds
+            // the profile stretched along the tilt. The turn happens in the
+            // section square to the incoming path, and the turned ring is
+            // carried back onto the station plane along the path, so the
+            // corner ring stays the turned profile, mitered. Only a joint
+            // between two path segments is a miter: an end station's plane
+            // is the path's own section there (on a curve, square to the
+            // analytic tangent rather than to the last chord), and the
+            // ring turns within that plane, so the cap stays congruent to
+            // the profile.
+            let interior = s > 0 && s + 1 < m;
+            let tilted = interior && axis.dot(along) < 1.0 - 1e-12;
             let moved: Vec<Point3> = stations[s][..ring_size]
                 .iter()
                 .map(|&p| {
-                    let r = crate::station::rotate_about(p, c, axis, angle);
-                    c + (r - c) * scale
+                    if !tilted {
+                        let r = crate::station::rotate_about(p, c, axis, angle);
+                        return c + (r - c) * scale;
+                    }
+                    let square = p - along * (p - c).dot(along);
+                    let r = crate::station::rotate_about(square, c, along, angle);
+                    let r = c + (r - c) * scale;
+                    r - along * ((r - c).dot(axis) / along.dot(axis))
                 })
                 .collect();
             let mut loops = Vec::with_capacity(lens.len());
@@ -7318,19 +7709,8 @@ impl Object {
 
         // Signed volume per component: positive = a solid's outer boundary,
         // negative = the walls of a cavity.
-        let component_volume = |faces: &[FaceId]| -> f64 {
-            let mut six_v = 0.0;
-            for &fid in faces {
-                let f = &self.faces[fid];
-                for lid in std::iter::once(f.outer_loop).chain(f.inner_loops.iter().copied()) {
-                    let p: Vec<Vec3> = self.loop_positions(lid).map(|pt| pt.to_vec()).collect();
-                    for i in 1..p.len().saturating_sub(1) {
-                        six_v += p[0].dot(p[i].cross(p[i + 1]));
-                    }
-                }
-            }
-            six_v / 6.0
-        };
+        let component_volume =
+            |faces: &[FaceId]| -> f64 { self.signed_volume_of(faces.iter().copied()) };
         let volumes: Vec<f64> = components.iter().map(|f| component_volume(f)).collect();
         let positive: Vec<usize> = (0..components.len())
             .filter(|&i| volumes[i] > 0.0)
@@ -9938,6 +10318,94 @@ impl PoleAxis {
     }
 }
 
+/// How far past corner `pts[corner]` along its outgoing leg the joint's
+/// miter plane reaches: the largest component along the outgoing direction
+/// of the profile ring carried (as the sweep carries it, along each leg
+/// onto each joint's bisector plane) to that corner, measured from the
+/// corner. An end cap placed nearer the corner than this sits behind part
+/// of the ring. Zero when the corner is straight or the path is degenerate.
+///
+/// `turn` is a generated sweep's `(angle, scale, pivot)` at the corner: the
+/// corner ring is turned and scaled about the carried pivot exactly as
+/// `assemble_twisted_sweep` builds it (in the section square to the
+/// incoming leg, then carried back onto the miter plane along that leg),
+/// so the span is the reach of the ring the sweep really places there.
+/// The span is never less than the untransformed carried ring's reach,
+/// which is what the advance check reads: a stop either one would refuse
+/// ends at the corner.
+fn miter_span_at(
+    pts: &[Point3],
+    corner: usize,
+    profile: &Profile,
+    turn: Option<(f64, f64, Point3)>,
+) -> f64 {
+    let mut ring: Vec<Point3> = profile
+        .outer()
+        .iter()
+        .chain(profile.holes().iter().flatten())
+        .copied()
+        .collect();
+    // The pivot rides along as one more carrier (the last).
+    if let Some((_, _, pivot)) = turn {
+        ring.push(pivot);
+    }
+    // Legs in order, skipping zero-length ones (a corner seam's wedge wrap).
+    // Leg `j` runs `pts[j] → pts[j + 1]`, wrapping to `pts[0]` past the end:
+    // a closed path's last corner `pts[n - 1]` leaves on the wrap leg back
+    // to its seam, and without that leg its span would read as zero.
+    let n = pts.len();
+    let mut dirs: Vec<(usize, Vec3)> = Vec::new();
+    for j in 0..=corner.min(n - 1) {
+        if let Ok(d) = (pts[(j + 1) % n] - pts[j]).normalized() {
+            dirs.push((j, d));
+        }
+    }
+    let mut span = 0.0f64;
+    for w in dirs.windows(2) {
+        let ((_, d_in), (j, d_out)) = (w[0], w[1]);
+        let Ok(bis) = (d_in + d_out).normalized() else {
+            return 0.0;
+        };
+        let Ok(miter) = Plane::from_point_normal(pts[j], bis) else {
+            return 0.0;
+        };
+        let denom = d_in.dot(bis);
+        if denom.abs() <= tol::NORMALIZE_MIN_LENGTH {
+            return 0.0;
+        }
+        for v in ring.iter_mut() {
+            *v = *v + d_in * (-miter.signed_distance(*v) / denom);
+        }
+        if j == corner {
+            let placed: Vec<Point3> = match turn {
+                None => ring.clone(),
+                Some((angle, scale, _)) => {
+                    let c = ring.pop().unwrap_or(pts[j]);
+                    let axis = if bis.dot(d_in) < 0.0 { -bis } else { bis };
+                    ring.iter()
+                        .map(|&p| {
+                            let square = p - d_in * (p - c).dot(d_in);
+                            let r = crate::station::rotate_about(square, c, d_in, angle);
+                            let r = c + (r - c) * scale;
+                            r - d_in * ((r - c).dot(axis) / d_in.dot(axis))
+                        })
+                        .collect()
+                }
+            };
+            // The advance check reads the carried ring before any turn or
+            // scale, so a stop it would refuse snaps too: the span is the
+            // farther of the two reaches.
+            let ring_len = placed.len();
+            span = placed
+                .iter()
+                .chain(ring.iter().take(ring_len))
+                .map(|&v| (v - pts[j]).dot(d_out))
+                .fold(0.0f64, f64::max);
+        }
+    }
+    span
+}
+
 /// `path` without its STRAIGHT vertices: a vertex lying on the segment
 /// between its two neighbors (within [`tol::POINT_MERGE`]), where the path
 /// runs straight on, and whose two segments carry no curve attribution.
@@ -10181,6 +10649,52 @@ fn orient_profile_to_path(
         None => Vec3::ZERO,
     };
     rebuild_profile(profile, target, move |p| rotate(p) + shift)
+}
+
+/// The profile carried along the straight of a tangent joint it sits on,
+/// to that straight's midpoint: a translation along the profile normal,
+/// since the straight is square to the profile plane. A tangent joint here
+/// is a path vertex on the profile plane between a straight square to the
+/// plane and a curve-attributed segment. The joint nearest the profile's
+/// centroid is used; `None` when the profile sits on no such joint.
+fn carry_off_tangent_joint(
+    profile: &Profile,
+    path: &[Point3],
+    path_curves: &[Option<crate::sketch::CurveGeom>],
+) -> Option<Profile> {
+    let plane = profile.plane();
+    let n = plane.normal();
+    let m = path.len();
+    let curve = |j: usize| path_curves.get(j).copied().flatten();
+    let outer = profile.outer();
+    let centroid = Point3::ORIGIN
+        + outer.iter().fold(Vec3::ZERO, |acc, p| acc + p.to_vec()) / outer.len() as f64;
+    let mut best: Option<(f64, Vec3)> = None;
+    for j in 0..m {
+        if curve(j).is_some() {
+            continue;
+        }
+        let (a, b) = (path[j], path[(j + 1) % m]);
+        let Ok(dir) = (b - a).normalized() else {
+            continue;
+        };
+        if n.dot(dir).abs() < 1.0 - tol::NORMAL_DIRECTION {
+            continue;
+        }
+        let mid = a + (b - a) * 0.5;
+        // (joint, the segment across it from this straight)
+        for (joint, across) in [(a, (j + m - 1) % m), (b, (j + 1) % m)] {
+            if plane.signed_distance(joint).abs() > tol::POINT_MERGE || curve(across).is_none() {
+                continue;
+            }
+            let d2 = (joint - centroid).length_squared();
+            if best.is_none_or(|(bd, _)| d2 < bd) {
+                best = Some((d2, n * n.dot(mid - joint)));
+            }
+        }
+    }
+    let (_, shift) = best?;
+    rebuild_profile(profile, n, |p| p + shift)
 }
 
 /// Rebuilds a [`Profile`] under a rigid point map with a known resulting

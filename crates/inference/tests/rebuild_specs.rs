@@ -430,3 +430,62 @@ fn fresh_with_view_settings_keeps_the_settings_and_no_candidates() {
     );
     assert_eq!(fresh.candidate_counts(), (0, 0, 0));
 }
+
+/// A table of four legs: one cube definition placed at x = 0, 3, 6, 9
+/// inside a table definition, the table placed once in the world. Returns
+/// the document, the table instance and the four leg instances in order.
+fn table() -> (Document, InstanceId, Vec<InstanceId>) {
+    let mut doc = Document::new();
+    let leg = cube(&mut doc, 0.0);
+    let (def, first, _) = doc
+        .make_component(&[NodeId::Object(leg)])
+        .expect("leg component");
+    let mut legs = vec![first];
+    for k in 1..4 {
+        let (i, _) = doc
+            .place_instance(
+                def,
+                Transform::translation(Vec3::new(3.0 * k as f64, 0.0, 0.0)),
+            )
+            .expect("place leg");
+        legs.push(i);
+    }
+    let nodes: Vec<NodeId> = legs.iter().map(|i| NodeId::Instance(*i)).collect();
+    let (_, table, _) = doc.make_component(&nodes).expect("table component");
+    (doc, table, legs)
+}
+
+fn occurrence_at(scene: &InferenceScene, doc: &Document, x: f64) -> Option<u32> {
+    scene
+        .pick_face_from(&down(x), &|id| doc.object(id))
+        .map(|(source, _)| source.occurrence)
+}
+
+#[test]
+fn a_pick_reports_which_placement_of_a_repeated_member_was_hit() {
+    let (doc, table, _) = table();
+    let mut scene = InferenceScene::new();
+    scene.register_instance(&doc, table);
+    // The third leg, at x 6..7, is occurrence 2 of the leg member.
+    assert_eq!(occurrence_at(&scene, &doc, 6.5), Some(2));
+    for k in 0..4 {
+        assert_eq!(occurrence_at(&scene, &doc, 3.0 * k as f64 + 0.5), Some(k));
+    }
+}
+
+#[test]
+fn a_hidden_placement_keeps_its_index_so_the_others_do_not_renumber() {
+    let (mut doc, table, legs) = table();
+    doc.open_explode_session(table).expect("enter the table");
+    doc.set_node_user_hidden(NodeId::Instance(legs[1]), true);
+    doc.close_explode_session().expect("leave the table");
+    let mut scene = InferenceScene::new();
+    scene.register_instance(&doc, table);
+    assert_eq!(
+        occurrence_at(&scene, &doc, 3.5),
+        None,
+        "the hidden leg is not picked"
+    );
+    assert_eq!(occurrence_at(&scene, &doc, 6.5), Some(2));
+    assert_eq!(occurrence_at(&scene, &doc, 9.5), Some(3));
+}

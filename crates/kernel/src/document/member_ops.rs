@@ -659,6 +659,12 @@ impl Document {
         self.components[component].members.push(NodeId::Object(id));
         let reanchored = self.reevaluate_liveness_recorded(&consumed);
         let mut carried = self.carry_owned_sketches(&[host], &[id]);
+        // The consumed tool's drawing is world-frame and part of no solid in
+        // the definition: it stays as free drawing, as the world Boolean
+        // keeps both operands' (a transient cutter has none).
+        if let Some(tool) = tool_id {
+            carried.extend(self.carry_owned_sketches(&[tool], &[]));
+        }
         // The host's Smooth level carries to the result (true-curves.md §6.2).
         carried.extend(self.carry_smooth_level(&[host], &[id]));
         let carried_sketches: Vec<SketchId> = carried

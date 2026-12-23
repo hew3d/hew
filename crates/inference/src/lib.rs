@@ -747,6 +747,13 @@ pub struct SnapSource {
     /// instances of one definition coexist without colliding, and tells the UI
     /// which placement was hit (for selection/highlight).
     pub instance: Option<InstanceId>,
+    /// Which placement of `object` inside `instance` this candidate came
+    /// from: the index among ALL of the member's placements in the
+    /// instance's definition, in [`kernel::Document::member_placements`]
+    /// order, hidden ones counted. A member placed several times (four table
+    /// legs) reports a different index per placement, so a pick names the
+    /// one the person clicked. Always 0 for a world object.
+    pub occurrence: u32,
 }
 
 impl SnapSource {
@@ -1473,6 +1480,7 @@ impl DefMember {
                     object: pl.member,
                     element: ElementRef::Face(face),
                     instance: pl.instance,
+                    occurrence: pl.occurrence,
                 },
             });
         }
@@ -1481,6 +1489,7 @@ impl DefMember {
                 object: pl.member,
                 element: ElementRef::Face(rim.rep),
                 instance: pl.instance,
+                occurrence: pl.occurrence,
             };
             centers.push(ScenePoint {
                 position: pl.pose.apply_point(rim.center),
@@ -1576,6 +1585,7 @@ impl DefGeometry {
                 object: pl.member,
                 element: ElementRef::Vertex(p.vertex),
                 instance: pl.instance,
+                occurrence: pl.occurrence,
             },
         }
     }
@@ -1590,6 +1600,7 @@ impl DefGeometry {
                 object: pl.member,
                 element: ElementRef::Edge(s.edge),
                 instance: pl.instance,
+                occurrence: pl.occurrence,
             },
         }
     }
@@ -1616,6 +1627,7 @@ impl DefGeometry {
                 object: pl.member,
                 element: ElementRef::Face(f.face),
                 instance: pl.instance,
+                occurrence: pl.occurrence,
             },
         })
     }
@@ -1643,6 +1655,9 @@ pub(crate) struct Placement {
     pub(crate) instance: Option<InstanceId>,
     pub(crate) member: ObjectId,
     pub(crate) pose: Transform,
+    /// Index of this placement among all placements of `member` inside
+    /// `instance` (see [`SnapSource::occurrence`]).
+    pub(crate) occurrence: u32,
 }
 
 /// A construction guide registered with the inference engine, in world
@@ -2187,6 +2202,7 @@ impl InferenceScene {
                 instance: None,
                 member: id,
                 pose: Transform::IDENTITY,
+                occurrence: 0,
             },
         );
     }
@@ -2289,7 +2305,30 @@ impl InferenceScene {
     /// re-registering. The member's geometry should already be registered
     /// ([`InferenceScene::set_def_member`]); a placement of an unregistered
     /// member is inert (it emits no candidates) until the geometry arrives.
+    ///
+    /// The placement's [`SnapSource::occurrence`] is the number of placements
+    /// of `member` already registered for `instance`; a caller that skips
+    /// hidden entries names the true index with
+    /// [`InferenceScene::add_placement_at`].
     pub fn add_placement(&mut self, instance: InstanceId, member: ObjectId, pose: &Transform) {
+        let occurrence = self
+            .placements
+            .iter()
+            .filter(|p| p.instance == Some(instance) && p.member == member)
+            .count() as u32;
+        self.add_placement_at(instance, member, pose, occurrence);
+    }
+
+    /// [`InferenceScene::add_placement`] with the placement's occurrence
+    /// (index among all of the member's placements in the instance's
+    /// definition, hidden ones counted) given by the caller.
+    pub fn add_placement_at(
+        &mut self,
+        instance: InstanceId,
+        member: ObjectId,
+        pose: &Transform,
+        occurrence: u32,
+    ) {
         debug_assert!(
             self.has_def_member(member),
             "register the member's geometry before placing it"
@@ -2303,6 +2342,7 @@ impl InferenceScene {
             instance: Some(instance),
             member,
             pose: *pose,
+            occurrence,
         });
         *self.spatial.get_mut() = None;
     }
@@ -2326,6 +2366,7 @@ impl InferenceScene {
                     object: owner,
                     element: ElementRef::Vertex(vid),
                     instance: None,
+                    occurrence: 0,
                 },
             });
         }
@@ -2346,6 +2387,7 @@ impl InferenceScene {
                     object: owner,
                     element: ElementRef::Edge(eid),
                     instance: None,
+                    occurrence: 0,
                 },
             });
         }
@@ -2385,6 +2427,7 @@ impl InferenceScene {
                     object: owner,
                     element: ElementRef::Face(fid),
                     instance: None,
+                    occurrence: 0,
                 },
             });
         }
@@ -2414,6 +2457,7 @@ impl InferenceScene {
                     object: owner,
                     element: ElementRef::Face(face),
                     instance: None,
+                    occurrence: 0,
                 },
             });
         }
@@ -2432,6 +2476,7 @@ impl InferenceScene {
                 object: owner,
                 element: ElementRef::Face(rim.rep),
                 instance: None,
+                occurrence: 0,
             };
             self.centers.push(ScenePoint {
                 position: placement.apply_point(rim.center),
@@ -9312,6 +9357,7 @@ mod tests {
             instance: Some(InstanceId::default()),
             member: ObjectId::default(),
             pose,
+            occurrence: 0,
         };
         for (li, f) in geometry.faces.iter().enumerate() {
             let sf = geometry.face_at(li, &placement).expect("invertible pose");

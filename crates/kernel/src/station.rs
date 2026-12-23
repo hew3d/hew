@@ -171,12 +171,21 @@ fn planar(pts: &[Point3]) -> bool {
 /// Six times the signed volume a closed polygon set encloses (fan
 /// triangles; exact for planar polygons of any convexity).
 fn six_volume(verts: &[Point3], faces: &[PatchFace]) -> f64 {
+    // About a vertex of the shell, not the world origin, so a small solid
+    // far from the origin keeps its sign.
+    let Some(r) = faces
+        .first()
+        .and_then(|f| f.outer.first())
+        .map(|&i| verts[i])
+    else {
+        return 0.0;
+    };
     let mut v = 0.0;
     for f in faces {
         for lp in std::iter::once(&f.outer).chain(f.holes.iter()) {
-            let p0 = verts[lp[0]].to_vec();
+            let p0 = verts[lp[0]] - r;
             for k in 1..lp.len() - 1 {
-                let (p1, p2) = (verts[lp[k]].to_vec(), verts[lp[k + 1]].to_vec());
+                let (p1, p2) = (verts[lp[k]] - r, verts[lp[k + 1]] - r);
                 v += p0.dot(p1.cross(p2));
             }
         }

@@ -1154,6 +1154,7 @@ mod shapes {
             twist: f64,
             end_scale: f64,
             stations: u32,
+            occurrence: Option<u32>,
         ) -> Result<u64, ApiError> {
             self.follow_me_around_instance_face_opts(
                 sketch,
@@ -1163,6 +1164,7 @@ mod shapes {
                 path_face,
                 stop_len,
                 sweep_options(twist, end_scale, stations),
+                occurrence,
             )
         }
 

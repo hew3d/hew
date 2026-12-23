@@ -134,7 +134,14 @@ impl InferenceScene {
             return;
         };
         let shown = doc.expanded_def_placements_shown(def);
+        // The occurrence counts every entry of a member, hidden ones too,
+        // before the shown check: it is the index `Document::member_placements`
+        // gives, so a hidden leg never renumbers the others.
+        let mut seen: std::collections::BTreeMap<ObjectId, u32> = std::collections::BTreeMap::new();
         for ((m, local), shown) in doc.expanded_def_placements(def).into_iter().zip(shown) {
+            let counter = seen.entry(m).or_insert(0);
+            let occurrence = *counter;
+            *counter += 1;
             if !shown {
                 continue;
             }
@@ -144,7 +151,7 @@ impl InferenceScene {
                 };
                 self.set_def_member_deferred(m, object);
             }
-            self.add_placement(instance, m, &local.then(&pose));
+            self.add_placement_at(instance, m, &local.then(&pose), occurrence);
         }
     }
 

@@ -159,6 +159,7 @@ function makeWasmScene(opts: {
     follow_me_face_around_face: vi.fn(follow),
     // component-edit-parity.md phase A2 — the def-member routing family.
     follow_me_around_face_in_instance: vi.fn(follow),
+    follow_me_along_edges_in_instance: vi.fn(follow),
     follow_me_merged_around_face_in_instance: vi.fn(follow),
     follow_me_face_along_edges_in_instance: vi.fn(follow),
     follow_me_face_around_face_in_instance: vi.fn(follow),
@@ -511,6 +512,28 @@ describe('FollowMeTool — face frame guard (only plain top-level faces sweep)',
       42n, 20n, 21n, 30n, 31n, undefined,
     )
     expect(scene.follow_me_around_face).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onCommit).toHaveBeenCalledWith(77n)
+  })
+
+  // A drawn edge path with a region profile inside the definition goes to
+  // the `_in_instance` entry point too, as the face-profile and face-path
+  // cases already do: the world `follow_me_along_edges` refuses a
+  // definition-owned profile sketch.
+  it('editing inside a component instance: an edge path with a region profile routes to follow_me_along_edges_in_instance', () => {
+    const edgePick = makeEdgePick(9n, 1n)
+    const regionPick = makeRegionPick(20n, 21n)
+    const scene = makeWasmScene({ edgePick, regionPick, islandEdges: [1n] })
+    const { tool, onCommit, onToast } = makeTool(scene)
+    tool.setEditContext({ kind: 'instance', id: 42n, component: 50n })
+
+    tool.onPointerDown(null, RAY) // path: edges
+    tool.onPointerDown(null, RAY) // profile → commit
+
+    expect(scene.follow_me_along_edges).not.toHaveBeenCalled()
+    expect(scene.follow_me_along_edges_in_instance).toHaveBeenCalledWith(
+      42n, 20n, 21n, 9n, expect.any(BigUint64Array), undefined,
+    )
     expect(onToast).not.toHaveBeenCalled()
     expect(onCommit).toHaveBeenCalledWith(77n)
   })
@@ -2157,3 +2180,430 @@ function colorsOfGroup(preview: THREE.Group): number[] {
     (c) => ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).color.getHex(),
   )
 }
+
+describe('FollowMeTool — refusals inside and through component instances name the real cause', () => {
+  // Under an unevenly scaled instance the kernel refuses EVERY partial sweep
+  // (`AmbiguousInstanceScale`, for any stop length), dragged or typed alike.
+  // The shared copy tells the user to drag instead, which Follow Me cannot
+  // do here: a drag sends the same stop length and is refused the same way,
+  // and a definition-owned edge path arms no drag at all, so the press sweeps
+  // the whole path.
+  it('a typed length refused for an unevenly scaled instance does not advise dragging (edge path)', () => {
+    const edgePick = makeEdgePick(9n, 1n)
+    const regionPick = makeRegionPick(20n, 21n)
+    const scene = makeWasmScene({
+      edgePick,
+      regionPick,
+      islandEdges: [1n],
+      commitError: 'AmbiguousInstanceScale: the instance is scaled unevenly',
+    })
+    // A definition-owned path sketch: the world endpoint read refuses it.
+    ;(scene.sketch_edge_endpoints as ReturnType<typeof vi.fn>).mockReturnValue(undefined)
+    const { tool, onToast } = makeTool(scene)
+    tool.setEditContext({ kind: 'instance', id: 42n, component: 50n })
+    tool.onPointerDown(null, RAY) // path
+    tool.onPointerMove(null, RAY) // hover the profile
+    tool.onKey({ key: '1' } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+
+    expect(scene.follow_me_along_edges_in_instance).toHaveBeenCalledTimes(1)
+    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast.mock.calls[0][1]).toBe('AmbiguousInstanceScale')
+    expect(onToast.mock.calls[0][0]).not.toMatch(/drag/i)
+  })
+
+  it('a typed length refused for an unevenly scaled instance does not advise dragging (face path)', () => {
+    const facePick = makeFacePick(30n, 31n, 42n)
+    const regionPick = makeRegionPick(20n, 21n)
+    const scene = makeWasmScene({
+      facePick,
+      regionPick,
+      commitError: 'AmbiguousInstanceScale: the instance is scaled unevenly',
+    })
+    const { tool, onToast } = makeTool(scene)
+    tool.setEditContext({ kind: 'instance', id: 42n, component: 50n })
+    tool.setFaceEligibility((_object, instance) => instance === 42n)
+    tool.onPointerDown(null, RAY) // path
+    tool.onPointerMove(null, RAY) // hover the profile
+    tool.onKey({ key: '1' } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+
+    expect(scene.follow_me_around_face_in_instance).toHaveBeenCalledTimes(1)
+    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast.mock.calls[0][1]).toBe('AmbiguousInstanceScale')
+    expect(onToast.mock.calls[0][0]).not.toMatch(/drag/i)
+  })
+
+  // A face reached through an instance whose definition places that member
+  // at more than one pose (a nested placement repeated) names several faces
+  // at once; the kernel refuses it rather than guess which one was picked.
+  // The object is still there, and clicking it again gives the same
+  // refusal, so the stale-handle copy names the wrong cause.
+  it('an instance-face path refused as ambiguous does not say the object is gone', () => {
+    const facePick = makeFacePick(30n, 31n, 99n)
+    const regionPick = makeRegionPick(20n, 21n)
+    const scene = makeWasmScene({ facePick, regionPick, commitError: 'UnknownObject: object' })
+    const { tool, onToast, onCommit } = makeTool(scene)
+    tool.onPointerDown(null, RAY) // the instanced face as the path
+    tool.onPointerDown(null, RAY) // profile → refused
+
+    expect(scene.follow_me_around_instance_face).toHaveBeenCalledTimes(1)
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast.mock.calls[0][0]).not.toMatch(/no longer there/i)
+    expect(onToast.mock.calls[0][0]).not.toMatch(/click it again/i)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// APP-SPEC (lane followme) — S-F7 mirror: a face of a nested placement is
+// swept where the user CLICKED it. The face pick carries `occurrence()` (the
+// n-th placement of that member inside the instance, hidden ones counted),
+// `_faceLoopWorld` maps through instance_pose x the picked placement's
+// def-local pose, and the occurrence rides the wasm call.
+// ---------------------------------------------------------------------------
+function makeOccFacePick(object: bigint, face: bigint, instance: bigint, occurrence: number) {
+  return { ...makeFacePick(object, face, instance), occurrence: () => occurrence }
+}
+
+describe('FollowMeTool — a face of a nested placement runs where it was picked (S-F7)', () => {
+  const at = (x: number) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]
+  /** Instance 99 sits at x = 100. Its definition places member 7 twice and
+   *  member 30 three times (def-local x = 10, 20, 30), interleaved, one of
+   *  member 30's placements possibly hidden (not visible to the app). */
+  function nestedScene(occurrence: number, extra: Record<string, unknown> = {}) {
+    const scene = makeWasmScene({
+      facePick: makeOccFacePick(30n, 31n, 99n, occurrence),
+      regionPick: makeRegionPick(20n, 21n),
+      instancePose: at(100),
+    })
+    Object.assign(scene, {
+      instance_expanded_members: vi.fn(() => new BigUint64Array([7n, 30n, 30n, 7n, 30n])),
+      instance_expanded_local_poses: vi.fn(
+        () => new Float64Array([...at(-50), ...at(10), ...at(20), ...at(-40), ...at(30)]),
+      ),
+      ...extra,
+    })
+    return scene
+  }
+  /** x of the first vertex of the first fat line in the preview. */
+  const firstX = (preview: THREE.Group): number => {
+    const line = preview.children.find((c) => c instanceof LineSegments2) as LineSegments2
+    return line.geometry.getAttribute('instanceStart').getX(0)
+  }
+
+  it('hover draws the loop at instance pose x the picked placement (occurrence counts per member)', () => {
+    for (const [occurrence, x] of [[0, 110], [1, 120], [2, 130]] as const) {
+      const scene = nestedScene(occurrence)
+      const { tool, preview } = makeTool(scene)
+      tool.onPointerMove(null, RAY)
+      expect(firstX(preview)).toBeCloseTo(x, 4)
+    }
+  })
+
+  it('the picked path highlight and its cache key follow the placement, not just the instance', () => {
+    const a = makeTool(nestedScene(0))
+    const b = makeTool(nestedScene(2))
+    a.tool.onPointerDown(null, RAY)
+    b.tool.onPointerDown(null, RAY)
+    expect(firstX(a.preview)).toBeCloseTo(110, 4)
+    expect(firstX(b.preview)).toBeCloseTo(130, 4)
+  })
+
+  it('a world face reads no placement table', () => {
+    const scene = nestedScene(0)
+    ;(scene.pick_face as ReturnType<typeof vi.fn>).mockReturnValue({
+      ...makeFacePick(30n, 31n), occurrence: () => 0,
+    })
+    const { tool, preview } = makeTool(scene)
+    tool.onPointerMove(null, RAY)
+    expect(firstX(preview)).toBeCloseTo(0, 4)
+    expect(scene.instance_expanded_local_poses).not.toHaveBeenCalled()
+  })
+
+  it('the commit passes the picked occurrence as the trailing argument', () => {
+    const scene = nestedScene(2)
+    const { tool, onCommit } = makeTool(scene)
+    tool.onPointerDown(null, RAY) // the face as the path
+    tool.onPointerDown(null, RAY) // profile -> commit
+    expect(scene.follow_me_around_instance_face).toHaveBeenCalledWith(
+      20n, 21n, 99n, 30n, 31n, undefined, 2,
+    )
+    expect(onCommit).toHaveBeenCalledWith(77n)
+  })
+
+  it('the drag walk runs on the picked placement (profile standing on the third leg)', () => {
+    // def-local square 0..1 in xy; the third placement puts it at x 130..131.
+    const scene = nestedScene(2, {
+      face_boundary: vi.fn(() => new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0])),
+      sketch_plane: vi.fn(() => new Float64Array([130.5, 0, 0, 1, 0, 0])),
+      region_boundary: vi.fn(
+        () => new Float32Array([130.5, -0.05, -0.05, 130.5, 0.05, -0.05, 130.5, 0.05, 0.05, 130.5, -0.05, 0.05]),
+      ),
+    })
+    const { tool, preview, onCommit } = makeTool(scene)
+    const on = (x: number): Ray => ({ origin: [x, 0, 5], direction: [0, 0, -1] })
+    tool.onPointerDown(null, on(130.5)) // path
+    tool.onPointerMove(null, on(130.5))
+    tool.onPointerDown(null, on(130.5)) // arm at the seam
+    const marker = preview.children.find((c) => c instanceof THREE.Mesh && !(c instanceof LineSegments2))
+    expect(marker).toBeDefined()
+    expect(marker!.position.x).toBeCloseTo(130.5, 3)
+    tool.onPointerMove(null, on(130.9))
+    tool.onPointerUp(null, on(130.9))
+    const call = (scene.follow_me_around_instance_face as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call[5]).toBeCloseTo(0.4, 3)
+    expect(call[6]).toBe(2)
+    expect(onCommit).toHaveBeenCalledWith(77n)
+  })
+
+  it('hover never names an ambiguous-leaf refusal', () => {
+    const { tool } = makeTool(nestedScene(2))
+    tool.onPointerMove(null, RAY)
+    expect(tool.statusHint()).not.toMatch(/more than once|can't tell which/i)
+    tool.onPointerDown(null, RAY)
+    tool.onPointerMove(null, RAY)
+    expect(tool.statusHint()).not.toMatch(/more than once|can't tell which/i)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// APP-SPEC (lane followme) — S-F5 / S-F9(b): a partial stop inside a corner's
+// miter span is snapped to the corner by the kernel; the tool says so and the
+// drag marker shows the effective stop.
+// ---------------------------------------------------------------------------
+describe('FollowMeTool — a stop inside a corner\'s miter span ends at the corner (S-F5)', () => {
+  /** Open L: (0,0,0) -> (2,0,0) -> (2,2,0). Profile square 0.1 on plane x = 0
+   *  (span at the 90 degree corner = 0.05). Arc length from the seam: corner
+   *  at 2.0, so stop s > 2 is the point (2, s - 2, 0). */
+  function cornerScene(): WasmScene {
+    const endpoints: Record<string, number[]> = {
+      '1': [0, 0, 0, 2, 0, 0],
+      '2': [2, 0, 0, 2, 2, 0],
+    }
+    return {
+      pick_sketch_edge: vi.fn(() => makeEdgePick(9n, 1n)),
+      pick_face: vi.fn(() => undefined),
+      pick_sketch_region: vi.fn(() => makeRegionPick(20n, 21n)),
+      sketch_edge_island: vi.fn(() => 5n),
+      sketch_island_edges: vi.fn(() => new BigUint64Array([1n, 2n])),
+      sketch_curve_edges: vi.fn(() => new BigUint64Array([])),
+      sketch_edge_endpoints: vi.fn((_s: bigint, e: bigint) => new Float64Array(endpoints[e.toString()])),
+      sketch_edge_curve: vi.fn(() => undefined),
+      sketch_curve_geom: vi.fn(() => undefined),
+      sketch_plane: vi.fn((s: bigint) =>
+        s === 20n ? new Float64Array([0, 0, 0, 1, 0, 0]) : new Float64Array([0, 0, 0, 0, 0, 1]),
+      ),
+      region_boundary: vi.fn(
+        () => new Float32Array([0, -0.05, -0.05, 0, 0.05, -0.05, 0, 0.05, 0.05, 0, -0.05, 0.05]),
+      ),
+      node_parent: vi.fn(() => undefined),
+      follow_me_along_edges: vi.fn(() => 77n),
+      follow_me_around_face: vi.fn(() => 77n),
+    } as unknown as WasmScene
+  }
+  const ENDED = /ended at the corner/i
+  const on = (x: number, y = 0): Ray => ({ origin: [x, y, 5], direction: [0, 0, -1] })
+  /** Arm at the seam, drag to arc length `s`, return the release. */
+  function dragTo(s: number) {
+    const scene = cornerScene()
+    const made = makeTool(scene)
+    const end = s <= 2 ? on(s) : on(2, s - 2)
+    made.tool.onPointerDown(null, on(0)) // path
+    made.tool.onPointerDown(null, on(0)) // arm at the seam
+    made.tool.onPointerMove(null, end)
+    return { ...made, scene, end }
+  }
+  const stationMarker = (preview: THREE.Group) =>
+    preview.children.find((c) => c instanceof THREE.Mesh && !(c instanceof LineSegments2))!
+
+  it('a release just past the corner commits and says the sweep ended at the corner', () => {
+    const { tool, scene, onCommit, onToast, end } = dragTo(2.02)
+    tool.onPointerUp(null, end)
+    expect(scene.follow_me_along_edges).toHaveBeenCalledTimes(1)
+    expect(onCommit).toHaveBeenCalledWith(77n)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(tool.statusHint()).toMatch(ENDED)
+    // Like the retype note, the line lasts until the pointer moves elsewhere.
+    tool.onPointerMove(null, on(9, 9))
+    expect(tool.statusHint()).not.toMatch(ENDED)
+  })
+
+  it('says it while still dragging inside the span, and the end marker sits at the corner', () => {
+    const { tool, preview } = dragTo(2.02)
+    expect(tool.statusHint()).toMatch(ENDED)
+    const m = stationMarker(preview)
+    expect(m.position.x).toBeCloseTo(2, 6)
+    expect(m.position.y).toBeCloseTo(0, 6) // not (2, 0.02, 0)
+  })
+
+  it('leaves a stop beyond the span alone: no line, the marker follows the cursor', () => {
+    const { tool, preview } = dragTo(2.06)
+    expect(tool.statusHint()).not.toMatch(ENDED)
+    expect(stationMarker(preview).position.y).toBeCloseTo(0.06, 6)
+  })
+
+  it('leaves a stop short of the corner, a mid-leg stop and the full sweep alone', () => {
+    for (const s of [1.98, 1.0]) {
+      const { tool, preview, end } = dragTo(s)
+      expect(tool.statusHint()).not.toMatch(ENDED)
+      expect(stationMarker(preview).position.x).toBeCloseTo(s, 6)
+      tool.onPointerUp(null, end)
+      expect(tool.statusHint()).not.toMatch(ENDED)
+    }
+    const scene = cornerScene()
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(null, on(0))
+    tool.onPointerDown(null, on(0))
+    tool.onPointerUp(null, on(0)) // plain click: full sweep
+    expect(tool.statusHint()).not.toMatch(ENDED)
+  })
+
+  it('a typed length inside the span says it too (typed at the profile stage)', () => {
+    const scene = cornerScene()
+    const { tool, onCommit } = makeTool(scene)
+    tool.onPointerDown(null, on(0)) // path
+    tool.onPointerMove(null, on(0)) // hover the profile
+    for (const k of ['2', '.', '0', '2']) tool.onKey({ key: k } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(scene.follow_me_along_edges).toHaveBeenCalledTimes(1)
+    expect(onCommit).toHaveBeenCalledWith(77n)
+    expect(tool.statusHint()).toMatch(ENDED)
+  })
+
+  it('a typed length outside the span says nothing', () => {
+    const scene = cornerScene()
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(null, on(0))
+    tool.onPointerMove(null, on(0))
+    for (const k of ['2', '.', '2']) tool.onKey({ key: k } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(tool.statusHint()).not.toMatch(ENDED)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// APP-SPEC (lane followme) — S-F9(a): the kernel's `path_too_tight` for a full
+// open path whose LAST leg is shorter than the profile's inner extent times
+// tan(turn/2) is shown blocked (red, with its reason) while hovering.
+// ---------------------------------------------------------------------------
+describe('FollowMeTool — a last leg too short for the profile is blocked before the click (S-F9a)', () => {
+  /** (0,0,0) -> (10,0,0) -> (10,L,0); profile 2 x 2 centered on the start,
+   *  plane x = 0. Inner extent 1, 90 degree turn: the last leg needs >= 1. */
+  function longLScene(lastLeg: number): WasmScene {
+    const endpoints: Record<string, number[]> = {
+      '1': [0, 0, 0, 10, 0, 0],
+      '2': [10, 0, 0, 10, lastLeg, 0],
+    }
+    return {
+      pick_sketch_edge: vi.fn(() => makeEdgePick(9n, 1n)),
+      pick_face: vi.fn(() => undefined),
+      pick_sketch_region: vi.fn(() => makeRegionPick(20n, 21n)),
+      sketch_edge_island: vi.fn(() => 5n),
+      sketch_island_edges: vi.fn(() => new BigUint64Array([1n, 2n])),
+      sketch_curve_edges: vi.fn(() => new BigUint64Array([])),
+      sketch_edge_endpoints: vi.fn((_s: bigint, e: bigint) => new Float64Array(endpoints[e.toString()])),
+      sketch_edge_curve: vi.fn(() => undefined),
+      sketch_curve_geom: vi.fn(() => undefined),
+      sketch_plane: vi.fn((s: bigint) =>
+        s === 20n ? new Float64Array([0, 0, 0, 1, 0, 0]) : new Float64Array([0, 0, 0, 0, 0, 1]),
+      ),
+      region_boundary: vi.fn(() => new Float32Array([0, -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1])),
+      node_parent: vi.fn(() => undefined),
+      follow_me_along_edges: vi.fn(() => 77n),
+      follow_me_around_face: vi.fn(() => 77n),
+    } as unknown as WasmScene
+  }
+
+  it('shows red with the reason while hovering a profile the last leg cannot hold', () => {
+    for (const leg of [0.5, 0.99]) {
+      const { tool, preview, onToast } = makeTool(longLScene(leg))
+      tool.onPointerDown(null, RAY) // path
+      tool.onPointerMove(null, RAY)
+      expect(tool.statusHint()).toMatch(/last (leg|segment)/i)
+      expect(colorsOfGroup(preview)).toContain(cueColors().blocked)
+      expect(onToast).not.toHaveBeenCalled() // a hover never toasts
+    }
+  })
+
+  it('stays clean when the last leg is long enough', () => {
+    const { tool, preview } = makeTool(longLScene(1.01))
+    tool.onPointerDown(null, RAY)
+    tool.onPointerMove(null, RAY)
+    expect(tool.statusHint()).not.toMatch(/last (leg|segment)/i)
+    expect(colorsOfGroup(preview)).not.toContain(cueColors().blocked)
+    expect(tool.statusHint()).toContain('starts cleanly')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// REVIEW2 aspan-haiku-2 (traced only): inside a component instance with a
+// non-identity pose, the profile ring used by the corner snap must be in the
+// same (world) frame as the path walk. The fixture is `cornerScene` placed
+// by a pose of a quarter turn about z plus a translation; the profile
+// sketch's plane and region boundary read back in DEFINITION coordinates
+// (the premise of the comment in `_commit`: "a definition-owned region reads
+// back in definition coordinates"), the path edges in world coordinates.
+// ---------------------------------------------------------------------------
+describe('FollowMeTool — the corner snap inside a posed instance uses one frame (aspan-haiku-2)', () => {
+  // world = R * local + t, R = quarter turn about z: (x, y, z) -> (-y, x, z).
+  const POSE = [0, -1, 0, 5, 1, 0, 0, 0, 0, 0, 1, 0]
+  /** world -> definition-local: R^-1 (w - t), R^-1: (x, y, z) -> (y, -x, z). */
+  const toLocal = (w: number[]): number[] => {
+    const x = w[0] - 5
+    const y = w[1]
+    return [y, -x, w[2]]
+  }
+  function posedScene(): WasmScene {
+    const endpoints: Record<string, number[]> = {
+      '1': [0, 0, 0, 2, 0, 0],
+      '2': [2, 0, 0, 2, 2, 0],
+    }
+    const worldRing = [0, -0.05, -0.05, 0, 0.05, -0.05, 0, 0.05, 0.05, 0, -0.05, 0.05]
+    const localRing: number[] = []
+    for (let i = 0; i < worldRing.length; i += 3) localRing.push(...toLocal(worldRing.slice(i, i + 3)))
+    const planePointLocal = toLocal([0, 0, 0])
+    const planeNormalLocal = [0, -1, 0] // R^-1 of the world normal (1, 0, 0)
+    return {
+      pick_sketch_edge: vi.fn(() => makeEdgePick(9n, 1n)),
+      pick_face: vi.fn(() => undefined),
+      pick_sketch_region: vi.fn(() => makeRegionPick(20n, 21n)),
+      pick_sketch_region_in_instance: vi.fn(() => makeRegionPick(20n, 21n)),
+      instance_pose: vi.fn(() => new Float64Array(POSE)),
+      sketch_edge_island: vi.fn(() => 5n),
+      sketch_island_edges: vi.fn(() => new BigUint64Array([1n, 2n])),
+      sketch_curve_edges: vi.fn(() => new BigUint64Array([])),
+      sketch_edge_endpoints: vi.fn((_s: bigint, e: bigint) => new Float64Array(endpoints[e.toString()])),
+      sketch_edge_curve: vi.fn(() => undefined),
+      sketch_curve_geom: vi.fn(() => undefined),
+      sketch_plane: vi.fn((s: bigint) =>
+        s === 20n
+          ? new Float64Array([...planePointLocal, ...planeNormalLocal])
+          : new Float64Array([0, 0, 0, 0, 0, 1]),
+      ),
+      region_boundary: vi.fn(() => new Float32Array(localRing)),
+      node_parent: vi.fn(() => undefined),
+      follow_me_along_edges: vi.fn(() => 77n),
+      follow_me_along_edges_in_instance: vi.fn(() => 77n),
+      follow_me_around_face: vi.fn(() => 77n),
+    } as unknown as WasmScene
+  }
+  const ENDED = /ended at the corner/i
+  const on = (x: number, y = 0): Ray => ({ origin: [x, y, 5], direction: [0, 0, -1] })
+  function dragTo(s: number) {
+    const made = makeTool(posedScene())
+    made.tool.setEditContext({ kind: 'instance', id: 42n, component: 50n })
+    made.tool.onPointerDown(null, on(0)) // path
+    made.tool.onPointerDown(null, on(0)) // arm at the seam
+    made.tool.onPointerMove(null, s <= 2 ? on(s) : on(2, s - 2))
+    return made
+  }
+
+  it('says the sweep ended at the corner for a stop inside the span (0.02 past a 0.05 span)', () => {
+    expect(dragTo(2.02).tool.statusHint()).toMatch(ENDED)
+  })
+
+  it('says nothing for a stop outside the span (0.5 past a 0.05 span)', () => {
+    expect(dragTo(2.5).tool.statusHint()).not.toMatch(ENDED)
+  })
+})

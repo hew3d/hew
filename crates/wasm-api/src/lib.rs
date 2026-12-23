@@ -3167,6 +3167,7 @@ pub struct FacePickJs {
     object: u64,
     face: u64,
     instance: Option<u64>,
+    occurrence: u32,
     depth: f64,
 }
 
@@ -3187,6 +3188,15 @@ impl FacePickJs {
     /// geometry; `undefined` for a world object.
     pub fn instance(&self) -> Option<u64> {
         self.instance
+    }
+
+    /// Which placement of the picked member inside `instance` was hit: the
+    /// index among all of the member's placements in the instance's
+    /// definition, hidden ones counted (a table's four legs are 0..3). Pass
+    /// it as the `occurrence` of `follow_me_around_instance_face`. 0 for a
+    /// world object.
+    pub fn occurrence(&self) -> u32 {
+        self.occurrence
     }
 
     /// Ray-distance (meters) from the ray origin to the hit. Lets a caller
@@ -6767,7 +6777,12 @@ impl Scene {
     /// (design §2e): the definition face's loop rides the instance's pose
     /// into world space and the profile region sweeps around it. The
     /// instance and its definition are untouched; a reflected pose
-    /// refuses typed.
+    /// refuses typed. `occurrence` names which placement of the leaf inside
+    /// the instance's definition to sweep around (the `FacePickJs`
+    /// `occurrence` of the pick; index over all of the member's placements,
+    /// hidden ones counted); omitted, a leaf placed at one pose resolves and
+    /// a repeated one refuses typed.
+    #[allow(clippy::too_many_arguments)]
     pub fn follow_me_around_instance_face(
         &mut self,
         sketch: u64,
@@ -6776,6 +6791,7 @@ impl Scene {
         path_object: u64,
         path_face: u64,
         stop_len: Option<f64>,
+        occurrence: Option<u32>,
     ) -> Result<u64, ApiError> {
         self.ensure_not_busy()?;
         self.follow_me_around_instance_face_opts(
@@ -6786,6 +6802,7 @@ impl Scene {
             path_face,
             stop_len,
             kernel::SweepOptions::default(),
+            occurrence,
         )
     }
 
@@ -6801,6 +6818,7 @@ impl Scene {
         path_face: u64,
         stop_len: Option<f64>,
         opts: kernel::SweepOptions,
+        occurrence: Option<u32>,
     ) -> Result<u64, ApiError> {
         self.ensure_not_busy()?;
         let region_id = SketchRegionId::from(KeyData::from_ffi(region));
@@ -6808,6 +6826,7 @@ impl Scene {
             instance: InstanceId::from(KeyData::from_ffi(instance)),
             object: object_id(path_object),
             face: FaceId::from(KeyData::from_ffi(path_face)),
+            occurrence,
         };
         let sid = sketch_id(sketch);
         let (id, change) = self
@@ -6826,6 +6845,7 @@ impl Scene {
             twist,
             end_scale,
             stations,
+            occurrence,
         });
         Ok(id.data().as_ffi())
     }
@@ -11914,6 +11934,7 @@ impl Scene {
                 object: source.object.data().as_ffi(),
                 face: f.data().as_ffi(),
                 instance: source.instance.map(|i| i.data().as_ffi()),
+                occurrence: source.occurrence,
                 depth,
             }),
             // pick_face only ever yields faces; anything else is a bug.
@@ -12084,6 +12105,7 @@ impl Scene {
                 object: source.object.data().as_ffi(),
                 face: f.data().as_ffi(),
                 instance: source.instance.map(|i| i.data().as_ffi()),
+                occurrence: source.occurrence,
                 depth,
             }),
             _ => None,
@@ -16313,6 +16335,7 @@ impl Scene {
                     twist,
                     end_scale,
                     stations,
+                    occurrence,
                 } => {
                     self.follow_me_around_instance_face_opts(
                         sketch,
@@ -16322,6 +16345,7 @@ impl Scene {
                         path_face,
                         stop_len,
                         recording::sweep_from(twist, end_scale, stations),
+                        occurrence,
                     )?;
                 }
                 FollowMeMergedAroundFace {
@@ -22392,6 +22416,224 @@ mod tests {
             final_hash, golden,
             "replaying an undo/redo session reproduces the golden state_hash"
         );
+        assert_eq!(replayed.save(), scene.save(), "byte-identical document");
+    }
+
+    /// A merged Follow Me that severs its solid (a profile cutting through
+    /// a square tube's wall, swept around the top face) commits one Object
+    /// per piece. Recorded with an undo and a redo, it replays to the same
+    /// pieces under the same handles: the returned host id and the state
+    /// hash match, and the saved bytes are identical.
+    #[test]
+    fn record_then_replay_reproduces_a_severing_follow_me_merge() {
+        recording::reset();
+
+        let mut scene = Scene::new();
+        scene.start_recording();
+
+        let outer = scene_box(&mut scene, 0.0, 0.0, 4.0, 4.0, 3.0);
+        let hole = scene_box(&mut scene, 1.0, 1.0, 3.0, 3.0, 3.0);
+        let tube = scene.boolean(1, outer, hole).unwrap();
+        let top = scene
+            .pick_face(0.5, 0.5, 10.0, 0.0, 0.0, -1.0)
+            .expect("the tube's top face");
+        assert_eq!(top.object(), tube);
+        let sketch = scene
+            .begin_sketch_on_plane(2.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+            .unwrap();
+        scene.sketch_begin_gesture(sketch).unwrap();
+        let corners = [(-0.2, 1.0), (1.4, 1.0), (1.4, 2.0), (-0.2, 2.0)];
+        for i in 0..4 {
+            let (ay, az) = corners[i];
+            let (by, bz) = corners[(i + 1) % 4];
+            scene
+                .sketch_add_segment(sketch, 2.0, ay, az, 2.0, by, bz)
+                .unwrap();
+        }
+        scene.sketch_end_gesture(sketch).unwrap();
+        let region = scene.sketch_regions(sketch).unwrap()[0];
+        let host = scene
+            .follow_me_merged_around_face(sketch, region, tube, top.face(), None)
+            .unwrap();
+        let pieces = scene.object_ids();
+        assert_eq!(pieces.len(), 2, "the sever leaves two Objects");
+        assert!(pieces.contains(&host), "the returned id is a piece");
+        scene.scene_undo().unwrap();
+        assert_eq!(scene.object_ids(), vec![tube], "one undo restores the tube");
+        scene.scene_redo().unwrap();
+        assert_eq!(scene.object_ids(), pieces, "redo re-splits");
+
+        scene.stop_recording();
+        let golden = scene.state_hash();
+        let json = scene.take_recording();
+
+        let mut replayed = Scene::new();
+        assert_eq!(replayed.replay(&json).unwrap(), golden);
+        assert_eq!(replayed.object_ids(), pieces, "same pieces, same handles");
+        assert_eq!(replayed.save(), scene.save(), "byte-identical document");
+    }
+
+    /// A four-legged table: one 4 x 2 x 1 leg component at (0,0), (10,0),
+    /// (0,10), (10,10) inside a table component placed at (100, 50).
+    /// Returns the scene, the table instance and the leg's top face.
+    fn occurrence_table(scene: &mut Scene) -> u64 {
+        let translate = |x: f64, y: f64| [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, 0.0];
+        let leg = scene_box(scene, 0.0, 0.0, 4.0, 2.0, 1.0);
+        let first = scene.make_component(&[0], &[leg]).unwrap();
+        let def = scene.instance_def(first).unwrap();
+        let mut legs = vec![first];
+        for (x, y) in [(10.0, 0.0), (0.0, 10.0), (10.0, 10.0)] {
+            legs.push(scene.place_instance(def, &translate(x, y)).unwrap());
+        }
+        let table = scene.make_component(&[2, 2, 2, 2], &legs).unwrap();
+        scene
+            .transform_instance(table, &translate(100.0, 50.0))
+            .unwrap();
+        table
+    }
+
+    /// A small profile standing on the y = `y` rim of a leg footprint whose
+    /// x starts at `ox`, at x = `ox` + 2.
+    fn occurrence_profile(scene: &mut Scene, ox: f64, y: f64) -> (u64, u64) {
+        let x = ox + 2.0;
+        let sketch = scene
+            .begin_sketch_on_plane(x, 0.0, 0.0, 1.0, 0.0, 0.0)
+            .unwrap();
+        scene.sketch_begin_gesture(sketch).unwrap();
+        let c = [(y - 0.3, 1.0), (y, 1.0), (y, 1.3), (y - 0.3, 1.3)];
+        for i in 0..4 {
+            let (ay, az) = c[i];
+            let (by, bz) = c[(i + 1) % 4];
+            scene
+                .sketch_add_segment(sketch, x, ay, az, x, by, bz)
+                .unwrap();
+        }
+        scene.sketch_end_gesture(sketch).unwrap();
+        (sketch, scene.sketch_regions(sketch).unwrap()[0])
+    }
+
+    fn object_xy_bounds(scene: &Scene, id: u64) -> ([f64; 2], [f64; 2]) {
+        let o = scene.doc.object(object_id(id)).expect("object live");
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for v in o.vertices().values() {
+            lo = [lo[0].min(v.position.x), lo[1].min(v.position.y)];
+            hi = [hi[0].max(v.position.x), hi[1].max(v.position.y)];
+        }
+        (lo, hi)
+    }
+
+    /// A pick on the third leg of a four-legged table reports occurrence 2.
+    #[test]
+    fn a_face_pick_reports_the_occurrence_of_the_leg_it_hit() {
+        let mut scene = Scene::new();
+        let table = occurrence_table(&mut scene);
+        for (k, (x, y)) in [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (10.0, 10.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let pick = scene
+                .pick_face(100.0 + x + 2.0, 50.0 + y + 1.0, 10.0, 0.0, 0.0, -1.0)
+                .expect("a leg top");
+            assert_eq!(pick.instance(), Some(table));
+            assert_eq!(pick.occurrence(), k as u32, "leg {k}");
+        }
+        let ground = scene_box(&mut scene, 300.0, 0.0, 301.0, 1.0, 1.0);
+        let world = scene.pick_face(300.5, 0.5, 10.0, 0.0, 0.0, -1.0).unwrap();
+        assert_eq!(
+            (world.object(), world.instance(), world.occurrence()),
+            (ground, None, 0)
+        );
+    }
+
+    /// `Some(2)` sweeps around the third leg; without an occurrence the
+    /// four-legged leaf still refuses typed. The recorded call carries the
+    /// occurrence and replays to a byte-identical document.
+    #[test]
+    fn follow_me_around_instance_face_sweeps_the_picked_occurrence_and_replays() {
+        recording::reset();
+        let mut scene = Scene::new();
+        scene.start_recording();
+        let table = occurrence_table(&mut scene);
+        let pick = scene
+            .pick_face(102.0, 50.0 + 10.0 + 1.0, 10.0, 0.0, 0.0, -1.0)
+            .expect("the third leg");
+        assert_eq!(pick.occurrence(), 2);
+        // The third leg stands at world (100, 60); its y = 60 rim.
+        let (sketch, region) = occurrence_profile(&mut scene, 100.0, 60.0);
+        assert!(
+            scene
+                .follow_me_around_instance_face(
+                    sketch,
+                    region,
+                    table,
+                    pick.object(),
+                    pick.face(),
+                    None,
+                    None,
+                )
+                .is_err(),
+            "a repeated leaf without an occurrence refuses typed"
+        );
+        let swept = scene
+            .follow_me_around_instance_face(
+                sketch,
+                region,
+                table,
+                pick.object(),
+                pick.face(),
+                None,
+                Some(pick.occurrence()),
+            )
+            .unwrap();
+        let (lo, hi) = object_xy_bounds(&scene, swept);
+        assert!(
+            lo[0] > 99.5 && hi[0] < 104.5 && lo[1] > 59.5 && hi[1] < 62.5,
+            "sweep {lo:?}..{hi:?} hugs the third leg at (100, 60)"
+        );
+
+        scene.stop_recording();
+        let golden = scene.state_hash();
+        let json = scene.take_recording();
+        assert!(
+            json.contains("\"occurrence\":2"),
+            "the occurrence is recorded"
+        );
+        let mut replayed = Scene::new();
+        assert_eq!(replayed.replay(&json).unwrap(), golden);
+        assert_eq!(replayed.save(), scene.save(), "byte-identical document");
+    }
+
+    /// An old recording of the call has no `occurrence` field: it parses,
+    /// replays as `None` and a `None` call writes none, so old records stay
+    /// byte-identical.
+    #[test]
+    fn a_recorded_instance_face_follow_me_without_an_occurrence_still_replays() {
+        recording::reset();
+        let mut scene = Scene::new();
+        scene.start_recording();
+        // One leg only: the unique leaf resolves with no occurrence.
+        let leg = scene_box(&mut scene, 0.0, 0.0, 4.0, 2.0, 1.0);
+        let inst = scene.make_component(&[0], &[leg]).unwrap();
+        let pick = scene.pick_face(2.0, 1.0, 10.0, 0.0, 0.0, -1.0).unwrap();
+        let (sketch, region) = occurrence_profile(&mut scene, 0.0, 0.0);
+        scene
+            .follow_me_around_instance_face(
+                sketch,
+                region,
+                inst,
+                pick.object(),
+                pick.face(),
+                None,
+                None,
+            )
+            .unwrap();
+        scene.stop_recording();
+        let golden = scene.state_hash();
+        let json = scene.take_recording();
+        assert!(json.contains("follow_me_around_instance_face"));
+        assert!(!json.contains("occurrence"), "None writes no field");
+        let mut replayed = Scene::new();
+        assert_eq!(replayed.replay(&json).unwrap(), golden);
         assert_eq!(replayed.save(), scene.save(), "byte-identical document");
     }
 

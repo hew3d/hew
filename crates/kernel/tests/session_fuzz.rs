@@ -4549,3 +4549,49 @@ fn mirrored_session_chamfer_survives_the_close_round_trip() {
     ];
     run_case(4, ops).unwrap();
 }
+
+/// Fuzz find (undo FIX3): the seed boxes' base sketches are filled through
+/// `sketch_mut` and stay fresh. The component edit's close folded them
+/// into the definition through the inverse pose; undoing the close re-baked
+/// them and undoing the open did not restore them, so the state before the
+/// open came back with a drifted vertex.
+#[test]
+fn a_component_edit_close_leaves_the_seed_drawing_unmoved_through_undo() {
+    let ops = vec![
+        Op::Undo,
+        Op::ChamferUneven {
+            sel: 0,
+            chamfer: blend_ops::UnevenChamfer {
+                pick: 0,
+                size_frac: 0.05,
+                ratio: 0.3,
+                flip: false,
+                side: 0,
+                logical: false,
+            },
+        },
+        Op::Line3D {
+            a: 0,
+            b: 0,
+            tilt: 0,
+            detached: true,
+        },
+        Op::MakeComponent { sel: 0 },
+        Op::MakeUniqueByPath {
+            sel: 0,
+            cascade: false,
+            deep: true,
+        },
+        Op::TransformMixed {
+            a: 0,
+            b: 1,
+            g: 0,
+            h: 0,
+            mask: 10,
+            how: 1,
+            stale: false,
+        },
+        Op::OpenComponentSession { sel: 0 },
+    ];
+    run_case(3, ops).unwrap();
+}

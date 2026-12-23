@@ -603,12 +603,12 @@ fn tet_toward(apex: Point3, base: Point3, r: f64) -> Object {
 /// as a corner a few nanometers off their planes and are split into flat
 /// triangles; the volume moves by no more than their area times the reach.
 ///
-/// One known limit, before the tidy: past the edge, the intersection's
-/// pieces of the box inside the tetrahedron are about 3 nm across and sit
-/// within a few nanometers of the apex, where the arrangement's ray cast
-/// cannot decide whether they are inside it, so they are dropped and the
-/// weld is refused `DegenerateContact`, as it was without the tidy. At
-/// 20 nm past the edge it resolves.
+/// Past the edge, the intersection's pieces of the box inside the
+/// tetrahedron are about 3 nm across and sit within a few nanometers of
+/// the apex. No test point in them can be 10 um clear of their boundary, so
+/// each takes its clearest candidate; the ray cast decides them from there
+/// and the intersection commits. That this choice is what lets it commit is
+/// traced, not measured.
 #[test]
 fn caps_through_a_wall_and_past_an_edge_are_merged_away() {
     let a = native_box();
@@ -656,10 +656,12 @@ fn caps_through_a_wall_and_past_an_edge_are_merged_away() {
             assert_eq!(vertex_bits(&i), vertex_bits(&b), "{}", what("intersect"));
             assert!((volume(&i) - vb).abs() <= 1e-15, "{}", what("intersect"));
         } else {
-            assert_eq!(
-                r.err(),
-                Some(BooleanError::DegenerateContact),
-                "{}: the known limit",
+            // Past the edge the intersection used to be refused as a known
+            // limit; it now commits as the tetrahedron.
+            let i = check_tidied(r, &tidy, &[&a, &b], &what("intersect"));
+            assert!(
+                (volume(&i) - vb).abs() <= slack(&i).max(1e-15),
+                "{}",
                 what("intersect")
             );
         }

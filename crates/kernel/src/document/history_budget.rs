@@ -386,6 +386,17 @@ impl Document {
                 SessionFrame::Group(s) => s.undo_len_at_open -= k,
             }
         }
+        // A mint mark names the frame boundary it was minted under, so it
+        // moves with that boundary. A mark at or below `k` named a frame
+        // whose opening entry went; the clamp keeps every live or closed
+        // frame's opening entry, so only a mark with no frame is dropped.
+        self.fresh_sketch_frames.retain(|_, f| {
+            if *f <= k {
+                return false;
+            }
+            *f -= k;
+            true
+        });
         let shift = |u: &mut usize| *u = u.saturating_sub(k);
         let mut shift = shift;
         for action in self

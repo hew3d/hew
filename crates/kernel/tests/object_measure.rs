@@ -115,3 +115,43 @@ fn a_holed_face_subtracts_its_hole_from_volume_and_area() {
     assert!((o.volume().unwrap() - 3.0).abs() < 1e-12);
     assert!((o.surface_area() - 18.0).abs() < 1e-12);
 }
+
+/// A cube of side `s` whose low corner is at `(at, at, at)`, built directly
+/// there (no transform).
+fn cube_at(at: f64, s: f64) -> Object {
+    let (v, f) = cube(s);
+    let v: Vec<Point3> = v
+        .into_iter()
+        .map(|p| Point3::new(p.x + at, p.y + at, p.z + at))
+        .collect();
+    Object::from_polygons(&v, &f).unwrap()
+}
+
+/// Volume is a property of the solid, not of where it sits: a 5 mm cube
+/// measures 1.25e-7 m^3, right side out, from 100 m to 10 km out.
+#[test]
+fn a_small_solid_far_from_the_origin_measures_its_volume() {
+    let mut bad = Vec::new();
+    for at in [100.0, 1000.0, 10000.0] {
+        let o = cube_at(at, 0.005);
+        let signed = o.signed_volume();
+        let v = o.volume().unwrap();
+        if signed <= 0.0 || (v / 1.25e-7 - 1.0).abs() > 1e-6 {
+            bad.push(format!("at {at} m: signed volume {signed:e}, volume {v:e}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Surface area likewise: the 5 mm cube's 1.5e-4 m^2 at 10 km out.
+#[test]
+fn a_small_solid_far_from_the_origin_measures_its_area() {
+    let mut bad = Vec::new();
+    for at in [100.0, 1000.0, 10000.0] {
+        let a = cube_at(at, 0.005).surface_area();
+        if (a / 1.5e-4 - 1.0).abs() > 1e-6 {
+            bad.push(format!("at {at} m: area {a:e}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

@@ -7783,11 +7783,13 @@ fn in_scope_tests_a_placement_by_instance_and_a_world_object_by_object() {
         object: o[0],
         element: ElementRef::Face(Default::default()),
         instance: None,
+        occurrence: 0,
     };
     let placed = SnapSource {
         object: o[0],
         element: ElementRef::Face(Default::default()),
         instance: Some(i[0]),
+        occurrence: 0,
     };
     // Naming the object brings the world object in, not a placement whose
     // member happens to carry the same id.

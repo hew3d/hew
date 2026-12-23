@@ -1746,6 +1746,10 @@ msgstr "يجب أن يبدأ خط التقسيم وينتهي على حواف ا
 msgid "A stop or radius point has to sit on the edge, farther from its end than the radius."
 msgstr "يجب أن تقع نقطة التوقف أو نصف القطر على الحافة، على مسافة من طرفها أكبر من نصف القطر."
 
+#: src/tools/followMeStart.ts
+msgid "A sweep along the whole path will be refused: the last leg is too short for the profile to turn onto it. Make the last leg longer or the profile smaller, or drag to stop the sweep before the last corner."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "A tag with that name already exists. Choose a different name."
 msgstr "يوجد وسم بهذا الاسم بالفعل. اختر اسما آخر."
@@ -12345,6 +12349,10 @@ msgstr "كنس (سحب على مسار)"
 msgid "Sweep a profile along a path into a solid."
 msgstr "كنس مقطع جانبي على طول مسار إلى مجسّم مصمت."
 
+#: src/tools/FollowMeTool.ts
+msgid "Sweep ended at the corner."
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "sweep sections"
 msgstr "كنس المقاطع"
@@ -12560,6 +12568,10 @@ msgstr "تعذر فك تشفير هذا الرمز — اطلب رمزاً جد�
 msgid "That code has expired — ask for a fresh one from the desktop."
 msgstr "انتهت صلاحية هذا الرمز — اطلب رمزاً جديداً من سطح المكتب."
 
+#: src/tools/FollowMeTool.ts
+msgid "That component changed after you picked the face. Pick the face again."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "That component instance is no longer there — the model changed since it was picked. Click it again."
 msgstr "نسخة المكوّن تلك لم تعد موجودة — تغيّر النموذج منذ أن تم اختيارها. انقر عليها مجدداً."
@@ -12619,6 +12631,10 @@ msgstr "تلك الحافة لم تعد موجودة — تغيّر النموذ
 #: src/kernelErrors.ts
 msgid "That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again."
 msgstr "ذلك التعديل سيلحق الضرر بالهندسة المحيطة، لذا رُفض. اضبط الشكل قليلاً وحاول مجدداً."
+
+#: src/tools/FollowMeTool.ts
+#~ msgid "That face appears more than once inside this component, so Follow Me can't tell which one you picked. Follow a drawn line or curve instead, or pick a face that appears only once."
+#~ msgstr ""
 
 #: src/tools/FollowMeTool.ts
 msgid "That face belongs to a component — Follow Me can only use a plain face as the profile. Pick a sketch region instead, or explode the instance."
@@ -13615,6 +13631,10 @@ msgstr "انتهت صلاحية هذا الرمز — أعد الفتح للمح
 msgid "This code is for <0>{foreignHost}</0>, not this server — open it there?"
 msgstr "هذا الرمز خاص بـ <0>{foreignHost}</0>، وليس لهذا الخادم — هل تريد فتحه هناك؟"
 
+#: src/tools/FollowMeTool.ts
+msgid "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Click the profile to sweep the whole path instead."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This component is already open for editing further out. Step back out to it (Escape) instead of opening it again — and close the editor before saving."
 msgstr "هذا المكوّن مفتوح بالفعل للتعديل في مستوى خارجي. تراجع للخروج إليه (Escape) بدلاً من فتحه مجدداً — وأغلق المحرر قبل الحفظ."
@@ -14265,6 +14285,10 @@ msgstr "يحتاج هذا المصدر إلى إصدار أحدث من Hew."
 #: src/kernelErrors.ts
 msgid "This step couldn't be undone or redone safely, so the model was left unchanged. If this keeps happening, use Report Bug to capture the session."
 msgstr "تعذر التراجع عن هذه الخطوة أو إعادتها بأمان، لذا تُرك النموذج دون تغيير. إذا استمر حدوث ذلك، استخدم إبلاغ عن خطأ لالتقاط الجلسة."
+
+#: src/tools/followMeStart.ts
+#~ msgid "This sweep will be refused: the last leg of the path is shorter than the profile is wide at the turn. Make the last leg longer or the profile smaller."
+#~ msgstr ""
 
 #: src/log/reportBundle.ts
 msgid "This system can’t compress reports, so it can’t send them."

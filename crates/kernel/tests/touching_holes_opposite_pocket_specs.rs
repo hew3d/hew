@@ -280,11 +280,70 @@ fn face_facing(doc: &Document, id: ObjectId, n: [f64; 3]) -> FaceId {
         .expect("a face")
 }
 
+/// An L-shaped prism imported as a mesh, 1 tall, footprint (0, 0) (2, 0)
+/// (2, 1) (1, 1) (1, 2) (0, 2), its top corner (2, 1, 1) raised by `bend`.
+/// No hole anywhere.
+fn imported_ell(bend: f64) -> (Document, ObjectId) {
+    let foot = [
+        (0.0, 0.0),
+        (2.0, 0.0),
+        (2.0, 1.0),
+        (1.0, 1.0),
+        (1.0, 2.0),
+        (0.0, 2.0),
+    ];
+    let n = foot.len();
+    let mut pts: Vec<Point3> = foot.iter().map(|&(x, y)| Point3::new(x, y, 0.0)).collect();
+    pts.extend(foot.iter().map(|&(x, y)| Point3::new(x, y, 1.0)));
+    pts[n + 2].z += bend;
+    let mut faces = vec![(0..n).rev().collect::<Vec<_>>(), (n..2 * n).collect()];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        faces.push(vec![i, j, n + j, n + i]);
+    }
+    let count = faces.len();
+    let mesh = MeshRecipe {
+        name: "bent ell".into(),
+        positions: pts,
+        faces,
+        face_materials: vec![kernel::serialize::NO_MATERIAL; count],
+        face_uv_frames: vec![None; count],
+        face_holes: vec![vec![]; count],
+        base_material: kernel::serialize::NO_MATERIAL,
+        tags: vec![],
+        extra: Default::default(),
+    };
+    let scene = ImportScene {
+        materials: vec![],
+        defs: vec![],
+        roots: vec![ImportNode::Mesh(mesh)],
+        guides: vec![],
+        tags: vec![],
+        camera: None,
+        scenes: vec![],
+        section: None,
+        view_style: None,
+        extra: Default::default(),
+        geo: None,
+    };
+    let mut doc = Document::new();
+    doc.ingest(scene, vec![]).expect("the bent ell is taken in");
+    let id = doc.visible_object_ids()[0];
+    (doc, id)
+}
+
 /// On a box imported with its top bent by 1e-5 m, a through push of a SIDE
-/// face dies (the bent top, not a hole: there is none), with cause
-/// `ArrangementFailed` or none, and the wall-line witness FALSE (probed).
-/// The label must not be `TouchingHolesThrough`. Green today; it does not
-/// pin the witness or the cause arm separately.
+/// face removes the whole box: it dies `WouldVanish` (a flat box answers
+/// the same) or, as it did before the small-angle boolean fix,
+/// `NonManifoldResult` for the bent top. Either way the label must not be
+/// `TouchingHolesThrough`.
+///
+/// The case the test exists for, a through push that dies
+/// `NonManifoldResult` with no hole anywhere, is the bent L: pushing the
+/// end face of its arm through cuts the arm off and leaves the rest, and
+/// that push dies `NonManifoldResult` for the bent corner (probed). The
+/// label must not be `TouchingHolesThrough`. It does not pin the witness
+/// or the cause arm separately.
 #[test]
 fn a_non_manifold_push_with_no_touching_hole_is_not_labeled_touching_holes() {
     let (doc, id) = imported_box(1e-5);
@@ -293,13 +352,38 @@ fn a_non_manifold_push_with_no_touching_hole_is_not_labeled_touching_holes() {
         for d in [-3.0, -5.0] {
             let e = real(&doc, id, face, d)
                 .unwrap_or_else(|| panic!("{n:?} d={d}: the real push committed"));
-            assert!(is_non_manifold(&e), "{n:?} d={d}: precondition: {e:?}");
+            assert!(
+                is_non_manifold(&e)
+                    || matches!(
+                        e,
+                        DocumentError::Op(KernelOpError::PushPull(PushPullError::WouldVanish))
+                    ),
+                "{n:?} d={d}: precondition: {e:?}"
+            );
             assert_ne!(
                 doc.push_pull_check(id, face, d),
                 Err(PushPullError::TouchingHolesThrough),
                 "{n:?} d={d}: a bent import is not two holes touching"
             );
         }
+    }
+
+    let (doc, id) = imported_ell(1e-5);
+    let obj = doc.object(id).expect("object");
+    let arm_end = obj
+        .faces()
+        .keys()
+        .find(|&f| obj.face_contains_point(f, Point3::new(1.5, 1.0, 0.5)))
+        .expect("the arm's end face");
+    for d in [-1.5, -3.0, -5.0] {
+        let e = real(&doc, id, arm_end, d)
+            .unwrap_or_else(|| panic!("ell d={d}: the real push committed"));
+        assert!(is_non_manifold(&e), "ell d={d}: precondition: {e:?}");
+        assert_ne!(
+            doc.push_pull_check(id, arm_end, d),
+            Err(PushPullError::TouchingHolesThrough),
+            "ell d={d}: a bent import is not two holes touching"
+        );
     }
 }
 

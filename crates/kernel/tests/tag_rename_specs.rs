@@ -241,3 +241,146 @@ fn rename_and_delete_carry_a_guides_tags_with_undo() {
     let ids = loaded.guide_ids();
     assert_eq!(loaded.guide_tags(ids[0]), &[p(&["Rig"])]);
 }
+
+// ── Tag rename and delete while a session is open ───────────────────────────
+//
+// An open session hides a record that is still live: the group a group
+// session entered, and the instance a component session entered. Both come
+// back when the session closes, so a rename or delete made meanwhile must
+// reach them, exactly as `replace_material` reaches the entered copy.
+
+/// A group of two boxes and a loose box, both tagged with the registered
+/// tag "Walls".
+fn tagged_group() -> (Document, kernel::GroupId, NodeId) {
+    let mut doc = Document::new();
+    let a = extrude_box(&mut doc, 0.0);
+    let b = extrude_box(&mut doc, 2.0);
+    let loose = NodeId::Object(extrude_box(&mut doc, 4.0));
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Object(a), NodeId::Object(b)])
+        .unwrap();
+    doc.set_tag_hidden(p(&["Walls"]), false);
+    doc.add_node_tag(NodeId::Group(g), p(&["Walls"])).unwrap();
+    doc.add_node_tag(loose, p(&["Walls"])).unwrap();
+    (doc, g, loose)
+}
+
+/// A component of two boxes, its instance tagged with the registered tag
+/// "Walls".
+fn tagged_instance() -> (Document, kernel::InstanceId) {
+    let mut doc = Document::new();
+    let a = extrude_box(&mut doc, 0.0);
+    let b = extrude_box(&mut doc, 2.0);
+    let (_, i, _) = doc
+        .make_component(&[NodeId::Object(a), NodeId::Object(b)])
+        .unwrap();
+    doc.set_tag_hidden(p(&["Walls"]), false);
+    doc.add_node_tag(NodeId::Instance(i), p(&["Walls"]))
+        .unwrap();
+    (doc, i)
+}
+
+#[test]
+fn rename_during_a_group_session_reaches_the_entered_group() {
+    let (mut doc, g, loose) = tagged_group();
+    doc.open_group_session(g).unwrap();
+    doc.rename_tag(&p(&["Walls"]), p(&["Frame"])).unwrap();
+    doc.close_group_session().unwrap();
+    assert_eq!(doc.node_tags(loose), &[p(&["Frame"])]);
+    assert_eq!(doc.node_tags(NodeId::Group(g)), &[p(&["Frame"])]);
+}
+
+#[test]
+fn delete_during_a_group_session_reaches_the_entered_group() {
+    let (mut doc, g, loose) = tagged_group();
+    doc.open_group_session(g).unwrap();
+    doc.delete_tag(&p(&["Walls"])).unwrap();
+    doc.close_group_session().unwrap();
+    assert!(doc.node_tags(loose).is_empty());
+    assert!(
+        doc.node_tags(NodeId::Group(g)).is_empty(),
+        "the entered group kept the deleted tag: {:?}",
+        doc.node_tags(NodeId::Group(g))
+    );
+}
+
+#[test]
+fn rename_during_a_component_session_reaches_the_entered_instance() {
+    let (mut doc, i) = tagged_instance();
+    doc.open_explode_session(i).unwrap();
+    doc.rename_tag(&p(&["Walls"]), p(&["Frame"])).unwrap();
+    doc.close_explode_session().unwrap();
+    assert_eq!(doc.node_tags(NodeId::Instance(i)), &[p(&["Frame"])]);
+}
+
+#[test]
+fn delete_during_a_component_session_reaches_the_entered_instance() {
+    let (mut doc, i) = tagged_instance();
+    doc.open_explode_session(i).unwrap();
+    doc.delete_tag(&p(&["Walls"])).unwrap();
+    doc.close_explode_session().unwrap();
+    assert!(
+        doc.node_tags(NodeId::Instance(i)).is_empty(),
+        "the entered instance kept the deleted tag: {:?}",
+        doc.node_tags(NodeId::Instance(i))
+    );
+}
+
+#[test]
+fn a_rename_during_a_session_undoes_on_the_entered_group_too() {
+    let (mut doc, g, _) = tagged_group();
+    doc.open_group_session(g).unwrap();
+    doc.rename_tag(&p(&["Walls"]), p(&["Frame"])).unwrap();
+    doc.undo().unwrap();
+    doc.redo().unwrap();
+    doc.close_group_session().unwrap();
+    assert_eq!(doc.node_tags(NodeId::Group(g)), &[p(&["Frame"])]);
+}
+
+#[test]
+fn a_rename_onto_the_entered_groups_tag_is_refused_as_a_duplicate() {
+    let mut doc = Document::new();
+    let a = extrude_box(&mut doc, 0.0);
+    let b = extrude_box(&mut doc, 2.0);
+    let loose = NodeId::Object(extrude_box(&mut doc, 4.0));
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Object(a), NodeId::Object(b)])
+        .unwrap();
+    doc.add_node_tag(NodeId::Group(g), p(&["Frame"])).unwrap();
+    doc.add_node_tag(loose, p(&["Walls"])).unwrap();
+    // Outside a session the same rename is refused.
+    assert!(matches!(
+        doc.clone().rename_tag(&p(&["Walls"]), p(&["Frame"])),
+        Err(DocumentError::DuplicateTag)
+    ));
+    doc.open_group_session(g).unwrap();
+    assert!(matches!(
+        doc.rename_tag(&p(&["Walls"]), p(&["Frame"])),
+        Err(DocumentError::DuplicateTag)
+    ));
+}
+
+#[test]
+fn a_rename_in_a_nested_group_session_reaches_every_entered_group() {
+    let mut doc = Document::new();
+    let a = extrude_box(&mut doc, 0.0);
+    let b = extrude_box(&mut doc, 2.0);
+    let c = extrude_box(&mut doc, 4.0);
+    let (inner, _) = doc
+        .group_nodes(&[NodeId::Object(a), NodeId::Object(b)])
+        .unwrap();
+    let (outer, _) = doc
+        .group_nodes(&[NodeId::Group(inner), NodeId::Object(c)])
+        .unwrap();
+    doc.add_node_tag(NodeId::Group(outer), p(&["Walls"]))
+        .unwrap();
+    doc.add_node_tag(NodeId::Group(inner), p(&["Walls"]))
+        .unwrap();
+    doc.open_group_session(outer).unwrap();
+    doc.open_group_session(inner).unwrap();
+    doc.rename_tag(&p(&["Walls"]), p(&["Frame"])).unwrap();
+    doc.close_group_session().unwrap();
+    doc.close_group_session().unwrap();
+    assert_eq!(doc.node_tags(NodeId::Group(outer)), &[p(&["Frame"])]);
+    assert_eq!(doc.node_tags(NodeId::Group(inner)), &[p(&["Frame"])]);
+}

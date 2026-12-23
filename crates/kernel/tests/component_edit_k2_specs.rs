@@ -1040,6 +1040,7 @@ fn follow_me_in_instance_refuses_an_instance_face_loop_path() {
         instance: inst_b,
         object: member_b,
         face,
+        occurrence: None,
     };
     assert_eq!(
         doc.follow_me_in_instance(inst_a, psid, pregion, &path, None),

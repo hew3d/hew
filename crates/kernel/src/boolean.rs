@@ -1738,22 +1738,107 @@ fn boxes_overlap(a: (Point3, Point3), b: (Point3, Point3)) -> bool {
         && b.0.z <= a.1.z
 }
 
+/// Below this sine of the dihedral angle (about 2.9 degrees) a seam is
+/// computed by the shallow-angle arithmetic of [`seam_segments`]; at or above
+/// it, by the plain origin-based arithmetic.
+///
+/// Chosen from measured error: the origin-based seam points of the shallow
+/// seam specs lie off their planes by 1.1e-9 at a sine of 1e-3 (over
+/// `PLANE_DIST`, so the arrangement refuses), and by at most 4.2e-11 at a
+/// sine of 0.017 with the seam 7 km from the origin, an error that only
+/// shrinks as the angle opens. The smallest sine among the seams of the
+/// fillet specs that are sensitive to seam bits is 0.138.
+const SHALLOW_SEAM_SINE: f64 = 0.05;
+
+/// The floor of the rounding band under the parallel gate
+/// ([`tol::NORMAL_DIRECTION`], 1e-9) in which a pair the caller does not
+/// take as coplanar still gets its seam. A tilt of exactly 1e-9 computes a
+/// sine of 9.99999e-10 and less (measured on rotated poses), and with no
+/// seam such a pair was neither coplanar nor crossing.
+///
+/// At or below the floor a pair gets no seam whether or not it is
+/// coplanar: the behavior before any seam was drawn under the gate, when
+/// [`plane_line`] answered `None` for every pair under it. Seaming there
+/// refused pairs that committed with no seam: the line's direction carries
+/// an error of 1e-16 over the sine, and the coplanar test, which looks at
+/// one vertex of the other face, can answer differently from each side, so
+/// a seam could be drawn on one face only. Both effects remain between the
+/// floor and the gate; the factor of one half is a choice, far above the
+/// sine's rounding (about 1e-6 relative) and well under the tilts cause B
+/// needs, not a derived threshold.
+const SUB_GATE_SEAM_FLOOR: f64 = 0.5 * tol::NORMAL_DIRECTION;
+
 /// The intersection segments of two non-coplanar faces: the line of their planes
 /// clipped to both face regions. Empty if the planes are parallel or the regions
 /// do not overlap along the line.
+///
+/// At ordinary angles (sine of the dihedral at least [`SHALLOW_SEAM_SINE`])
+/// the line is solved about the world origin and its points are taken as
+/// they fall on it. This arithmetic is kept bit for bit: blends built on a
+/// boolean's result are sensitive to last-bit changes in its seam points (an
+/// equal-radius tee's flush walls and a grooved knob's limit search change
+/// their outcome on seam points that move by 1e-14), so it must not change.
+///
+/// At shallow angles each face's arrangement computing the seam on its own
+/// lets the two copies drift apart, and points solved about the origin land
+/// off the planes. There the pair is put in a canonical order and the line
+/// is solved about a reference point both orders share: the centre of the
+/// overlap of the two faces' padded boxes. Every seam point lies in that
+/// overlap, so the reference sits near the seam however large either face
+/// is, and both arrangements get the same bits. Each point is then moved
+/// onto both planes by [`onto_plane_pair`].
 fn seam_segments(fa: &FacePoly, fb: &FacePoly) -> Vec<(Point3, Point3)> {
-    let Some((p0, dir)) = plane_line(&fa.plane, &fb.plane) else {
+    if fa.outer.is_empty() || fb.outer.is_empty() {
+        return Vec::new();
+    }
+    // Under the parallel gate a pair gets no seam (the behavior before any
+    // seam was drawn under the gate), except in the rounding band between
+    // [`SUB_GATE_SEAM_FLOOR`] and the gate: there a pair that the caller's
+    // own coplanar filter does not take ([`coplanar_planes`], asked in the
+    // same order) is seamed, so a tilt of 1e-9 whose computed sine rounds a
+    // hair low is not left neither coplanar nor crossing.
+    let cross = fa.plane.normal().cross(fb.plane.normal()).length();
+    if cross <= tol::NORMAL_DIRECTION && (cross <= SUB_GATE_SEAM_FLOOR || coplanar_planes(fa, fb)) {
+        return Vec::new();
+    }
+    let shallow = fa.plane.normal().cross(fb.plane.normal()).length() < SHALLOW_SEAM_SINE;
+    let (fa, fb) = if !shallow || plane_order(&fa.plane, &fb.plane) {
+        (fa, fb)
+    } else {
+        (fb, fa)
+    };
+    let line = if shallow {
+        let ((alo, ahi), (blo, bhi)) = (padded_box(fa), padded_box(fb));
+        let mid =
+            |lo_a: f64, lo_b: f64, hi_a: f64, hi_b: f64| 0.5 * (lo_a.max(lo_b) + hi_a.min(hi_b));
+        let reference = Point3::new(
+            mid(alo.x, blo.x, ahi.x, bhi.x),
+            mid(alo.y, blo.y, ahi.y, bhi.y),
+            mid(alo.z, blo.z, ahi.z, bhi.z),
+        );
+        plane_line(&fa.plane, &fb.plane, reference)
+    } else {
+        plane_line_about_origin(&fa.plane, &fb.plane)
+    };
+    let Some((p0, dir)) = line else {
         return Vec::new();
     };
     let ia = line_region_intervals(p0, dir, fa);
     let ib = line_region_intervals(p0, dir, fb);
     let mut out = Vec::new();
-    for &(a0, a1) in &ia {
-        for &(b0, b1) in &ib {
+    for &((a0, ea0), (a1, ea1)) in &ia {
+        for &((b0, eb0), (b1, eb1)) in &ib {
             let lo = a0.max(b0);
             let hi = a1.min(b1);
+            // The boundary edge each end is a crossing of, and whose face
+            // owns it (true for `fa`).
+            let lo_edge = if a0 >= b0 { (ea0, true) } else { (eb0, false) };
+            let hi_edge = if a1 <= b1 { (ea1, true) } else { (eb1, false) };
             if hi - lo > tol::POINT_MERGE {
-                out.push((seam_end(p0, dir, lo, fa, fb), seam_end(p0, dir, hi, fa, fb)));
+                out.push((
+                    seam_end(p0, dir, lo, fa, fb, shallow, lo_edge),
+                    seam_end(p0, dir, hi, fa, fb, shallow, hi_edge),
+                ));
             }
         }
     }
@@ -1761,14 +1846,39 @@ fn seam_segments(fa: &FacePoly, fb: &FacePoly) -> Vec<(Point3, Point3)> {
 }
 
 /// The seam point at parameter `t`. On native faces it is the point of the
-/// planes' line. Where `t` is a crossing of an IMPORTED face's own boundary
+/// planes' line; on a `shallow` pair it is moved onto both planes by
+/// [`onto_plane_pair`], since at micro-tilts the line's direction alone
+/// carries it off them by more than the arrangement's planarity tolerance.
+/// Where `t` is a crossing of an IMPORTED face's own boundary
 /// edge (a face flat only to its object's tolerance, so the edge lies off the
 /// fitted plane), the seam must end ON that edge, at the same point the face
 /// across the edge computes: the edge meets the other face's plane there,
 /// computed from the edge's endpoints in canonical order so both faces get
 /// identical bits (KB-25; shared by construction, never welded).
-fn seam_end(p0: Point3, dir: Vec3, t: f64, fa: &FacePoly, fb: &FacePoly) -> Point3 {
-    let on_line = p0 + dir * t;
+///
+/// The same holds on native faces where `t` is the crossing of a boundary
+/// edge that rises across the other face's plane at a micro-tilt (sine
+/// under [`SHALLOW_EDGE_SINE`]): there the line's rounding moves the
+/// crossing along the edge by about the rounding over the angle, and two
+/// seams that end on one edge (the corner where three faces meet) would
+/// each land somewhere else on it. `edge` is the boundary edge the interval
+/// end came from and whether `fa` owns it, carried from
+/// [`line_region_intervals`] rather than matched by distance, since at a
+/// nanoradian the line itself is off by more than `POINT_MERGE`.
+fn seam_end(
+    p0: Point3,
+    dir: Vec3,
+    t: f64,
+    fa: &FacePoly,
+    fb: &FacePoly,
+    shallow: bool,
+    edge: (Edge, bool),
+) -> Point3 {
+    let on_line = if shallow {
+        onto_plane_pair(&fa.plane, &fb.plane, p0 + dir * t)
+    } else {
+        p0 + dir * t
+    };
     for (this, other) in [(fa, fb), (fb, fa)] {
         if this.flat_tol <= tol::PLANE_DIST {
             continue;
@@ -1801,7 +1911,94 @@ fn seam_end(p0: Point3, dir: Vec3, t: f64, fa: &FacePoly, fb: &FacePoly) -> Poin
             }
         }
     }
-    on_line
+    let ((v0, v1), owned_by_a) = edge;
+    let other = if owned_by_a { fb } else { fa };
+    shallow_edge_crossing(v0, v1, &other.plane, on_line).unwrap_or(on_line)
+}
+
+/// Below this sine between a boundary edge and the plane it crosses, a seam
+/// ending on the edge ends at the edge's own crossing of that plane
+/// ([`shallow_edge_crossing`]). Two seams ending on one edge miss each
+/// other by about the rounding over this sine, which passes
+/// `POINT_MERGE` only at micro-tilts (under about 1e-6 at model
+/// coordinates); at 1e-4 every such tilt is covered while ordinary ramps,
+/// roofs and chamfers, down to a few hundredths of a degree, keep the seam
+/// arithmetic they had, bit for bit.
+const SHALLOW_EDGE_SINE: f64 = 1e-4;
+
+/// Where the edge `v0`-`v1` meets `plane`, computed from the edge's
+/// endpoints in canonical order so every face that holds the edge gets the
+/// same bits, when the edge rises across the plane at a sine under
+/// [`SHALLOW_EDGE_SINE`]. A crossing past either end is that endpoint,
+/// with its own bits, when the endpoint lies within `PLANE_DIST` of
+/// `plane` (else the seam keeps its own point). `None` for a steeper edge
+/// (whose seam arithmetic stays as it is), an edge that does not rise
+/// across the plane (its ends equally far from it, in the plane or not), or a
+/// crossing farther than [`tol::MAKING`] from `near`, the seam's own point,
+/// which this rule does not try to reconcile.
+fn shallow_edge_crossing(v0: Point3, v1: Point3, plane: &Plane, near: Point3) -> Option<Point3> {
+    let (a, b) = if pos_order(v0, v1) {
+        (v0, v1)
+    } else {
+        (v1, v0)
+    };
+    let e = b - a;
+    let len = e.length();
+    if len <= tol::NORMALIZE_MIN_LENGTH || plane.normal().dot(e).abs() >= SHALLOW_EDGE_SINE * len {
+        return None;
+    }
+    let (da, db) = (plane.signed_distance(a), plane.signed_distance(b));
+    if (da - db).abs() <= tol::NORMALIZE_MIN_LENGTH {
+        return None;
+    }
+    let f = da / (da - db);
+    let p = if f <= 0.0 || f >= 1.0 {
+        // Past an end: that endpoint, if it lies on the plane. One farther
+        // off would put the seam's end off the partner's plane.
+        let (end, d) = if f <= 0.0 { (a, da) } else { (b, db) };
+        if d.abs() > tol::PLANE_DIST {
+            return None;
+        }
+        end
+    } else {
+        a + e * f
+    };
+    p.approx_eq(near, tol::MAKING).then_some(p)
+}
+
+/// `q`, a point of the computed line of planes `pa` and `pb`, moved along
+/// the bisector of their normals so it lies on both.
+///
+/// The line's direction is (na x nb) / |na x nb|, and the cross product's
+/// rounding of ~1e-16 is an angle of ~1e-16 / |na x nb|: at a nanoradian
+/// tilt a point half a meter along the line lies nanometers off both
+/// planes, by nearly the same distance. With nb' = nb flipped to face na,
+/// m = na + nb' and d = na - nb' are orthogonal, and the move -(ra + rb') m
+/// / |m|^2 cancels the shared part of the two offsets. The remaining
+/// difference, ±(ra - rb') / 2, is rounding on such a point; cancelling it
+/// too would move the point across the line by (ra - rb') / |d|, which at
+/// these tilts amplifies rounding into a shift of the seam's ends.
+fn onto_plane_pair(pa: &Plane, pb: &Plane, q: Point3) -> Point3 {
+    let (na, nb) = (pa.normal(), pb.normal());
+    let (ra, rb) = (pa.signed_distance(q), pb.signed_distance(q));
+    let (nb, rb) = if na.dot(nb) < 0.0 {
+        (-nb, -rb)
+    } else {
+        (nb, rb)
+    };
+    let m = na + nb;
+    q - m * ((ra + rb) / m.dot(m))
+}
+
+/// Whether plane `a` sorts before (or equals) `b` by normal, then offset, in
+/// f64 total order.
+fn plane_order(a: &Plane, b: &Plane) -> bool {
+    let (na, nb) = (a.normal(), b.normal());
+    na.x.total_cmp(&nb.x)
+        .then(na.y.total_cmp(&nb.y))
+        .then(na.z.total_cmp(&nb.z))
+        .then(a.offset().total_cmp(&b.offset()))
+        .is_le()
 }
 
 /// Whether `a` sorts before (or equals) `b` lexicographically by f64 total order.
@@ -1812,9 +2009,11 @@ fn pos_order(a: Point3, b: Point3) -> bool {
         .is_le()
 }
 
-/// A point on, and the unit direction of, the line where two planes meet, or
-/// `None` if they are (near) parallel.
-fn plane_line(pa: &Plane, pb: &Plane) -> Option<(Point3, Vec3)> {
+/// A point on, and the unit direction of, the line where two planes meet,
+/// solved about the world origin: the seam arithmetic of ordinary angles,
+/// which [`seam_segments`] keeps bit for bit. `None` if the planes are
+/// within a microradian of parallel (never the case at ordinary angles).
+fn plane_line_about_origin(pa: &Plane, pb: &Plane) -> Option<(Point3, Vec3)> {
     let (na, nb) = (pa.normal(), pb.normal());
     let dir = na.cross(nb).normalized().ok()?;
     let c = na.dot(nb);
@@ -1829,17 +2028,44 @@ fn plane_line(pa: &Plane, pb: &Plane) -> Option<(Point3, Vec3)> {
     Some((p0, dir))
 }
 
+/// A point on, and the unit direction of, the line where two planes meet, or
+/// `None` if the cross product of their normals is too short to normalize
+/// (under `NORMALIZE_MIN_LENGTH`, 1e-12). [`seam_segments`] decides which
+/// pairs get here: none under the parallel gate except those in the
+/// rounding band just under it ([`SUB_GATE_SEAM_FLOOR`]) that the caller
+/// does not take as coplanar.
+fn plane_line(pa: &Plane, pb: &Plane, reference: Point3) -> Option<(Point3, Vec3)> {
+    let (na, nb) = (pa.normal(), pb.normal());
+    let dir = na.cross(nb).normalized().ok()?;
+    // The base point is solved about a nearby reference point rather than
+    // the world origin: with u = na x nb, the point
+    // ref + (ha (nb x u) + hb (u x na)) / |u|^2 lies on both planes, where
+    // ha and hb are the plane offsets measured from ref. About the origin,
+    // large opposing terms cancel at shallow dihedral angles and the point
+    // lands off the planes.
+    let u = na.cross(nb);
+    let uu = u.dot(u);
+    let ha = -pa.signed_distance(reference);
+    let hb = -pb.signed_distance(reference);
+    let p0 = reference + (nb.cross(u) * ha + u.cross(na) * hb) * (1.0 / uu);
+    Some((p0, dir))
+}
+
+/// A boundary edge of a face, as its two endpoints.
+type Edge = (Point3, Point3);
+
 /// The parameter intervals (along `dir` from `p0`) where the line lies inside the
-/// face region. The line is assumed to lie in the face plane.
-fn line_region_intervals(p0: Point3, dir: Vec3, fp: &FacePoly) -> Vec<(f64, f64)> {
+/// face region, each end with the boundary edge it crosses there. The line is
+/// assumed to lie in the face plane.
+fn line_region_intervals(p0: Point3, dir: Vec3, fp: &FacePoly) -> Vec<((f64, Edge), (f64, Edge))> {
     let normal = fp.plane.normal();
-    let mut params = Vec::new();
+    let mut params: Vec<(f64, Edge)> = Vec::new();
     let mut collect = |loop_pts: &[Point3]| {
         let n = loop_pts.len();
         for i in 0..n {
-            if let Some(t) = line_segment_param(p0, dir, loop_pts[i], loop_pts[(i + 1) % n], normal)
-            {
-                params.push(t);
+            let (v0, v1) = (loop_pts[i], loop_pts[(i + 1) % n]);
+            if let Some(t) = line_segment_param(p0, dir, v0, v1, normal) {
+                params.push((t, (v0, v1)));
             }
         }
     };
@@ -1847,18 +2073,18 @@ fn line_region_intervals(p0: Point3, dir: Vec3, fp: &FacePoly) -> Vec<(f64, f64)
     for h in &fp.holes {
         collect(h);
     }
-    params.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    params.dedup_by(|a, b| (*a - *b).abs() <= tol::POINT_MERGE);
+    params.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    params.dedup_by(|a, b| (a.0 - b.0).abs() <= tol::POINT_MERGE);
 
     let mut intervals = Vec::new();
     for w in params.windows(2) {
-        let (lo, hi) = (w[0], w[1]);
+        let (lo, hi) = (w[0].0, w[1].0);
         if hi - lo <= tol::POINT_MERGE {
             continue;
         }
         let mid = p0 + dir * (0.5 * (lo + hi));
         if region_contains(fp, mid) {
-            intervals.push((lo, hi));
+            intervals.push((w[0], w[1]));
         }
     }
     intervals
@@ -1905,28 +2131,32 @@ fn arrange_face(
     seams: &[(Point3, Point3)],
     side: Side,
 ) -> Result<Vec<Region>, BooleanError> {
-    let boundary_err = |e: SketchError, at: Point3| match e {
-        SketchError::PointOffPlane { .. } => BooleanError::OperandFaceNotFlat {
-            which: side.operand(),
-            face: fp.source.face,
-        },
-        SketchError::DegenerateSegment => BooleanError::DegenerateInput { at },
-        _ => BooleanError::ArrangementFailed,
-    };
-    let mut sketch = Sketch::on_plane_with_tol(fp.plane, fp.flat_tol);
-    add_loop(&mut sketch, &fp.outer).map_err(|(e, at)| boundary_err(e, at))?;
+    // The boundary first, then the seams, imprinted as one batch: the same
+    // sketch one-by-one insertion builds, without its cost of a copy, a scan
+    // of every edge and a region recompute per segment.
+    let mut segs = Vec::new();
+    push_loop_segments(&mut segs, &fp.outer);
     for h in &fp.holes {
-        add_loop(&mut sketch, h).map_err(|(e, at)| boundary_err(e, at))?;
+        push_loop_segments(&mut segs, h);
     }
-    for &(p, q) in seams {
-        // A zero-length seam carries no information; skip rather than error.
-        if !p.approx_eq(q, tol::POINT_MERGE) {
-            sketch.add_segment(p, q).map_err(|e| match e {
-                SketchError::DegenerateSegment => BooleanError::DegenerateInput { at: p },
-                _ => BooleanError::ArrangementFailed,
-            })?;
-        }
-    }
+    let boundary = segs.len();
+    // A zero-length seam carries no information; skip rather than error.
+    segs.extend(
+        seams
+            .iter()
+            .filter(|(p, q)| !p.approx_eq(*q, tol::POINT_MERGE)),
+    );
+    let mut sketch = Sketch::on_plane_with_tol(fp.plane, fp.flat_tol);
+    sketch
+        .add_segments_indexed(&segs)
+        .map_err(|(i, e)| match e {
+            SketchError::PointOffPlane { .. } if i < boundary => BooleanError::OperandFaceNotFlat {
+                which: side.operand(),
+                face: fp.source.face,
+            },
+            SketchError::DegenerateSegment => BooleanError::DegenerateInput { at: segs[i].0 },
+            _ => BooleanError::ArrangementFailed,
+        })?;
     Ok(sketch
         .regions()
         .values()
@@ -1946,7 +2176,7 @@ fn arrange_face(
 }
 
 /// Whether a loop of `fp` has consecutive corners within `POINT_MERGE`
-/// (which [`add_loop`] would close up).
+/// (which [`push_loop_segments`] would close up).
 fn has_merged_corner(fp: &FacePoly) -> bool {
     std::iter::once(&fp.outer).chain(fp.holes.iter()).any(|lp| {
         let n = lp.len();
@@ -1954,30 +2184,32 @@ fn has_merged_corner(fp: &FacePoly) -> bool {
     })
 }
 
-/// Adds a closed loop of positions to `sketch` as edges; a refusal comes
-/// back with the point it started at.
-fn add_loop(sketch: &mut Sketch, loop_pts: &[Point3]) -> Result<(), (SketchError, Point3)> {
+/// Appends a closed loop of positions to `segs` as its edges, closing up
+/// consecutive corners within `POINT_MERGE`.
+fn push_loop_segments(segs: &mut Vec<(Point3, Point3)>, loop_pts: &[Point3]) {
     let n = loop_pts.len();
-    for i in 0..n {
-        let (p, q) = (loop_pts[i], loop_pts[(i + 1) % n]);
-        if p.approx_eq(q, tol::POINT_MERGE) {
-            continue;
-        }
-        sketch.add_segment(p, q).map_err(|e| (e, p))?;
-    }
-    Ok(())
+    segs.extend(
+        (0..n)
+            .map(|i| (loop_pts[i], loop_pts[(i + 1) % n]))
+            .filter(|(p, q)| !p.approx_eq(*q, tol::POINT_MERGE)),
+    );
 }
 
-/// A point strictly inside the region, robust to holes (annular regions, where
+/// A point inside the region, robust to holes (annular regions, where
 /// every outer-boundary ear centroid would fall in the hole).
 ///
 /// From each outer-edge midpoint we march inward (toward the region interior)
-/// until the nearest boundary — outer or hole — and take the half-distance
-/// point, which is guaranteed strictly interior because the ray is inside the
-/// region from the midpoint until that first crossing. A point within
-/// [`tol::POINT_MERGE`] of an `avoid` segment is passed over: other edges'
-/// rays, then other depths along them, then the centroid (when it is inside
-/// and clear) are tried, and `None` when every one lies on such a segment.
+/// until the nearest boundary (outer or hole) and take a point part way
+/// there, half-way first, then other depths. A candidate within
+/// [`tol::POINT_MERGE`] of an `avoid` segment is passed over. The first
+/// candidate at least [`tol::MAKING`] (10 um) from the region's own boundary
+/// is taken; if none is, the candidate farthest from that boundary is. A
+/// ray can graze a boundary edge within rounding and stop at the far side,
+/// so a candidate is not guaranteed far inside; the preference keeps
+/// classification away from the boundary where the region allows. With no
+/// clear candidate, the centroid: always when no ray found a boundary to
+/// stop at, otherwise only when it is inside and clear, else
+/// `None` when every candidate lies on an `avoid` segment.
 fn interior_point(region: &Region, normal: Vec3, avoid: &[(Point3, Point3)]) -> Option<Point3> {
     let mut boundary: Vec<(Point3, Point3)> = Vec::new();
     let mut push_loop = |pts: &[Point3]| {
@@ -1996,9 +2228,27 @@ fn interior_point(region: &Region, normal: Vec3, avoid: &[(Point3, Point3)]) -> 
     };
 
     let o = &region.outer;
+    // How far a candidate is from the region's own boundary. A candidate
+    // near it can sit on the partner's surface (a seam along the very line
+    // a ray runs: a micro-tilted crossing on a face's midline), where
+    // classification is a coin toss. A candidate at least `MAKING` (10 um)
+    // clear is taken at once, so any region whose first candidate is
+    // within 10 um of its boundary may now take a different one; else the
+    // clearest candidate is taken, so a sliver narrower than that still
+    // gets its point. Distance to `avoid` lines is only the POINT_MERGE
+    // test of `clear`, as before.
+    let clearance = |c: Point3| {
+        boundary
+            .iter()
+            .map(|&(p, q)| point_segment_distance(c, p, q))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut best: Option<(f64, Point3)> = None;
     let mut any_ray = false;
-    // The half-way point first (the only one tried with nothing to avoid,
-    // so the common case is unchanged), then other depths along each ray.
+    // The half-way point first, then other depths along each ray. With
+    // nothing to avoid, the first edge's half-way point is still the one
+    // taken unless it is under `MAKING` clear of the boundary, so the
+    // common case is unchanged.
     for frac in [0.5, 0.25, 0.75, 0.125, 0.875] {
         for i in 0..o.len() {
             let (a, b) = (o[i], o[(i + 1) % o.len()]);
@@ -2023,10 +2273,19 @@ fn interior_point(region: &Region, normal: Vec3, avoid: &[(Point3, Point3)]) -> 
                 any_ray = true;
                 let c = mid + inward * (frac * nearest);
                 if clear(c) {
-                    return Some(c);
+                    let d = clearance(c);
+                    if d >= tol::MAKING {
+                        return Some(c);
+                    }
+                    if best.is_none_or(|(bd, _)| d > bd) {
+                        best = Some((d, c));
+                    }
                 }
             }
         }
+    }
+    if let Some((_, c)) = best {
+        return Some(c);
     }
     let c = centroid(o);
     let inside = point_inside_polygon(c, o, normal)
@@ -2894,6 +3153,59 @@ mod tests {
             interior_point(&unit_square(), up, &[]),
             Some(Point3::new(0.5, 0.5, 0.0))
         );
+    }
+
+    /// A hole whose right edge runs 5 nm left of the bottom edge's midline:
+    /// the bottom edge's ray misses it and its half-way point lands 5 nm
+    /// from the hole. That candidate is passed over for one at least
+    /// `MAKING` clear of the boundary (the right edge's, between the hole
+    /// and the outer edge).
+    #[test]
+    fn an_interior_point_prefers_a_candidate_clear_of_the_boundary() {
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let x = 5.0 - 5e-9;
+        let region = Region {
+            outer: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(10.0, 10.0, 0.0),
+                Point3::new(0.0, 10.0, 0.0),
+            ],
+            holes: vec![vec![
+                Point3::new(2.0, 2.0, 0.0),
+                Point3::new(2.0, 8.0, 0.0),
+                Point3::new(x, 8.0, 0.0),
+                Point3::new(x, 2.0, 0.0),
+            ]],
+        };
+        let c = interior_point(&region, up, &[]).expect("a point");
+        assert!(c.x > 5.0 + tol::MAKING, "{c:?}");
+        assert!(c.x < 10.0 - tol::MAKING && c.y > 0.0 && c.y < 10.0, "{c:?}");
+    }
+
+    /// A sliver 1 m long, 10 nm tall at its left end and 1 um at its right,
+    /// has no candidate `MAKING` clear of its boundary. The first edge is
+    /// the 10 nm left end; its ray's half-way point is 5 nm from the
+    /// bottom. The top edge's ray gives a point about 250 nm clear, and
+    /// the clearest candidate is the one taken.
+    #[test]
+    fn a_sliver_narrower_than_making_takes_its_clearest_candidate() {
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let (h0, h1) = (1e-8, 1e-6);
+        let region = Region {
+            outer: vec![
+                Point3::new(0.0, h0, 0.0),
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(1.0, h1, 0.0),
+            ],
+            holes: Vec::new(),
+        };
+        let c = interior_point(&region, up, &[]).expect("a point");
+        let clearance = loop_edges(&region.outer)
+            .map(|(p, q)| point_segment_distance(c, p, q))
+            .fold(f64::INFINITY, f64::min);
+        assert!(clearance > 1e-7, "{c:?} is {clearance} clear");
     }
 
     fn cube(min: Point3, max: Point3) -> Object {

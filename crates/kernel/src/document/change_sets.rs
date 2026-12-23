@@ -554,6 +554,7 @@ impl Document {
                 instances,
                 sketches: _,
                 copied,
+                ..
             } => {
                 b.node(Added, *root);
                 b.objects(Added, objects.iter().copied());
@@ -570,6 +571,7 @@ impl Document {
                 guides,
                 sketches: _,
                 copied,
+                ..
             } => {
                 for g in guides {
                     b.guide(Added, *g);
@@ -682,8 +684,11 @@ impl Document {
             // `context_changed`; the edits made inside it are their own
             // entries.
             DocAction::SessionOpened { .. } => {}
-            // The close is bookkeeping too, except when it finds the
-            // definition emptied: then the definition, the entered
+            // The close's fold-in is bookkeeping too, with two exceptions a
+            // save writes and a subscriber must hear about. Annotations
+            // anchored to session geometry that leaves the world detach
+            // (or, on undo, reattach) on every close. And when the close
+            // finds the definition emptied, the definition, the entered
             // instance, and the live sibling placements are deleted
             // outright and anchored annotations detach, which a save
             // writes and a subscriber must hear about. Nor when it moves a
@@ -702,12 +707,12 @@ impl Document {
                     b.component(Removed, *component);
                     b.instance(Removed, *instance);
                     b.instances(Removed, emptied_instances.iter().copied());
-                    b.reanchored(reanchored);
                 }
                 if !hoisted_locks.is_empty() {
                     b.component(Modified, *component);
                     b.nodes(Modified, hoisted_locks.iter().copied());
                 }
+                b.reanchored(reanchored);
             }
             // A group session's open hides the group node and its close
             // brings it back; annotations anchored to the group are
@@ -759,6 +764,7 @@ impl Document {
                 back_faces,
                 defaults,
                 instances,
+                blend_paint,
             } => {
                 b.material(Removed, *material);
                 b.objects(
@@ -767,7 +773,8 @@ impl Document {
                         .iter()
                         .chain(back_faces.iter())
                         .map(|(o, _)| *o)
-                        .chain(defaults.iter().copied()),
+                        .chain(defaults.iter().copied())
+                        .chain(blend_paint.iter().map(|&(o, ..)| o)),
                 );
                 b.instances(Modified, instances.iter().copied());
             }

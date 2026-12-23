@@ -54,6 +54,10 @@ function makeScene(o: Opts = {}) {
     follow_me_along_edges_with: vi.fn(impl),
     follow_me_around_face: vi.fn(impl),
     follow_me_around_face_with: vi.fn(impl),
+    follow_me_along_edges_in_instance: vi.fn(impl),
+    follow_me_along_edges_in_instance_with: vi.fn(impl),
+    follow_me_around_instance_face: vi.fn(impl),
+    follow_me_around_instance_face_with: vi.fn(impl),
   }
   return scene
 }
@@ -102,6 +106,63 @@ describe('FollowMeTool — twist, end scale and stations', () => {
     tool.onPointerDown(null, RAY) // profile → commit
     const call = (scene.follow_me_along_edges_with as ReturnType<typeof vi.fn>).mock.calls[0]
     expect(call[6]).toBeCloseTo(Math.PI / 2, 12)
+  })
+
+  it('inside a component instance, a twisted edge-path sweep reaches the _in_instance _with twin', (ctx) => {
+    needsTwist(ctx)
+    const { scene, tool, onCommit } = setup()
+    scene.pick_sketch_region_in_instance.mockReturnValue({ sketch: () => 20n, region: () => 21n, free: vi.fn() })
+    tool.setEditContext({ kind: 'instance', id: 42n, component: 50n })
+    tool.onPointerDown(null, RAY) // path (edge island)
+    typeText(tool, '30°')
+    tool.onKey(key('Enter'))
+    tool.onPointerDown(null, RAY) // profile → commit
+    expect(scene.follow_me_along_edges_with).not.toHaveBeenCalled()
+    const call = (scene.follow_me_along_edges_in_instance_with as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call.slice(0, 4)).toEqual([42n, 20n, 21n, 9n])
+    expect(call[6]).toBeCloseTo(Math.PI / 6, 12)
+    expect(onCommit).toHaveBeenCalledWith(78n)
+  })
+
+  it('inside a component instance, a retyped edge-path sweep finds its profile again after the undo', (ctx) => {
+    needsTwist(ctx)
+    const { scene, tool, onCommit, onToast } = setup()
+    // A definition-owned path sketch: the world endpoint read refuses it.
+    scene.sketch_edge_endpoints.mockReturnValue(undefined as unknown as Float64Array<ArrayBuffer>)
+    // Undoing the sweep restores the profile's scaffolding under a NEW region
+    // handle (the kernel re-inserts its edges), so the commit-time handle is
+    // stale from then on; the instance-scoped pick finds the new one.
+    let undone = false
+    scene.scene_undo.mockImplementation(() => {
+      undone = true
+      return { free: vi.fn() }
+    })
+    scene.pick_sketch_region_in_instance.mockImplementation(() => ({
+      sketch: () => 20n,
+      region: () => (undone ? 23n : 21n),
+      free: vi.fn(),
+    }))
+    const inInstance = (..._args: unknown[]): bigint => {
+      if (undone && _args[2] === 21n) throw new Error('UnknownRegion: no such region')
+      return 90n
+    }
+    scene.follow_me_along_edges_in_instance.mockImplementation(inInstance)
+    scene.follow_me_along_edges_in_instance_with.mockImplementation(inInstance)
+    tool.setEditContext({ kind: 'instance', id: 42n, component: 50n })
+    tool.onPointerDown(null, RAY) // path (edge island)
+    tool.onPointerDown(null, RAY) // profile → plain commit
+    expect(scene.follow_me_along_edges_in_instance).toHaveBeenCalledTimes(1)
+    expect(onCommit).toHaveBeenCalledWith(90n)
+
+    typeText(tool, '30°')
+    tool.onKey(key('Enter'))
+    expect(scene.scene_undo).toHaveBeenCalledTimes(1)
+    const call = (scene.follow_me_along_edges_in_instance_with as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call.slice(0, 4)).toEqual([42n, 20n, 23n, 9n])
+    expect(call[6]).toBeCloseTo(Math.PI / 6, 12)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(scene.scene_redo).not.toHaveBeenCalled()
+    expect(tool.statusHint()).toBe('Twist set to 30°.')
   })
 
   it('plain Follow Me stays on the plain call', () => {
@@ -317,4 +378,65 @@ describeEndedWindow({
       press: () => tool.onPointerDown(null, RAY),
     }
   },
+})
+
+// APP-SPEC (lane followme) — S-F7: the picked placement's occurrence rides the
+// `_with` twin and the retype replay, like the plain call.
+describe('FollowMeTool — a nested placement\'s occurrence reaches the _with twin and the retype', () => {
+  const needsTwist = (ctx: Parameters<typeof requiresPreview>[0]) => requiresPreview(ctx, 'follow-me-twist')
+  function setupNested() {
+    const { scene, tool, onCommit, onToast } = setup()
+    let gen = 100n
+    let next = 200n
+    const impl = (): bigint => { gen += 1n; next += 1n; return next }
+    Object.assign(scene, {
+      pick_face: vi.fn(() => ({
+        object: () => 30n, face: () => 31n, depth: () => 1, instance: () => 99n, occurrence: () => 2, free: vi.fn(),
+      })),
+      pick_sketch_edge: vi.fn(() => undefined),
+      instance_pose: vi.fn(() => new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])),
+      instance_expanded_members: vi.fn(() => new BigUint64Array([30n, 30n, 30n])),
+      instance_expanded_local_poses: vi.fn(
+        () => new Float64Array([1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0]),
+      ),
+      history_generation: vi.fn(() => gen),
+      follow_me_around_instance_face: vi.fn(impl),
+      follow_me_around_instance_face_with: vi.fn(impl),
+    })
+    return { scene, tool, onCommit, onToast }
+  }
+
+  // A face loop is a CLOSED path, so a twist is refused unless the sweep is
+  // partial: both specs stop short with a typed length.
+  it('a typed twist and a typed stop send the occurrence as the last argument', (ctx) => {
+    needsTwist(ctx)
+    const { scene, tool, onCommit } = setupNested()
+    tool.onPointerDown(null, RAY) // the nested face as the path
+    typeText(tool, '30°')
+    tool.onKey(key('Enter'))
+    tool.onPointerMove(null, RAY) // hover the profile
+    typeText(tool, '1')
+    tool.onKey(key('Enter')) // partial sweep of 1
+    const call = (scene.follow_me_around_instance_face_with as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call.slice(0, 6)).toEqual([20n, 21n, 99n, 30n, 31n, 1])
+    expect(call[6]).toBeCloseTo(Math.PI / 6, 12)
+    expect(call[9]).toBe(2)
+    expect(onCommit).toHaveBeenCalled()
+  })
+
+  it('a retype after a partial commit redoes the sweep on the SAME placement', (ctx) => {
+    needsTwist(ctx)
+    const { scene, tool } = setupNested()
+    tool.onPointerDown(null, RAY)
+    tool.onPointerMove(null, RAY)
+    typeText(tool, '1')
+    tool.onKey(key('Enter')) // plain partial commit
+    expect((scene.follow_me_around_instance_face as ReturnType<typeof vi.fn>).mock.calls[0][6]).toBe(2)
+    typeText(tool, '45°')
+    tool.onKey(key('Enter'))
+    const call = (scene.follow_me_around_instance_face_with as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call[5]).toBe(1)
+    expect(call[6]).toBeCloseTo(Math.PI / 4, 12)
+    expect(call[9]).toBe(2)
+  })
 })

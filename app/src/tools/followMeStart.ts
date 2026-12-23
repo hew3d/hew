@@ -106,6 +106,7 @@
  */
 
 import { t } from '@lingui/core/macro'
+import { miterSpanAt, seamWalk } from './followMeDrag'
 
 /** A world point / direction. */
 export type Vec3 = readonly [number, number, number]
@@ -196,6 +197,10 @@ export type RefusalReason =
    *  strict-interior crossing, no corner touch). An OPEN path never reaches
    *  this — a detached end is carried to the profile instead (design §2a). */
   | 'detached'
+  /** Open path only: the leg at the end the sweep does not start from is
+   *  shorter than the profile reaches along the turn at the last corner, so
+   *  the sweep would fold there (the kernel's `PathTooTight`). */
+  | 'last-leg-short'
 
 export type StartVerdict =
   | { kind: 'ok'; carried?: boolean }
@@ -500,7 +505,9 @@ export function evaluateStart(
   profileRing?: readonly Vec3[],
 ): StartVerdict {
   if (path.segments.length === 0) return { kind: 'unknown' }
-  return path.closed ? evaluateClosed(path, plane, profileRing) : evaluateOpen(path, plane)
+  return path.closed
+    ? evaluateClosed(path, plane, profileRing)
+    : evaluateOpen(path, plane, profileRing)
 }
 
 function evaluateClosed(
@@ -546,6 +553,41 @@ function evaluateClosed(
     return dropStraight(loop, straightTol).map((v) => v.p)
   }
 
+  // A corner touch, judged by the fold test (design §2b) whichever kind of
+  // flank is square there. `exactTouch` is whether that flank is exactly
+  // square and the plane exactly through the corner.
+  const judgeCorner = (
+    corner: Vec3,
+    farOfOtherFlank: Vec3,
+    walk: readonly Vec3[],
+    exactTouch: boolean,
+    carried = false,
+  ): void => {
+    const fold = cornerFold(corner, farOfOtherFlank, walk, profileRing)
+    if (exactTouch && path.exact && fold.exactOk) {
+      exactCandidate = true
+    } else if (carried && path.exact) {
+      // The kernel's `carry_off_tangent_joint`: a plain straight exactly
+      // square to the plane, the plane through the joint, the segment
+      // across the joint curve-attributed. The profile slides along the
+      // straight to its middle, so no corner fold refuses it; whether the
+      // sweep then builds is the kernel's call.
+      maybeCornerAmbiguous = true
+    } else if (fold.refuse !== null && centroid !== null) {
+      cornerRefusals.push({ reason: fold.refuse, dist: length(sub(corner, centroid)) })
+    } else {
+      maybeCornerAmbiguous = true
+    }
+  }
+  // A plain segment exactly square to the plane: it offers its own corner
+  // seam at either end, so a curve meeting it there offers none (the
+  // kernel's `square_straight`).
+  const squareStraight = (s: PathSegment): boolean => {
+    if (s.curve !== null) return false
+    const d = unit(sub(s.b, s.a))
+    return d !== null && Math.abs(dot(n, d)) >= 1 - NORMAL_DIRECTION
+  }
+
   for (let k = 0; k < path.segments.length; k++) {
     const seg = path.segments[k]
     const dir = unit(sub(seg.b, seg.a))
@@ -568,11 +610,11 @@ function evaluateClosed(
       if (radial) exactAnyPerp = true
 
       if (Math.abs(sdA) <= POINT_MERGE) {
-        // The plane passes through this facet's start vertex. Legal only when
-        // the incoming facet belongs to the SAME curve chain (then the joint's
-        // miter plane IS the profile plane) and the joint tangent is the
-        // profile normal. `prev` is the chain predecessor — testing only the
-        // segment START, as the kernel does, is sound BECAUSE `chainPath` has
+        // The plane passes through this facet's start vertex. When the
+        // incoming facet belongs to the SAME curve chain, the joint's miter
+        // plane IS the profile plane if the joint tangent is the profile
+        // normal. Otherwise the curve starts here at a corner, left along
+        // this facet. `prev` is the chain predecessor — `chainPath` has
         // already oriented the walk, so every vertex is some segment's start.
         const prev = path.segments[(k + m - 1) % m]
         if (sameCurve(prev.curve, g)) {
@@ -585,8 +627,18 @@ function evaluateClosed(
               if (radial && align >= 1 - NORMAL_DIRECTION) exactCandidate = true
             }
           }
+        } else if (!squareStraight(prev)) {
+          judgeCorner(seg.a, prev.a, walkFrom(k, true), radial)
         }
-      } else if (Math.abs(sdB) > POINT_MERGE && sdA * sdB < 0) {
+      } else if (Math.abs(sdB) <= POINT_MERGE) {
+        // The plane passes through this facet's end vertex. Where the curve
+        // continues, the next facet's start case above owns the seam; where
+        // it ends at a corner, that corner is left against path order.
+        const next = path.segments[(k + 1) % m]
+        if (!sameCurve(next.curve, g) && !squareStraight(next)) {
+          judgeCorner(seg.b, next.b, walkFrom((k + 1) % m, false), radial)
+        }
+      } else if (sdA * sdB < 0) {
         maybeCandidate = true
         if (radial) exactCandidate = true
       }
@@ -624,14 +676,10 @@ function evaluateClosed(
       const exactTouch = atA ? Math.abs(sdA) <= POINT_MERGE : Math.abs(sdB) <= POINT_MERGE
       // Leaving along this segment: forward from `a`, or backward from `b`.
       const walk = atA ? walkFrom(k, true) : walkFrom((k + 1) % m, false)
-      const fold = cornerFold(corner, farOther, walk, profileRing)
-      if (square && exactTouch && path.exact && fold.exactOk) {
-        exactCandidate = true
-      } else if (fold.refuse !== null && centroid !== null) {
-        cornerRefusals.push({ reason: fold.refuse, dist: length(sub(corner, centroid)) })
-      } else {
-        maybeCornerAmbiguous = true
-      }
+      const across = atA ? path.segments[(k + m - 1) % m] : path.segments[(k + 1) % m]
+      // Carried only when the kernel's carry_off_tangent_joint preconditions hold.
+      const carried = across.curve !== null && square && exactTouch
+      judgeCorner(corner, farOther, walk, square && exactTouch, carried)
       continue
     }
     if (sdA * sdB > 0) continue // both on one side: no crossing here
@@ -682,7 +730,11 @@ function evaluateClosed(
  * carried rigidly to the profile, so this never refuses for detachment; it
  * only ever refuses when the profile is square to NEITHER end.
  */
-function evaluateOpen(path: PathPolyline, plane: PlaneDef): StartVerdict {
+function evaluateOpen(
+  path: PathPolyline,
+  plane: PlaneDef,
+  profileRing?: readonly Vec3[],
+): StartVerdict {
   const n = plane.normal
   const m = path.segments.length
   let maybeSquare = false
@@ -723,7 +775,12 @@ function evaluateOpen(path: PathPolyline, plane: PlaneDef): StartVerdict {
     }
   }
 
-  if (path.exact && exactSquare) return { kind: 'ok', carried: !exactOnPlane }
+  if (path.exact && exactSquare) {
+    if (profileRing !== undefined && lastLegTooShort(path, plane, profileRing)) {
+      return { kind: 'refused', reason: 'last-leg-short' }
+    }
+    return { kind: 'ok', carried: !exactOnPlane }
+  }
   if (maybeSquare) return { kind: 'unknown' }
   // Square to neither end — used to be the decisive refusal; auto-orientation
   // (design §2c) now folds the profile onto whichever end it is nearest and
@@ -731,6 +788,80 @@ function evaluateOpen(path: PathPolyline, plane: PlaneDef): StartVerdict {
   // `follow_me_folds_a_parallel_profile_upright` in `op_specs.rs`), so this is
   // informational now, not a warning.
   return { kind: 'orient' }
+}
+
+/**
+ * Whether the leg at the end the sweep does NOT start from is shorter than
+ * the profile's reach along the turn at the last corner (`ops.rs`
+ * `miter_span_at`, which equals the in-plane extent times tan(turn / 2)).
+ * Straight vertices are dropped first, as the kernel's
+ * `drop_straight_path_vertices` does, so the leg runs from the last REAL
+ * corner to the end. Curve-attributed legs are left alone: their facets are
+ * judged by the kernel.
+ */
+function lastLegTooShort(
+  path: PathPolyline,
+  plane: PlaneDef,
+  profileRing: readonly Vec3[],
+): boolean {
+  if (path.segments.length < 2 || profileRing.length === 0) return false
+  const centroid = scale(
+    profileRing.reduce<Vec3>((acc, p) => add(acc, p), [0, 0, 0]),
+    1 / profileRing.length,
+  )
+  const walk = seamWalk(path, plane, centroid)
+  if (walk === null || walk.points.length < 3) return false
+  // The walk's legs, as the path's own segments (curve attribution).
+  const ordered = sameVec(walk.points[0], path.segments[0].a)
+    ? path.segments
+    : [...path.segments].reverse()
+  if (ordered.length !== walk.points.length - 1) return false
+  const pts: Vec3[] = [...walk.points]
+  const curved: boolean[] = ordered.map((seg) => seg.curve !== null)
+  dropStraightVertices(pts, curved)
+  if (pts.length < 3) return false
+  const m = curved.length
+  if (curved[m - 1] || curved[m - 2]) return false
+  const lastIdx = pts.length - 2
+  const lastLen = length(sub(pts[lastIdx + 1], pts[lastIdx]))
+  if (!(lastLen > POINT_MERGE)) return false
+  const span = miterSpanAt(pts, lastIdx, profileRing)
+  return lastLen < span - POINT_MERGE
+}
+
+/** In place: drop the open path's interior vertices that lie on the
+ *  segment between their neighbors with neither leg curve-attributed, one
+ *  at a time with a rescan (the kernel's `drop_straight_path_vertices`). */
+function dropStraightVertices(pts: Vec3[], curved: boolean[]): void {
+  const near = (a: Vec3, b: Vec3): boolean => length(sub(a, b)) <= POINT_MERGE
+  const straightAt = (i: number): boolean => {
+    if (curved[i - 1] || curved[i]) return false
+    const a = pts[i - 1]
+    const v = pts[i]
+    const b = pts[i + 1]
+    const ab = sub(b, a)
+    const len2 = dot(ab, ab)
+    if (len2 <= POINT_MERGE * POINT_MERGE || near(v, a) || near(v, b)) return false
+    const t = dot(sub(v, a), ab) / len2
+    return t > 0 && t < 1 && near(add(a, scale(ab, t)), v)
+  }
+  for (;;) {
+    let found = -1
+    for (let i = 1; i + 1 < pts.length; i++) {
+      if (straightAt(i)) {
+        found = i
+        break
+      }
+    }
+    if (found < 0 || pts.length <= 2) return
+    pts.splice(found, 1)
+    // The two legs at the vertex merge into one straight leg.
+    curved.splice(found, 1)
+  }
+}
+
+function sameVec(a: Vec3, b: Vec3): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2]
 }
 
 /** Plain-language guidance for a hover-time refusal — what the user must do,
@@ -741,6 +872,8 @@ export function refusalGuidance(reason: RefusalReason): string {
       return t`This profile will be refused: it hangs back over the corner, folding into its own material. Slide it fully past the corner.`
     case 'detached':
       return t`This profile will be refused: it is square to the path but does not touch it. Move it onto the path.`
+    case 'last-leg-short':
+      return t`A sweep along the whole path will be refused: the last leg is too short for the profile to turn onto it. Make the last leg longer or the profile smaller, or drag to stop the sweep before the last corner.`
   }
 }
 

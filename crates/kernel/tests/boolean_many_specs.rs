@@ -463,3 +463,43 @@ fn members_of_one_component_combine_in_one_step() {
         Err(DocumentError::BooleanNeedsTwo)
     ));
 }
+
+#[test]
+fn the_order_of_touching_members_and_their_bridge_inside_a_group_does_not_matter() {
+    // The same touching cutters and bridge as above, held in one group
+    // and picked as a single operand. The group's members are one volume
+    // whatever order the group lists them in, exactly as when the same
+    // solids are picked one by one.
+    let perms = [
+        [1, 2, 3],
+        [1, 3, 2],
+        [2, 1, 3],
+        [2, 3, 1],
+        [3, 1, 2],
+        [3, 2, 1],
+    ];
+    for (op, expected) in [(BooleanOp::Subtract, 4.75), (BooleanOp::Union, 14.5)] {
+        for order in perms {
+            let mut doc = Document::new();
+            let n = bar_with_touching_cutters_and_a_bridge(&mut doc);
+            let members: Vec<NodeId> = order.iter().map(|&i| n[i]).collect();
+            let (g, _) = doc.group_nodes(&members).unwrap();
+            // Subtract: the bar minus the group. Union: the group first.
+            let picked = match op {
+                BooleanOp::Subtract => [n[0], NodeId::Group(g)],
+                _ => [NodeId::Group(g), n[0]],
+            };
+            let (root, _) = doc
+                .boolean_nodes_many(op, &picked)
+                .unwrap_or_else(|e| panic!("{op:?}, group members {order:?}: {e}"));
+            let v = volume_of(&doc, root);
+            assert!(
+                (v - expected).abs() < 1e-9,
+                "{op:?}, group members {order:?}: {v}"
+            );
+            if let NodeId::Object(o) = root {
+                assert_valid_solid(doc.object(o).unwrap());
+            }
+        }
+    }
+}

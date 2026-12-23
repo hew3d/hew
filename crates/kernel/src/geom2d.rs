@@ -559,10 +559,10 @@ pub(crate) fn boundaries_contact_away_from_shared(a: &[Point3], b: &[Point3]) ->
 /// `normal`) overlap: their interiors share area. That is so when an edge of
 /// one properly crosses an edge of the other away from every touch (no end
 /// of either within [`tol::POINT_MERGE`] of the other segment), when a
-/// vertex or an edge midpoint of one lies strictly inside the other (inside,
-/// and not within `POINT_MERGE` of its ring), or when the two trace one
-/// outline (every vertex and edge midpoint of each lies on the other's
-/// ring). Rings meeting at isolated points, or running along each other on
+/// vertex of one, or the midpoint of a piece of its edge cut at the other's
+/// vertices lying on it, is strictly inside the other (inside, and not
+/// within `POINT_MERGE` of its ring), or when the two trace one outline
+/// (every such sample of each lies on the other's ring). Rings meeting at isolated points, or running along each other on
 /// opposite sides of a shared stretch, do not overlap.
 pub(crate) fn hole_rings_overlap(a: &[Point3], b: &[Point3], normal: Vec3) -> bool {
     let eps = tol::POINT_MERGE;
@@ -587,15 +587,42 @@ pub(crate) fn hole_rings_overlap(a: &[Point3], b: &[Point3], normal: Vec3) -> bo
             }
         }
     }
-    // Vertices, then edge midpoints, of each ring.
-    let samples = |ring: &[Point3]| -> Vec<Point3> {
+    // No proper crossing: the rings meet only where a vertex of one lies on
+    // the other. Cut each edge at every vertex of the other ring on it:
+    // each piece's inside then misses the other ring, so it lies wholly
+    // inside the other polygon, wholly outside, or on its ring, and its
+    // midpoint says which. Shared area always has some piece of a boundary
+    // strictly inside the other polygon (two quads in a pinwheel, whose
+    // every contact is a vertex on an edge, included), unless the two
+    // trace one outline. Samples are each ring's vertices and those piece
+    // midpoints.
+    let samples = |ring: &[Point3], other: &[Point3]| -> Vec<Point3> {
         let n = ring.len();
-        ring.iter()
-            .copied()
-            .chain((0..n).map(|i| ring[i] + (ring[(i + 1) % n] - ring[i]) * 0.5))
-            .collect()
+        let mut out = Vec::new();
+        for i in 0..n {
+            let (p, q) = (ring[i], ring[(i + 1) % n]);
+            let d = q - p;
+            let len2 = d.dot(d);
+            let mut ts = vec![0.0, 1.0];
+            if len2 > 0.0 {
+                ts.extend(
+                    other
+                        .iter()
+                        .filter(|&&v| point_near_segment(v, p, q, eps))
+                        .map(|&v| ((v - p).dot(d) / len2).clamp(0.0, 1.0)),
+                );
+            }
+            ts.sort_by(f64::total_cmp);
+            out.push(p);
+            out.extend(
+                ts.windows(2)
+                    .filter(|w| w[1] > w[0])
+                    .map(|w| p + d * ((w[0] + w[1]) * 0.5)),
+            );
+        }
+        out
     };
-    let (sa, sb) = (samples(a), samples(b));
+    let (sa, sb) = (samples(a, b), samples(b, a));
     let strictly_inside = |p: Point3, ring: &[Point3]| {
         !point_on_ring(p, ring) && point_inside_polygon(p, ring, normal)
     };
@@ -1517,6 +1544,219 @@ mod tests {
         y: 0.0,
         z: 1.0,
     };
+
+    /// `hole_rings_overlap`: touch against overlap.
+    mod hole_rings {
+        use super::*;
+
+        fn rev(mut v: Vec<Point3>) -> Vec<Point3> {
+            v.reverse();
+            v
+        }
+
+        fn sq(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Point3> {
+            xy(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+        }
+
+        /// Both argument orders, either ring reversed.
+        fn holes_overlap_every_way(a: &[Point3], b: &[Point3]) -> [bool; 8] {
+            let (ra, rb) = (rev(a.to_vec()), rev(b.to_vec()));
+            [
+                hole_rings_overlap(a, b, UP),
+                hole_rings_overlap(b, a, UP),
+                hole_rings_overlap(&ra, b, UP),
+                hole_rings_overlap(b, &ra, UP),
+                hole_rings_overlap(a, &rb, UP),
+                hole_rings_overlap(&rb, a, UP),
+                hole_rings_overlap(&ra, &rb, UP),
+                hole_rings_overlap(&rb, &ra, UP),
+            ]
+        }
+
+        /// Two quads in a pinwheel share the unit square, and every contact is
+        /// a vertex of one on an edge of the other: no edge crosses and no
+        /// vertex or whole-edge midpoint is strictly inside the other.
+        #[test]
+        fn hole_rings_in_a_pinwheel_overlap() {
+            let a = xy(&[(1.0, 0.0), (1.0, 3.0), (0.0, 1.0), (0.0, -2.0)]);
+            let b = xy(&[(0.0, 0.0), (3.0, 0.0), (1.0, 1.0), (-2.0, 1.0)]);
+            assert_eq!(holes_overlap_every_way(&a, &b), [true; 8]);
+            assert_eq!(first_overlapping_holes(&[a, b], UP), Some((0, 1)));
+        }
+
+        /// A triangle whose edges pass exactly through two corners of a square
+        /// shares area 2 with it.
+        #[test]
+        fn hole_rings_with_edges_through_corners_overlap() {
+            let s = sq(0.0, 0.0, 2.0, 2.0);
+            let t = xy(&[(1.0, 2.0), (-1.0, -2.0), (3.0, -2.0)]);
+            assert_eq!(holes_overlap_every_way(&s, &t), [true; 8]);
+        }
+
+        #[test]
+        fn hole_rings_sharing_area_overlap() {
+            let a = sq(0.0, 0.0, 2.0, 2.0);
+            // The same outline, and the same outline with an extra vertex.
+            assert_eq!(holes_overlap_every_way(&a, &a.clone()), [true; 8]);
+            let with_mid = xy(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]);
+            assert_eq!(holes_overlap_every_way(&a, &with_mid), [true; 8]);
+            // Nested apart from the ring, and flush against a corner.
+            assert_eq!(
+                holes_overlap_every_way(&a, &sq(0.5, 0.5, 1.5, 1.5)),
+                [true; 8]
+            );
+            assert_eq!(
+                holes_overlap_every_way(&a, &sq(0.0, 0.0, 1.0, 1.0)),
+                [true; 8]
+            );
+            // Crossing rectangles, and a square turned 45 degrees about the
+            // same center.
+            assert_eq!(
+                holes_overlap_every_way(&sq(0.0, 1.0, 4.0, 2.0), &sq(1.0, 0.0, 2.0, 4.0)),
+                [true; 8]
+            );
+            let d = xy(&[
+                (1.0, -0.414213562373095),
+                (2.414213562373095, 1.0),
+                (1.0, 2.414213562373095),
+                (-0.414213562373095, 1.0),
+            ]);
+            assert_eq!(holes_overlap_every_way(&a, &d), [true; 8]);
+        }
+
+        /// Holes that only touch, at points or along a stretch from opposite
+        /// sides, do not overlap: no valid face is refused.
+        #[test]
+        fn hole_rings_that_only_touch_do_not_overlap() {
+            let a = sq(0.0, 0.0, 2.0, 2.0);
+            for (name, b) in [
+                ("corner on corner", sq(2.0, 2.0, 4.0, 4.0)),
+                (
+                    "diamond apex on an edge",
+                    xy(&[(2.0, 1.0), (3.0, 0.0), (4.0, 1.0), (3.0, 2.0)]),
+                ),
+                ("T contact", xy(&[(2.0, 1.0), (4.0, 0.0), (4.0, 2.0)])),
+                ("apart", sq(5.0, 5.0, 6.0, 6.0)),
+                ("whole shared edge", sq(2.0, 0.0, 4.0, 2.0)),
+                ("partial shared edge", sq(2.0, 1.0, 4.0, 3.0)),
+                ("short stretch inside an edge", sq(2.0, 0.5, 3.0, 1.5)),
+            ] {
+                assert_eq!(holes_overlap_every_way(&a, &b), [false; 8], "{name}");
+            }
+            // A triangle filling the notch of an L, along two of its edges.
+            let l = xy(&[
+                (0.0, 0.0),
+                (2.0, 0.0),
+                (2.0, 1.0),
+                (1.0, 1.0),
+                (1.0, 2.0),
+                (0.0, 2.0),
+            ]);
+            let notch = xy(&[(1.0, 1.0), (2.0, 1.0), (1.0, 2.0)]);
+            assert_eq!(holes_overlap_every_way(&l, &notch), [false; 8], "notch");
+            // Four rectangles around a square gap, each meeting the next at a
+            // vertex on an edge or along a stretch: a gap, not an overlap.
+            let ring = [
+                sq(0.0, 0.0, 2.0, 1.0),
+                sq(2.0, 0.0, 3.0, 2.0),
+                sq(1.0, 2.0, 3.0, 3.0),
+                sq(0.0, 1.0, 1.0, 3.0),
+            ];
+            assert_eq!(first_overlapping_holes(&ring, UP), None);
+        }
+
+        type P2 = (f64, f64);
+
+        fn cross2(o: P2, a: P2, b: P2) -> f64 {
+            (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+        }
+
+        fn area2(p: &[P2]) -> f64 {
+            let n = p.len();
+            (0..n)
+                .map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1)
+                .sum::<f64>()
+                / 2.0
+        }
+
+        /// The CCW convex hull of integer points, collinear points dropped.
+        fn hull(pts: &[(i32, i32)]) -> Vec<P2> {
+            let mut p = pts.to_vec();
+            p.sort();
+            p.dedup();
+            let cr = |o: (i32, i32), a: (i32, i32), b: (i32, i32)| {
+                (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+            };
+            let mut h: Vec<(i32, i32)> = Vec::new();
+            for pass in [p.clone(), p.iter().rev().copied().collect()] {
+                let start = h.len();
+                for q in pass {
+                    while h.len() >= start + 2 && cr(h[h.len() - 2], h[h.len() - 1], q) <= 0 {
+                        h.pop();
+                    }
+                    h.push(q);
+                }
+                h.pop();
+            }
+            h.iter().map(|&(x, y)| (x as f64, y as f64)).collect()
+        }
+
+        /// Sutherland-Hodgman: `subject` clipped by the CCW convex `clipper`.
+        fn clip(subject: &[P2], clipper: &[P2]) -> Vec<P2> {
+            let mut out = subject.to_vec();
+            let n = clipper.len();
+            for i in 0..n {
+                let (c0, c1) = (clipper[i], clipper[(i + 1) % n]);
+                let input = std::mem::take(&mut out);
+                let m = input.len();
+                for k in 0..m {
+                    let (s, e) = (input[k], input[(k + 1) % m]);
+                    let (ds, de) = (cross2(c0, c1, s), cross2(c0, c1, e));
+                    let cut = || {
+                        let t = ds / (ds - de);
+                        (s.0 + t * (e.0 - s.0), s.1 + t * (e.1 - s.1))
+                    };
+                    if de >= 0.0 {
+                        if ds < 0.0 {
+                            out.push(cut());
+                        }
+                        out.push(e);
+                    } else if ds >= 0.0 {
+                        out.push(cut());
+                    }
+                }
+            }
+            out
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(3000))]
+
+            /// Convex integer rings on a small grid, so vertex-on-edge contacts
+            /// are common: the rings overlap exactly when their intersection
+            /// has area, in either winding.
+            #[test]
+            fn hole_rings_overlap_matches_the_convex_area_oracle(
+                pa in prop::collection::vec((-4i32..=4, -4i32..=4), 3..=6),
+                pb in prop::collection::vec((-4i32..=4, -4i32..=4), 3..=6),
+                flip_a in any::<bool>(),
+                flip_b in any::<bool>(),
+            ) {
+                let (ha, hb) = (hull(&pa), hull(&pb));
+                prop_assume!(ha.len() >= 3 && hb.len() >= 3);
+                let area = area2(&clip(&ha, &hb));
+                let to3 = |h: &[P2], f: bool| {
+                    let v = xy(h);
+                    if f { rev(v) } else { v }
+                };
+                prop_assert_eq!(
+                    hole_rings_overlap(&to3(&ha, flip_a), &to3(&hb, flip_b), UP),
+                    area > 1e-9,
+                    "area={} a={:?} b={:?}", area, ha, hb
+                );
+            }
+        }
+    }
 
     /// A 6 x 6 square with two notches cut down from its top edge to
     /// y = 2, at x in [1, 2] and [4, 5]; each notch side carries an extra

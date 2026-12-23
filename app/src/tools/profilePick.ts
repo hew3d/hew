@@ -25,6 +25,16 @@ export interface FaceHit {
   objectHandle: bigint
   faceHandle: bigint
   instance: bigint | undefined
+  /** Which placement of `objectHandle` inside `instance` was hit (hidden
+   *  placements counted); undefined for a world face or a pick that cannot
+   *  say. */
+  occurrence?: number
+}
+
+/** The occurrence a face pick reports, or undefined when it has none. */
+export function facePickOccurrence(pick: object): number | undefined {
+  const get = (pick as { occurrence?: () => number }).occurrence
+  return typeof get === 'function' ? get.call(pick) : undefined
 }
 
 /**
@@ -55,7 +65,13 @@ export function pickFaceAt(scene: WasmScene, ray: Ray): FaceHit | null {
   const pick = scene.pick_face(o[0], o[1], o[2], d[0], d[1], d[2])
   if (pick === undefined) return null
   try {
-    return { objectHandle: pick.object(), faceHandle: pick.face(), instance: pick.instance() }
+    const instance = pick.instance()
+    return {
+      objectHandle: pick.object(),
+      faceHandle: pick.face(),
+      instance,
+      occurrence: instance === undefined ? undefined : facePickOccurrence(pick),
+    }
   } finally {
     pick.free()
   }

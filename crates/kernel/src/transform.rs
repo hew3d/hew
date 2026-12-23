@@ -410,8 +410,15 @@ impl Transform {
 
     /// The inverse map, or [`TransformError::Singular`].
     pub fn inverse(&self) -> Result<Transform, TransformError> {
+        // A transform holding a NaN or infinite entry maps nothing to a
+        // stored value, so it has no inverse; every transform entry that
+        // validates through `inverse` is closed to it here, at the source.
+        let entries_finite = self.linear.iter().flatten().all(|c| c.is_finite())
+            && self.translation.x.is_finite()
+            && self.translation.y.is_finite()
+            && self.translation.z.is_finite();
         let det = self.determinant();
-        if det.abs() < tol::NORMALIZE_MIN_LENGTH {
+        if !entries_finite || !det.is_finite() || det.abs() < tol::NORMALIZE_MIN_LENGTH {
             return Err(TransformError::Singular);
         }
         let l = &self.linear;
@@ -438,6 +445,15 @@ impl Transform {
             translation: Vec3::ZERO,
         };
         let translation = -inverse.apply_vector(self.translation);
+        // A finite pose can still invert to a point past the largest
+        // float (a huge translation under a small scale).
+        let out_finite = inv.iter().flatten().all(|c| c.is_finite())
+            && translation.x.is_finite()
+            && translation.y.is_finite()
+            && translation.z.is_finite();
+        if !out_finite {
+            return Err(TransformError::Singular);
+        }
         Ok(Transform {
             linear: inv,
             translation,

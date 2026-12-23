@@ -432,3 +432,121 @@ fn sharp_path_corner_stays_hard() {
     let (soft, hard) = edges_where(&o, |p| (p.z - 0.5).abs() < 1e-9);
     assert_eq!((soft, hard), (4, 0));
 }
+
+/// The ring at a sharp path corner is the profile turned about the path
+/// direction and then mitered: seen along either leg it is the turned
+/// profile itself. With end scale 100%, turning a square centred on the path
+/// never changes how far a ring vertex lies from the line of either leg, so
+/// every corner-ring vertex sits at the square's half-diagonal from both.
+#[test]
+fn twisted_corner_ring_is_a_mitered_section() {
+    // 1×1 square on x = 0, centred on the path.
+    let square = Profile::new(
+        Plane::from_point_normal(Point3::ORIGIN, Vec3::new(1.0, 0.0, 0.0)).unwrap(),
+        [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+            .iter()
+            .map(|&(y, z)| Point3::new(0.0, y, z))
+            .collect(),
+        vec![],
+    )
+    .unwrap();
+    let path = [
+        Point3::ORIGIN,
+        Point3::new(5.0, 0.0, 0.0),
+        Point3::new(5.0, 5.0, 0.0),
+    ];
+    let h = trig::hypot(0.5, 0.5);
+    // The corner sits at half the length: turned by half the twist.
+    for twist in [0.0, FRAC_PI_3, PI] {
+        let o = Object::from_follow_me_with(&square, &path, false, &[], None, opts(twist, 1.0))
+            .unwrap();
+        assert_solid(&o);
+        // The corner's miter plane x + y = 5.
+        let n = Vec3::new(1.0, 1.0, 0.0) / 2.0_f64.sqrt();
+        let ring = on_plane(&o, n, 5.0 / 2.0_f64.sqrt());
+        assert_eq!(ring.len(), 4, "twist {twist}: corner ring {ring:?}");
+        for p in &ring {
+            let from_first = trig::hypot(p.y, p.z);
+            let from_second = trig::hypot(p.x - 5.0, p.z);
+            assert!(
+                (from_first - h).abs() < 1e-9 && (from_second - h).abs() < 1e-9,
+                "twist {twist}: corner vertex {p:?} lies {from_first} from the first leg \
+                 and {from_second} from the second, want {h}"
+            );
+        }
+    }
+}
+
+/// The end cap of an open sweep along a drawn arc is the profile turned by
+/// the whole twist and scaled by the end scale, in the cap's own plane:
+/// congruent to the drawn profile (similar, when scaled), however coarsely
+/// the arc is faceted. The cap plane's normal is the arc's analytic tangent,
+/// not the last chord, so the turn must stay a rigid motion within that
+/// plane.
+#[test]
+fn twisted_arc_end_cap_is_the_turned_profile() {
+    // 1.0 radial by 0.2 tall, on the radial plane y = 0 of a radius-3 arc.
+    let ring = vec![
+        Point3::new(2.5, 0.0, -0.1),
+        Point3::new(3.5, 0.0, -0.1),
+        Point3::new(3.5, 0.0, 0.1),
+        Point3::new(2.5, 0.0, 0.1),
+    ];
+    let profile = Profile::new(Plane::from_polygon(&ring).unwrap(), ring.clone(), vec![]).unwrap();
+    let pairwise = |pts: &[Point3]| {
+        let mut d = Vec::new();
+        for i in 0..pts.len() {
+            for j in i + 1..pts.len() {
+                d.push((pts[i] - pts[j]).length());
+            }
+        }
+        d.sort_by(f64::total_cmp);
+        d
+    };
+    let drawn = pairwise(&ring);
+    for n in [6usize, 12] {
+        // A quarter arc about the origin from (3, 0, 0) to (0, 3, 0).
+        let path: Vec<Point3> = (0..=n)
+            .map(|i| {
+                let a = FRAC_PI_2 * i as f64 / n as f64;
+                Point3::new(3.0 * trig::cos(a), 3.0 * trig::sin(a), 0.0)
+            })
+            .collect();
+        let curves = vec![
+            Some(CurveGeom {
+                center: Point3::ORIGIN,
+                radius: 3.0,
+            });
+            n
+        ];
+        for (twist, end_scale) in [
+            (0.0, 1.0),
+            (FRAC_PI_2, 1.0),
+            (0.3, 1.0),
+            (0.3, 0.5),
+            (PI, 0.75),
+        ] {
+            let label = format!("{n} facets, twist {twist}, end scale {end_scale}");
+            let o = Object::from_follow_me_with(
+                &profile,
+                &path,
+                false,
+                &curves,
+                None,
+                opts(twist, end_scale),
+            )
+            .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert_solid(&o);
+            let cap = on_plane(&o, Vec3::new(1.0, 0.0, 0.0), 0.0);
+            assert_eq!(cap.len(), 4, "{label}: end cap on x = 0: {cap:?}");
+            let got = pairwise(&cap);
+            for (g, w) in got.iter().zip(&drawn) {
+                assert!(
+                    (g - w * end_scale).abs() < 1e-9,
+                    "{label}: the end cap is not the turned profile: \
+                     pairwise {got:?}, want {drawn:?} × {end_scale}"
+                );
+            }
+        }
+    }
+}

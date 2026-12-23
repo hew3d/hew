@@ -1748,6 +1748,10 @@ msgstr "Eine Teilungslinie muss an den Kanten der Fläche beginnen und enden. Ra
 msgid "A stop or radius point has to sit on the edge, farther from its end than the radius."
 msgstr "Ein Stopp- oder Radiuspunkt muss auf der Kante liegen, weiter von ihrem Ende entfernt als der Radius."
 
+#: src/tools/followMeStart.ts
+msgid "A sweep along the whole path will be refused: the last leg is too short for the profile to turn onto it. Make the last leg longer or the profile smaller, or drag to stop the sweep before the last corner."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "A tag with that name already exists. Choose a different name."
 msgstr "Ein Tag mit diesem Namen existiert bereits. Wählen Sie einen anderen Namen."
@@ -12301,6 +12305,10 @@ msgstr "Sweep"
 msgid "Sweep a profile along a path into a solid."
 msgstr "Ein Profil entlang eines Pfads zu einem Volumenkörper führen."
 
+#: src/tools/FollowMeTool.ts
+msgid "Sweep ended at the corner."
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "sweep sections"
 msgstr "Sweep-Querschnitte"
@@ -12516,6 +12524,10 @@ msgstr "Dieser Code konnte nicht entschlüsselt werden – fordern Sie vom Deskt
 msgid "That code has expired — ask for a fresh one from the desktop."
 msgstr "Dieser Code ist abgelaufen – fordern Sie vom Desktop einen neuen an."
 
+#: src/tools/FollowMeTool.ts
+msgid "That component changed after you picked the face. Pick the face again."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "That component instance is no longer there — the model changed since it was picked. Click it again."
 msgstr "Diese Komponenteninstanz ist nicht mehr vorhanden – das Modell hat sich seit der Auswahl geändert. Klicken Sie sie erneut an."
@@ -12575,6 +12587,10 @@ msgstr "Diese Kante ist nicht mehr vorhanden – das Modell hat sich seit der Au
 #: src/kernelErrors.ts
 msgid "That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again."
 msgstr "Diese Bearbeitung würde die umgebende Geometrie beschädigen, daher wurde sie abgelehnt. Passen Sie die Form leicht an und versuchen Sie es erneut."
+
+#: src/tools/FollowMeTool.ts
+#~ msgid "That face appears more than once inside this component, so Follow Me can't tell which one you picked. Follow a drawn line or curve instead, or pick a face that appears only once."
+#~ msgstr ""
 
 #: src/tools/FollowMeTool.ts
 msgid "That face belongs to a component — Follow Me can only use a plain face as the profile. Pick a sketch region instead, or explode the instance."
@@ -13571,6 +13587,10 @@ msgstr "Dieser Code ist abgelaufen – öffnen Sie erneut, um es noch einmal zu 
 msgid "This code is for <0>{foreignHost}</0>, not this server — open it there?"
 msgstr "Dieser Code gilt für <0>{foreignHost}</0>, nicht für diesen Server – dort öffnen?"
 
+#: src/tools/FollowMeTool.ts
+msgid "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Click the profile to sweep the whole path instead."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This component is already open for editing further out. Step back out to it (Escape) instead of opening it again — and close the editor before saving."
 msgstr "Diese Komponente ist weiter außen bereits zum Bearbeiten geöffnet. Gehen Sie dorthin zurück (Esc), statt sie erneut zu öffnen – und schließen Sie den Editor vor dem Speichern."
@@ -14214,6 +14234,10 @@ msgstr ""
 #: src/kernelErrors.ts
 msgid "This step couldn't be undone or redone safely, so the model was left unchanged. If this keeps happening, use Report Bug to capture the session."
 msgstr "Dieser Schritt konnte nicht sicher rückgängig gemacht oder wiederholt werden, daher blieb das Modell unverändert. Wenn das wiederholt passiert, nutzen Sie „Fehler melden“, um die Sitzung aufzuzeichnen."
+
+#: src/tools/followMeStart.ts
+#~ msgid "This sweep will be refused: the last leg of the path is shorter than the profile is wide at the turn. Make the last leg longer or the profile smaller."
+#~ msgstr ""
 
 #: src/log/reportBundle.ts
 msgid "This system can’t compress reports, so it can’t send them."

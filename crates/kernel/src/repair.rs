@@ -866,19 +866,9 @@ impl Object {
             .iter()
             .map(|faces| self.island_is_closed(faces))
             .collect();
-        let volume = |faces: &[FaceId]| {
-            let mut six_v = 0.0;
-            for &f in faces {
-                let face = &self.faces[f];
-                for l in std::iter::once(face.outer_loop).chain(face.inner_loops.iter().copied()) {
-                    let p: Vec<Vec3> = self.loop_positions(l).map(|pt| pt.to_vec()).collect();
-                    for i in 1..p.len().saturating_sub(1) {
-                        six_v += p[0].dot(p[i].cross(p[i + 1]));
-                    }
-                }
-            }
-            six_v
-        };
+        // About a vertex of the island, so a small solid far from the origin
+        // keeps its sign.
+        let volume = |faces: &[FaceId]| self.signed_volume_of(faces.iter().copied());
         let shell = |faces: &[FaceId]| -> Vec<crate::ops::ShellFace> {
             faces
                 .iter()
@@ -1001,12 +991,26 @@ impl Object {
     /// opposite and subtract): positive for a right-side-out closed shell,
     /// negative for an inside-out one.
     pub fn signed_volume(&self) -> f64 {
+        self.signed_volume_of(self.faces.keys())
+    }
+
+    /// The divergence-theorem signed volume of the closed shell formed by
+    /// `faces`. Positions are taken relative to a vertex of the shell, so a
+    /// small solid far from the origin keeps its value and its sign; about
+    /// the world origin, rounding in the large triple products would swamp
+    /// the result.
+    pub(crate) fn signed_volume_of(&self, faces: impl IntoIterator<Item = FaceId>) -> f64 {
+        let mut reference: Option<Point3> = None;
         let mut six_v = 0.0;
-        for f in self.faces.values() {
+        for fid in faces {
+            let f = &self.faces[fid];
             for lid in std::iter::once(f.outer_loop).chain(f.inner_loops.iter().copied()) {
-                let p: Vec<Vec3> = self.loop_positions(lid).map(|pt| pt.to_vec()).collect();
-                for i in 1..p.len().saturating_sub(1) {
-                    six_v += p[0].dot(p[i].cross(p[i + 1]));
+                let p: Vec<Point3> = self.loop_positions(lid).collect();
+                let Some(&first) = p.first() else { continue };
+                let r = *reference.get_or_insert(first);
+                let q: Vec<Vec3> = p.iter().map(|&pt| pt - r).collect();
+                for i in 1..q.len().saturating_sub(1) {
+                    six_v += q[0].dot(q[i].cross(q[i + 1]));
                 }
             }
         }
@@ -1025,7 +1029,13 @@ impl Object {
     /// units. Defined for open Objects too.
     pub fn surface_area(&self) -> f64 {
         let ring_area = |lid| {
-            let p: Vec<Vec3> = self.loop_positions(lid).map(|pt| pt.to_vec()).collect();
+            // Relative to the ring's first point, so the area holds far from
+            // the origin.
+            let pts: Vec<Point3> = self.loop_positions(lid).collect();
+            let Some(&r) = pts.first() else {
+                return 0.0;
+            };
+            let p: Vec<Vec3> = pts.iter().map(|&pt| pt - r).collect();
             let mut sum = Vec3::new(0.0, 0.0, 0.0);
             for i in 0..p.len() {
                 sum = sum + p[i].cross(p[(i + 1) % p.len()]);
