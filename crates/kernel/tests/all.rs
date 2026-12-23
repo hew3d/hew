@@ -170,6 +170,7 @@ mod import_split_reuse_specs;
 mod import_split_skip_code_specs;
 mod import_split_skip_reasons_specs;
 mod import_split_specs;
+mod import_split_twin_specs;
 mod imported_mark_specs;
 mod imprint_edit_specs;
 mod insert_definition;

@@ -136,6 +136,10 @@ pub(crate) struct SplitOutcome {
     /// Those of `unsplit` left because the mesh's work allowance
     /// ([`SplitBudget`]) refused work on them, in face order.
     pub too_complex: Vec<usize>,
+    /// Work units the twin-pair searches spent ([`split_twins`]), from an
+    /// allowance of their own the size of the faces' exhaustive share.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub pair_spent: u64,
 }
 
 /// How much work one mesh's split may do, so that no imported mesh (a
@@ -204,12 +208,97 @@ impl SplitBudget {
     }
 }
 
+/// The diagonals each split face added, for
+/// [`split_warped_import_faces`].
+#[derive(Default)]
+struct SplitNotes {
+    /// Per face, every edge of its split that is not one of its ring
+    /// edges, in the order the outcome lists them (faces in index order,
+    /// which is the order they are split in).
+    diagonals: BTreeMap<usize, Vec<[usize; 2]>>,
+    /// Per face, the edges its split put in use that were not in use.
+    added: BTreeMap<usize, Vec<(usize, usize)>>,
+    /// How many entries `diagonals` holds in all.
+    total: usize,
+}
+
+impl SplitNotes {
+    /// Notes face `face`'s split `tris` and puts its diagonals in `used`.
+    fn record(
+        &mut self,
+        face: usize,
+        ring: &[usize],
+        ring_holes: &[Vec<usize>],
+        tris: &[[usize; 3]],
+        used: &mut std::collections::BTreeSet<(usize, usize)>,
+    ) {
+        let ring_edges = ring_edge_set(ring, ring_holes);
+        let new_edges: std::collections::BTreeSet<(usize, usize)> = tris
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| edge_key(t[k], t[(k + 1) % 3])))
+            .filter(|e| !ring_edges.contains(e))
+            .collect();
+        let mut added = Vec::new();
+        for &(a, b) in &new_edges {
+            if used.insert((a, b)) {
+                added.push((a, b));
+            }
+        }
+        self.total += new_edges.len();
+        self.diagonals
+            .insert(face, new_edges.iter().map(|&(a, b)| [a, b]).collect());
+        self.added.insert(face, added);
+    }
+
+    /// Takes out of `used` the edges face `face`'s split put in use that no
+    /// other face's split also has, and returns them. The scan is charged
+    /// to `budget`'s exhaustive share; `None`, changing nothing, when that
+    /// cannot pay for it.
+    fn release(
+        &self,
+        face: usize,
+        used: &mut std::collections::BTreeSet<(usize, usize)>,
+        budget: &mut SplitBudget,
+    ) -> Option<Vec<(usize, usize)>> {
+        let mine = self.added.get(&face).map_or(0, Vec::len);
+        if !budget.charge_exhaustive((mine as u64).saturating_mul(self.total as u64 + 1)) {
+            return None;
+        }
+        let freed: Vec<(usize, usize)> = self
+            .added
+            .get(&face)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&(a, b)| {
+                !self
+                    .diagonals
+                    .iter()
+                    .any(|(&f, d)| f != face && d.contains(&[a, b]))
+            })
+            .collect();
+        for e in &freed {
+            used.remove(e);
+        }
+        Some(freed)
+    }
+
+    /// Drops face `face`'s notes, before it is split again.
+    fn forget(&mut self, face: usize) {
+        self.total -= self.diagonals.remove(&face).map_or(0, |d| d.len());
+        self.added.remove(&face);
+    }
+}
+
 /// Splits each face of an imported mesh that fails the import planarity
 /// gate ([`face_plane`] at [`tol::IMPORT_PLANE_DIST`]) into triangles
 /// along its own points: no point moves and none is added. A diagonal is
 /// chosen, where the face allows, so that it is not an edge any other
 /// face already uses (one that is would put a third and fourth face on
-/// that edge); that holds for faces with holes too. A face that fails for
+/// that edge); that holds for faces with holes too. When the later of two
+/// hole-free faces over the same corners has no such split, the earlier
+/// one is split again together with it ([`split_twins`]); a pair that
+/// splits one face at a time is split as before. A face that fails for
 /// any other reason is left for the builder to name, and so is a face the
 /// mesh's work allowance ([`SplitBudget`]) cannot pay for; the outcome
 /// lists those. No split when no face fails the gate. A change Hew makes on its own while reading a
@@ -239,11 +328,15 @@ pub(crate) fn split_warped_import_faces(
             split: None,
             unsplit,
             too_complex,
+            pair_spent: 0,
         };
     }
     let corners: usize = faces.iter().map(Vec::len).sum::<usize>()
         + holes.iter().flatten().map(Vec::len).sum::<usize>();
     let mut budget = SplitBudget::for_corners(corners);
+    // The allowance of every pair search in the mesh together, the size of
+    // the faces' own exhaustive share, spent and never given back.
+    let mut pairs = SplitBudget::for_corners(corners);
     // Every undirected edge the mesh already has, outer rings and holes.
     let mut used: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
     for (i, f) in faces.iter().enumerate() {
@@ -253,10 +346,69 @@ pub(crate) fn split_warped_import_faces(
             }
         }
     }
+    // Two warped hole-free faces over the same corners (the coincident
+    // faces of a zero-thickness pillow, say), later face to earlier. The
+    // later one's split has to avoid every diagonal of the earlier one's,
+    // and a split chosen for the earlier face alone can leave it none.
+    let mut twin_of: BTreeMap<usize, usize> = BTreeMap::new();
+    {
+        let mut by_corners: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+        for &i in &warped {
+            if holes_of(i).is_empty() {
+                let mut key = faces[i].clone();
+                key.sort_unstable();
+                by_corners.entry(key).or_default().push(i);
+            }
+        }
+        for group in by_corners.values() {
+            if let [a, b] = group[..] {
+                twin_of.insert(b, a);
+            }
+        }
+    }
     let mut pieces: BTreeMap<usize, Vec<[usize; 3]>> = BTreeMap::new();
-    let mut diagonals: Vec<[usize; 2]> = Vec::new();
+    let mut notes = SplitNotes::default();
     for &i in &warped {
         budget.short = false;
+        // The later twin, its partner already split, on a ring the search
+        // takes: its own split is tried as for any face (a reuse-free one,
+        // else the ear clip). Only when it has no reuse-free split is the
+        // partner split again together with it ([`split_twins`]), and that
+        // search is paid from its own allowance (`pairs`), never from
+        // `budget`, so the faces' own splits cost what they cost one at a
+        // time. A failed search puts the edges in use back as they were.
+        if let Some(&first) = twin_of.get(&i)
+            && pieces.contains_key(&first)
+            && faces[i].len() <= REUSE_FREE_MAX_RING
+            && let Some((p2, _)) = project_ring(positions, &faces[i])
+        {
+            let mut tris = triangulate_reuse_free(&faces[i], &p2, &used, &mut budget);
+            if tris.is_none()
+                && let Some(freed) = notes.release(first, &mut used, &mut pairs)
+            {
+                if let Some((ta, tb)) =
+                    split_twins(positions, &faces[first], &faces[i], &mut used, &mut pairs)
+                {
+                    notes.forget(first);
+                    notes.record(first, &faces[first], &[], &ta, &mut used);
+                    pieces.insert(first, ta);
+                    tris = Some(tb);
+                } else {
+                    used.extend(freed);
+                }
+            }
+            let Some(tris) = tris.or_else(|| clip_greedy(&faces[i], &p2, &used, &mut budget))
+            else {
+                unsplit.push(i);
+                if budget.short {
+                    too_complex.push(i);
+                }
+                continue;
+            };
+            notes.record(i, &faces[i], &[], &tris, &mut used);
+            pieces.insert(i, tris);
+            continue;
+        }
         let tris = if holes_of(i).is_empty() {
             clip_avoiding(positions, &faces[i], &used, &mut budget)
         } else {
@@ -269,28 +421,17 @@ pub(crate) fn split_warped_import_faces(
             }
             continue;
         };
-        let mut new_edges: std::collections::BTreeSet<(usize, usize)> =
-            std::collections::BTreeSet::new();
-        let ring_edges = ring_edge_set(&faces[i], holes_of(i));
-        for t in &tris {
-            for k in 0..3 {
-                let e = edge_key(t[k], t[(k + 1) % 3]);
-                if !ring_edges.contains(&e) {
-                    new_edges.insert(e);
-                }
-            }
-        }
-        for &(a, b) in &new_edges {
-            used.insert((a, b));
-            diagonals.push([a, b]);
-        }
+        notes.record(i, &faces[i], holes_of(i), &tris, &mut used);
         pieces.insert(i, tris);
     }
+    let diagonals: Vec<[usize; 2]> = notes.diagonals.into_values().flatten().collect();
+    let pair_spent = SplitBudget::for_corners(corners).exhaustive_left - pairs.exhaustive_left;
     if pieces.is_empty() {
         return SplitOutcome {
             split: None,
             unsplit,
             too_complex,
+            pair_spent,
         };
     }
     let mut out = ImportSplit {
@@ -320,6 +461,7 @@ pub(crate) fn split_warped_import_faces(
         split: Some(out),
         unsplit,
         too_complex,
+        pair_spent,
     }
 }
 
@@ -643,6 +785,171 @@ fn triangulate_reuse_free(
         stack.push((k, j));
     }
     Some(tris)
+}
+
+/// A face's split: triangles of position indices.
+type Triangles = Vec<[usize; 3]>;
+
+/// Splits two warped hole-free faces over the same corners (`a` and `b`,
+/// typically one ring and its reverse) so that no diagonal is in both
+/// splits or in `used`. The same diagonal in both would carry four faces;
+/// taking the mirror of `a`'s split for `b` does exactly that, so the two
+/// splits must be disjoint. The best-shaped split of `a` is tried first;
+/// when it leaves `b` no split, `a`'s splits are walked
+/// ([`triangulation_ears`], [`walk_triangulations`], better-shaped
+/// triangles first) until one leaves `b` a split, within the exhaustive
+/// search's share of the budget. `used` is borrowed to try each split of
+/// `a` against `b` and is left as it was found. `None` when no pair is
+/// found.
+fn split_twins(
+    positions: &[Point3],
+    a: &[usize],
+    b: &[usize],
+    used: &mut std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<(Triangles, Triangles)> {
+    let (pa, _) = project_ring(positions, a)?;
+    let (pb, _) = project_ring(positions, b)?;
+    let ring_a = ring_edge_set(a, &[]);
+    // `b`'s best split avoiding `used` and the diagonals of `ta`.
+    let answer = |ta: &[[usize; 3]],
+                  used: &mut std::collections::BTreeSet<(usize, usize)>,
+                  budget: &mut SplitBudget| {
+        let added: Vec<(usize, usize)> = ta
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| edge_key(t[k], t[(k + 1) % 3])))
+            .filter(|e| !ring_a.contains(e) && used.insert(*e))
+            .collect();
+        let tb = triangulate_reuse_free(b, &pb, used, budget);
+        for e in &added {
+            used.remove(e);
+        }
+        tb
+    };
+    let first = triangulate_reuse_free(a, &pa, used, budget)?;
+    if let Some(tb) = answer(&first, used, budget) {
+        return Some((first, tb));
+    }
+    let ears = triangulation_ears(a, &pa, used, budget)?;
+    let mut found = None;
+    let mut tris = Vec::with_capacity(a.len() - 2);
+    walk_triangulations(
+        a,
+        &ears,
+        &mut vec![(0, a.len() - 1)],
+        &mut tris,
+        budget,
+        &mut |ta, budget| match answer(ta, used, budget) {
+            Some(tb) => {
+                found = Some((ta.to_vec(), tb));
+                true
+            }
+            None => false,
+        },
+    );
+    found
+}
+
+/// For the ring (2D points `p2`, CCW), `ears[i][j]`: the split points `k`
+/// of the span `i..=j` whose triangle is one [`triangulate_reuse_free`]
+/// accepts (empty, turning left, no diagonal in `used`) and whose two
+/// sub-spans can be triangulated, the better-shaped triangle first. Each
+/// triangulation of the ring that avoids `used` is one walk of this table
+/// ([`walk_triangulations`]). `None` when the ring has no such
+/// triangulation, is too long to search, or the exhaustive search's share
+/// of the budget cannot pay for the table.
+fn triangulation_ears(
+    ring: &[usize],
+    p2: &[[f64; 2]],
+    used: &std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<Vec<Vec<Vec<usize>>>> {
+    let n = ring.len();
+    if !(4..=REUSE_FREE_MAX_RING).contains(&n) {
+        return None;
+    }
+    let cost = (n * (n - 1) * (n - 2) / 6 * n) as u64;
+    if !budget.charge_exhaustive(cost) {
+        return None;
+    }
+    let free = |a: usize, b: usize| b == a + 1 || !used.contains(&edge_key(ring[a], ring[b]));
+    let mut ears: Vec<Vec<Vec<usize>>> = vec![vec![Vec::new(); n]; n];
+    let mut ok = vec![vec![false; n]; n];
+    for i in 0..n - 1 {
+        ok[i][i + 1] = true;
+    }
+    for len in 2..n {
+        for i in 0..n - len {
+            let j = i + len;
+            let mut ks: Vec<(f64, usize)> = Vec::new();
+            for k in i + 1..j {
+                if !ok[i][k] || !ok[k][j] || !free(i, k) || !free(k, j) {
+                    continue;
+                }
+                if cross2(p2[i], p2[k], p2[j]) <= 0.0 {
+                    continue;
+                }
+                let corners = [ring[i], ring[k], ring[j]];
+                let empty = !(0..n).any(|m| {
+                    m != i
+                        && m != k
+                        && m != j
+                        && !corners.contains(&ring[m])
+                        && cross2(p2[i], p2[k], p2[m]) >= 0.0
+                        && cross2(p2[k], p2[j], p2[m]) >= 0.0
+                        && cross2(p2[j], p2[i], p2[m]) >= 0.0
+                });
+                if empty {
+                    ks.push((tri_quality(p2[i], p2[k], p2[j]), k));
+                }
+            }
+            ks.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+            ok[i][j] = !ks.is_empty();
+            ears[i][j] = ks.into_iter().map(|(_, k)| k).collect();
+        }
+    }
+    ok[0][n - 1].then_some(ears)
+}
+
+/// Calls `found` with each triangulation of the ring that the table
+/// `ears` ([`triangulation_ears`]) allows, completing the spans still to
+/// do (`spans`, left as it was found) each way in turn, until `found`
+/// returns `true`. Each step is charged to the exhaustive search's share
+/// of the budget; the walk stops when that runs out. Whether `found`
+/// returned `true`.
+fn walk_triangulations(
+    ring: &[usize],
+    ears: &[Vec<Vec<usize>>],
+    spans: &mut Vec<(usize, usize)>,
+    tris: &mut Vec<[usize; 3]>,
+    budget: &mut SplitBudget,
+    found: &mut dyn FnMut(&[[usize; 3]], &mut SplitBudget) -> bool,
+) -> bool {
+    let Some((i, j)) = spans.pop() else {
+        return found(tris, budget);
+    };
+    let mut done = false;
+    if j == i + 1 {
+        done = walk_triangulations(ring, ears, spans, tris, budget, found);
+    } else {
+        for &k in &ears[i][j] {
+            if !budget.charge_exhaustive(ring.len() as u64) {
+                break;
+            }
+            tris.push([ring[i], ring[k], ring[j]]);
+            spans.push((k, j));
+            spans.push((i, k));
+            done = walk_triangulations(ring, ears, spans, tris, budget, found);
+            spans.pop();
+            spans.pop();
+            tris.pop();
+            if done {
+                break;
+            }
+        }
+    }
+    spans.push((i, j));
+    done
 }
 
 /// Triangulates a warped face with holes about its Newell normal, its
@@ -2324,3 +2631,7 @@ mod tests {
         assert_eq!(rebuilt.faces().len(), cube.faces().len());
     }
 }
+
+#[cfg(test)]
+#[path = "build_twin_tests.rs"]
+mod twin_tests;

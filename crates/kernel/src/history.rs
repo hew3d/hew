@@ -998,6 +998,15 @@ impl StateProof {
 enum Anchor {
     /// A face, by [`FaceAnchor`].
     Face(FaceAnchor),
+    /// The moved face of an [`KernelOp::UnbuildPushPull`] and each wall it
+    /// removes, in the op's wall order. The walls need anchors as much as
+    /// the face does: a document action that undoes by putting back a copy
+    /// of the object taken before it ran (a blend, a move) brings back the
+    /// handles that copy had, not the ones a redo of the push minted since.
+    Unbuild {
+        face: FaceAnchor,
+        walls: Vec<FaceAnchor>,
+    },
     /// An edge: its two endpoint positions (order-independent).
     Edge { a: Point3, b: Point3 },
 }
@@ -1053,6 +1062,11 @@ impl Anchor {
     fn heap_bytes(&self) -> usize {
         match self {
             Anchor::Face(fa) => fa.heap_bytes(),
+            Anchor::Unbuild { face, walls } => {
+                face.heap_bytes()
+                    + walls.capacity() * std::mem::size_of::<FaceAnchor>()
+                    + walls.iter().map(FaceAnchor::heap_bytes).sum::<usize>()
+            }
             Anchor::Edge { .. } => 0,
         }
     }
@@ -1062,8 +1076,11 @@ impl Anchor {
 /// `object` (ops on the stacks are always derived from a fresh report).
 fn anchor_of(object: &Object, op: &KernelOp) -> Anchor {
     match op {
+        KernelOp::UnbuildPushPull { face, walls, .. } => Anchor::Unbuild {
+            face: FaceAnchor::of(object, *face),
+            walls: walls.iter().map(|&w| FaceAnchor::of(object, w)).collect(),
+        },
         KernelOp::PushPull { face, .. }
-        | KernelOp::UnbuildPushPull { face, .. }
         | KernelOp::SplitFace { face, .. }
         | KernelOp::SplitFaceInner { face, .. }
         | KernelOp::MergeInnerFace { sub_face: face }
@@ -1119,7 +1136,9 @@ pub(crate) fn resolve_edge(object: &Object, a: Point3, b: Point3) -> Option<Edge
 fn re_anchor(object: &Object, op: &KernelOp, anchor: &Anchor) -> Result<KernelOp, KernelOpError> {
     let face = |unknown: KernelOpError| -> Result<FaceId, KernelOpError> {
         match anchor {
-            Anchor::Face(fa) => fa.resolve(object).ok_or(unknown),
+            Anchor::Face(fa) | Anchor::Unbuild { face: fa, .. } => {
+                fa.resolve(object).ok_or(unknown)
+            }
             Anchor::Edge { .. } => Err(unknown),
         }
     };
@@ -1134,10 +1153,26 @@ fn re_anchor(object: &Object, op: &KernelOp, anchor: &Anchor) -> Result<KernelOp
             walls, distance, ..
         } => Ok(KernelOp::UnbuildPushPull {
             face: face(unknown_face_pp)?,
-            // Walls are not re-anchored geometrically: they are the moved
-            // face's own boundary walls, still live and pristine under LIFO
-            // undo. A stale one fails the op's own typed check, never corrupts.
-            walls: walls.clone(),
+            // Walls are re-anchored like the face: under LIFO undo they are
+            // the pristine walls the push built, but their handles may come
+            // from another copy of the object than the live one (see
+            // `Anchor::Unbuild`). A wall whose fingerprint finds no live face
+            // keeps its recorded handle, which the op's own typed check
+            // refuses, never corrupts.
+            walls: match anchor {
+                Anchor::Unbuild { walls: anchors, .. } if anchors.len() == walls.len() => walls
+                    .iter()
+                    .zip(anchors)
+                    .map(|(&w, a)| {
+                        if a.matches(object, w) {
+                            w
+                        } else {
+                            a.resolve(object).unwrap_or(w)
+                        }
+                    })
+                    .collect(),
+                _ => walls.clone(),
+            },
             distance: *distance,
         }),
         KernelOp::SplitFace {
@@ -1199,7 +1234,9 @@ fn re_anchor(object: &Object, op: &KernelOp, anchor: &Anchor) -> Result<KernelOp
                     keep_vertices: keep_vertices.clone(),
                 })
                 .ok_or(KernelOpError::Sticky(StickyError::UnknownEdge)),
-            Anchor::Face(_) => Err(KernelOpError::Sticky(StickyError::UnknownEdge)),
+            Anchor::Face(_) | Anchor::Unbuild { .. } => {
+                Err(KernelOpError::Sticky(StickyError::UnknownEdge))
+            }
         },
     }
 }

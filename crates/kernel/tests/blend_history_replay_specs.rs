@@ -353,3 +353,82 @@ fn a_facet_push_after_earlier_pushes_is_not_refused() {
         P([1.9238795325112867, 0.3826834323650898, 20.0], -0.5),
     ]);
 }
+
+/// The top face of the box, flat at `z` millimeters.
+fn top_face(doc: &Document, o: ObjectId, z: f64) -> FaceId {
+    let obj = doc.object(o).unwrap();
+    obj.faces()
+        .iter()
+        .find(|(_, f)| {
+            f.plane.normal().z > 0.999
+                && obj
+                    .loop_positions(f.outer_loop)
+                    .all(|p| (p.z - z * MM).abs() < 1e-9)
+        })
+        .map(|(id, _)| id)
+        .expect("a top face")
+}
+
+/// Pushes the top face beside an uneven chamfer up (its inverse is the
+/// recorded un-build of the wall it raises along the chamfer), then runs
+/// `then`, an action whose undo puts back a copy of the object taken before
+/// it ran. Undoing both, redoing both and undoing both again must succeed
+/// and land where the first undo did: the redone push's walls are found in
+/// the restored copy by where they are, not by handles the copy never had.
+fn push_beside_chamfer_then(then: impl Fn(&mut Document, ObjectId)) {
+    let (mut doc, o) = drawn_box();
+    apply(&mut doc, o, B([50.0, 0.0, 40.0], false, 0, 5.0, 2.0));
+    let start = doc.state_hash();
+    let top = top_face(&doc, o, 40.0);
+    doc.apply_object_op(
+        o,
+        kernel::KernelOp::PushPull {
+            face: top,
+            distance: 10.0 * MM,
+        },
+    )
+    .expect("the push");
+    assert!(
+        matches!(
+            doc.peek_undo_object_op(),
+            Some(kernel::KernelOp::UnbuildPushPull { .. })
+        ),
+        "the push raised a wall along the chamfer: {:?}",
+        doc.peek_undo_object_op()
+    );
+    let pushed = doc.state_hash();
+    then(&mut doc, o);
+    let top_state = doc.state_hash();
+    for round in 0..2 {
+        doc.undo()
+            .unwrap_or_else(|e| panic!("round {round}: undo of the second step: {e}"));
+        assert_eq!(
+            doc.state_hash(),
+            pushed,
+            "round {round}: undo of the second step"
+        );
+        doc.undo()
+            .unwrap_or_else(|e| panic!("round {round}: undo of the push: {e}"));
+        assert_eq!(doc.state_hash(), start, "round {round}: undo of the push");
+        doc.redo()
+            .unwrap_or_else(|e| panic!("round {round}: redo of the push: {e}"));
+        doc.redo()
+            .unwrap_or_else(|e| panic!("round {round}: redo of the second step: {e}"));
+        assert_eq!(doc.state_hash(), top_state, "round {round}: redo of both");
+    }
+}
+
+#[test]
+fn a_push_beside_a_chamfer_undoes_again_after_a_redone_chamfer() {
+    push_beside_chamfer_then(|doc, o| {
+        apply(doc, o, B([50.0, 60.0, 0.0], false, 0, 3.0, 3.0));
+    });
+}
+
+#[test]
+fn a_push_beside_a_chamfer_undoes_again_after_a_redone_move() {
+    push_beside_chamfer_then(|doc, o| {
+        doc.transform_object(o, &Transform::translation(Vec3::new(0.5, 0.0, 0.0)))
+            .unwrap();
+    });
+}

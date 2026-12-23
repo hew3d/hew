@@ -24443,6 +24443,14 @@ impl Document {
     /// instance — inside that group, mirroring
     /// [`Document::follow_me_grouped`]; `None` births top-level.
     ///
+    /// While a group is open for editing the placement works like any other
+    /// creation there: the letters and the folded instance join the open
+    /// group's session (pass `group: None`; the open group itself is hidden
+    /// for the session) and are placed into the group when it closes. While
+    /// a component is open the call refuses
+    /// [`DocumentError::ExplodeSessionScope`] and leaves the document as it
+    /// was.
+    ///
     /// Recorded as ONE [`DocAction::PlaceTextCompound`] bundling the
     /// gesture's own [`DocAction::SketchGesture`] with each region's
     /// [`DocAction::CreatedObject`] and the fold's [`DocAction::MadeComponent`]
@@ -24540,7 +24548,12 @@ impl Document {
         }
         let mut bundle = vec![top];
         // Every child below commits (and records) on its own before it is
-        // folded into the bundle; the bundle replaces those records.
+        // folded into the bundle; the bundle replaces those records. The
+        // children's entries stay on the undo list until the fold is made:
+        // an open group's session scope is read from that list, so taking
+        // them off early would make `make_component` see the letters as
+        // geometry from outside the session.
+        let children_from = self.undo.actions.len();
         self.ring_holds.hold();
 
         let mut object_ids = Vec::with_capacity(built.len());
@@ -24549,11 +24562,6 @@ impl Document {
             let (id, change) = self.commit_region_object(sketch, &scaffolding, object, None, group);
             object_ids.push(id);
             extra_groups_touched.extend(change.groups_touched);
-            bundle.push(
-                self.undo
-                    .pop()
-                    .expect("commit_region_object just pushed CreatedObject"),
-            );
         }
 
         // Anything still standing in the sketch belongs to un-extruded
@@ -24566,6 +24574,7 @@ impl Document {
         // entity (Finding 2). A glyph run with no counters already emptied
         // (and hid) the sketch via the last region's own extrusion above,
         // so this is a no-op then — no action is recorded.
+        let mut consumed = None;
         if !self.sketch_tombstoned(&sketch) {
             let sk = self
                 .sketches
@@ -24584,7 +24593,7 @@ impl Document {
                     "place_text's scratch sketch holds only its own injected glyph edges"
                 );
                 self.hidden_sketches.insert(sketch);
-                bundle.push(DocAction::ConsumedScaffolding { sketch, removed });
+                consumed = Some(DocAction::ConsumedScaffolding { sketch, removed });
             }
         }
 
@@ -24592,11 +24601,16 @@ impl Document {
         let (component, instance, mut change) = self
             .make_component(&members)
             .expect("fresh top-level siblings sharing one parent cannot fail make_component");
-        bundle.push(
-            self.undo
-                .pop()
-                .expect("make_component just pushed MadeComponent"),
-        );
+        // Fold the children's entries into the bundle in the order they
+        // apply: the letters, the scaffolding retirement, then the
+        // component (`make_component`'s entry is the last one pushed).
+        let mut children = self.undo.actions.split_off(children_from);
+        let made = children
+            .pop()
+            .expect("make_component just pushed MadeComponent");
+        bundle.extend(children);
+        bundle.extend(consumed);
+        bundle.push(made);
         // The definition's real name: `make_component`'s own naming only
         // ever sees an unnamed multi-member selection here and generates
         // "Component N". `MadeComponent`'s undo/redo never touches
@@ -40238,6 +40252,169 @@ mod tests {
             "a definition member is never a world object, so it has no group parent of its own"
         );
         assert!(change.groups_touched.contains(&group));
+    }
+
+    /// 3D Text placed while a group is open for editing: the letters fold
+    /// into a component that joins the group's session, the placement is
+    /// one undo step, and the session still closes cleanly. It used to
+    /// panic: the letters' undo entries were taken off the list before
+    /// `make_component`, which then took them for geometry from outside
+    /// the open group and refused.
+    #[test]
+    fn place_text_in_an_open_group_places_undoes_redoes_and_closes() {
+        let mut doc = Document::new();
+        let seed = extrude_unit_box(&mut doc);
+        let (group, _change) = doc
+            .group_nodes(&[NodeId::Object(seed)])
+            .expect("group forms from the seed");
+        doc.open_group_session(group).expect("group opens");
+        let before_sketch = doc.undo.actions.len();
+        let (sketch, ring, _disk) = glyph_o_sketch(&mut doc);
+        let undo_before = doc.undo.actions.len();
+
+        let (component, instance, _change) = doc
+            .place_text(sketch, &[ring], 0.5, "3D Text \"O\"".to_string(), None)
+            .expect("text places inside an open group");
+        assert!(!doc.components[component].hidden);
+        assert!(!doc.instances[instance].hidden);
+        assert_eq!(
+            doc.undo.actions.len(),
+            undo_before,
+            "the gesture and the placement fold into one compound step"
+        );
+        assert_eq!(
+            doc.undo.actions.len(),
+            before_sketch + 1,
+            "exactly one entry for the whole placement: no loose child or scaffolding entries"
+        );
+
+        doc.undo().expect("one undo reverses the placement");
+        assert!(doc.components[component].hidden);
+        assert!(doc.instances[instance].hidden);
+        doc.redo().expect("one redo restores it");
+        assert!(!doc.components[component].hidden);
+        assert!(!doc.instances[instance].hidden);
+
+        doc.close_group_session().expect("the session closes");
+        assert!(
+            !doc.instances[instance].hidden,
+            "the placed text survives the close"
+        );
+        assert_eq!(
+            doc.node_parent(NodeId::Instance(instance)),
+            Some(group),
+            "the text joined the group on close"
+        );
+        doc.undo().expect("the close undoes");
+        doc.redo().expect("the close redoes");
+    }
+
+    /// Two separate letters in one run, placed in an open group: several
+    /// solids, one undo step, undo removes every letter and the component,
+    /// redo restores them.
+    #[test]
+    fn place_text_multi_letter_in_an_open_group_is_one_undo_step() {
+        let mut doc = Document::new();
+        let seed = extrude_unit_box(&mut doc);
+        let (group, _c) = doc
+            .group_nodes(&[NodeId::Object(seed)])
+            .expect("group forms");
+        doc.open_group_session(group).expect("group opens");
+        let plane = Plane::from_point_normal(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0))
+            .expect("plane");
+        let sketch = doc.add_sketch(plane);
+        doc.begin_sketch_gesture(sketch).expect("gesture opens");
+        {
+            let sk = doc.sketch_mut(sketch).expect("live");
+            for x0 in [0.0_f64, 3.0] {
+                let p = [
+                    Point3::new(x0, 0.0, 0.0),
+                    Point3::new(x0 + 1.0, 0.0, 0.0),
+                    Point3::new(x0 + 1.0, 1.0, 0.0),
+                    Point3::new(x0, 1.0, 0.0),
+                ];
+                for k in 0..4 {
+                    sk.add_segment(p[k], p[(k + 1) % 4]).expect("segment");
+                }
+            }
+        }
+        doc.end_sketch_gesture(sketch).expect("gesture closes");
+        let regions: Vec<SketchRegionId> =
+            doc.sketch(sketch).expect("live").regions().keys().collect();
+        assert_eq!(regions.len(), 2, "two letters, two regions");
+        let undo_before = doc.undo.actions.len();
+
+        let (component, instance, _c) = doc
+            .place_text(sketch, &regions, 0.5, "AB".to_string(), None)
+            .expect("places");
+        assert_eq!(doc.def_members(component).expect("live").len(), 2);
+        assert_eq!(
+            doc.undo.actions.len(),
+            undo_before,
+            "one compound replaces the gesture"
+        );
+        doc.undo().expect("one undo");
+        assert!(doc.components[component].hidden);
+        assert!(doc.instances[instance].hidden);
+        assert!(doc.sketch(sketch).is_none());
+        doc.redo().expect("one redo");
+        assert!(!doc.components[component].hidden);
+        assert!(!doc.instances[instance].hidden);
+        assert_eq!(doc.def_members(component).expect("live").len(), 2);
+        doc.close_group_session().expect("closes");
+        assert_eq!(doc.node_parent(NodeId::Instance(instance)), Some(group));
+    }
+
+    /// Pins the outcome of passing another visible group while a group
+    /// session is open (the app never does; it passes `None`): the call
+    /// succeeds, undo and redo round-trip, and the text stays in the group
+    /// that was passed (it is not re-parented into the session's group at
+    /// close).
+    #[test]
+    fn place_text_with_another_visible_group_during_a_session_is_pinned() {
+        let mut doc = Document::new();
+        let a = extrude_unit_box(&mut doc);
+        let (open_group, _c) = doc.group_nodes(&[NodeId::Object(a)]).expect("group a");
+        let b = extrude_unit_box(&mut doc);
+        let (other, _c) = doc.group_nodes(&[NodeId::Object(b)]).expect("group b");
+        doc.open_group_session(open_group).expect("opens");
+        let (sketch, ring, _disk) = glyph_o_sketch(&mut doc);
+        let (component, instance, _c) = doc
+            .place_text(sketch, &[ring], 0.5, "O".to_string(), Some(other))
+            .expect("places");
+        doc.undo().expect("undo");
+        assert!(doc.instances[instance].hidden);
+        doc.redo().expect("redo");
+        assert!(!doc.instances[instance].hidden);
+        assert!(!doc.components[component].hidden);
+        doc.close_group_session().expect("closes");
+        assert_eq!(
+            doc.node_parent(NodeId::Instance(instance)),
+            Some(other),
+            "pinned: the passed group keeps the text through the close"
+        );
+    }
+
+    /// With a component open (not a group), placing text refuses with the
+    /// typed session error and leaves the document as it was.
+    /// This pins existing behavior: the up-front component-session guard
+    /// refused before the fix too.
+    #[test]
+    fn place_text_in_an_open_component_refuses_untouched() {
+        let mut doc = Document::new();
+        let seed = extrude_unit_box(&mut doc);
+        let (_component, instance, _change) = doc
+            .make_component(&[NodeId::Object(seed)])
+            .expect("component forms");
+        let (sketch, ring, _disk) = glyph_o_sketch(&mut doc);
+        doc.open_explode_session(instance)
+            .expect("component opens for editing");
+        let undo_before = doc.undo.actions.len();
+        let err = doc
+            .place_text(sketch, &[ring], 0.5, "t".to_string(), None)
+            .expect_err("text refuses inside an open component");
+        assert!(matches!(err, DocumentError::ExplodeSessionScope));
+        assert_eq!(doc.undo.actions.len(), undo_before);
     }
 
     /// RED-CHECK (playtest finding 2): before `DocAction::ConsumedScaffolding`
