@@ -3289,11 +3289,7 @@ fn handle_second_launch<R: tauri::Runtime>(
     open_rest: impl FnOnce(Vec<String>),
 ) {
     #[cfg(hew_preview)]
-    if args
-        .iter()
-        .skip(1)
-        .any(|a| preview_only::package_notice::is_package_name(a))
-    {
+    if args.iter().skip(1).any(|a| is_package_name(a)) {
         preview_only::package_notice::announce(app);
     }
     let paths = launch_document_paths(args, cwd);
@@ -4163,6 +4159,48 @@ fn print_cli_output(text: &str) {
     let _ = out.flush();
 }
 
+/// What a cold start's command line asks for: the document paths to queue,
+/// in order, and whether a plugin package was named.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ColdStartArgs {
+    documents: Vec<String>,
+    #[cfg_attr(not(hew_preview), allow(dead_code))]
+    package: bool,
+}
+
+/// True when `name` is a plugin package: a `.hewplugin` with a name before
+/// the extension, in any case.
+fn is_package_name(name: &str) -> bool {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    file.to_lowercase()
+        .strip_suffix(".hewplugin")
+        .is_some_and(|stem| !stem.is_empty())
+}
+
+/// The cold-start command line on `target_os` (`std::env::consts::OS`).
+/// argv[0] is skipped. On macOS a flag and `-psn_...` are never a path
+/// (LaunchServices may add the latter); elsewhere flags are read as they
+/// always were. A path named twice is listed once, in order. A macOS
+/// document arrives as an Apple event too, so `seed_pending_open` dedups
+/// against that. Relative paths are resolved by the caller.
+fn cold_start_args(target_os: &str, args: &[String]) -> ColdStartArgs {
+    let mac = target_os == "macos";
+    let mut out = ColdStartArgs::default();
+    for arg in args.iter().skip(1) {
+        if mac && arg.starts_with('-') {
+            continue;
+        }
+        if is_document_name(arg) {
+            if !out.documents.contains(arg) {
+                out.documents.push(arg.clone());
+            }
+        } else if is_package_name(arg) {
+            out.package = true;
+        }
+    }
+    out
+}
+
 fn main() {
     // One TLS provider for the whole process, installed before anything can
     // reach the network: the updater installs its own ring provider when none
@@ -4178,21 +4216,25 @@ fn main() {
         return;
     }
 
-    // Check argv for a .hew or .skp path on Windows/Linux (best-effort, first launch).
-    // macOS uses RunEvent::Opened (Apple event), so we skip argv there.
-    let argv_path: Vec<String> = {
-        #[cfg(not(target_os = "macos"))]
-        {
-            std::env::args()
-                .skip(1)
-                .filter(|a| is_document_name(a))
-                .collect()
-        }
-        #[cfg(target_os = "macos")]
-        {
-            Vec::new()
-        }
+    // The cold-start command line, read the same way on every desktop. A
+    // relative path is resolved against this launch's directory first, so
+    // the same file given by an Apple event (an absolute URL) is not queued
+    // twice on macOS.
+    let cold_start = {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let args: Vec<String> = std::env::args()
+            .enumerate()
+            .map(|(i, a)| {
+                if i == 0 || a.starts_with('-') {
+                    a
+                } else {
+                    resolve_launch_path(&a, &cwd)
+                }
+            })
+            .collect();
+        cold_start_args(std::env::consts::OS, &args)
     };
+    let argv_path: Vec<String> = cold_start.documents;
 
     let builder = tauri::Builder::default()
         // Managed here, not in `setup`: a macOS cold-start open event can
@@ -4218,13 +4260,11 @@ fn main() {
         // navigate the app's own webview.
         .plugin(tauri_plugin_opener::init());
 
-    // Off macOS a package on the command line is said by the first window;
-    // a macOS open arrives as an event, like a document's.
-    #[cfg(all(hew_preview, not(target_os = "macos")))]
+    // A package on the command line is said by the first window, on every
+    // desktop.
+    #[cfg(hew_preview)]
     let builder = builder
-        .manage(preview_only::package_notice::PendingPackageNotice::for_launch(std::env::args()));
-    #[cfg(all(hew_preview, target_os = "macos"))]
-    let builder = builder.manage(preview_only::package_notice::PendingPackageNotice::default());
+        .manage(preview_only::package_notice::PendingPackageNotice::for_launch(cold_start.package));
 
     // The updater plugin ships only in updater-enabled builds (the `updater`
     // feature); package-manager builds compile it out.
@@ -6787,7 +6827,7 @@ fn main() {
                         };
                         let path_str = path.to_string_lossy().to_string();
                         #[cfg(hew_preview)]
-                        if preview_only::package_notice::is_package_name(&path_str) {
+                        if is_package_name(&path_str) {
                             preview_only::package_notice::announce(app);
                             continue;
                         }
@@ -6837,6 +6877,84 @@ mod tests {
         if let Err(e) = result {
             std::panic::resume_unwind(e);
         }
+    }
+
+    /// A cold start names its files the same way on every desktop. macOS
+    /// reads its argv too: a `.hewplugin` (or `.hew`) given on the command
+    /// line is queued for opening and announced like on Linux and Windows.
+    #[test]
+    fn cold_start_argv_means_the_same_on_every_desktop() {
+        let docs = sv(&["hew", "/tmp/a.hew", "/tmp/b.skp"]);
+        for os in ["linux", "windows", "macos"] {
+            assert_eq!(
+                cold_start_args(os, &docs),
+                ColdStartArgs {
+                    documents: sv(&["/tmp/a.hew", "/tmp/b.skp"]),
+                    package: false,
+                },
+                "{os}: document paths on the command line"
+            );
+        }
+        let pkg = sv(&["hew", "/tmp/p.hewplugin"]);
+        for os in ["linux", "windows", "macos"] {
+            let got = cold_start_args(os, &pkg);
+            assert!(
+                got.package,
+                "{os}: a package on the command line is announced"
+            );
+            assert!(
+                got.documents.is_empty(),
+                "{os}: a package is not a document"
+            );
+        }
+    }
+
+    #[test]
+    fn a_package_is_named_by_its_extension() {
+        for name in ["a.hewplugin", "/x y/A.HewPlugin", "C:\\x\\a.hewplugin"] {
+            assert!(is_package_name(name), "{name}");
+        }
+        for name in [".hewplugin", "/x/.hewplugin", "a.hewplugin.txt", "a.hew"] {
+            assert!(!is_package_name(name), "{name}");
+        }
+    }
+
+    /// On macOS a flag and the `-psn_...` argument that LaunchServices may
+    /// add to argv are never queued, opened or announced.
+    #[test]
+    fn macos_flags_and_psn_arguments_are_ignored() {
+        let args = sv(&[
+            "Hew",
+            "-psn_0_48662",
+            "--dev",
+            "--open=/tmp/x.hewplugin",
+            "--open=/tmp/a.hew",
+        ]);
+        assert_eq!(
+            cold_start_args("macos", &args),
+            ColdStartArgs::default(),
+            "no flag or -psn_ argument is a path"
+        );
+    }
+
+    /// On macOS each path is queued once: a path named twice on the command
+    /// line is listed once, and a path an Apple event already queued is not
+    /// queued again when argv is seeded into the buffer.
+    #[test]
+    fn macos_cold_start_queues_each_path_once() {
+        let args = sv(&[
+            "Hew",
+            "/tmp/a.hew",
+            "/tmp/a.hew",
+            "/tmp/p.hewplugin",
+            "/tmp/p.hewplugin",
+        ]);
+        let got = cold_start_args("macos", &args);
+        assert_eq!(got.documents, sv(&["/tmp/a.hew"]), "listed once");
+        assert!(got.package, "named twice, announced once");
+        let mut pending = PendingOpen(sv(&["/tmp/a.hew"]));
+        seed_pending_open(&mut pending, got.documents);
+        assert_eq!(pending.0, sv(&["/tmp/a.hew"]), "no second copy from argv");
     }
 
     fn pending_after_launches(launches: &[(Vec<String>, &str)]) -> Vec<String> {

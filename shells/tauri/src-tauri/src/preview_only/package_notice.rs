@@ -13,20 +13,11 @@ use tauri::Manager;
 pub struct PendingPackageNotice(AtomicBool);
 
 impl PendingPackageNotice {
-    /// The state of a launch with `args` (argv\[0\] included).
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
-    pub fn for_launch(args: impl Iterator<Item = String>) -> Self {
-        Self(AtomicBool::new(args.skip(1).any(|a| is_package_name(&a))))
+    /// The state of a launch whose command line named a package (decided by
+    /// the caller, `cold_start_args`, so the flag rules are applied once).
+    pub fn for_launch(package: bool) -> Self {
+        Self(AtomicBool::new(package))
     }
-}
-
-/// True when `name` is a plugin package: a `.hewplugin` with a name before
-/// the extension, in any case.
-pub fn is_package_name(name: &str) -> bool {
-    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    file.to_lowercase()
-        .strip_suffix(".hewplugin")
-        .is_some_and(|stem| !stem.is_empty())
 }
 
 /// Tells the active document window, or keeps the news for the first one
@@ -50,19 +41,4 @@ pub fn announce<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 pub fn take_pending_package_notice(app: tauri::AppHandle) -> bool {
     app.try_state::<PendingPackageNotice>()
         .is_some_and(|p| p.0.swap(false, Ordering::SeqCst))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_package_is_named_by_its_extension() {
-        for name in ["a.hewplugin", "/x y/A.HewPlugin", "C:\\x\\a.hewplugin"] {
-            assert!(is_package_name(name), "{name}");
-        }
-        for name in [".hewplugin", "/x/.hewplugin", "a.hewplugin.txt", "a.hew"] {
-            assert!(!is_package_name(name), "{name}");
-        }
-    }
 }
