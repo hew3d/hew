@@ -42,12 +42,13 @@ preview_crates() {
 # lane in order; each lane here is the single source of truth for what that
 # job checks:
 #
-#   rust    packaging tests, cargo fmt, clippy, cargo test, in four parts
+#   rust    packaging tests, cargo fmt, clippy, cargo test, in five parts
 #           that the pipeline runs as separate jobs. `rust <part>` runs one;
-#           `rust` alone runs all four in this order:
-#             workspace    packaging tests, fmt, clippy, the production tests
-#                          of every crate but kernel, and wasm-viewer with
-#                          its `skp` feature
+#           `rust` alone runs all five in this order:
+#             workspace    packaging tests, fmt, clippy, and the production
+#                          tests of every crate but kernel and skp-export
+#             skp          skp-export's tests, and wasm-viewer with its `skp`
+#                          feature (clippy, then tests)
 #             kernel       kernel's tests
 #             preview      clippy and tests, preview build, for the crates
 #                          the flag changes
@@ -83,7 +84,7 @@ if [ "${1:-}" = "--changed" ]; then
   exec scripts/verify-changed.sh "$@"
 fi
 usage() {
-  echo "usage: scripts/verify.sh [rust [workspace|kernel|preview|plugin-host]|gate|wasm|web|tauri|wall] | --changed [base]" >&2
+  echo "usage: scripts/verify.sh [rust [workspace|kernel|preview|plugin-host|skp]|gate|wasm|web|tauri|wall] | --changed [base]" >&2
   exit 2
 }
 LANE="${1:-all}"
@@ -97,7 +98,7 @@ if [ $# -gt 1 ]; then
   if [ "$LANE" != "rust" ] || [ $# -gt 2 ]; then usage; fi
   PART="$2"
   case "$PART" in
-    workspace|kernel|preview|plugin-host) ;;
+    workspace|kernel|preview|plugin-host|skp) ;;
     *) usage ;;
   esac
 fi
@@ -137,12 +138,20 @@ if lane rust && part workspace; then
   cargo clippy --workspace --all-targets -- -D warnings
 
   # kernel's tests are the `kernel` part: they are most of the test time.
-  echo "=== cargo test --workspace --exclude kernel (production) ==="
-  cargo test --workspace --exclude kernel
+  # skp-export and the SketchUp-feature viewer are the `skp` part.
+  echo "=== cargo test --workspace --exclude kernel --exclude skp-export (production) ==="
+  cargo test --workspace --exclude kernel --exclude skp-export
+fi
 
-  # The viewer's SketchUp loader sits behind wasm-viewer's `skp` feature, which
-  # no workspace run enables, so the lines above never build it (the second
-  # viewer module, hew-viewer-skp.wasm, is built with it).
+# The SketchUp half: skp-export, and wasm-viewer with its `skp` feature, which
+# no other run enables (the second viewer module, hew-viewer-skp.wasm, is
+# built with it).
+if lane rust && part skp; then
+  # A workspace run turns on the kernel's format probes (D28) for every crate;
+  # alone, skp-export has to ask for them.
+  echo "=== cargo test -p skp-export --features kernel/format-probe (production) ==="
+  cargo test -p skp-export --features kernel/format-probe
+
   echo "=== cargo clippy -p wasm-viewer --features skp --all-targets -- -D warnings (production) ==="
   cargo clippy -p wasm-viewer --features skp --all-targets -- -D warnings
 

@@ -64,8 +64,9 @@ run the app.
 While you work, run the tests for what you touched. One lane of
 `scripts/verify.sh` (`rust`, `web`, `tauri`, `wasm`, `gate`, `wall`)
 counts as such a test. The `rust` lane takes a part as a second argument
-(`workspace`, `kernel`, `preview`, `plugin-host`) and then runs only that
-part; the pipeline runs the four as separate jobs.
+(`workspace`, `skp`, `kernel`, `preview`, `plugin-host`) and then runs
+only that part; the pipeline runs the five as separate jobs. The `skp`
+part holds the SketchUp export tests and the viewer's SketchUp loader.
 
 Before a change merges, run the quick check once, on the change's branch:
 
@@ -163,10 +164,11 @@ the verdict lists it as unverified. The Windows half always prints
 
 A default run takes every thread of the machine. Jobs start when their
 CPUs fit in a budget equal to the thread count, in the order of the
-manifest. Its run time has not been measured on a machine with nothing
-else building; the work measures at roughly 1,100 to 1,250 thread-minutes,
-which is close to an hour on 24 threads. On a machine that is building
-other things it takes much longer, and the run says so at the start. An
+manifest. On a 24-thread machine with nothing else building and warm
+build caches, a run took about 75 minutes for the gate jobs and 86
+minutes in total. A run from empty caches has not been measured. On a
+machine that is building other things it takes much longer, and the run
+says so at the start. An
 instance that runs for 120 minutes is stopped and reported
 `fail (timeout)`: that is a limit on hangs, and on a busy machine it does
 not mean a check failed.

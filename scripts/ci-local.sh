@@ -19,10 +19,11 @@
 #   --prune          delete the cache volumes and kept workspaces; alone
 #
 # A default run takes every thread of this machine: it is the machine's whole
-# allowance of builds, and the script does not look for other builds. Its run
-# time has not been measured with nothing else building; expect about an
-# hour then, and much longer on a busy machine, which the run names at its
-# start.
+# allowance of builds, and the script does not look for other builds. With
+# nothing else building and warm build caches, a run on 24 threads took about
+# 75 minutes for the gate jobs and 86 minutes in total; from empty caches it
+# has not been measured. Expect much longer on a busy machine, which the run
+# names at its start.
 #
 # Each instance gets the CPUs in its row's cpus column (4 if the commit's
 # manifest has none), and starts when they fit in the budget, in manifest

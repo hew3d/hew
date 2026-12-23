@@ -3,7 +3,7 @@ wasm	ci.yml	wasm	gate	linux	-	-	-	wasm-flavors:target/wasm-flavors	--user 1001	-
 future-fixtures	ci.yml	future-fixtures	gate	linux	-	-	-	future-fixtures:app/e2e/.generated/future-fixtures	--user 1001	-	4
 wasm-release	ci.yml	wasm-release	gate	linux	-	-	-	wasm-web-release:app/src/wasm/pkg,wasm-viewer-release:app/src/wasm/pkg-viewer,wasm-viewer-skp-release:app/src/wasm/pkg-viewer-skp	--user 1001	-	6
 desktop-e2e	desktop-e2e.yml	desktop-e2e	advisory	linux	-	-	-	plugin-realm-probe:shells/tauri/e2e/probe/results	--user 1001	-	6
-rust	ci.yml	rust	gate	linux	-	part=workspace,kernel,preview,plugin-host	-	-	--user 1001	-	4
+rust	ci.yml	rust	gate	linux	-	part=workspace,skp,kernel,preview,plugin-host	-	-	--user 1001	-	4
 release-gate	ci.yml	release-gate	gate	linux	-	-	-	-	--user 1001	tags	4
 determinism-platforms	ci.yml	determinism-platforms	gate	macos,windows	-	-	-	-	-	-	1
 web	ci.yml	web	gate	linux	wasm	-	wasm-flavors:target/wasm-flavors	web-dist:app/dist,site-dist:site/dist	--user 1001	-	4

@@ -5,8 +5,8 @@ Run: python3 -m unittest discover -s scripts/ci/tests
 
 Interface under test
   scripts/verify.sh rust <part>
-      part is one of workspace, kernel, preview, plugin-host (D52). With
-      no part, the four run in that order. An unknown part, or a second
+      part is one of workspace, skp, kernel, preview, plugin-host (D52).
+      With no part, the five run in that order. An unknown part, or a second
       argument on any other lane, is a usage error (exit 2, nothing run).
       `rust` alone runs neither check-workflows.py nor the scripts/ci/tests
       unit tests (D53).
@@ -34,7 +34,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(TESTS)))
 VERIFY = os.path.join(REPO, "scripts", "verify.sh")
 RUST_JOB = os.path.join(REPO, "scripts", "ci", "jobs", "rust.sh")
 
-PARTS = ["workspace", "kernel", "preview", "plugin-host"]
+PARTS = ["workspace", "skp", "kernel", "preview", "plugin-host"]
 OTHER_LANES = ["wasm", "web", "tauri", "gate", "wall"]
 
 FAKE_TEMPLATE = '''#!{python}
@@ -78,7 +78,10 @@ PART_COMMANDS = {
         py(UNITTEST_PACKAGING),
         cargo(["fmt", "--check"]),
         cargo(CLIPPY_WS),
-        cargo(["test", "--workspace", "--exclude", "kernel"]),
+        cargo(["test", "--workspace", "--exclude", "kernel", "--exclude", "skp-export"]),
+    ],
+    "skp": [
+        cargo(["test", "-p", "skp-export", "--features", "kernel/format-probe"]),
         cargo(["clippy", "-p", "wasm-viewer", "--features", "skp", "--all-targets",
                "--", "-D", "warnings"]),
         cargo(["test", "-p", "wasm-viewer", "--features", "skp"]),
@@ -174,7 +177,7 @@ class RustParts(FakeToolchain):
                 self.assertEqual(self.commands(), PART_COMMANDS[part])
                 os.remove(self.log)
 
-    def test_no_part_runs_the_four_parts_in_order(self):
+    def test_no_part_runs_the_five_parts_in_order(self):
         result = self.verify("rust")
         self.assertEqual(result.returncode, 0, result.stderr)
         expected = []
@@ -183,7 +186,7 @@ class RustParts(FakeToolchain):
         self.assertEqual(self.commands(), expected)
 
     def test_production_commands_ignore_a_preview_flag_in_the_caller(self):
-        for part in ["workspace", "plugin-host"]:
+        for part in ["workspace", "skp", "plugin-host"]:
             with self.subTest(part=part):
                 result = self.verify("rust", part,
                                      extra_env={"HEW_PREVIEW": "1"})
@@ -192,7 +195,7 @@ class RustParts(FakeToolchain):
                 os.remove(self.log)
 
     def test_rust_lane_alone_runs_neither_checker_nor_unit_tests(self):
-        for args in (["rust"], ["rust", "plugin-host"]):
+        for args in (["rust"], ["rust", "skp"], ["rust", "plugin-host"]):
             with self.subTest(args=args):
                 self.verify(*args)
                 for c in self.calls():
@@ -208,7 +211,7 @@ class RustParts(FakeToolchain):
 
 
 class UsageErrors(FakeToolchain):
-    def test_unknown_part_is_a_usage_error_that_lists_the_four(self):
+    def test_unknown_part_is_a_usage_error_that_lists_the_five(self):
         for bad in ["bogus", "Workspace", "plugin_host", ""]:
             with self.subTest(part=bad):
                 result = self.verify("rust", bad)

@@ -98,7 +98,7 @@ def base_rows():
 
 
 # D51: the `rust` row is one matrix row, one job per part.
-RUST_PARTS = ["workspace", "kernel", "preview", "plugin-host"]
+RUST_PARTS = ["workspace", "skp", "kernel", "preview", "plugin-host"]
 RUST_PARTS_SPEC = "part=" + ",".join(RUST_PARTS)
 
 
@@ -779,21 +779,25 @@ class RustParts(CheckerTestCase):
     """D51: the `rust` row is a matrix over part."""
 
     def test_row_part_list_missing_a_part_fails(self):
-        self.fx.row("rust")["matrix"] = "part=workspace,kernel,preview"
+        self.fx.row("rust")["matrix"] = "part=workspace,skp,kernel,preview"
         self.assert_fails("rust")
 
     def test_row_part_list_with_an_extra_part_fails(self):
-        self.fx.row("rust")["matrix"] = "part=workspace,kernel,preview,plugin-host,wasm"
+        self.fx.row("rust")["matrix"] = "part=workspace,skp,kernel,preview,plugin-host,wasm"
+        self.assert_fails("rust")
+
+    def test_row_part_list_without_skp_fails(self):
+        self.fx.row("rust")["matrix"] = "part=workspace,kernel,preview,plugin-host"
         self.assert_fails("rust")
 
     def test_yaml_part_list_missing_a_part_fails(self):
         self.fx.job("rust")["strategy"]["matrix"]["part"] = [
-            "workspace", "kernel", "preview"]
+            "workspace", "skp", "kernel", "preview"]
         self.assert_fails("rust")
 
     def test_yaml_part_list_with_a_renamed_part_fails(self):
         self.fx.job("rust")["strategy"]["matrix"]["part"] = [
-            "workspace", "kernel", "preview", "plugin_host"]
+            "workspace", "skp", "kernel", "preview", "plugin_host"]
         self.assert_fails("rust")
 
     def test_matrix_only_include_is_a_mismatch(self):
