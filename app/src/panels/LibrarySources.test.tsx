@@ -911,7 +911,8 @@ describe('Add all and Follow', () => {
     expect(summary).toHaveTextContent('Stopped.')
     expect(env.store.writes).toHaveLength(3)
     await waitFor(() => expect(within(sourceTile('Part 5')).getByText('Not in your Library')).toBeInTheDocument())
-    expect(within(sourceTile('Part 1')).getByText('In your Library')).toBeInTheDocument()
+    // The tiles learn what is in the Library from a reread that follows the run.
+    await waitFor(() => expect(within(sourceTile('Part 1')).getByText('In your Library')).toBeInTheDocument())
   })
 
   it('33: one failing item: the run finishes, the summary reads "N added, 1 failed", and Retry adds it once it is served', async () => {
@@ -1019,7 +1020,7 @@ describe('Local items from a source', () => {
     await waitFor(() => expect(screen.queryByTestId('library-item-source')).not.toBeInTheDocument())
     // The source view now reads "In your Library".
     fireEvent.click(screen.getByTestId('library-source-row'))
-    await waitFor(() => sourceGrid())
+    await waitFor(() => sourceTile('Part 1'))
     expect(await within(sourceTile('Part 1')).findByText('In your Library')).toBeInTheDocument()
   })
 
@@ -1084,7 +1085,7 @@ describe('Local items from a source', () => {
     // Not counted as new, and reads "Not in your Library" in the source view.
     await waitFor(() => expect(screen.queryByTestId('source-update-bar')).not.toBeInTheDocument())
     fireEvent.click(screen.getByTestId('library-source-row'))
-    await waitFor(() => sourceGrid())
+    await waitFor(() => sourceTile('Part 1'))
     expect(await within(sourceTile('Part 1')).findByText('Not in your Library')).toBeInTheDocument()
   })
 })
@@ -1196,8 +1197,9 @@ describe('Update bar and Review', () => {
     await waitFor(() => expect(screen.queryByTestId('source-update-bar')).not.toBeInTheDocument())
     // The source view still reads newer.
     fireEvent.click(screen.getByTestId('library-source-row'))
-    await waitFor(() => sourceGrid())
-    expect(await within(sourceTile('Part 1')).findByText('Newer at the source · changed here')).toBeInTheDocument()
+    // The grid is there before the items read into it.
+    const tile = await waitFor(() => sourceTile('Part 1'))
+    expect(await within(tile).findByText('Newer at the source · changed here')).toBeInTheDocument()
   })
 
   it('25: Review "Replace your changes" takes the source\'s file and clears "changed here"', async () => {

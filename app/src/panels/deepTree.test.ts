@@ -4,7 +4,7 @@
  * 200,000 leaves (the walks must not spread a huge array into push()).
  * Models and expectations are built with loops only.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildTreeIndexMap, collectDescendants, collectLeafIds, dropTargetFor, filterTreeKeys, nodeKey, treeIndexOf, type NodeRef,
 } from './treeModel'
@@ -17,6 +17,10 @@ import { selectionMaterials } from './selectionMaterials'
 import { measureSelection } from './measureInfo'
 import { firstBlocked, deleteBlocked, hasFrozenDescendant, leftBehindMessage, splitLocked, type LockScene } from '../lock/lockModel'
 import type { Scene as WasmScene } from '../wasm/loader'
+
+// Every case here is synchronous work on 100,000 or 200,000 nodes: under a CPU
+// share a few times smaller than a whole core it passes the 5 s default.
+vi.setConfig({ testTimeout: 30_000 })
 
 const DEPTH = 100_000
 const WIDE = 200_000

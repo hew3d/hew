@@ -497,8 +497,9 @@ beforeEach(() => {
  */
 async function renderAndLoad() {
   render(<App />)
-  // The loading state says "Loading kernel…". Wait for it to clear.
-  await waitFor(() => screen.getByTitle('Rectangle (R)'), { timeout: 2000 })
+  // The loading state says "Loading kernel…". Wait for it to clear. The first
+  // render of the whole app is CPU work, so it gets the suite's default wait.
+  await waitFor(() => screen.getByTitle('Rectangle (R)'))
 }
 
 // ---------------------------------------------------------------------------
@@ -2899,6 +2900,44 @@ describe('App — unified Open dialog', () => {
         }
       })
 
+      it('a Save pressed the moment the title names the opened file writes that file', async () => {
+        const first = { getFile: vi.fn(async () => new File([], 'first.skp')) }
+        const second = { getFile: vi.fn(async () => new File([], 'second.skp')) }
+        vi.mocked(fakeFileHost.openAny)
+          .mockResolvedValueOnce({ kind: 'skp', name: 'first.skp', bytes: new Uint8Array([8, 8]), handle: first })
+          .mockResolvedValueOnce({ kind: 'skp', name: 'second.skp', bytes: new Uint8Array([8, 9]), handle: second })
+        scene.save_skp = vi.fn(() => ({ bytes: new Uint8Array([1]), simplified: [], writer_notes: [] }))
+        vi.mocked(fakeFileHost.save).mockImplementation(async (_bytes, ref) => ref)
+        try {
+          await renderAndLoad()
+          triggerOpen()
+          const opened = await screen.findByRole('dialog', { name: 'Open report' })
+          fireEvent.click(within(opened).getByRole('button', { name: /close|ok|done|continue/i }))
+          await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open report' })).not.toBeInTheDocument())
+          expect(await screen.findByText('first.skp')).toBeInTheDocument()
+
+          // Pressed from a mutation observer: after React has put the new name
+          // on screen and before anything it left for a later task.
+          let observer: MutationObserver | undefined
+          const pressed = new Promise<void>((resolve) => {
+            observer = new MutationObserver(() => {
+              if (screen.queryByText('second.skp') === null) return
+              observer?.disconnect()
+              fireEvent.keyDown(window, { key: 's', code: 'KeyS', ctrlKey: true })
+              resolve()
+            })
+            observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+          })
+          triggerOpen()
+          await pressed
+          await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalled())
+          const ref = vi.mocked(fakeFileHost.save).mock.calls.at(-1)?.[1] as { handle: unknown } | null
+          expect(ref?.handle).toBe(second)
+        } finally {
+          delete scene.save_skp
+        }
+      })
+
       it('revert keeps the camera, does not zoom to fit, and does not reopen the import report', async () => {
         vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({
           kind: 'skp',
@@ -5251,10 +5290,6 @@ describe('App — welcome screen', () => {
     ]
     await renderAndLoad()
     await screen.findByRole('dialog', { name: /recover unsaved document/i })
-    // The dialog's Escape listener is attached in a passive effect, which can
-    // flush after the DOM node is already findable. Drain pending effects so
-    // the key press cannot land in that gap.
-    await act(async () => {})
     fireEvent.keyDown(document, { key: 'Escape' })
     await screen.findByRole('dialog', { name: /welcome to hew/i })
   })

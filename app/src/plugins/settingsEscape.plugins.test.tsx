@@ -110,7 +110,9 @@ describe('Escape in the Fluent Settings page on the Plugins section', () => {
     await import('./PluginsSettings')
     const onBack = vi.fn()
     render(<Page onBack={onBack} />)
-    await screen.findByRole('button', { name: 'Manage plugins…' })
+    // Mounting the whole page and querying it by role is CPU work, several
+    // seconds of it on a busy machine: more than the default wait.
+    await screen.findByRole('button', { name: 'Manage plugins…' }, { timeout: 15_000 })
     const sw = screen.getByRole('switch', { name: 'Developer mode' })
     act(() => sw.focus())
     escape()

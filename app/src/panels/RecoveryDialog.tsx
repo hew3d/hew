@@ -12,7 +12,7 @@
  * launch.
  */
 
-import { useEffect, useCallback } from 'react'
+import { useLayoutEffect, useCallback } from 'react'
 import { plural } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { RecoveryListing } from '../io/recoveryStore'
@@ -112,7 +112,8 @@ export function RecoveryDialog({ listings, onRecover, onDiscard, onDismiss }: Re
     [onDismiss],
   )
 
-  useEffect(() => {
+  // A layout effect, so Escape works as soon as the dialog is shown.
+  useLayoutEffect(() => {
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [handleKeyDown])

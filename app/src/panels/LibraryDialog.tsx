@@ -881,7 +881,11 @@ export function LibraryDialog({
       return
     }
     if (!displayItems.some((i) => i.file.fileName === selectedFileName)) {
-      setSelectedFileName(displayItems[0].file.fileName)
+      // From the selection as it is when this applies: a tile clicked between
+      // the render and this effect keeps the person's choice.
+      setSelectedFileName((current) =>
+        displayItems.some((i) => i.file.fileName === current) ? current : displayItems[0].file.fileName,
+      )
     }
   }, [displayItems, selectedFileName])
 

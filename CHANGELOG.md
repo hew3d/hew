@@ -52,6 +52,7 @@ files altogether says so under **Changed**.
 ### Fixed
 
 - Importing a glTF or GLB file keeps its colors. They came in much darker than the file said, including from a GLB Hew had exported itself. A model already saved with the darker colors keeps them; import the file again to get the right ones.
+- A Save pressed while a file was still loading, or just as its name appeared, no longer writes the new document over the file that was open before it. The same holds for `hew.doc.save` with no path sent right after an open. Affects 1.5.2 and earlier.
 - A file with a very large face no longer freezes the window for over a minute on Open. A face with a 100,000-point outline and a 100,000-point hole opens in seconds. Faces with thousands of holes open faster too.
 - A file whose nested components repeat a drawing hundreds of thousands of times no longer freezes Hew on Open. Hew builds a component's drawing once and draws it for every copy.
 - Lines drawn in a component show in a flipped copy of it. A copy made with Flip Along used to show its fills and no lines.

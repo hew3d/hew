@@ -12,15 +12,16 @@
  * handlers still see it.
  */
 
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { isComposingKey } from '../input/keyboard'
 
 export function useEscapeDismiss(onDismiss: () => void, active = true): void {
   const dismissRef = useRef(onDismiss)
-  useEffect(() => {
+  useLayoutEffect(() => {
     dismissRef.current = onDismiss
   }, [onDismiss])
-  useEffect(() => {
+  // A layout effect, so Escape works as soon as the card is shown.
+  useLayoutEffect(() => {
     if (!active) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (isComposingKey(e)) return

@@ -1,5 +1,5 @@
 import { noteDroppedFor } from './library/openPathInLibrary'
-import { Fragment, Suspense, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react'
+import { Fragment, Suspense, useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react'
 import { useSelectionViews } from './useSelectionViews'
 import { useClearSelectionOnDrawTool } from './useClearSelectionOnDrawTool'
 import { i18n } from '@lingui/core'
@@ -1470,6 +1470,38 @@ export default function App() {
   // Mirror of docSession kept up-to-date so callbacks can read current state
   // without capturing stale closures or causing impure updater functions.
   const docSessionRef = useRef<DocSessionState>(INITIAL_SESSION)
+  /** The session of a document just loaded in place, on screen before this
+   *  returns. The scene is replaced synchronously, so the refs and handlers a
+   *  Save reads (keyboard, menus, live API, autosave) must name the new
+   *  document before anything else can run: a Save pressed during the load is
+   *  already waiting, and would write the new document over the old file.
+   *  Every load that replaces the document commits through here. */
+  const commitLoadedSession = useCallback((next: DocSessionState): void => {
+    flushSync(() => setDocSession(next))
+  }, [])
+  // The desktop shell's recents list, for the in-app Open Recent menu.
+  const [recentFiles, setRecentFiles] = useState<string[]>([])
+  const recentsReadRef = useRef(0)
+  /** Reads the list. Only the answer to the latest read is shown: an earlier
+   *  one, asked before a file was added, can come back after it. */
+  const refreshRecents = useCallback(async (): Promise<void> => {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const read = ++recentsReadRef.current
+      const list = await invoke<string[]>('get_recents')
+      if (read === recentsReadRef.current) setRecentFiles(list)
+    } catch { /* ignore */ }
+  }, [])
+  /** Adds `path` to the shell's recents, then reads the list back: the read a
+   *  session change starts can reach the shell before the add does. */
+  const pushRecent = useCallback((path: string): void => {
+    import('@tauri-apps/api/core')
+      .then(async ({ invoke }) => {
+        await invoke('push_recent', { path })
+        await refreshRecents()
+      })
+      .catch(() => { /* ignore */ })
+  }, [refreshRecents])
   // When true, handleDocumentChanged suppresses the dirty-marking setState
   // (used during programmatic loads so the post-load afterOpen wins).
   const suppressDirtyRef = useRef(false)
@@ -1733,7 +1765,10 @@ export default function App() {
   }, [])
 
   // Keep the ref in sync so side-effect callbacks can read current session state.
-  useEffect(() => {
+  // A layout effect, so it is current by the time the new session is on screen:
+  // a key pressed in the window before a passive effect runs would otherwise act
+  // on the previous document (a Save writing over its file).
+  useLayoutEffect(() => {
     docSessionRef.current = docSession
   }, [docSession])
 
@@ -4265,7 +4300,7 @@ export default function App() {
     if (blank === null) return
     const discardsUnsaved = docSessionRef.current.dirty
     if (applyLoadedBytes(blank)) {
-      setDocSession(afterOpen(null, Date.now()))
+      commitLoadedSession(afterOpen(null, Date.now()))
       if (discardsUnsaved) void clearRecoverySnapshot()
     }
   }, [confirmDiscard, applyLoadedBytes, clearRecoverySnapshot, pulseIfHeld])
@@ -4384,7 +4419,7 @@ export default function App() {
       // overwrite risk on either WebFileHost or TauriFileHost) and dirty=true.
       // The importedName is used by deriveTitle (window title) and by
       // saveAsDocument's suggested filename.
-      setDocSession(afterImport(pick.name, Date.now()))
+      commitLoadedSession(afterImport(pick.name, Date.now()))
       // The reset above ran with dirty-marking suppressed: the import's own
       // commit is what schedules the recovery copy of the imported document.
       armAutosaveTick()
@@ -4536,7 +4571,7 @@ export default function App() {
       // would replace the whole file with the part, so Save asks where.
       const inPart = report.incomplete === true
       const ref: FileRef | null = inPart ? null : { name: pick.name, format, handle: pick.handle ?? null }
-      setDocSession(inPart ? afterPartialOpen(pick.name, Date.now()) : afterOpen(ref, Date.now()))
+      commitLoadedSession(inPart ? afterPartialOpen(pick.name, Date.now()) : afterOpen(ref, Date.now()))
       // The import is done: announce the real document.
       noteDocumentEvent('opened', pick.name, ref, format)
       pumpEvents(scene)
@@ -4549,10 +4584,12 @@ export default function App() {
         // The shell may hold this window's claim on the path (openPath takes
         // it before the open): a window not bound to the file gives it up.
         if (inPart) lastReportedPathRef.current = null
-        import('@tauri-apps/api/core').then(({ invoke }) => {
-          if (inPart) invoke('set_document_path', { path: null }).catch(() => { /* older shell — ignore */ })
-          return invoke('push_recent', { path })
-        }).catch(() => { /* ignore */ })
+        if (inPart) {
+          import('@tauri-apps/api/core').then(({ invoke }) =>
+            invoke('set_document_path', { path: null }).catch(() => { /* older shell — ignore */ })
+          ).catch(() => { /* ignore */ })
+        }
+        pushRecent(path)
       } else if (!isTauri) {
         void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, format)
       }
@@ -4560,7 +4597,7 @@ export default function App() {
     } finally {
       release?.()
     }
-  }, [toastOpenFailure, clearRecoverySnapshot, noteDocumentEvent, holdOpen, savesSettled])
+  }, [toastOpenFailure, clearRecoverySnapshot, noteDocumentEvent, holdOpen, savesSettled, pushRecent])
 
   // The unified Open dialog: ONE picker accepting `.hew` plus every import
   // format, dispatching on the extension the user picked (see
@@ -4646,12 +4683,10 @@ export default function App() {
         })
         if (!ok) return
         const openedRef: FileRef = { name: pick.name, format: 'hew', handle: pick.handle }
-        setDocSession(afterOpen(openedRef, Date.now()))
+        commitLoadedSession(afterOpen(openedRef, Date.now()))
         if (discardsUnsaved) void clearRecoverySnapshot()
         if (isTauri && typeof pick.handle === 'string') {
-          import('@tauri-apps/api/core').then(({ invoke }) =>
-            invoke('push_recent', { path: pick.handle as string })
-          ).catch(() => { /* ignore */ })
+          pushRecent(pick.handle)
           // A file inside the Library folder is the Library item itself.
           await bindLibraryItemRef.current(pick.handle, pick.bytes, openedRef, true)
         } else if (!isTauri) {
@@ -4674,7 +4709,7 @@ export default function App() {
     } finally {
       openInFlightRef.current = false
     }
-  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runImportPick, runOpenSkp, pulseIfHeld])
+  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runImportPick, runOpenSkp, pulseIfHeld, pushRecent])
 
   // File ▸ Import…'s explicit, import-only dialog (no `.hew` in its filter) —
   // kept alongside the unified Open dialog above for users who specifically
@@ -5097,9 +5132,7 @@ export default function App() {
         pumpEvents(scene)
         LogStore.log.info('app', `Saved: ${newRef.name}`)
         if (libEdit === null && isTauri && typeof newRef.handle === 'string') {
-          import('@tauri-apps/api/core').then(({ invoke }) =>
-            invoke('push_recent', { path: newRef.handle as string })
-          ).catch(() => { /* ignore */ })
+          pushRecent(newRef.handle)
         }
         if (newRef.format === 'hew') persistSceneThumbnails(bytes)
         noteSkpSimplified(simplified, writerNotes)
@@ -5113,7 +5146,7 @@ export default function App() {
         endSave()
       }
     },
-    [beginSave, handleToast, toastOpenFailure, pushCameraStateToScene, noteSkpSimplified, noteDocumentEvent, reportDocumentId, setLibraryEdit, pushStickyToast, DOC_CHANGED_BEFORE_SAVE, SAVE_WRITTEN_BUT_REPLACED, currentLibraryItemName, queueDocumentWrite, commitSave, stillSaved],
+    [beginSave, handleToast, toastOpenFailure, pushCameraStateToScene, noteSkpSimplified, noteDocumentEvent, reportDocumentId, setLibraryEdit, pushStickyToast, DOC_CHANGED_BEFORE_SAVE, SAVE_WRITTEN_BUT_REPLACED, currentLibraryItemName, queueDocumentWrite, commitSave, stillSaved, pushRecent],
   )
 
   const saveDocument = useCallback(
@@ -5227,9 +5260,7 @@ export default function App() {
       pumpEvents(scene)
       LogStore.log.info('app', `Saved as: ${newRef.name}`)
       if (isTauri && typeof newRef.handle === 'string') {
-        import('@tauri-apps/api/core').then(({ invoke }) =>
-          invoke('push_recent', { path: newRef.handle as string })
-        ).catch(() => { /* ignore */ })
+        pushRecent(newRef.handle)
       }
       if (format === 'hew') persistSceneThumbnails(bytes)
       // A deliberate choice of format: what it drops is listed every time.
@@ -5241,7 +5272,7 @@ export default function App() {
     } finally {
       endSave()
     }
-  }, [beginSave, docSession.currentRef, handleToast, pushCameraStateToScene, promptSaveFormat, noteSkpSimplified, noteDocumentEvent, reportDocumentId, queueDocumentWrite, commitSave, stillSaved, SAVE_WRITTEN_BUT_REPLACED])
+  }, [beginSave, docSession.currentRef, handleToast, pushCameraStateToScene, promptSaveFormat, noteSkpSimplified, noteDocumentEvent, reportDocumentId, queueDocumentWrite, commitSave, stillSaved, SAVE_WRITTEN_BUT_REPLACED, pushRecent])
 
   // The loss notice's "Save a .hew copy": write the document as `.hew`
   // through the Save As picker WITHOUT rebinding — `currentRef` (and the
@@ -5391,9 +5422,9 @@ export default function App() {
         if (opened !== null && applyLoadedBytes(opened, { name: basenameOf(path), label: OPEN_FILE_LABELS.hew, path })) {
           landed = true
           const openedRef: FileRef = { name: basenameOf(path), format: 'hew', handle: path }
-          setDocSession(afterOpen(openedRef, Date.now()))
+          commitLoadedSession(afterOpen(openedRef, Date.now()))
           if (discardsUnsaved) void clearRecoverySnapshot()
-          invoke('push_recent', { path }).catch(() => { /* ignore */ })
+          pushRecent(path)
           // A file inside the Library folder is the Library item itself.
           await bindLibraryItemForPath(path, bytes, openedRef, true)
         }
@@ -5437,7 +5468,7 @@ export default function App() {
       return false
     }
     return runImportPick(scene, pick)
-  }, [applyLoadedBytes, clearRecoverySnapshot, runImportPick, runOpenSkp, toastOpenFailure, bindLibraryItemForPath, withoutNoteOrReport, documentWritesSettled, pulseIfHeld])
+  }, [applyLoadedBytes, clearRecoverySnapshot, runImportPick, runOpenSkp, toastOpenFailure, bindLibraryItemForPath, withoutNoteOrReport, documentWritesSettled, pulseIfHeld, pushRecent])
 
   // File ▸ Revert to Saved, after its confirmation (and the live API's
   // `hew.doc.revert`, which asks none): read the saved file again, load it
@@ -5535,7 +5566,7 @@ export default function App() {
         { keepCamera: true },
       )
       if (landed) {
-        setDocSession(afterOpen(ref, Date.now()))
+        commitLoadedSession(afterOpen(ref, Date.now()))
         // The same file again: still the Library item being edited.
         if (editing !== null && editing.ref === ref) setLibraryEdit(editing)
       }
@@ -5544,16 +5575,13 @@ export default function App() {
     // The unsaved work this replaced is gone: so is its crash snapshot.
     void clearRecoverySnapshot()
     if (isTauri && typeof ref.handle === 'string') {
-      const path = ref.handle
-      import('@tauri-apps/api/core')
-        .then(({ invoke }) => invoke('push_recent', { path }))
-        .catch(() => { /* ignore */ })
+      pushRecent(ref.handle)
     } else if (!isTauri && !isSkpFormat(ref.format)) {
       void recordRecent(bytes, ref.name)
     }
     handleToast(t`Reverted to the saved file.`)
     return { ok: true }
-  }, [applyLoadedBytes, runOpenSkp, clearRecoverySnapshot, handleToast, setLibraryEdit, documentWritesSettled, readLatestSession, t, pulseIfHeld])
+  }, [applyLoadedBytes, runOpenSkp, clearRecoverySnapshot, handleToast, setLibraryEdit, documentWritesSettled, readLatestSession, t, pulseIfHeld, pushRecent])
 
   // Tauri-only. The entry point for every "open this path" gesture that can
   // land on a window the user may already be working in: native/in-app "Open
@@ -5591,7 +5619,7 @@ export default function App() {
         // A hold may have begun during the read.
         if (pulseIfHeld()) return
         const ok = applyLoadedBytes(noteless, { name: basenameOf(path), label: OPEN_FILE_LABELS.hew })
-        if (ok) setDocSession(afterImport(name ?? t`Library Item`, Date.now()))
+        if (ok) commitLoadedSession(afterImport(name ?? t`Library Item`, Date.now()))
       } catch (err) {
         const message = t`Couldn't open the library item: ${ph({ reason: friendlyErrorText(err) })}`
         if (deferOpenFailureRef.current) toastOpenFailure(message, isKernelRefusal(err), parseKernelErrorCode(err))
@@ -5661,17 +5689,10 @@ export default function App() {
   // The recents list is owned by the Rust shell (recents.json). The native
   // macOS/Windows menu has its own "Open Recent" submenu; the in-app web menu
   // (used on Linux + web) reads the list via `get_recents` and re-fetches after
-  // any open/save/import (those change the session AND call `push_recent`).
-  const [recentFiles, setRecentFiles] = useState<string[]>([])
+  // any open/save/import (those change the session); `pushRecent` re-reads it too.
   useEffect(() => {
-    if (!isTauri) return
-    let cancelled = false
-    import('@tauri-apps/api/core')
-      .then(({ invoke }) => invoke<string[]>('get_recents'))
-      .then((list) => { if (!cancelled) setRecentFiles(list) })
-      .catch(() => { /* ignore */ })
-    return () => { cancelled = true }
-  }, [docSession.currentRef, docSession.importedName])
+    if (isTauri) void refreshRecents()
+  }, [docSession.currentRef, docSession.importedName, refreshRecents])
 
   // A recent entry can go stale (file moved or deleted since); surface the
   // failure instead of letting the rejection vanish as an unhandled promise —
@@ -5695,7 +5716,7 @@ export default function App() {
       // A hold may have begun during the fetch.
       if (pulseIfHeld()) return
       if (applyLoadedBytes(bytes)) {
-        setDocSession(afterImport(sample.title, Date.now()))
+        commitLoadedSession(afterImport(sample.title, Date.now()))
         LogStore.log.info('app', `Opened sample ${sample.file}`)
       }
     } catch (err: unknown) {
@@ -5732,7 +5753,7 @@ export default function App() {
       return
     }
     if (applyLoadedBytes(entry.bytes, { name: entry.name, label: OPEN_FILE_LABELS.hew })) {
-      setDocSession(afterImport(entry.name, Date.now()))
+      commitLoadedSession(afterImport(entry.name, Date.now()))
       // Bumps the entry back to most-recently-used — the LRU behavior a
       // "recents" list is expected to have, matching ShopApp.tsx's
       // identical re-record-on-reopen choice.
@@ -5782,7 +5803,7 @@ export default function App() {
     }
     const recoveredRef: FileRef | null =
       meta.path !== null ? { name: meta.name, format: recoveredFormat, handle: meta.path } : null
-    setDocSession(afterRecovery(recoveredRef, meta.path !== null ? undefined : meta.name, meta.savedAt))
+    commitLoadedSession(afterRecovery(recoveredRef, meta.path !== null ? undefined : meta.name, meta.savedAt))
     // Recovering a Library item's own file keeps it the Library item: a Save
     // must go through the Library, never write a plain document over the file.
     if (isTauri && recoveredRef !== null && meta.path !== null && recoveredFormat === 'hew') {
@@ -7065,7 +7086,7 @@ export default function App() {
           if (opened === null) return
           const ok = applyLoadedBytes(opened, { name: `${item.displayName}.hew`, label: OPEN_FILE_LABELS.hew })
           if (ok) {
-            setDocSession(afterImport(item.displayName, Date.now()))
+            commitLoadedSession(afterImport(item.displayName, Date.now()))
             // An edited profile can replace the item it came from (and keeps its note).
             profileSourceRef.current =
               item.category === 'profile'
@@ -7169,7 +7190,7 @@ export default function App() {
         return
       }
       const openedRef: FileRef = { name, format: 'hew', handle: null }
-      setDocSession(afterOpen(openedRef, Date.now()))
+      commitLoadedSession(afterOpen(openedRef, Date.now()))
       // After the load, which clears any earlier binding (and its lock).
       setLibraryEdit({ fileName, id: item.meta.id, name: item.displayName, ref: openedRef })
       libraryEditLockRef.current = release
@@ -7302,7 +7323,7 @@ export default function App() {
         const discardsUnsaved = docSessionRef.current.dirty
         ok = applyLoadedBytes(file.bytes, { name: file.name, label: OPEN_FILE_LABELS.hew })
         if (ok) {
-          setDocSession(afterOpen({ name: file.name, format: 'hew', handle: null }, Date.now()))
+          commitLoadedSession(afterOpen({ name: file.name, format: 'hew', handle: null }, Date.now()))
           if (discardsUnsaved) void clearRecoverySnapshot()
         }
       }
@@ -7725,8 +7746,8 @@ export default function App() {
   useEffect(() => { importDocumentRef.current = importDocument }, [importDocument])
   useEffect(() => { importImageRef.current = importImage }, [importImage])
   useEffect(() => { startImagePlacementRef.current = startImagePlacement }, [startImagePlacement])
-  useEffect(() => { saveDocumentRef.current = saveDocument }, [saveDocument])
-  useEffect(() => { saveAsDocumentRef.current = saveAsDocument }, [saveAsDocument])
+  useLayoutEffect(() => { saveDocumentRef.current = saveDocument }, [saveDocument])
+  useLayoutEffect(() => { saveAsDocumentRef.current = saveAsDocument }, [saveAsDocument])
   useEffect(() => { handleUndoRef.current = handleUndo }, [handleUndo])
   useEffect(() => { handleRedoRef.current = handleRedo }, [handleRedo])
   useEffect(() => { handleZoomExtentsRef.current = handleZoomExtents }, [handleZoomExtents])
@@ -7739,7 +7760,9 @@ export default function App() {
   // document has unsaved work and can load a file through the same open
   // path the UI uses.
   /* oxlint-disable lingui/no-unlocalized-strings -- live-API refusal messages are a developer surface, English */
-  useEffect(() => {
+  // A layout effect, like Save's: `hew.doc.save` with no path writes the file
+  // of the document on screen.
+  useLayoutEffect(() => {
     liveOpRef.current = async (op, args): Promise<LiveOpOutcome> => {
       // `hew.doc.open`'s `load_notes`: what the load changed to open this
       // window's current file, as the kernel reports it.
@@ -9654,7 +9677,7 @@ export default function App() {
       const discardsUnsaved = docSessionRef.current.dirty
       const ok = applyLoadedBytes(new Uint8Array(buf), { name: file.name, label: OPEN_FILE_LABELS.hew })
       if (ok) {
-        setDocSession(afterOpen({ name: file.name, format: 'hew', handle: null }, Date.now()))
+        commitLoadedSession(afterOpen({ name: file.name, format: 'hew', handle: null }, Date.now()))
         if (discardsUnsaved) void clearRecoverySnapshot()
       }
     } catch (err: unknown) {

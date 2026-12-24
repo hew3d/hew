@@ -137,7 +137,9 @@ describe('the Plugins section of the Fluent Settings page', () => {
     // The section is a lazy chunk; its first evaluation is not part of the wait.
     await import('./PluginsSettings')
     render(<Page onBack={() => {}} />)
-    await screen.findByRole('button', { name: 'Manage plugins…' })
+    // Mounting the whole page and querying it by role is CPU work, several
+    // seconds of it on a busy machine: more than the default wait.
+    await screen.findByRole('button', { name: 'Manage plugins…' }, { timeout: 15_000 })
     return { ...fake, page: screen.getByRole('dialog', { name: 'Settings' }) }
   }
 

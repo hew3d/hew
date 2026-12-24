@@ -9,7 +9,7 @@
  * Escape cancels, same as RescaleConfirmDialog and StlUnitsDialog.
  */
 
-import { useCallback, useEffect } from 'react'
+import { useCallback, useLayoutEffect } from 'react'
 import { Trans } from '@lingui/react/macro'
 import { isComposingKey } from '../input/keyboard'
 
@@ -114,7 +114,8 @@ export function ConfirmDialog({ heading, body, confirmLabel, danger = false, can
     [onCancel],
   )
 
-  useEffect(() => {
+  // A layout effect, so Escape works as soon as the dialog is shown.
+  useLayoutEffect(() => {
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [handleKeyDown])

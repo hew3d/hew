@@ -685,6 +685,8 @@ describe('a question whose plugin leaves the screen', () => {
     const f = await asking()
     // One is on: "Off" hides it, so give the chip a row to leave.
     f.set([row(ONE, 'One'), row(TWO, 'Two', { enabled: false })])
+    // The list is read again before it shows Two turned off.
+    await waitFor(() => expect(within(rowById(TWO)!).getByRole('switch')).not.toBeChecked())
     fireEvent.click(chip('Off'))
     await free()
     fireEvent.click(chip('All'))

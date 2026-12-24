@@ -71,7 +71,8 @@ describe('the end-on lock blocked state: ledger row', () => {
   it('is in the universe: the code is minted where the scraper reads it', () => {
     const universe = collectUniverse(REPO_ROOT)
     expect(universe.get('lock_end_on')?.origins ?? []).toContain('app:LockEndOn')
-  })
+    // A scan of the repository's sources, the same limit refusalLedger.test.ts gives it.
+  }, 20_000)
 })
 
 describe('the end-on lock blocked state: copy', () => {

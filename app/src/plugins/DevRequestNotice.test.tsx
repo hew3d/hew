@@ -187,15 +187,21 @@ describe('DevRequestNotice', () => {
     const f = fake(asked('/home/me/asked'))
     f.inst.pickAndStage.mockResolvedValueOnce(null)
     render(<DevRequestNotice installer={f.inst} placement="window" />)
+    // The button is off while a pick is in flight; a press then does nothing.
+    const chooseAgain = async (): Promise<void> => {
+      const button = (): HTMLElement => within(screen.getByRole('region')).getByRole('button', { name: 'Choose Folder…' })
+      await waitFor(() => expect(button()).toBeEnabled())
+      fireEvent.click(button())
+    }
     fireEvent.click(within(await screen.findByRole('region')).getByRole('button', { name: 'Choose Folder…' }))
     await waitFor(() => expect(f.inst.pickAndStage).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(shownPath(screen.getByRole('region'))).toBe('/home/me/asked'))
     f.inst.pickAndStage.mockRejectedValueOnce(new PluginError('manifest_missing', 'This folder has no hew-plugin.json at its top level.'))
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Choose Folder…' }))
+    await chooseAgain()
     expect(await screen.findByRole('alert')).toHaveTextContent('This folder has no hew-plugin.json')
     expect(shownPath(screen.getByRole('region'))).toBe('/home/me/asked')
     // And it can be chosen again.
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Choose Folder…' }))
+    await chooseAgain()
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 

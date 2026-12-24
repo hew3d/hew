@@ -613,7 +613,9 @@ describe('one question per change', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     set([row('com.example.one', 'One', { enabled: true })])
     inst.setEnabled.mockClear()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
+    // The list is read again before the switch shows the new state.
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Turn One on or off' })).toBeChecked())
+    fireEvent.click(screen.getByRole('switch', { name: 'Turn One on or off' }))
     await waitFor(() => expect(inst.setEnabled).toHaveBeenCalledWith('com.example.one', false))
     expect(screen.queryByRole('dialog')).toBeNull()
   })

@@ -11,7 +11,7 @@
  */
 
 import { msg } from '@lingui/core/macro'
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 
 /**
  * The one label and help text for the check-sources switch, shared by
@@ -45,7 +45,9 @@ export function setCheckSources(on: boolean): void {
 /** The setting, kept current across this window and the Settings window. */
 export function useCheckSources(): boolean {
   const [on, setOn] = useState(getCheckSources)
-  useEffect(() => {
+  // A layout effect: listening by the time the switch is on screen, so a change
+  // made right then (here or in another window) is not missed.
+  useLayoutEffect(() => {
     const read = (): void => setOn(getCheckSources())
     const onStorage = (e: StorageEvent): void => {
       if (e.key === null || e.key === STORAGE_KEY) read()
