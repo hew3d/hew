@@ -1374,7 +1374,7 @@ impl Scene {
 
     /// Moves the draft edges with these keys by `affine` (as
     /// [`Scene::draft_transform_edges`]), the lines meeting them stretching
-    /// to follow: Move on selected lines. A corner on a solid's
+    /// to follow: Move and Rotate on selected lines. A corner on a solid's
     /// own boundary stays, and the lines through it do not stretch; a line
     /// stretched to nothing goes and its ends weld
     /// ([`kernel::Document::draft_stretch_edges`]).

@@ -20,7 +20,7 @@ holding the right mouse button and steering with W, A, S, D. Inference snapping 
 mostly the same shortcuts. Follow Me sweeps profiles into moldings,
 spheres, and goblets. Offset, Slice, through-cuts, and Move/Rotate/Scale
 with copy and `3x` arrays. Move picks up a drawn corner and its lines
-follow; moving a line keeps the shape around it joined.
+follow; moving or rotating a line keeps the shape around it joined.
 
 **Click or drag.** Every tool with a start and an end takes either
 click, move, click or press, drag, release, as in SketchUp. Standard

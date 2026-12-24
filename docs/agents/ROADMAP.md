@@ -706,10 +706,11 @@ below.
   selected lines with the lines meeting them stretching to follow
   (SketchUp's Move on lines), a solid's boundary corners pinned and a line
   stretched to nothing welding away, previewed by a ghost of the following
-  lines (`draft_fixed_segments` says which corners stay). Move uses it for
-  selected lines that stay in their plane; Rotate, Scale, Flip, every copy
-  and a move off the plane still take the lines alone, detached at their
-  ends (unified-drafting §8)
+  lines (`draft_fixed_segments` says which corners stay). Move and Rotate
+  use it for selected lines that stay in their plane, so a turned line
+  keeps its length and a closed shape stays closed; Scale, Flip, every
+  copy and a move off the plane still take the lines alone, detached at
+  their ends (unified-drafting §8)
 
 ### Curves and curved surfaces
 

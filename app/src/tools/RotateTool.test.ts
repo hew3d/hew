@@ -97,7 +97,7 @@ function makeWasmScene(faceNormal?: [number, number, number], frame: number[] = 
   // --- drawing surface (drafting engine): the ground plane's listing. Units
   // 40 (edge 10), 41 (edge 20) in sketch 3 and 45 (edge 30, a facet of the
   // drawn circle center (2,0,0) r 1) in sketch 6 — the same shapes as the
-  // sketch fixture below. `draft_transform_edges` moves the listed edges;
+  // sketch fixture below. `draft_stretch_edges` moves the listed edges;
   // copies land in unit 78 (draft copies and sketch replays alike) and
   // out-of-plane detach copies in unit 77. Mutate `drawing.units` (with a
   // generation bump) to simulate an arranging landing.
@@ -181,7 +181,7 @@ function makeWasmScene(faceNormal?: [number, number, number], frame: number[] = 
       return undefined
     }),
     draft_begin_ctx: vi.fn((_ctx: string, _label: string) => 1n),
-    draft_transform_edges: vi.fn((_d: bigint, keys: BigUint64Array, affine: Float64Array) => {
+    draft_stretch_edges: vi.fn((_d: bigint, keys: BigUint64Array, affine: Float64Array) => {
       const set = new Set([...keys])
       for (const u of drawing.units) {
         for (const e of u.edges) {
@@ -1052,7 +1052,7 @@ describe('RotateTool — drawn-shape copy (Move\'s "you can\'t Copy a Sketch" en
     expect(t.wasmScene.copy_sketch_islands).not.toHaveBeenCalled()
     // A COPY, not a rotate — and no object-duplicate call for a pure drawing
     // selection.
-    expect(t.wasmScene.draft_transform_edges).not.toHaveBeenCalled()
+    expect(t.wasmScene.draft_stretch_edges).not.toHaveBeenCalled()
     expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
     expect(t.wasmScene.duplicate_selection_array).not.toHaveBeenCalled()
     // The copy (found by geometry) becomes the committed selection.
@@ -1637,8 +1637,8 @@ describe('RotateTool — retype after an arranging drawn-shape rotation', () => 
       edges: u.edges.map((e) => ({ ...e, a: [...e.a] as V3, b: [...e.b] as V3 })),
     }))
     // EVERY landing arranges: the rotated edge re-keys into fresh unit 99.
-    const applyImpl = scene.draft_transform_edges.getMockImplementation() as (...a: unknown[]) => void
-    scene.draft_transform_edges.mockImplementation((...args: unknown[]) => {
+    const applyImpl = scene.draft_stretch_edges.getMockImplementation() as (...a: unknown[]) => void
+    scene.draft_stretch_edges.mockImplementation((...args: unknown[]) => {
       applyImpl(...args)
       const moved = scene.drawing.units[0].edges[0]
       scene.drawing.units = [{ key: 99n, sketch: 3, edges: [{ key: 60n, a: moved.a, b: moved.b }] }, scene.drawing.units[1], scene.drawing.units[2]]
@@ -1652,17 +1652,17 @@ describe('RotateTool — retype after an arranging drawn-shape rotation', () => 
     })
 
     runNinetyDegreeGesture(t.tool)
-    expect(scene.draft_transform_edges).toHaveBeenCalledTimes(1)
+    expect(scene.draft_stretch_edges).toHaveBeenCalledTimes(1)
     expect(t.onCommit).toHaveBeenLastCalledWith([di(99n)], [])
 
     typeKeys(t.tool, '45')
     t.tool.onKey(makeKeyEvent('Enter'))
     expect(scene.scene_undo).toHaveBeenCalledTimes(1)
-    expect(scene.draft_transform_edges).toHaveBeenCalledTimes(2)
+    expect(scene.draft_stretch_edges).toHaveBeenCalledTimes(2)
     // Both commits name the ORIGINAL unit's edge, never the dead merged key 60.
-    expect([...(scene.draft_transform_edges.mock.calls[0][1] as BigUint64Array)]).toEqual([10n])
-    expect([...(scene.draft_transform_edges.mock.calls[1][1] as BigUint64Array)]).toEqual([10n])
-    expect(thetaOfZAffine(scene.draft_transform_edges.mock.calls[1][2] as Float64Array)).toBeCloseTo(Math.PI / 4, 6)
+    expect([...(scene.draft_stretch_edges.mock.calls[0][1] as BigUint64Array)]).toEqual([10n])
+    expect([...(scene.draft_stretch_edges.mock.calls[1][1] as BigUint64Array)]).toEqual([10n])
+    expect(thetaOfZAffine(scene.draft_stretch_edges.mock.calls[1][2] as Float64Array)).toBeCloseTo(Math.PI / 4, 6)
     expect(t.onCommit).toHaveBeenLastCalledWith([di(99n)], [])
   })
 })

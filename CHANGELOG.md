@@ -50,6 +50,7 @@ files altogether says so under **Changed**.
 - A flat face drawn at an angle, with several points in a straight line along its outline, can be divided into different triangles than before. It looks the same. An STL or glTF export of it can list different triangles.
 - A rectangle size typed in the Measurements box reads as the live size does: after the comma or `x`, it shows `4.3 m × ` and the next digits follow the `×`. (@mumpelmat)
 - Move on selected lines stretches the lines meeting them instead of detaching them, so a shape stays joined. (@mumpelmat)
+- Rotating a selected line keeps its length and stretches the lines meeting it, so a closed shape stays closed. Scale, Flip and copies still take the line alone. (@mumpelmat)
 
 ### Fixed
 

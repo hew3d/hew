@@ -22,7 +22,7 @@ import {
   planSketchTransforms,
   buildNodePreview,
   buildSelectionPreview,
-  isTranslationAffine,
+  isRigidAffine,
 } from './transformSelection'
 import { isSessionGhost } from './transformPreview'
 import { setDraftSolidSelector, surfaceSketchTransformReports } from './draftCommit'
@@ -479,21 +479,22 @@ describe('commitSelectionTransform', () => {
     expect(raw.transform_sketch_islands).not.toHaveBeenCalled()
   })
 
-  it('a selected draft-edge turned in its plane by Rotate moves alone: draft_transform_edges, never the stretch', () => {
+  it('a selected draft-edge turned in its plane by Rotate: draft_stretch_edges, so its neighbors follow', () => {
     const { scene, raw } = makeScene({
       listing: { [CTX]: [chain(40n, [7n, 8n, 9n]), chain(41n, [10n], [0, 5, 0])] },
     })
     const quarter = affineToFloat64(rotateAboutPivotAxis(0, 0, 0, 0, 0, 1, Math.PI / 2))
     commitSelectionTransform(scene, [de(7n)], quarter, null, 'Rotate')
-    expect(raw.draft_stretch_edges).not.toHaveBeenCalled()
-    expect(raw.draft_transform_edges).toHaveBeenCalledTimes(1)
-    expect([...raw.draft_transform_edges.mock.calls[0][1]]).toEqual([7n])
+    expect(raw.draft_transform_edges).not.toHaveBeenCalled()
+    expect(raw.draft_stretch_edges).toHaveBeenCalledTimes(1)
+    expect([...raw.draft_stretch_edges.mock.calls[0][1]]).toEqual([7n])
   })
 
-  it('isTranslationAffine tells a Move from a rotation or a scale', () => {
-    expect(isTranslationAffine(AFFINE)).toBe(true)
-    expect(isTranslationAffine(affineToFloat64(rotateAboutPivotAxis(0, 0, 0, 0, 0, 1, 0.1)))).toBe(false)
-    expect(isTranslationAffine([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0])).toBe(false)
+  it('isRigidAffine tells a Move or a Rotate from a scale or a flip', () => {
+    expect(isRigidAffine(AFFINE)).toBe(true)
+    expect(isRigidAffine(affineToFloat64(rotateAboutPivotAxis(3, -2, 1, 0.6, 0, 0.8, 0.1)))).toBe(true)
+    expect(isRigidAffine([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0])).toBe(false)
+    expect(isRigidAffine([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])).toBe(false)
   })
 
   it('commits the units of each context with ONE draft per context', () => {

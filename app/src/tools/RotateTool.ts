@@ -151,6 +151,7 @@ import {
   buildSelectionPreview,
   dropRidingDrafts,
   copyOwnersAndDrawing,
+  StretchGhost,
 } from './transformSelection'
 import { surfaceSketchTransformReports } from './draftCommit'
 import {
@@ -423,6 +424,8 @@ export class RotateTool implements Tool {
   private refLink: DashedLink | null = null
   /** VCB buffer — raw string being typed by the user. */
   private typed: string = ''
+  /** The ghost of the lines that stretch with the selected ones. */
+  private stretch: StretchGhost | null = null
 
   /** Durable copy toggle (tap Option on macOS, Ctrl elsewhere — see
    *  `toggleCopyMode`) — while true, commits duplicate. */
@@ -566,6 +569,8 @@ export class RotateTool implements Tool {
   toggleCopyMode(): void {
     this.copyState = nextCopyState(this.copyState)
     this.onCopyModeChange(this.copyState, linkedFor(this.copyState, getCopiesLinked()))
+    // A copy takes the selected lines alone: nothing stretches.
+    if (this.stretch !== null) this.stretch.lines.visible = this.copyState === 'off'
     if (this.stage.kind === 'ref') {
       this._reportAngleOrTyped(this.stage.lastDelta)
     }
@@ -856,6 +861,12 @@ export class RotateTool implements Tool {
       const previewMesh = guide !== null ? buildGuidePreview(this.wasmScene, guide) : this._buildPreview(nodes, guides)
       if (previewMesh !== null) {
         this.preview.add(previewMesh)
+      }
+      this.stretch = guide === null ? StretchGhost.of(this.wasmScene, dropRidingDrafts(this.wasmScene, nodes)) : null
+      if (this.stretch !== null) {
+        this.stretch.lines.visible = this.copyState === 'off'
+        this.preview.add(this.stretch.lines)
+        this.stretch.update(affineToFloat64(rotateAboutPivotAxis(pivot[0], pivot[1], pivot[2], axis[0], axis[1], axis[2], 0)))
       }
       this.stage = { kind: 'ref', nodes, guide, guides, pivot, axis, refPoint, previewMesh, lastDelta: 0 }
       this._setRefLink(pivot, refPoint)
@@ -1810,6 +1821,7 @@ export class RotateTool implements Tool {
     this.arrayTyped = ''
     this._clearDisk()
     clearPreview(this.preview)
+    this.stretch = null // clearPreview disposed it
     this.refLink = null // disposed with the preview
     this.onMeasurementCb('')
   }
@@ -1833,6 +1845,7 @@ export class RotateTool implements Tool {
       0, 0, 0, 1,
     )
     mesh.applyMatrix4(m4)
+    this.stretch?.update(affineToFloat64(affine))
   }
 
   /**

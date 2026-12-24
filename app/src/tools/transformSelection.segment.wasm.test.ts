@@ -1,7 +1,7 @@
 /**
- * A single drawn segment selected out of a series. Move (in its plane) moves
- * it and the lines meeting it STRETCH to follow, SketchUp's way: a closed
- * shape stays closed, its face follows. Rotate, Scale, Flip, every copy, and
+ * A single drawn segment selected out of a series. Move and Rotate (in its
+ * plane) keep its length and the lines meeting it STRETCH to follow,
+ * SketchUp's way: a closed shape stays closed, its face follows. Scale, Flip, every copy, and
  * a move out of the plane act on that segment alone, detached at its ends,
  * as Delete does. Several selected segments act together and stay joined to
  * each other. Selecting the whole shape (`draft-island`) still takes the
@@ -205,15 +205,15 @@ describe('Move one segment of a series', () => {
 })
 
 describe('what stays selected afterwards', () => {
-  it('turned about the corner it shares: still only that segment, and the next Move drags AB along', () => {
+  it('turned about the corner it shares: still only that segment, and the next Move drags its neighbors along', () => {
     const { scene, ctx } = path()
     // About B: BC swings from +Y to -Y and stays touching AB at B.
     const turn = affineToFloat64(rotateAboutPivotAxis(1, 0, 0, 0, 0, 1, Math.PI))
     const after = commitSelectionTransform(ws(scene), [edge(scene, ctx, B, C)], turn, null, 'Rotate')
     const turned = seg(B, [1, -1, 0])
     expect(selected(scene, after)).toEqual([turned])
-    commitSelectionTransform(ws(scene), after, shift(3, 0))
-    expect(allSegments(scene)).toEqual([seg(A, [4, 0, 0]), CD, seg([4, 0, 0], [4, -1, 0])].sort())
+    commitSelectionTransform(ws(scene), after, shift(0, -1))
+    expect(allSegments(scene)).toEqual([seg(A, [1, -1, 0]), seg([1, -2, 0], D), seg([1, -1, 0], [1, -2, 0])].sort())
   })
 
   it('landed across another segment: the pieces of the moved segment, nothing else', () => {
@@ -229,14 +229,35 @@ describe('what stays selected afterwards', () => {
   })
 })
 
-describe('Rotate, Scale, and Flip one segment of a series', () => {
-  it('rotates only the segment', () => {
+describe('Rotate one segment of a series', () => {
+  it('the segment turns at its own length, and its neighbors stretch to follow', () => {
     const { scene, ctx } = path()
     const ref = edge(scene, ctx, B, C)
-    const turn = affineToFloat64(rotateAboutPivotAxis(5, 0, 0, 0, 0, 1, Math.PI / 2))
-    oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], turn, null, 'Rotate'))
-    expect(allSegments(scene)).toEqual([AB, CD, seg([5, -4, 0], [4, -4, 0])].sort())
+    // A quarter turn about its own middle.
+    const turn = affineToFloat64(rotateAboutPivotAxis(1, 0.5, 0, 0, 0, 1, Math.PI / 2))
+    const after = oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], turn, null, 'Rotate'))
+    const turned = seg([1.5, 0.5, 0], [0.5, 0.5, 0])
+    expect(allSegments(scene)).toEqual([seg(A, [1.5, 0.5, 0]), seg([0.5, 0.5, 0], D), turned].sort())
+    expect(selected(scene, after)).toEqual([turned])
   })
+
+  it('a closed shape stays closed and keeps its face', () => {
+    const scene = new Scene()
+    const ctx = ctxGround()
+    drawPath(scene, ctx, [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]], true)
+    const ref = edge(scene, ctx, [2, 0, 0], [2, 2, 0])
+    // 30° about the side's own lower corner, which stays where it is.
+    const turn = affineToFloat64(rotateAboutPivotAxis(2, 0, 0, 0, 0, 1, -Math.PI / 6))
+    oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], turn, null, 'Rotate'))
+    const top: P = [3, Math.sqrt(3), 0]
+    expect(allSegments(scene)).toEqual(
+      [seg([0, 0, 0], [2, 0, 0]), seg([2, 0, 0], top), seg(top, [0, 2, 0]), seg([0, 2, 0], [0, 0, 0])].sort(),
+    )
+    expect(scene.sketch_regions(scene.sketch_ids()[0]).length).toBe(1)
+  })
+})
+
+describe('Scale and Flip one segment of a series', () => {
 
   it('scales only the segment', () => {
     const { scene, ctx } = path()

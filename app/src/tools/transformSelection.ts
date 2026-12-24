@@ -14,15 +14,15 @@
  * drafting engine, one path for every store (unified-drafting design §8):
  *
  * - The selection is grouped by PLANE CONTEXT. A selected line (`draft-edge`)
- *   MOVED (a pure translation) in its plane drags the lines meeting it
- *   along, stretching them, as SketchUp's Move does: a rectangle's side
+ *   MOVED or ROTATED in its plane keeps its length and drags the lines
+ *   meeting it along, stretching them, as SketchUp does: a rectangle's side
  *   moved out makes a trapezoid, a line that shrinks to nothing goes and its
- *   ends weld, and a corner on a solid's own boundary stays. Rotated or
- *   scaled, or taken out of its plane, a selected line goes alone, detached
+ *   ends weld, and a corner on a solid's own boundary stays. Scaled or
+ *   flipped, or taken out of its plane, a selected line goes alone, detached
  *   at its ends. Several selected lines move together and stay joined to each
  *   other. A selected curve or region moves the shape (island) it belongs to.
- * - Per context, ONE draft: `draft_stretch_edges` (Move) or
- *   `draft_transform_edges` (Rotate, Scale) over the selected edge keys (copy
+ * - Per context, ONE draft: `draft_stretch_edges` (Move, Rotate) or
+ *   `draft_transform_edges` (Scale, Flip) over the selected edge keys (copy
  *   mode: `draft_copy_edges`, which never stretches). Landings ARRANGE like
  *   a draw — a shape moved onto others splits and merges with them, half
  *   over a face and half over the void is fine.
@@ -120,13 +120,19 @@ function nonDraft(selection: readonly NodeRef[]): NodeRef[] {
   return selection.filter((n) => !isDraftKind(n.kind))
 }
 
-/** Whether a 3x4 row-major affine only translates (its linear part is the
- *  identity): a Move, whose selected lines stretch the lines meeting them. */
-export function isTranslationAffine(a: ArrayLike<number>): boolean {
-  const near = (x: number, v: number) => Math.abs(x - v) <= 1e-12
+/** Whether a 3x4 row-major affine moves things without changing any length
+ *  or mirroring them: a Move or a Rotate, whose selected lines stretch the
+ *  lines meeting them and keep their own length. */
+export function isRigidAffine(a: ArrayLike<number>): boolean {
+  const near = (x: number, v: number) => Math.abs(x - v) <= 1e-9
+  const col = (i: number): V3 => [a[i], a[4 + i], a[8 + i]]
+  const [x, y, z] = [col(0), col(1), col(2)]
+  const dot = (p: V3, q: V3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2]
+  const cross: V3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]
   return (
-    near(a[0], 1) && near(a[5], 1) && near(a[10], 1) &&
-    near(a[1], 0) && near(a[2], 0) && near(a[4], 0) && near(a[6], 0) && near(a[8], 0) && near(a[9], 0)
+    near(dot(x, x), 1) && near(dot(y, y), 1) && near(dot(z, z), 1) &&
+    near(dot(x, y), 0) && near(dot(y, z), 0) && near(dot(x, z), 0) &&
+    dot(cross, z) > 0
   )
 }
 
@@ -1067,7 +1073,7 @@ function commitSelectionTransformInner(
     .flatMap((g) => readPlaneUnits(wasmScene, g.ctx)?.units.flatMap((u) => u.edges) ?? [])
     .filter((e) => !goes.has(e.key))
     .map((e) => [e.a, e.b] as [V3, V3])
-  const stretches = isTranslationAffine(affineF64)
+  const stretches = isRigidAffine(affineF64)
   const dimensionCarry = planDimensionCarry(
     wasmScene, moving, affineF64, staying,
     stretches && pureDrafts.length > 0 ? () => movedCorners(wasmScene, pureDrafts, affineF64) : undefined,
@@ -1085,8 +1091,8 @@ function commitSelectionTransformInner(
       for (const g of pureDrafts) {
         const { report } = runDraft(wasmScene, { kind: 'ctx', ctx: g.ctx }, label, (d) => {
           const keys = keysToArray(g.edges.map((e) => e.key))
-          // Move stretches the lines meeting the moved ones; Rotate and
-          // Scale move them alone.
+          // Move and Rotate stretch the lines meeting the moved ones;
+          // Scale and Flip move them alone.
           if (stretches) wasmScene.draft_stretch_edges(d, keys, affineF64)
           else wasmScene.draft_transform_edges(d, keys, affineF64)
         })
