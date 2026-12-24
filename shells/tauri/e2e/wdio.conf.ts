@@ -50,6 +50,24 @@ let tauriDriver: ChildProcess | undefined
  *  the real profile (settings, autosaves, installed plugins). */
 let appHome: string | undefined
 
+/** Ends the session's whole process group: tauri-driver, the native driver
+ *  and the app. The app allows one instance, so one left running from an
+ *  earlier spec takes over the next spec's launch, which then exits before
+ *  its session opens. Safe to call twice. */
+function endSessionProcesses(): void {
+  const pid = tauriDriver?.pid
+  tauriDriver = undefined
+  if (pid !== undefined) {
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      // The group is already gone.
+    }
+  }
+  if (appHome !== undefined) rmSync(appHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  appHome = undefined
+}
+
 // Poll a TCP port until something accepts a connection (or we give up). Used to
 // hold off the WebDriver session until tauri-driver has actually bound :4444 —
 // `spawn` returns immediately, so opening the session right away races the
@@ -118,6 +136,8 @@ export const config: WebdriverIO.Config = {
     copyFileSync(resolve(here, '../../../app/e2e/fixtures/filleted-box.hew'), resolve(libraryDir, 'Filleted Box.hew'))
     tauriDriver = spawn('tauri-driver', args, {
       stdio: [null, process.stdout, process.stderr],
+      // Its own process group, which `endSessionProcesses` ends as one.
+      detached: true,
       // The app inherits these. Only a preview build reads HEW_PLUGIN_DIR.
       env: {
         ...process.env,
@@ -131,11 +151,20 @@ export const config: WebdriverIO.Config = {
     tauriDriver.once('error', (e) => {
       throw new Error(`wdio.conf: failed to spawn tauri-driver (is it installed?): ${e.message}`)
     })
+    // `afterSession` does not run when the session never opened.
+    process.once('exit', endSessionProcesses)
+    // A detached group no longer gets the terminal's Ctrl-C, and a signal
+    // death runs no 'exit' listener.
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+      process.once(signal, () => {
+        endSessionProcesses()
+        if (process.listenerCount(signal) === 0) process.kill(process.pid, signal)
+      })
+    }
     // Don't open the session until the driver is actually listening.
     await waitForPort('127.0.0.1', 4444)
   },
   afterSession() {
-    tauriDriver?.kill()
-    if (appHome !== undefined) rmSync(appHome, { recursive: true, force: true })
+    endSessionProcesses()
   },
 }

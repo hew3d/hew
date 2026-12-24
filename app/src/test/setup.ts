@@ -3,7 +3,7 @@
  * it runs for **every** suite — node (`.test.ts`) and jsdom (`.test.tsx`) alike —
  * and must be a no-op for the node ones.
  *
- * It does four things:
+ * It does five things:
  *  1. Registers `@testing-library/jest-dom`'s matchers (`toBeInTheDocument`, …).
  *  2. Provides an in-memory `localStorage`/`sessionStorage`. Neither Node 26 nor
  *     jsdom 25 exposes Web Storage by default, so components that persist settings
@@ -13,9 +13,12 @@
  *     shared one instead of `undefined`.
  *  3. Auto-unmounts React trees after each test (jsdom only) so component suites
  *     don't leak DOM into one another.
+ *  4. Activates the English message catalog and wraps each `render` in it.
+ *  5. When a file ends (jsdom only), lets React finish the work it has queued
+ *     and drops the timers still pending, as a browser does when a page closes.
  */
 import '@testing-library/jest-dom/vitest'
-import { afterEach, vi } from 'vitest'
+import { afterAll, afterEach, vi } from 'vitest'
 import type { RenderOptions } from '@testing-library/react'
 import { i18n } from '@lingui/core'
 import { messages as englishMessages } from '../locales/en/messages.po'
@@ -83,4 +86,39 @@ afterEach(async () => {
 if (typeof document !== 'undefined') {
   const { configure } = await import('@testing-library/react')
   configure({ asyncUtilTimeout: 5000 })
+}
+
+// 5. The app's timers are Node's here, and outlive the jsdom window: one that
+//    comes due after the environment is torn down finds no `window` or
+//    `document`, and its error fails a run whose tests all passed. That
+//    depends on how slow the machine is, so every pending timer goes with the
+//    file. React's scheduler queues with `setImmediate`, which the unmounts
+//    above still do: that work runs out first. Fake timers install over these
+//    and restore them.
+if (typeof document !== 'undefined') {
+  type Callback = (...args: unknown[]) => void
+  const { setTimeout: startTimeout, setInterval: startInterval, clearTimeout: stop } = globalThis
+  // Node's, which the app's types (a browser's) do not declare.
+  const { setImmediate: nextTurn } = globalThis as unknown as { setImmediate: (done: () => void) => void }
+  const pending = new Set<ReturnType<typeof setTimeout>>()
+  globalThis.setTimeout = Object.assign((fn: Callback, ms?: number, ...args: unknown[]) => {
+    const timer = startTimeout(() => {
+      pending.delete(timer)
+      fn(...args)
+    }, ms)
+    pending.add(timer)
+    return timer
+  }, startTimeout)
+  globalThis.setInterval = Object.assign((fn: Callback, ms?: number, ...args: unknown[]) => {
+    const timer = startInterval(fn, ms, ...args)
+    pending.add(timer)
+    return timer
+  }, startInterval)
+  afterAll(async () => {
+    // One piece of React's work can queue the next.
+    for (let turn = 0; turn < 3; turn++) await new Promise<void>((done) => nextTurn(done))
+    // A Node timer handle clears either kind.
+    for (const timer of pending) stop(timer)
+    pending.clear()
+  })
 }

@@ -60,6 +60,15 @@ async function boot(): Promise<void> {
 
 const notice = () => $('[data-testid="busy-notice"]')
 
+/** Waits for the notice to leave the page. The page is asked, not the driver:
+ *  WebKitWebDriver fails a lookup whose element is removed while it answers. */
+async function noticeGone(timeout: number): Promise<void> {
+  await browser.waitUntil(async () => browser.execute(() => document.querySelector('[data-testid="busy-notice"]') === null), {
+    timeout,
+    timeoutMsg: 'the busy notice never went away',
+  })
+}
+
 /** How many times the notice has pulsed (its `data-pulse`). */
 async function pulses(): Promise<number> {
   return Number((await (await notice()).getAttribute('data-pulse')) ?? '0')
@@ -146,7 +155,7 @@ describe('Hew desktop: a plugin command holds the document', () => {
 
     // Row 17: Cancel puts everything back, and nothing that was refused replays.
     await (await (await notice()).$('button')).click()
-    await (await notice()).waitForDisplayed({ reverse: true, timeout: 5_000 })
+    await noticeGone(5_000)
     await browser.pause(600)
     expect(await browser.execute(() => document.querySelectorAll('.viewport-busy').length)).toBe(0)
     const after = await browser.execute(() => {
@@ -183,7 +192,7 @@ describe('Hew desktop: a plugin command holds the document', () => {
     expect(await objectCount()).toBe(count)
     expect(await browser.execute(() => document.querySelectorAll('[data-testid="toast"]').length)).toBe(0)
     await releaseHold()
-    await (await notice()).waitForDisplayed({ reverse: true, timeout: 10_000 })
+    await noticeGone(10_000)
   })
 
   it('row 18: a file handed over from outside during a hold opens after the release', async () => {
@@ -204,7 +213,7 @@ describe('Hew desktop: a plugin command holds the document', () => {
     expect(await objectCount()).toBe(0)
 
     await releaseHold()
-    await (await notice()).waitForDisplayed({ reverse: true, timeout: 10_000 })
+    await noticeGone(10_000)
     await browser.waitUntil(async () => (await objectCount()) > 0, { timeout: 15_000, timeoutMsg: 'the file did not open after the release' })
   })
 
@@ -240,6 +249,6 @@ describe('Hew desktop: a plugin command holds the document', () => {
       await browser.switchToWindow(main)
     }
     await releaseHold()
-    await (await notice()).waitForDisplayed({ reverse: true, timeout: 10_000 })
+    await noticeGone(10_000)
   })
 })

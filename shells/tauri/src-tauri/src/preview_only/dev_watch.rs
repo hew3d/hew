@@ -602,7 +602,13 @@ mod tests {
     fn a_burst_of_saves_is_one_event_after_the_quiet() {
         let temp = Temp::new("burst");
         let src = plugin_folder(&temp);
-        let (w, rx) = watcher(true);
+        // A quiet well above the gap between saves: a busy machine that
+        // stalls the loop below for a moment must not end the burst early.
+        let timing = Timing {
+            quiet: Duration::from_millis(400),
+            ..FAST
+        };
+        let (w, rx) = watcher_with(DevWatch::new(timing), true);
         w.watch(one("com.example.a", &src));
         entered(&rx, "com.example.a");
         settle();
@@ -627,11 +633,11 @@ mod tests {
             }
         );
         assert!(
-            last.elapsed() + FAST.poll >= FAST.quiet,
+            last.elapsed() + timing.poll >= timing.quiet,
             "reported about the quiet after the last save"
         );
         assert!(
-            rx.recv_timeout(FAST.quiet * 4).is_err(),
+            rx.recv_timeout(timing.quiet * 4).is_err(),
             "one event for the burst"
         );
         // A later save is a new event.
