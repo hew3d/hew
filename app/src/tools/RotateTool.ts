@@ -174,6 +174,7 @@ import { nextCopyState, linkedFor, type CopyState, type OnCopyModeChange } from 
 import { getCopiesLinked } from '../settings/editing'
 import { parseLinkedResult, type LinkedWrapRef } from '../viewport/linkedWraps'
 import { DashedLink } from './dashedLink'
+import { parallelAngle, type ReferenceEdge, type ReferenceEdgeGesture } from './referenceEdge'
 
 /** A rotation or copy landed on `nodes`, and on `guides` when guides were
  *  carried (the rotated ones, or their copies); both become the selection. */
@@ -211,6 +212,9 @@ type Stage =
       /** Last computed delta (radians, snapped) — held steady when the cursor
        * ray is parallel to the rotation plane. */
       lastDelta: number
+      /** `lastDelta` is the reference edge's parallel angle: a click takes
+       *  it as it is, not as the readout rounds it. */
+      parallel?: boolean
     }
 
 const SNAP_DEG = 15
@@ -318,6 +322,35 @@ export class RotateTool implements Tool {
   }
 
   private stage: Stage = { kind: 'idle' }
+
+  /** The reference edge caught during this rotation (`referenceEdge.ts`):
+   *  the sweep snaps where the turned arm runs parallel to it. */
+  private refEdge: ReferenceEdge | null = null
+  /** The parallel angle Shift is holding, or null. */
+  private heldAngle: number | null = null
+
+  /** Shift pressed over the reference edge's parallel angle holds it until
+   *  released (`onKey` leaves the axis lock alone for that press). */
+  setShiftHeld(held: boolean): void {
+    if (!held) this.heldAngle = null
+    else if (this.stage.kind === 'ref' && this.stage.parallel === true) this.heldAngle ??= this.stage.lastDelta
+  }
+
+  /** A rotation under way can catch a reference edge; it snaps the angle
+   *  itself (`parallelAngle`), so it offers no anchor. */
+  referenceEdgeGesture(): ReferenceEdgeGesture | null {
+    return this.stage.kind === 'idle' ? null : {}
+  }
+
+  /** An edge along the rotation axis has no direction to turn parallel to. */
+  canSnapToEdge(dir: [number, number, number]): boolean {
+    const [x, y, z] = this._effectiveAxis()
+    return Math.hypot(dir[1] * z - dir[2] * y, dir[2] * x - dir[0] * z, dir[0] * y - dir[1] * x) > 1e-9
+  }
+
+  setReferenceEdge(ref: ReferenceEdge | null): void {
+    this.refEdge = ref
+  }
   private preview: THREE.Group
   private wasmScene: WasmScene
   private onCommit: OnRotateCommit
@@ -736,8 +769,11 @@ export class RotateTool implements Tool {
         cursorPoint[0] - pivot[0], cursorPoint[1] - pivot[1], cursorPoint[2] - pivot[2],
       ]
       const raw = signedAngleAboutAxis(axis[0], axis[1], axis[2], refVec[0], refVec[1], refVec[2], cursorVec[0], cursorVec[1], cursorVec[2])
-      const delta = snapAngleDeg(raw, SNAP_DEG)
+      // Parallel to the reference edge wins over the 15° steps.
+      const parallel = this.heldAngle ?? (this.refEdge === null ? null : parallelAngle(raw, refVec, axis, this.refEdge))
+      const delta = parallel ?? snapAngleDeg(raw, SNAP_DEG)
       this.stage.lastDelta = delta
+      this.stage.parallel = parallel !== null
 
       if (previewMesh !== null) this._applyPreviewRotation(previewMesh, pivot, axis, delta)
       this._refreshDisk()
@@ -878,7 +914,9 @@ export class RotateTool implements Tool {
       // The sweep is already quantized to 15° steps, so it shows exactly
       // what it commits; re-derive it from the shown degrees the way a
       // typed angle is (`n * PI / 180`) so it is bit-identical to typing it.
-      const delta = (displayedAngleDeg((lastDelta * 180) / Math.PI) * Math.PI) / 180
+      const delta = this.stage.parallel === true
+        ? lastDelta
+        : (displayedAngleDeg((lastDelta * 180) / Math.PI) * Math.PI) / 180
       const axis = this._effectiveAxis()
 
       this._resetToIdle()
@@ -937,6 +975,7 @@ export class RotateTool implements Tool {
     // not hold, matching Slice/Protractor). Guard autorepeat so a held Shift
     // doesn't flicker the lock on and off.
     if (ev.key === 'Shift') {
+      if (this.stage.kind === 'ref' && (this.heldAngle !== null || this.stage.parallel === true)) return
       if (!ev.repeat) {
         this.lockBeforeShift = this.lockedNormal
         this.lockedNormal = this.lockedNormal === null
@@ -1808,6 +1847,7 @@ export class RotateTool implements Tool {
   }
 
   private _resetToIdle(): void {
+    this.heldAngle = null
     this.retype.close()
     this.endedArray.reset()
     this.endedAsArray = false

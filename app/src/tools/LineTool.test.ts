@@ -1058,3 +1058,30 @@ describeEndedWindow({
     return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => clickAt(5, 5, 400, 300) }
   },
 })
+
+describe('LineTool — reference edge', () => {
+  it('a segment under way snaps along the reference edge and square to it', () => {
+    const scene = makeWasmScene()
+    const { tool } = makeTool(scene)
+    expect(tool.referenceEdgeGesture()).toBeNull()
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    expect(tool.referenceEdgeGesture()).toEqual({})
+    const d = Math.SQRT1_2
+    tool.setReferenceEdge({ a: [5, 0, 0], b: [6, 1, 0], dir: [d, d, 0] })
+
+    // 5 mm off the 45° line through the start point.
+    tool.onPointerMove(makeSnap({ x: 1, y: 1.005, z: 0, kind: 'ground' }), rayThrough(1, 1.005))
+    expect(tool.lastSnap?.kind).toBe('parallel')
+    expect(tool.lastSnap!.x).toBeCloseTo(1.0025, 9)
+    expect(tool.lastSnap!.y).toBeCloseTo(1.0025, 9)
+
+    // And square to it.
+    tool.onPointerMove(makeSnap({ x: -1, y: 1.005, z: 0, kind: 'ground' }), rayThrough(-1, 1.005))
+    expect(tool.lastSnap?.kind).toBe('perpendicular')
+
+    // Dropped with the gesture.
+    tool.setReferenceEdge(null)
+    tool.onPointerMove(makeSnap({ x: 1, y: 1.005, z: 0, kind: 'ground' }), rayThrough(1, 1.005))
+    expect(tool.lastSnap?.kind).not.toBe('parallel')
+  })
+})

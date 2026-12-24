@@ -234,6 +234,8 @@ Three kinds of points lend lines:
 - The corners of the shape you started on.
 - A point you rest the cursor on. Hold the cursor on an endpoint, a midpoint, or a guide point for a moment (about a third of a second) and it keeps lending lines, even before your first click. Hew remembers the last four. Switching tools, or pressing `Esc` with nothing in progress, clears them.
 
+**Parallel and perpendicular to an edge.** While a shape is under way, rest the cursor on any edge for a second. It turns magenta and becomes the reference edge: the point you are drawing from then lends two more lines, one along the edge's direction in the drawing plane and one square to it. The chip reads "Parallel to Edge" or "Perpendicular to Edge". Hold `Shift` there to stay on that line while the cursor goes elsewhere. There is one reference edge at a time; resting on another replaces it, and it goes away when the shape is finished or cancelled.
+
 Not every visible point lends lines. In a floor plan that would put two lines through every wall corner and the cursor would never be free. A real point or edge under the cursor always wins over a reference line, so these lines only fill in where nothing more exact is there.
 
 ## Typing exact values

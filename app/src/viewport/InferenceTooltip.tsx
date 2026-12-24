@@ -43,6 +43,10 @@ const KIND_LABEL: Record<string, MessageDescriptor> = {
    *  `_findFromPointCandidate`) — another tool-local cue kind, same
    *  `lastSnap` opt-in as `aligned` above, never emitted by SnapService. */
   'from-point': msg`From Point`,
+  /** Along the reference edge a gesture caught (`referenceEdge.ts`). */
+  parallel: msg`Parallel to Edge`,
+  /** Square to the reference edge, in the drawing plane. */
+  perpendicular: msg`Perpendicular to Edge`,
 }
 
 /** The human-readable label for a snap `kind` (`'on-edge'` → `'On Edge'`,

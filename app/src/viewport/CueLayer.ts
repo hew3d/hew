@@ -49,6 +49,14 @@ const SNAP_COLORS: Record<string, number> = {
   plane: 0x888888,
 }
 
+/** Magenta, as SketchUp marks parallel and perpendicular: the reference
+ *  edge a gesture caught (`referenceEdge.ts`) and the lines along it and
+ *  square to it. */
+export const REFERENCE_EDGE_COLOR = 0xd02ad0
+
+/** Snap kinds that ride the reference edge's lines. */
+const REFERENCE_EDGE_KINDS: ReadonlySet<string> = new Set(['parallel', 'perpendicular'])
+
 /** Neutral color of a reference line that runs along no drawing axis. */
 const NEUTRAL_LINE_COLOR = 0x888888
 
@@ -63,6 +71,7 @@ const GUIDE_HALF_LENGTH = 5
 
 function snapColor(kind: string): number {
   if (kind in SNAP_COLORS) return SNAP_COLORS[kind]
+  if (REFERENCE_EDGE_KINDS.has(kind)) return REFERENCE_EDGE_COLOR
   if (kind === 'on-axis') return 0xcc00cc // magenta fallback if direction unknown
   return 0xffffff
 }
@@ -234,6 +243,7 @@ export class CueLayer {
       // draws its second line the same way.
       const colors = axisColorsForTheme(getResolvedTheme())
       const lineColor = (dir: [number, number, number] | undefined): number => {
+        if (REFERENCE_EDGE_KINDS.has(snap.kind)) return REFERENCE_EDGE_COLOR
         const match = dir === undefined ? null : axisColorForDirection(dir, AXIS_LINE_TOL_DOT, colors, frame)
         return match === null ? NEUTRAL_LINE_COLOR : match.color
       }

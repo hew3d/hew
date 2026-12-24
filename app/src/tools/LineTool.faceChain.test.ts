@@ -646,3 +646,47 @@ describe('LineTool — a held face chain ends as one twin', () => {
     expect(scene.draft_end).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('LineTool — a face chain snaps along the reference edge', () => {
+  it('a segment on a face runs along the reference edge and square to it, and the click lands there', () => {
+    const scene = makeScene()
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(onEdge(0, 0.5), rayThrough(0, 0.5))
+    expect(tool.referenceEdgeGesture()).toEqual({})
+    // A reference edge at 45° on the ground: its run on the face is the same.
+    const d = Math.SQRT1_2
+    tool.setReferenceEdge({ a: [5, 0, 0], b: [6, 1, 0], dir: [d, d, 0] })
+
+    // 5 mm off the 45° line through the start point.
+    tool.onPointerMove(onFace(0.3, 0.805), rayThrough(0.3, 0.805))
+    expect(tool.lastSnap?.kind).toBe('parallel')
+    expect(tool.lastSnap!.x).toBeCloseTo(0.3025, 9)
+    expect(tool.lastSnap!.y).toBeCloseTo(0.8025, 9)
+    expect(tool.lastSnap!.z).toBe(1)
+
+    // Square to it.
+    tool.onPointerMove(onFace(0.3, 0.195), rayThrough(0.3, 0.195))
+    expect(tool.lastSnap?.kind).toBe('perpendicular')
+
+    // A real point under the cursor still wins.
+    tool.onPointerMove(onEdge(0.3, 1), rayThrough(0.3, 1))
+    expect(tool.lastSnap).toBeNull()
+
+    // The click commits the parallel point.
+    tool.onPointerMove(onFace(0.3, 0.805), rayThrough(0.3, 0.805))
+    tool.onPointerDown(onFace(0.3, 0.805), rayThrough(0.3, 0.805))
+    const path = pathOf(scene)
+    expect(path.slice(0, 3)).toEqual([0, 0.5, 1])
+    const [x, y, z] = path.slice(3, 6)
+    expect(y - 0.5).toBeCloseTo(x, 6)
+    expect(z).toBe(1)
+  })
+
+  it('without a reference edge the face cursor is the engine snap', () => {
+    const scene = makeScene()
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(onEdge(0, 0.5), rayThrough(0, 0.5))
+    tool.onPointerMove(onFace(0.3, 0.805), rayThrough(0.3, 0.805))
+    expect(tool.lastSnap).toBeNull()
+  })
+})

@@ -927,3 +927,25 @@ describeEndedWindow({
     return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => tool.onPointerDown(makeSnap({ x: 9, y: 9 }), RAY) }
   },
 })
+
+describe('CircleTool — the reference edge on a face', () => {
+  it('the rim snaps to the line along the edge, and the click commits that radius', () => {
+    const scene = makeWasmScene({ pick: makePick(7n, 3n) })
+    const { tool } = makeTool(scene)
+    tool.setEditContext({ kind: 'object', id: 7n })
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY) // center on the face
+    const d = Math.SQRT1_2
+    tool.setReferenceEdge({ a: [5, 0, 0], b: [6, 1, 0], dir: [d, d, 0] })
+
+    // 5 mm off the 45° line through the center.
+    const near = makeSnap({ x: 0.3, y: 0.305, z: 0, kind: 'on-face' })
+    const ray: Ray = { origin: [0.3, 0.305, 5], direction: [0, 0, -1] }
+    tool.onPointerMove(near, ray)
+    expect(tool.lastSnap?.kind).toBe('parallel')
+
+    tool.onPointerDown(near, ray)
+    const rim = (scene.draft_begin_curve_with as ReturnType<typeof vi.fn>).mock.calls[0]
+    // The displayed radius, as any free pick on a drawing plane commits.
+    expect(rim[2]).toBeCloseTo(0.428, 9)
+  })
+})

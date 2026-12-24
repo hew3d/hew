@@ -9583,6 +9583,10 @@ msgstr ""
 msgid "Parallel Projection"
 msgstr ""
 
+#: src/viewport/InferenceTooltip.tsx
+msgid "Parallel to Edge"
+msgstr ""
+
 #: src/print/printJob.ts
 msgid "Parallel view"
 msgstr ""
@@ -9726,6 +9730,10 @@ msgstr ""
 
 #: src/plugins/errorCopy.ts
 msgid "Permissions cannot be changed here."
+msgstr ""
+
+#: src/viewport/InferenceTooltip.tsx
+msgid "Perpendicular to Edge"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -12228,6 +12236,10 @@ msgstr ""
 
 #: src/palette/curveEntries.ts
 msgid "Smooth: Off"
+msgstr ""
+
+#: src/viewport/Viewport.tsx
+msgid "Snaps parallel to the magenta reference edge — rest on another edge for a second to replace it."
 msgstr ""
 
 #: src/palette/curveEntries.ts

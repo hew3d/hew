@@ -9487,6 +9487,10 @@ msgstr "متوازٍ"
 msgid "Parallel Projection"
 msgstr "إسقاط متوازٍ"
 
+#: src/viewport/InferenceTooltip.tsx
+msgid "Parallel to Edge"
+msgstr ""
+
 #: src/print/printJob.ts
 msgid "Parallel view"
 msgstr "عرض متوازٍ"
@@ -9631,6 +9635,10 @@ msgstr "تم رفض الإذن."
 #: src/plugins/errorCopy.ts
 msgid "Permissions cannot be changed here."
 msgstr "لا يمكن تغيير الأذونات هنا."
+
+#: src/viewport/InferenceTooltip.tsx
+msgid "Perpendicular to Edge"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "perspective"
@@ -12096,6 +12104,10 @@ msgstr "التنعيم: 3"
 #: src/palette/curveEntries.ts
 msgid "Smooth: Off"
 msgstr "التنعيم: إيقاف"
+
+#: src/viewport/Viewport.tsx
+msgid "Snaps parallel to the magenta reference edge — rest on another edge for a second to replace it."
+msgstr ""
 
 #: src/palette/curveEntries.ts
 msgid "soften"

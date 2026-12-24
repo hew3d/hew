@@ -64,13 +64,22 @@ import { runDraft, addDraftLoop, refreshAfterDraft, refreshAfterUndone, draftTar
 import { cameraView } from './viewPlaneInference'
 import { namedPointLeavesPlane, isNamedPointSnap, drawPlaneThrough, isGroundPlane, SketchPickCache, resolveIdleDrawTarget, resolveClickDrawTarget, nextGestureLockPlane, groundNaturalTarget, DrawPlaneTracker, pinnedPlaneThrough, faceStageDrawPlane, idleFallbackPlane, customPipPlaneFor, pinCustomPlane, type DrawPlane, type DrawPlaneState, type IdleDrawTarget, type IdleHoverResolution, type CameraView } from './drawPlane'
 import { getDrawingAxes } from './drawingAxes'
-import { ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, type DrawCursor } from './referenceLines'
+import { ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, faceEdgeSnap, edgeUsableOn, type DrawCursor } from './referenceLines'
 import { ineligibleFacePlane, FacePickCache, defaultFaceEligible, worldFaceNormal, worldFacePlane, snapOnObjectBoundary, type FaceEligible, type FaceThroughPick, cursorOnFrozenPlane, firstPointOnFace } from './faceDraw'
 import { pickRenderMode } from './pickPolicy'
 import { displayedLength, isFreePick } from './displayedValue'
 import { RetypeWindow, idleRetypeCapturesKey, type RetypeMark } from './retypeWindow'
 import { PlanePin } from './planePin'
 import { heldFaceStands, heldPlaneStands, withoutStaleSketch } from './gestureAnchor'
+import type { ReferenceEdge, ReferenceEdgeGesture } from './referenceEdge'
+import { ShiftHold } from './shiftHold'
+
+/** A line along one of the rectangle's own sides would draw it flat. */
+function rectangleEdgeUnusable(dir: [number, number, number], normal: [number, number, number]): boolean {
+  const axes = rectangleDimensionAxes(normal)
+  return axes !== null && [axes.first, axes.second].some((a) =>
+    Math.abs(dir[0] * a[0] + dir[1] * a[1] + dir[2] * a[2]) > 1 - 1e-9)
+}
 
 /** Smallest side, in metres, a ground rectangle may commit with. See the
  *  degeneracy check in `onPointerDown` for why this is per-axis and why it
@@ -272,6 +281,9 @@ export class RectangleTool implements Tool {
   /** Last rubber-band cursor positions, tracked for typed-entry sign/direction */
   private _lastPlaneCursor: V3 | null = null
   private _lastFaceCursor: V3 | null = null
+  /** The snap `_faceCursor` put in place of the engine's for the last cursor
+   *  (a line along or square to the reference edge), or null. */
+  private _faceReferenceSnap: Snap | null = null
 
   /** Idle plane lock (design §5.2): while FULLY idle (no anchored stage),
    *  an arrow key locks the future plane's NORMAL to a world axis (0=X/red,
@@ -478,6 +490,9 @@ export class RectangleTool implements Tool {
     return []
   }
 
+  /** Shift's hold on the direction the cursor shows (`shiftHold.ts`). */
+  private readonly shiftHold = new ShiftHold()
+
   /** `_planeCursor` for an anchored gesture, then the reference lines
    *  (`resolveDrawCursor`): the point to use and the snap to draw. */
   private _anchoredCursor(snap: Snap | null, ray: Ray, plane: DrawPlane, anchor: V3): { point: V3; snap: Snap | null } | null {
@@ -490,7 +505,9 @@ export class RectangleTool implements Tool {
       projected: this._snapProjected,
     })
     if (out.reference) this._snapProjected = false
-    return { point: out.point, snap: out.snap }
+    const held = this.shiftHold.resolve(anchor, out.point, out.snap)
+    if (held.held) this._snapProjected = false
+    return { point: held.point, snap: held.snap }
   }
 
   /** See `Tool.snapProjected`. Set by `_planeCursor` and `_faceCursor`,
@@ -784,12 +801,15 @@ export class RectangleTool implements Tool {
    * plane the last hover recorded becomes the drawing plane until Shift is
    * pressed again or Escape releases it. A pin displaces an arrow-key lock
    * (the two are different shapes of the same choice). Mid-gesture Shift
-   * does nothing here — the rectangle's plane is frozen at its first click.
+   * leaves the pin alone (the rectangle's plane is frozen at its first click) and
+   * holds a direction the cursor shows (`shiftHold.ts`).
    */
   setShiftHeld(held: boolean): void {
+    if (!held) this.shiftHold.release()
     // With a size half typed after a shape, Shift is the way to an inch mark.
     if (this.capturingInput() || this.retypeTyped !== '' || this._endedText !== '') {
       this.pin.markShift(held) // keep the autorepeat guard honest, never toggle
+      if (held && this.capturingInput()) this.shiftHold.press()
       return
     }
     if (this.pin.setShiftHeld(held)) this._onPinChanged()
@@ -944,6 +964,25 @@ export class RectangleTool implements Tool {
    * routes digit/letter/arrow keys here instead of tool-switch shortcuts
    * while this returns true.
    */
+  /** The reference edge (`referenceEdge.ts`): while a shape is under way,
+   *  an edge rested on for a second offers a line along it and one square
+   *  to it through the anchor (`ReferenceLines.edge`). */
+  referenceEdgeGesture(): ReferenceEdgeGesture | null {
+    return this.capturingInput() ? {} : null
+  }
+
+  canSnapToEdge(dir: [number, number, number]): boolean {
+    const plane = this.planeStage.kind === 'anchored' ? this.planeStage.plane
+      : this.faceStage.kind === 'anchored' ? faceStageDrawPlane(this.faceStage.planePoint, this.faceStage.normal)
+      : null
+    return edgeUsableOn(dir, plane, rectangleEdgeUnusable)
+  }
+
+  setReferenceEdge(ref: ReferenceEdge | null): void {
+    this.refs.edgeUnusable = rectangleEdgeUnusable
+    this.refs.edge = ref?.dir ?? null
+  }
+
   capturingInput(): boolean {
     return this.planeStage.kind === 'anchored' || this.faceStage.kind === 'anchored'
   }
@@ -1211,6 +1250,7 @@ export class RectangleTool implements Tool {
   }
 
   cancel(): void {
+    this.shiftHold.release()
     this._planeTracker.clearIdle()
     this.lastSnap = null
     this.refs.endGesture()
@@ -1700,7 +1740,7 @@ export class RectangleTool implements Tool {
 
       const corners = faceRectangleCorners(anchor, cursorOnPlane, normal)
       if (corners === null) return // degenerate — ignore
-      if (this._commitDisplayed(snap, anchor, cursorOnPlane, normal)) return
+      if (this._commitDisplayed(this._faceReferenceSnap ?? snap, anchor, cursorOnPlane, normal)) return
 
       const keep = this._keepGesture()
       this.faceStage = { kind: 'idle' }
@@ -1736,7 +1776,22 @@ export class RectangleTool implements Tool {
     const { planePoint, normal } = this.faceStage
     const at = cursorOnFrozenPlane(snap, ray, planePoint, normal)
     this._snapProjected = at?.projected ?? false
-    return at?.point ?? null
+    this._faceReferenceSnap = null
+    if (at === null) return null
+    // The reference edge's lines, on the face.
+    const hit = faceEdgeSnap(this.refs, {
+      snap, cursor: at.point,
+      plane: faceStageDrawPlane(planePoint, normal),
+      anchor: this.faceStage.anchor,
+      projected: at.projected,
+      frame: () => drawingFrame(this.wasmScene),
+    })
+    const held = this.shiftHold.resolve(this.faceStage.anchor, hit?.point ?? at.point, hit?.snap ?? null)
+    this._faceReferenceSnap = held.snap
+    this.lastSnap = this._faceReferenceSnap
+    if (hit === null && !held.held) return at.point
+    this._snapProjected = false
+    return held.point
   }
 
   /** Draw a rectangle loop of 4 explicit world-space corners on the given

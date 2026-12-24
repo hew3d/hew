@@ -9328,6 +9328,10 @@ msgstr "Параллельно"
 msgid "Parallel Projection"
 msgstr "Параллельная проекция"
 
+#: src/viewport/InferenceTooltip.tsx
+msgid "Parallel to Edge"
+msgstr ""
+
 #: src/print/printJob.ts
 msgid "Parallel view"
 msgstr "Параллельный вид"
@@ -9468,6 +9472,10 @@ msgstr "Доступ запрещён."
 #: src/plugins/errorCopy.ts
 msgid "Permissions cannot be changed here."
 msgstr "Здесь нельзя изменить разрешения."
+
+#: src/viewport/InferenceTooltip.tsx
+msgid "Perpendicular to Edge"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "perspective"
@@ -11908,6 +11916,10 @@ msgstr "Сглаживание: 3"
 #: src/palette/curveEntries.ts
 msgid "Smooth: Off"
 msgstr "Сглаживание: выкл."
+
+#: src/viewport/Viewport.tsx
+msgid "Snaps parallel to the magenta reference edge — rest on another edge for a second to replace it."
+msgstr ""
 
 #: src/palette/curveEntries.ts
 msgid "soften"

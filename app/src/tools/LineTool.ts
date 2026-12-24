@@ -99,7 +99,7 @@ import { isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength, isFreePick } from './displayedValue'
 import { segmentLength, directionBetween, rehomePlaneNormal, dotV3 } from './lineInput'
-import { FROM_POINT_SNAP_PX, ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, type DrawCursor } from './referenceLines'
+import { FROM_POINT_SNAP_PX, ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, faceEdgeSnap, edgeUsableOn, type DrawCursor } from './referenceLines'
 import { SNAP_BREAK_RADIUS_PX } from '../viewport/snapService'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
@@ -113,6 +113,8 @@ import { pickRenderMode } from './pickPolicy'
 import { PlanePin } from './planePin'
 import { heldFaceStands, heldPlaneStands, onlyFaceGone, withoutStaleSketch } from './gestureAnchor'
 import { isCoarsePointer } from '../platform'
+import type { ReferenceEdge, ReferenceEdgeGesture } from './referenceEdge'
+import { ShiftHold } from './shiftHold'
 
 export type OnLineCommit = (sketchHandle: bigint) => void
 export type OnFaceImprint = (objectId: bigint) => void
@@ -456,10 +458,20 @@ export class LineTool implements Tool {
   /** Last rubber-band cursor positions, tracked for typed-entry direction */
   private _lastPlaneCursor: V3 | null = null
   private _lastFaceCursor: V3 | null = null
+  /** The snap `_faceCursor` put in place of the engine's for the last cursor
+   *  (a line along or square to the reference edge), or null. */
+  private _faceReferenceSnap: Snap | null = null
 
 
   /** Current axis lock: 0=X, 1=Y, 2=Z, null=free. Mirrors MoveTool. */
   private lockAxis: 0 | 1 | 2 | null = null
+  /** A direction held by Shift that is no drawing axis (`shiftHold.ts`); the
+   *  snap engine holds the cursor to its line. Never set with `lockAxis`. */
+  private lockDir: V3 | null = null
+  /** The snap kind that showed `lockDir`, for the chip. */
+  private lockDirKind = ''
+  /** The direction the cursor shows, for a Shift press. */
+  private readonly shiftHold = new ShiftHold()
   /** True when the *current* axis lock was set by holding Shift (vs. an arrow). */
   private shiftAxisLock: boolean = false
 
@@ -527,7 +539,7 @@ export class LineTool implements Tool {
 
   /** The end-on lock's reason while its blocked state is on, else null. */
   blockedReason(): string | null {
-    return this.lockAxis !== null && this.capturingInput() ? this.endOn.reason() : null
+    return this._locked() && this.capturingInput() ? this.endOn.reason() : null
   }
 
   /** Beside the cursor: the end-on lock's reason while it blocks the click. */
@@ -559,10 +571,10 @@ export class LineTool implements Tool {
     if (cursor === null) return null
     if (this.planeStage.kind !== 'anchored') return { point: cursor, snap }
     const anchor = this.planeStage.anchor
-    const lockDir = this.lockAxis !== null ? directionBetween(anchor, cursor) : null
+    const lockDir = this._locked() ? directionBetween(anchor, cursor) : null
     // A hard axis lock with the cursor still on the anchor has no direction
     // to intersect with: no reference line applies yet.
-    if (this.lockAxis !== null && lockDir === null) return { point: cursor, snap }
+    if (this._locked() && lockDir === null) return { point: cursor, snap }
     const out = resolveDrawCursor(this.refs, {
       snap, cursor, plane, anchor, lockDir,
       frame: () => drawingFrame(this.wasmScene),
@@ -728,7 +740,7 @@ export class LineTool implements Tool {
    *   null (ground, unconstrained).
    */
   snapConstraint(ray: Ray): SnapConstraint | null {
-    const lockPart: { anchor?: [number, number, number]; lockAxis?: 0 | 1 | 2 } = {}
+    const lockPart: { anchor?: [number, number, number]; lockAxis?: 0 | 1 | 2; lockDirection?: [number, number, number] } = {}
     // After a dragged line (`_dragDone`) the chain held for its retype
     // window is no gesture: the next press is a FIRST click and must resolve
     // exactly as an idle one would — no anchor, no frozen plane.
@@ -739,6 +751,7 @@ export class LineTool implements Tool {
       if (this.lockAxis !== null) {
         lockPart.lockAxis = this.lockAxis
       }
+      if (this.lockDir !== null) lockPart.lockDirection = this.lockDir
     }
 
     if (live && this.faceStage.kind === 'anchored') {
@@ -748,7 +761,7 @@ export class LineTool implements Tool {
       // point goes (`_faceCursor` re-adopts the face that holds both).
       // A lock decides that instead (`_readoptFaceForLock`), and from the
       // second segment on the chain stays on its face.
-      if (this.faceStage.points.length === 1 && this.lockAxis === null) {
+      if (this.faceStage.points.length === 1 && !this._locked()) {
         return Object.keys(lockPart).length > 0 ? lockPart : null
       }
       return {
@@ -1130,7 +1143,7 @@ export class LineTool implements Tool {
   private _planeCursor(snap: Snap | null, ray: Ray, plane: DrawPlane): V3 | null {
     if (plane.ground) {
       if (snap === null) return null
-      if (this.lockAxis !== null || this._keepsOffPlaneSnap(snap)) {
+      if (this._locked() || this._keepsOffPlaneSnap(snap)) {
         this._snapProjected = false
         return [snap.x, snap.y, snap.z]
       }
@@ -1150,7 +1163,7 @@ export class LineTool implements Tool {
       snap !== null &&
       this.planeStage.kind === 'anchored' &&
       this._planeHeld() &&
-      this.lockAxis === null &&
+      !this._locked() &&
       !this._isStraightOverAnchor(snap)
     ) {
       const at = cursorOnFrozenPlane(snap, ray, plane.origin, plane.normal)
@@ -1384,9 +1397,10 @@ export class LineTool implements Tool {
       return
     }
     const { point: cursor, snap: effectiveSnap } = resolved
-    this.lastSnap = effectiveSnap
+    this.lastSnap = this._namedForHold(effectiveSnap)
     this._lastPlaneCursor = cursor
     this._clearPreview()
+    this.shiftHold.observe(anchor, this.lastSnap)
     this._drawRubberBandSegment(anchor, cursor, this._previewStyle(effectiveSnap, false))
     if (this._judgeEndOn(snap, ray, anchor, cursor)) this.endOn.show(this.preview, anchor)
     this._reportMeasurement(anchor, cursor)
@@ -1412,10 +1426,13 @@ export class LineTool implements Tool {
       return
     }
     this._lastFaceCursor = cursor
+    const shown = this._namedForHold(this._faceReferenceSnap ?? snap)
+    this.lastSnap = this._faceReferenceSnap ?? (this.lockDir !== null ? shown : null)
     const { points } = this.faceStage
     const last = points[points.length - 1]
+    this.shiftHold.observe(last, shown)
     this._clearPreview()
-    this._drawRubberBandSegment(last, cursor, this._previewStyle(snap, !faceDrawsDetached(this.wasmScene, this.faceStage.object)))
+    this._drawRubberBandSegment(last, cursor, this._previewStyle(shown, !faceDrawsDetached(this.wasmScene, this.faceStage.object)))
     if (this._judgeEndOn(snap, ray, last, cursor)) this.endOn.show(this.preview, last)
     this._reportMeasurement(last, cursor)
     this._publishTransient()
@@ -1431,12 +1448,37 @@ export class LineTool implements Tool {
    * or the ray is parallel to the plane.
    */
   private _faceCursor(snap: Snap | null, ray: Ray): V3 | null {
+    this._faceReferenceSnap = null
+    const cursor = this._faceCursorOnPlane(snap, ray)
+    if (cursor === null || this.faceStage.kind !== 'anchored' || this._locked() || this.refs.edge === null) return cursor
+    // The reference edge (`referenceEdge.ts`) offers a line along its run on
+    // the face and one square to it, through the segment's start, as on a
+    // plane chain. Both lie in the face's plane, so the chain stays on it. A
+    // point that is off the face (`_snapProjected`) is not the engine's to
+    // rank, so the lines then answer the plain cursor.
+    const { points } = this.faceStage
+    const hit = faceEdgeSnap(this.refs, {
+      snap, cursor,
+      plane: faceStageDrawPlane(this.faceStage.planePoint, this.faceStage.normal),
+      anchor: points[points.length - 1],
+      projected: this._snapProjected,
+      frame: () => drawingFrame(this.wasmScene),
+    })
+    if (hit === null) return cursor
+    this._snapProjected = false
+    this._faceReferenceSnap = hit.snap
+    return hit.point
+  }
+
+  /** `_faceCursor` before the reference edge: the cursor held to the face's
+   *  plane. */
+  private _faceCursorOnPlane(snap: Snap | null, ray: Ray): V3 | null {
     if (this.faceStage.kind !== 'anchored') return null
     const { planePoint, normal } = this.faceStage
     this._snapProjected = false
     if (snap === null) return rayPlaneIntersect(ray.origin, ray.direction, planePoint, normal)
     const p: V3 = [snap.x, snap.y, snap.z]
-    if (this.lockAxis !== null) return p
+    if (this._locked()) return p
     if (this.faceStage.points.length !== 1) {
       // Later segments stay on the face (a face chain cannot re-home). The
       // snap is held to it, except where a non-occluding render mode
@@ -1570,6 +1612,24 @@ export class LineTool implements Tool {
    * Typed VCB entry is available once the first point has been placed
    * (either plane or face mode) — mirrors RectangleTool.
    */
+  /** The reference edge (`referenceEdge.ts`): while a shape is under way,
+   *  an edge rested on for a second offers a line along it and one square
+   *  to it through the anchor (`ReferenceLines.edge`). */
+  referenceEdgeGesture(): ReferenceEdgeGesture | null {
+    return this.capturingInput() ? {} : null
+  }
+
+  canSnapToEdge(dir: [number, number, number]): boolean {
+    const plane = this.planeStage.kind === 'anchored' ? this.planeStage.plane
+      : this.faceStage.kind === 'anchored' ? faceStageDrawPlane(this.faceStage.planePoint, this.faceStage.normal)
+      : null
+    return edgeUsableOn(dir, plane)
+  }
+
+  setReferenceEdge(ref: ReferenceEdge | null): void {
+    this.refs.edge = ref?.dir ?? null
+  }
+
   capturingInput(): boolean {
     return this.planeStage.kind === 'anchored' || this.faceStage.kind === 'anchored'
   }
@@ -1700,6 +1760,7 @@ export class LineTool implements Tool {
       // through `_commitTyped` (which honours the lock via the live cursor).
       this.retype.close()
       const requested = arrowToAxis(ev.key)
+      this.lockDir = null
       if (requested === null || requested === this.lockAxis) {
         // ArrowDown, or pressing same arrow again → clear lock
         this.lockAxis = null
@@ -1818,16 +1879,42 @@ export class LineTool implements Tool {
       // Typing a resize, Shift is only how `"` is typed: a lock would close
       // the window and send the length to a new segment.
       if (this.retype.isOpen && this.typed !== '') return
-      if (this.lockAxis !== null) return
-      const axis = this._dominantAxis()
-      if (axis === null) return
-      this.lockAxis = axis
+      if (this._locked()) return
+      const anchor = this._currentAnchor()
+      const shown = anchor === null ? null : this.shiftHold.shownFrom(anchor)
+      if (shown !== null) {
+        this.lockDir = shown.dir
+        this.lockDirKind = shown.kind
+      } else {
+        const axis = this._dominantAxis()
+        if (axis === null) return
+        this.lockAxis = axis
+      }
       this.shiftAxisLock = true
       this.retype.close() // a Shift-lock aims the next segment — see the arrow branch
     } else if (this.shiftAxisLock) {
       this.lockAxis = null
+      this.lockDir = null
       this.shiftAxisLock = false
     }
+  }
+
+  /** Whether a direction is locked, by an arrow or by Shift. */
+  private _locked(): boolean {
+    return this.lockAxis !== null || this.lockDir !== null
+  }
+
+  /** The engine calls a point on any locked line "on axis"; on a held
+   *  direction that is no axis, the cue says what showed the direction. */
+  private _namedForHold(snap: Snap | null): Snap | null {
+    return this.lockDir !== null && snap?.kind === 'on-axis' ? { ...snap, kind: this.lockDirKind } : snap
+  }
+
+  /** The locked direction, or null. */
+  private _lockVector(): V3 | null {
+    if (this.lockAxis === null) return this.lockDir
+    const frame = getDrawingAxes(this.wasmScene)
+    return [frame.x, frame.y, frame.z][this.lockAxis]
   }
 
   /**
@@ -1928,6 +2015,7 @@ export class LineTool implements Tool {
     this.refs.endGesture()
     this._resetChainLatch()
     this.lockAxis = null
+    this.lockDir = null
     this.shiftAxisLock = false
     this._clearPreview()
     this.onMeasurementCb('')
@@ -2134,6 +2222,7 @@ export class LineTool implements Tool {
     this._chainVertices = []
     this._resetChainLatch()
     this.lockAxis = null
+    this.lockDir = null
     this.shiftAxisLock = false
     this.idlePlaneLock = null
     this.pin.clear()
@@ -2314,9 +2403,8 @@ export class LineTool implements Tool {
   /** The direction a typed length runs from `from`: the locked axis on the
    *  cursor's side under a lock, else toward the cursor (null on it). */
   private _typedDirection(from: V3, cursor: V3): V3 | null {
-    if (this.lockAxis === null) return directionBetween(from, cursor)
-    const frame = getDrawingAxes(this.wasmScene)
-    return lockedTypedDirection([frame.x, frame.y, frame.z][this.lockAxis], from, cursor)
+    const lock = this._lockVector()
+    return lock === null ? directionBetween(from, cursor) : lockedTypedDirection(lock, from, cursor)
   }
 
   // ------------------------------------------------------------------ plane mode
@@ -2544,6 +2632,7 @@ export class LineTool implements Tool {
         this._dropHeld()
         this._resetChainLatch()
         this.lockAxis = null
+        this.lockDir = null
         this.shiftAxisLock = false
         this._clearPreview()
         this.onMeasurementCb('')
@@ -2637,7 +2726,7 @@ export class LineTool implements Tool {
         this.endOn.show(this.preview, last)
         return
       }
-      const end = this._displayedEnd(last, cursor, snap, this.faceStage.points)
+      const end = this._displayedEnd(last, cursor, this._faceReferenceSnap ?? snap, this.faceStage.points)
       if (this._isReclick(end, last, ray, snap)) {
         this._finishOnReclick()
         return
@@ -3027,7 +3116,7 @@ export class LineTool implements Tool {
     return {
       ...base,
       color: match.color,
-      widthPx: this.lockAxis !== null ? HARD_LOCK_PREVIEW_WIDTH_PX : PREVIEW_LINE_STYLE.widthPx,
+      widthPx: this._locked() ? HARD_LOCK_PREVIEW_WIDTH_PX : PREVIEW_LINE_STYLE.widthPx,
     }
   }
 

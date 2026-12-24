@@ -27,6 +27,10 @@
  *      `REFERENCE_DWELL_MS`, the last `REFERENCE_RING_SIZE` of them. It clears
  *      on a tool change and on Esc from idle (the tools call `clearRing`).
  *
+ * The reference edge (`referenceEdge.ts`, `ReferenceLines.edge`) adds two
+ * lines through the anchor itself: along the edge's run in the plane
+ * (`'parallel'`) and square to it (`'perpendicular'`), ranked the same way.
+ *
  * Rank: a reference-line snap replaces the engine's answer only when that
  * answer is null or weak (`FROM_POINT_WEAK_SNAP_KINDS`). A real point or an
  * edge under the cursor still wins. Under a hard axis lock the candidate is
@@ -100,6 +104,9 @@ export interface ReferenceLine {
   source?: V3
   /** Unit direction in the plane. */
   dir: V3
+  /** A line through the anchor along the reference edge (`referenceEdge.ts`)
+   *  or square to it; a reference point's line has none. */
+  kind?: 'parallel' | 'perpendicular'
 }
 
 /** What `resolveReferenceSnap` hands back: the point and the cue snap. */
@@ -214,6 +221,61 @@ export interface ResolveInput {
   points: readonly V3[]
   /** World-space acquire radius at a point. */
   tolerance: (at: V3) => number
+  /** The reference edge's unit direction (`referenceEdge.ts`), or null: the
+   *  anchor then offers a line along the edge's run in the plane and one
+   *  square to it. */
+  edge?: V3 | null
+  /** Which of those two directions a tool cannot use on a plane: a
+   *  rectangle's far corner on a line along one of its sides would leave it
+   *  no width. */
+  edgeUnusable?: (dir: V3, normal: V3) => boolean
+}
+
+/** The anchor's two lines for the reference edge `edge` on `plane`: along
+ *  the edge's run in the plane and square to it in the plane. None when
+ *  there is no anchor, or the edge stands square to the plane. */
+export function edgeLines(edge: V3 | null | undefined, anchor: V3 | null, plane: ReferencePlane): ReferenceLine[] {
+  if (edge === null || edge === undefined || anchor === null) return []
+  const n = norm(plane.normal)
+  const k = dotV3(edge, n)
+  const run: V3 = [edge[0] - k * n[0], edge[1] - k * n[1], edge[2] - k * n[2]]
+  if (Math.hypot(run[0], run[1], run[2]) < PARALLEL_EPS) return []
+  const along = norm(run)
+  return [
+    { foot: anchor, dir: along, kind: 'parallel' },
+    { foot: anchor, dir: norm(cross(n, along)), kind: 'perpendicular' },
+  ]
+}
+
+/** Whether an edge running along `dir` gives a gesture on `plane` any line
+ *  to snap to. */
+export function edgeUsableOn(
+  dir: V3,
+  plane: ReferencePlane | null,
+  edgeUnusable?: (dir: V3, normal: V3) => boolean,
+): boolean {
+  return plane !== null && edgeLines(dir, plane.origin, plane).some((l) => edgeUnusable?.(l.dir, plane.normal) !== true)
+}
+
+/** The reference edge's two lines through `anchor` on a face, for a cursor
+ *  already held to that face's plane (a face gesture takes no other
+ *  reference lines). A point moved onto the face (`projected`) is not the
+ *  engine's to rank, so the lines then answer the plain cursor. */
+export function faceEdgeSnap(
+  refs: Pick<ReferenceLines, 'edge' | 'edgeUnusable' | 'tolerance'>,
+  input: { snap: Snap | null; cursor: V3; plane: ReferencePlane | null; anchor: V3; projected: boolean; frame: () => DrawingAxes },
+): ReferenceResolution | null {
+  const { snap, cursor, plane, anchor, projected, frame } = input
+  if (refs.edge === null || plane === null) return null
+  return resolveReferenceSnap({
+    snap: projected ? null : snap,
+    cursor, plane, anchor, frame,
+    lockDir: null,
+    points: [],
+    tolerance: refs.tolerance,
+    edge: refs.edge,
+    edgeUnusable: refs.edgeUnusable,
+  })
 }
 
 /** One accepted candidate, before it becomes a `Snap`. */
@@ -239,10 +301,12 @@ interface Hit {
 export function resolveReferenceSnap(input: ResolveInput): ReferenceResolution | null {
   const { snap, cursor, plane, anchor, lockDir, frame, points, tolerance } = input
   if (snap !== null && !FROM_POINT_WEAK_SNAP_KINDS.has(snap.kind)) return null
-  if (points.length === 0) return null
+  const edge = edgeLines(input.edge, anchor, plane)
+    .filter((l) => input.edgeUnusable?.(l.dir, plane.normal) !== true)
+  if (points.length === 0 && edge.length === 0) return null
 
   const dirs = planeDirections(plane, frame())
-  const lines = referenceLines(points, plane, dirs, anchor)
+  const lines = [...(points.length === 0 ? [] : referenceLines(points, plane, dirs, anchor)), ...edge]
   if (lines.length === 0) return null
 
   let best: Hit | null = null
@@ -276,9 +340,13 @@ export function resolveReferenceSnap(input: ResolveInput): ReferenceResolution |
       if (near(line) > tol || near(other) > tol) return
       crosses.push({ point: x, line, also: other, distance: segmentLength(x, cursor) })
     }
+    // The edge's two lines both run through the anchor, as the axis lines
+    // do: they cross each other and those only there.
     for (let i = 0; i < lines.length; i++) {
-      for (let j = i + 1; j < lines.length; j++) consider(lines[i], lines[j])
-      for (const axis of axisLines) consider(lines[i], axis)
+      for (let j = i + 1; j < lines.length; j++) {
+        if (lines[i].kind === undefined || lines[j].kind === undefined) consider(lines[i], lines[j])
+      }
+      if (lines[i].kind === undefined) for (const axis of axisLines) consider(lines[i], axis)
     }
     const bestCross = crosses.reduce<Hit | null>((m, h) => (m === null || h.distance < m.distance ? h : m), null)
     best = bestCross ?? bestLine
@@ -288,7 +356,7 @@ export function resolveReferenceSnap(input: ResolveInput): ReferenceResolution |
   const { point, line, also } = best
   const out: Snap = {
     x: point[0], y: point[1], z: point[2],
-    kind: 'from-point',
+    kind: line.kind ?? 'from-point',
     direction: line.dir,
     from: line.foot,
     ...(line.source !== undefined ? { fromSource: line.source } : {}),
@@ -407,6 +475,11 @@ export class ReferenceLines {
   private owner: V3[] = []
   private worldPerPixelFn: ((dist: number) => number) | null = null
   private cameraPos: V3 | null = null
+  /** The reference edge's direction for the gesture under way
+   *  (`Tool.setReferenceEdge`), or null. */
+  edge: V3 | null = null
+  /** `ResolveInput.edgeUnusable`, set by the tool that needs it. */
+  edgeUnusable?: (dir: V3, normal: V3) => boolean
 
   /** Live pixel-scale feed (`Tool.updateDiskScale`). */
   updateScale(camera: { position: { x: number; y: number; z: number } }, worldPerPixel: (dist: number) => number): void {
@@ -484,7 +557,7 @@ export class ReferenceLines {
    */
   resolve(input: Omit<ResolveInput, 'points' | 'tolerance'> & { gesture: readonly V3[] }): ReferenceResolution | null {
     const { gesture, ...rest } = input
-    return resolveReferenceSnap({ ...rest, points: this.points(gesture), tolerance: this.tolerance })
+    return resolveReferenceSnap({ ...rest, points: this.points(gesture), tolerance: this.tolerance, edge: this.edge, edgeUnusable: this.edgeUnusable })
   }
 }
 

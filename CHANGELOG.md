@@ -27,6 +27,7 @@ files altogether says so under **Changed**.
 - API and `hew-cli`: `hew.doc.save` and `hew.doc.export` take the formats `skp2021` to `skp2027`, beside `skp2013` to `skp2020` and `skp3` to `skp8`. `hew.doc.export` returns `simplified` and `writer_notes`, as `hew.doc.save` does.
 - API and `hew-cli`: `hew.print.pdf` embeds the same fonts. Text that no font covers prints as empty boxes, and the result names it in a new `warnings` field: `[{"code": "pdf_text_not_drawn", "strings": […]}]`. `hew-cli dispatch` also prints one line on stderr.
 - Move picks up a drawn corner: with nothing selected, click an endpoint of a drawing and the lines meeting there follow. (@mumpelmat)
+- Snap parallel to a reference edge: rest the cursor on an edge for a second during a move, a rotation, or a shape, and snap along it. The drawing tools also snap square to it. (@mumpelmat)
 
 ### Changed
 

@@ -96,6 +96,8 @@ import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { getDrawingAxes } from './drawingAxes'
 import { LockEndOnCue } from '../viewport/lockEndOn'
+import { REFERENCE_EDGE_COLOR } from '../viewport/CueLayer'
+import type { ReferenceEdgeGesture } from './referenceEdge'
 import { translationAffine, affineToFloat64 } from './transformMath'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
@@ -252,7 +254,7 @@ export class MoveTool implements Tool {
    *  asked to leave it. Null when nothing blocks. */
   blockedReason(): string | null {
     if (this.stage.kind !== 'base') return null
-    return (this.lockAxis !== null ? this.endOn.reason() : null) ?? this.heldReason
+    return (this._lockDir() !== null ? this.endOn.reason() : null) ?? this.heldReason
   }
 
   /** Beside the cursor: the reason while it blocks the click. */
@@ -329,6 +331,12 @@ export class MoveTool implements Tool {
   private lockAxis: 0 | 1 | 2 | null = null
   /** True when the *current* axis lock was set by holding Shift (vs. an arrow). */
   private shiftAxisLock: boolean = false
+  /** Shift held on the parallel snap of a reference edge
+   *  (`referenceEdge.ts`): the move locks along the edge. */
+  private refLockDir: [number, number, number] | null = null
+  /** The reference edge's direction while the cursor rides its parallel
+   *  line, for Shift to lock to. */
+  private parallelDir: [number, number, number] | null = null
   /** Durable copy toggle (tap Option on macOS, Ctrl elsewhere — see
    *  `toggleCopyMode`) — while true, commits duplicate. */
   private copyState: CopyState = 'off'
@@ -625,6 +633,8 @@ export class MoveTool implements Tool {
     }
     if (this.lockAxis !== null) {
       result.lockAxis = this.lockAxis
+    } else if (this.refLockDir !== null) {
+      result.lockDirection = this.refLockDir
     }
     // A dragged drawing point stays on its plane unless an arrow lock takes
     // it off; a free one also reaches a point snapped off the plane.
@@ -641,11 +651,30 @@ export class MoveTool implements Tool {
     // kernel would refuse `NotInPlane`). Mixed selections and shapes on
     // different planes stay unconstrained — the kernel still refuses honestly.
     const plane = this._drawingPlane(this.selection)
-    // A lock that leaves the plane is followed, so the blocked state shows.
+    // A lock that leaves the plane is followed, so the blocked state shows
+    // (a reference edge's line is only ever offered in the plane).
     if (plane !== null && !(this.lockAxis !== null && this._leaves(this.lockAxis, plane.normal))) {
       result.constraintPlane = plane
     }
     return result
+  }
+
+  /** A move under way can catch a reference edge: the destination then
+   *  snaps to the line through the base point along it (`parallelSnap`).
+   *  A lock decides alone, so none is offered under one, and a destination
+   *  held to a plane is offered only a line that stays in it. */
+  referenceEdgeGesture(): ReferenceEdgeGesture | null {
+    if (this.stage.kind !== 'base') return null
+    if (this._lockDir() !== null) return {}
+    const { base, vertex } = this.stage
+    const plane = vertex !== null ? (vertex.free ? null : vertex.plane) : this._drawingPlane(this.selection)
+    return plane === null ? { anchor: base } : { anchor: base, planeNormal: [...plane.normal] }
+  }
+
+  /** The direction the move is locked to: an arrow or Shift axis, or a
+   *  reference edge's run. Null when unlocked. */
+  private _lockDir(): [number, number, number] | null {
+    return this.lockAxis !== null ? this.axisDir(this.lockAxis) : this.refLockDir
   }
 
   /** The one world plane every drawn shape in `nodes` lies on, when the
@@ -891,7 +920,15 @@ export class MoveTool implements Tool {
   setShiftHeld(held: boolean): void {
     if (this.stage.kind !== 'base') return
     if (held) {
-      if (this.lockAxis !== null) return
+      if (this.lockAxis !== null || this.refLockDir !== null) return
+      if (this.parallelDir !== null) {
+        // On a reference edge's parallel line: lock along the edge.
+        this.refLockDir = this.parallelDir
+        this.shiftAxisLock = true
+        this._updateGuideLine()
+        this._reportMeasurement(this.stage.base, this.stage.dest)
+        return
+      }
       const axis = this._dominantAxis()
       if (axis === null) return
       this.lockAxis = axis
@@ -900,6 +937,7 @@ export class MoveTool implements Tool {
       this._reportMeasurement(this.stage.base, this.stage.dest)
     } else if (this.shiftAxisLock) {
       this.lockAxis = null
+      this.refLockDir = null
       this.shiftAxisLock = false
       this._updateGuideLine()
       this._reportMeasurement(this.stage.base, this.stage.dest)
@@ -950,7 +988,8 @@ export class MoveTool implements Tool {
     }
     if (snap === null) return
     const { base, previewMesh, vertex, stretch } = this.stage
-    if (this.endOn.judge(this.lockAxis !== null, snap, base, ray)) this.endOn.show(this.preview, base)
+    this.parallelDir = snap.kind === 'parallel' && snap.direction !== undefined ? snap.direction : null
+    if (this.endOn.judge(this._lockDir() !== null, snap, base, ray)) this.endOn.show(this.preview, base)
     else this.endOn.hide(this.preview)
 
     const dest: [number, number, number] = [snap.x, snap.y, snap.z]
@@ -1066,7 +1105,7 @@ export class MoveTool implements Tool {
       // An end-on lock with nothing hovered: blocked before the click, so
       // the click does nothing and the gesture stays open for a typed
       // distance or a point to match (`viewport/lockEndOn.ts`).
-      if (this.endOn.judge(this.lockAxis !== null, snap, base, ray)) {
+      if (this.endOn.judge(this._lockDir() !== null, snap, base, ray)) {
         this.endOn.show(this.preview, base)
         return
       }
@@ -1088,8 +1127,9 @@ export class MoveTool implements Tool {
       // A free pick commits the DISPLAYED distance through the typed path
       // (direction from base -> cursor, or the locked axis, as when typed).
       if (isFreePick(snap, base)) {
-        const len = this.lockAxis !== null
-          ? Math.abs(tx * this.axisDir(this.lockAxis)[0] + ty * this.axisDir(this.lockAxis)[1] + tz * this.axisDir(this.lockAxis)[2])
+        const lock = this._lockDir()
+        const len = lock !== null
+          ? Math.abs(tx * lock[0] + ty * lock[1] + tz * lock[2])
           : Math.hypot(tx, ty, tz)
         const shown = displayedLength(len)
         if (shown > 0) {
@@ -1200,6 +1240,8 @@ export class MoveTool implements Tool {
       }
       // An explicit arrow lock supersedes any Shift-held lock.
       this.shiftAxisLock = false
+      this.refLockDir = null
+      this.parallelDir = null
       // A changed lock is judged again at the next pointer event.
       this.endOn.clear(this.preview)
       this.heldReason = null
@@ -1317,8 +1359,9 @@ export class MoveTool implements Tool {
     const { base, dest } = this.stage
     // Signed along a lock: match the cursor side so typing "2" means "2 in
     // the direction the cursor is pointing".
-    const dir: [number, number, number] = this.lockAxis !== null
-      ? lockedTypedDirection(this.axisDir(this.lockAxis), base, dest)
+    const lock = this._lockDir()
+    const dir: [number, number, number] = lock !== null
+      ? lockedTypedDirection(lock, base, dest)
       : [dest[0] - base[0], dest[1] - base[1], dest[2] - base[2]]
     const endpoint = pointAlong(base, dir, dist)
     return [endpoint[0] - base[0], endpoint[1] - base[1], endpoint[2] - base[2]]
@@ -1370,6 +1413,8 @@ export class MoveTool implements Tool {
     this.stage = { kind: 'idle' }
     this.lockAxis = null
     this.shiftAxisLock = false
+    this.refLockDir = null
+    this.parallelDir = null
     this.typed = ''
     this.arrayHot = null
     this.arrayTyped = ''
@@ -1983,8 +2028,8 @@ export class MoveTool implements Tool {
     }
 
     let dist: number
-    if (this.lockAxis !== null) {
-      const lockedDir = this.axisDir(this.lockAxis)
+    const lockedDir = this._lockDir()
+    if (lockedDir !== null) {
       dist = (dest[0] - base[0]) * lockedDir[0]
            + (dest[1] - base[1]) * lockedDir[1]
            + (dest[2] - base[2]) * lockedDir[2]
@@ -2040,11 +2085,11 @@ export class MoveTool implements Tool {
       this.guideLine = null
     }
 
-    if (this.stage.kind !== 'base' || this.lockAxis === null) return
+    const dir = this._lockDir()
+    if (this.stage.kind !== 'base' || dir === null) return
 
     const [bx, by, bz] = this.stage.base
-    const dir = this.axisDir(this.lockAxis)
-    const color = AXIS_COLOR[this.lockAxis]
+    const color = this.lockAxis !== null ? AXIS_COLOR[this.lockAxis] : REFERENCE_EDGE_COLOR
 
     const pts = new Float32Array([
       bx - dir[0] * GUIDE_HALF_LENGTH,

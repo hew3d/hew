@@ -1324,3 +1324,16 @@ describeEndedWindow({
     return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => tool.onPointerDown(makeSnap({ x: 9, y: 9, z: 0 }), rayThrough(9, 9)) }
   },
 })
+
+describe('RectangleTool — the reference edge', () => {
+  it('skips a line that would leave the rectangle flat', () => {
+    const scene = makeWasmScene({ pick: () => makePick(7n, 3n) })
+    const { tool } = makeTool(scene)
+    tool.setEditContext({ kind: 'object', id: 7n })
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.setReferenceEdge({ a: [5, 0, 0], b: [6, 0, 0], dir: [1, 0, 0] })
+    // 3 mm off both lines through the anchor, each along a side.
+    tool.onPointerMove(makeSnap({ x: 0.5, y: 0.003, z: 0, kind: 'on-face' }), rayThrough(0.5, 0.003))
+    expect(tool.lastSnap).toBeNull()
+  })
+})

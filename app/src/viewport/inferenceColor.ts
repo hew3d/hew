@@ -24,6 +24,8 @@ export const KIND_CSS_COLOR: Record<string, string> = {
   'on-guide': '#9933cc',
   ground: '#888888',
   plane: '#888888',
+  parallel: '#d02ad0',
+  perpendicular: '#d02ad0',
 }
 
 /** Generous tolerance — a label/color decision, not a snap decision (the

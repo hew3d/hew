@@ -9456,6 +9456,10 @@ msgstr "Parallel"
 msgid "Parallel Projection"
 msgstr "Parallelprojektion"
 
+#: src/viewport/InferenceTooltip.tsx
+msgid "Parallel to Edge"
+msgstr "Parallel zur Kante"
+
 #: src/print/printJob.ts
 msgid "Parallel view"
 msgstr "Parallelansicht"
@@ -9600,6 +9604,10 @@ msgstr "Die Berechtigung wurde verweigert."
 #: src/plugins/errorCopy.ts
 msgid "Permissions cannot be changed here."
 msgstr "Berechtigungen können hier nicht geändert werden."
+
+#: src/viewport/InferenceTooltip.tsx
+msgid "Perpendicular to Edge"
+msgstr "Rechtwinklig zur Kante"
 
 #: src/palette/registry.ts
 msgid "perspective"
@@ -12052,6 +12060,10 @@ msgstr "Glätten: 3"
 #: src/palette/curveEntries.ts
 msgid "Smooth: Off"
 msgstr "Glätten: Aus"
+
+#: src/viewport/Viewport.tsx
+msgid "Snaps parallel to the magenta reference edge — rest on another edge for a second to replace it."
+msgstr "Rastet parallel zur magentafarbenen Referenzkante ein – verweilen Sie eine Sekunde auf einer anderen Kante, um sie zu ersetzen."
 
 #: src/palette/curveEntries.ts
 msgid "soften"

@@ -6,6 +6,7 @@
 import type * as THREE from 'three'
 import type { Ray } from '../viewport/math'
 import type { NodeRef, SelItem } from '../panels/treeModel'
+import type { ReferenceEdge, ReferenceEdgeGesture } from './referenceEdge'
 
 /**
  * The single editing-context channel (component-edit-parity.md phase A1):
@@ -166,8 +167,8 @@ export interface SnapConstraint {
   /**
    * Lock the snap to a line through `anchor` along this direction (the
    * kernel normalizes it). When both `lockAxis` and `lockDirection` are set,
-   * `lockDirection` wins. No first-party tool sets it yet; plugin tools are
-   * its consumers.
+   * `lockDirection` wins. Move sets it for Shift held on a reference
+   * edge's parallel line (`referenceEdge.ts`); plugin tools use it too.
    */
   lockDirection?: [number, number, number]
   constraintPlane?: { point: [number, number, number]; normal: [number, number, number] }
@@ -438,6 +439,24 @@ export interface Tool {
    * don't need it may omit the parameter.
    */
   snapConstraint?(ray?: Ray): SnapConstraint | null
+
+  /**
+   * (optional) The reference edge (`referenceEdge.ts`): non-null while a
+   * gesture is under way that can snap parallel to an edge the cursor rests
+   * on for a second. With an `anchor`, the Viewport offers the cursor the
+   * line through it along the edge (Move); without one the tool snaps on
+   * its own from `setReferenceEdge` (Rotate's angle, the draw tools).
+   */
+  referenceEdgeGesture?(): ReferenceEdgeGesture | null
+
+  /** (optional) Whether the gesture under way can ever snap to an edge running
+   *  along `dir`; an edge it cannot is neither caught nor shown. Absent: it
+   *  can. */
+  canSnapToEdge?(dir: [number, number, number]): boolean
+
+  /** (optional) The reference edge caught during the gesture, or null when
+   *  it is dropped (the gesture ended, or none is caught yet). */
+  setReferenceEdge?(ref: ReferenceEdge | null): void
 
   /**
    * (optional) When true the tool is capturing raw keyboard input (e.g. VCB

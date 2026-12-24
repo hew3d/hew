@@ -928,6 +928,22 @@ below.
   answer (plane, ground, on-face, on-axis); a real point or edge wins.
   The cue is a dashed line from the foot, a dot at the foot, and a tie
   from an off-plane point to its foot; the chip reads "From Point"
+- Reference edge: during a gesture, an edge the cursor rests on for a
+  second becomes the one reference line, drawn magenta until the gesture
+  ends; resting on another replaces it. Move and its copies snap to the
+  line through the base point along it (chip "Parallel to Edge"; Shift
+  there locks the move to it through `SnapConstraint.lockDirection`, and a
+  lock seen end-on is shown blocked like any other; under an arrow or
+  Shift lock no parallel line is offered), Rotate's sweep snaps where the
+  turned arm runs parallel to it within 3° ahead of the 15° steps, and
+  Line, Rectangle, Circle, Polygon and Arc get a line along it and one
+  square to it through the point they draw from (chips "Parallel to
+  Edge", "Perpendicular to Edge"), on the ground, on sketch planes and on
+  object faces. Arc takes them for the chord only, and a Rectangle skips a
+  line that would leave it flat. Weak like a reference line: a real point
+  or edge under the cursor wins. App-only
+  (`app/src/tools/referenceEdge.ts`, `referenceLines.ts` `edgeLines`); the
+  kernel's declared `SnapKind::Parallel`/`Perpendicular` stay unused
 - Analytic curve snaps: the exact center, quadrant points, and
   tangent-from-anchor points of drawn circles and arcs, honoring each
   arc's actual angular range
