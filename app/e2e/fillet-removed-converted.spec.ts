@@ -188,7 +188,10 @@ test('Fillet: resizing round 3 to 1 says it also removes the chamfer, notes it a
   await page.waitForTimeout(MULTI_CLICK_MS + 100)
   await moveToWorld(page, handle(3))
   await page.mouse.down()
-  await moveToWorld(page, handle(1))
+  // One move, and the pointer rests: the words are for the size it rests at,
+  // not for the size the move before it had.
+  const rest = await pagePoint(page, handle(1))
+  await page.mouse.move(rest.x, rest.y)
   await expect(page.getByText(PREVIEW_ALSO_REMOVES, { exact: true })).toBeVisible()
   // Nothing is committed while the pointer is down.
   expect(await blends(page, id)).toEqual(built)

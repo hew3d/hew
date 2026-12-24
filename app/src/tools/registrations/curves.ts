@@ -229,6 +229,7 @@ export const filletTool = defineTool({
       // The preview moves on animation frames, outside any pointer event.
       requestRender: () => {
         ctx.reportToolHint()
+        ctx.reportHoverHint()
         ctx.scheduleRender()
       },
       busy: ctx.busy,

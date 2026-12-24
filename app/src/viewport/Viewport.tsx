@@ -8833,6 +8833,11 @@ export default function Viewport({
       sharedShapeEdited: (instance) => { onSharedShapeEditRef.current?.(instance) },
       scheduleRender,
       reportToolHint,
+      reportHoverHint: () => {
+        // Not over a hidden tip (orbit, a press in flight): that one is stale.
+        if (!pointerInsideCanvas || tipHiddenForButton) return
+        publishSnapCues(lastPublishedSnap, toolController.activeTool)
+      },
       toast: handleToast,
       measurement: (text, opts) => { onMeasurementRef.current?.(text, opts) },
       busy: (message, work) => {

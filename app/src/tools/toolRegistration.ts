@@ -57,6 +57,9 @@ export interface ToolContext {
   scheduleRender(): void
   /** Re-poll the status-bar hint for the active tool. */
   reportToolHint(): void
+  /** The tool's words beside the cursor (`Tool.hoverHint`) may have changed
+   *  outside a pointer event: show them at the held pointer. */
+  reportHoverHint(): void
 
   /** Show a toast; `code` is a kernel error code for log capture. */
   toast(message: string, code?: string): void
