@@ -1603,9 +1603,22 @@ pub fn list_rows(
                     });
                 object.insert("dev_problem".to_string(), serde_json::json!(problem));
             }
+            show_folder_path(&mut value);
             Ok(value)
         })
         .collect()
+}
+
+/// A folder row's recorded path as a person reads it
+/// ([`plugin_host::display_path`]); the page only shows it, and the record
+/// keeps the canonical form.
+fn show_folder_path(row: &mut serde_json::Value) {
+    let path = row.pointer_mut("/installed/source/path");
+    if let Some(path) = path {
+        if let Some(text) = path.as_str() {
+            *path = plugin_host::display_path(text).into();
+        }
+    }
 }
 
 /// What would be refused of accepting a marked folder plugin's change. The
@@ -2366,13 +2379,20 @@ pub fn bus_dev(
         shown,
         created_at_ms: now_ms,
     };
-    let answer = DevRequested {
-        id: request.id.clone(),
-        path: request.shown.clone(),
-        expires_at_ms: request.expires_at_ms(),
-    };
+    let answer = as_requested(&request);
     slot.current = Some(request);
     Ok(Some(answer))
+}
+
+/// A waiting request as the windows show it: its path as a person reads it
+/// ([`plugin_host::display_path`]). The request keeps the client's text,
+/// which the start folder check and a repeated ask compare.
+fn as_requested(r: &DevRequest) -> DevRequested {
+    DevRequested {
+        id: r.id.clone(),
+        path: plugin_host::display_path(&r.shown).into_owned(),
+        expires_at_ms: r.expires_at_ms(),
+    }
 }
 
 /// `plugin_dev_request`: the waiting live API request as the page shows it
@@ -2390,13 +2410,7 @@ pub fn dev_request(
     if state.dev() == DevMode::Off {
         return Ok(None);
     }
-    Ok(lock(&state.dev_request)
-        .fresh(now_ms)
-        .map(|r| DevRequested {
-            id: r.id.clone(),
-            path: r.shown.clone(),
-            expires_at_ms: r.expires_at_ms(),
-        }))
+    Ok(lock(&state.dev_request).fresh(now_ms).map(as_requested))
 }
 
 /// `plugin_dev_request_dismiss {id}`: the person dismissed request `id`.
@@ -2418,11 +2432,7 @@ pub fn dismiss_request(
     let mut slot = lock(&state.dev_request);
     match slot.fresh(now_ms) {
         Some(waiting) if waiting.id != id => {
-            let shown = DevRequested {
-                id: waiting.id.clone(),
-                path: waiting.shown.clone(),
-                expires_at_ms: waiting.expires_at_ms(),
-            };
+            let shown = as_requested(waiting);
             drop(slot);
             ui.dev_request(Some(shown));
         }
@@ -6865,6 +6875,30 @@ mod tests {
         uninstall("main", &state, DEV, &yes).unwrap();
         assert!(!state.watch.is_running());
         state.watch.shutdown();
+    }
+
+    #[test]
+    fn a_request_shows_a_windows_path_without_its_prefix() {
+        let (_temp, state) = setup("request-unc");
+        let ui = Stub::answering(true);
+        host_present("main", &state, true, &ui).unwrap();
+        let params = serde_json::json!({ "path": r"\\?\UNC\server\share\plugin" });
+        let asked = bus_dev(&state, &params, NOW, &|_: &str| true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(asked.path, r"\\server\share\plugin");
+        assert_eq!(
+            dev_request("main", &state, NOW).unwrap(),
+            Some(asked.clone())
+        );
+        // A dismissal of another request tells the windows what waits.
+        dismiss_request("main", &state, &"0".repeat(32), NOW, &ui).unwrap();
+        assert_eq!(ui.requests.borrow().last(), Some(&Some(asked)));
+        // The same folder asked again is still the one waiting.
+        assert_eq!(
+            bus_dev(&state, &params, NOW + 1, &|_: &str| true).unwrap(),
+            None
+        );
     }
 
     /// A request waiting for a folder, with its folder made.

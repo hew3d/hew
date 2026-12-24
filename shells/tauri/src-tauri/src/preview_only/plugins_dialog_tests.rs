@@ -151,6 +151,8 @@ fn assert_pseudo(asked: &Asked, values: &[String]) {
             "the {what} is not a line of dialog.pseudo-LOCALE.json: {label}"
         );
     }
+    // Windows' canonical form of a folder is not for a person to read.
+    assert!(!asked.body.contains(r"\\?\"), "{}", asked.body);
     for line in without(&asked.body, values).lines() {
         assert!(
             !line.chars().any(|c| c.is_ascii_alphabetic()),

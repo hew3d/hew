@@ -9,6 +9,7 @@
 
 use crate::installed::{InstallSource, Installed};
 use plugin_manifest::{Activation, LocalizableString, Manifest, PermissionName};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// The longest plugin name the payload carries, in characters.
@@ -493,6 +494,27 @@ pub fn value_line(text: &str, max_chars: usize) -> String {
     out
 }
 
+/// A canonical path as a person reads it. Windows answers
+/// canonicalization in its verbatim form, `\\?\C:\...` or
+/// `\\?\UNC\server\share\...`: those two lose the prefix. Every other
+/// text, other verbatim forms (a volume GUID, say) included, is unchanged.
+/// For display only: a record keeps the canonical form (the store's root
+/// check compares it).
+pub fn display_path(path: &str) -> Cow<'_, str> {
+    let Some(rest) = path.strip_prefix(r"\\?\") else {
+        return Cow::Borrowed(path);
+    };
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Cow::Owned(format!(r"\\{share}"));
+    }
+    match rest.as_bytes() {
+        [drive, b':'] | [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic() => {
+            Cow::Borrowed(rest)
+        }
+        _ => Cow::Borrowed(path),
+    }
+}
+
 /// The plugin's id as the second line of a native confirmation, after the
 /// name: Hew's own line, so a name the plugin chose cannot pass for an id.
 fn id_line(words: &dyn Words, id: &str) -> String {
@@ -673,7 +695,7 @@ fn cleaned_source(source: &InstallSource) -> InstallSource {
         },
         // A path keeps both ends: the folder's own name is at the end.
         InstallSource::Dir { path } => InstallSource::Dir {
-            path: value_line(path, MAX_SOURCE_CHARS),
+            path: value_line(&display_path(path), MAX_SOURCE_CHARS),
         },
         other => other.clone(),
     }

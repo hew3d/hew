@@ -391,9 +391,20 @@ pub(crate) fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, InstallErr
 /// path that still exists as a folder (`folder_missing` otherwise), is not
 /// itself a symbolic link, and canonicalizes to exactly itself, so no
 /// folder on the way to it has become a link either
-/// (`package_path_invalid`). Answers the root to read under.
+/// (`package_path_invalid`). A folder renamed while it is being resolved is
+/// `folder_missing` too. Answers the root to read under.
 pub fn checked_root(recorded: &Path) -> Result<PathBuf, InstallError> {
-    let shown = || recorded.display().to_string();
+    checked_root_with(recorded, &|p| std::fs::canonicalize(p))
+}
+
+type Canonicalize<'a> = dyn Fn(&Path) -> std::io::Result<PathBuf> + 'a;
+
+/// [`checked_root`], resolving through `canonicalize`.
+fn checked_root_with(
+    recorded: &Path,
+    canonicalize: &Canonicalize<'_>,
+) -> Result<PathBuf, InstallError> {
+    let shown = || shown_path(recorded);
     if !recorded.is_absolute() {
         return Err(InstallError::PackagePathInvalid(shown()));
     }
@@ -405,23 +416,32 @@ pub fn checked_root(recorded: &Path) -> Result<PathBuf, InstallError> {
     if !meta.is_dir() {
         return Err(InstallError::FolderMissing(shown()));
     }
-    let canonical =
-        std::fs::canonicalize(recorded).map_err(|_| InstallError::FolderMissing(shown()))?;
+    let canonical = canonicalize(recorded).map_err(|_| InstallError::FolderMissing(shown()))?;
     if canonical != recorded {
+        // Windows names a folder from an open handle, so one renamed since
+        // it was looked at answers with its new name.
+        if std::fs::symlink_metadata(recorded).is_err() {
+            return Err(InstallError::FolderMissing(shown()));
+        }
         return Err(InstallError::PackagePathInvalid(shown()));
     }
     Ok(canonical)
+}
+
+/// `path` as the text of a refusal shows it ([`crate::display_path`]).
+fn shown_path(path: &Path) -> String {
+    crate::display_path(&path.display().to_string()).into_owned()
 }
 
 /// The root of a folder the person just picked: not a link itself, a
 /// folder, and then canonical.
 fn picked_root(path: &Path) -> Result<PathBuf, InstallError> {
     let meta = std::fs::symlink_metadata(path)
-        .map_err(|_| InstallError::FolderMissing(path.display().to_string()))?;
+        .map_err(|_| InstallError::FolderMissing(shown_path(path)))?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err(InstallError::PackagePathInvalid(path.display().to_string()));
+        return Err(InstallError::PackagePathInvalid(shown_path(path)));
     }
-    std::fs::canonicalize(path).map_err(|_| InstallError::FolderMissing(path.display().to_string()))
+    std::fs::canonicalize(path).map_err(|_| InstallError::FolderMissing(shown_path(path)))
 }
 
 /// Whether `rel` is a regular file under the folder `recorded`, by names
@@ -615,7 +635,16 @@ pub fn folder_snapshot_until(
     recorded: &Path,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<Option<FolderSnapshot>, InstallError> {
-    let root = checked_root(recorded)?;
+    folder_snapshot_with(recorded, keep_going, &|p| std::fs::canonicalize(p))
+}
+
+/// [`folder_snapshot_until`], resolving through `canonicalize`.
+fn folder_snapshot_with(
+    recorded: &Path,
+    keep_going: &dyn Fn() -> bool,
+    canonicalize: &Canonicalize<'_>,
+) -> Result<Option<FolderSnapshot>, InstallError> {
+    let root = checked_root_with(recorded, canonicalize)?;
     let mut out = BTreeMap::new();
     let mut total = 0u64;
     let mut pending = vec![(root.clone(), String::new())];
@@ -624,16 +653,21 @@ pub fn folder_snapshot_until(
         // it or below it: that is a folder that is gone, like a root that
         // cannot be listed, not a path that points elsewhere.
         let root_gone = || dir == root || std::fs::symlink_metadata(&root).is_err();
-        match std::fs::canonicalize(&dir) {
+        match canonicalize(&dir) {
             Ok(now) if now == dir => {}
             Err(_) if root_gone() => {
-                return Err(InstallError::FolderMissing(recorded.display().to_string()));
+                return Err(InstallError::FolderMissing(shown_path(recorded)));
+            }
+            // The root renamed during the walk, answering with its new
+            // name (see [`checked_root`]).
+            Ok(_) if std::fs::symlink_metadata(&root).is_err() => {
+                return Err(InstallError::FolderMissing(shown_path(recorded)));
             }
             _ => return Err(InstallError::PackagePathInvalid(prefix)),
         }
         let listing = std::fs::read_dir(&dir).map_err(|_| {
             if root_gone() {
-                InstallError::FolderMissing(recorded.display().to_string())
+                InstallError::FolderMissing(shown_path(recorded))
             } else {
                 InstallError::PackagePathInvalid(prefix.clone())
             }
@@ -2359,6 +2393,36 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Windows names a folder from an open handle, so a folder renamed
+    /// while it is being resolved answers with its new name. That is a
+    /// folder that is gone, not a path that points elsewhere. `after` is
+    /// how many resolutions answer before the rename: 0 lands it in the
+    /// root's check, 1 in the walk.
+    #[test]
+    fn a_folder_renamed_while_it_is_resolved_is_missing() {
+        for after in [0, 1] {
+            let scratch = Scratch::new(&format!("renamed-{after}"));
+            let base = std::fs::canonicalize(&scratch.0).unwrap();
+            let folder = base.join("src");
+            let moved = base.join("moved");
+            std::fs::create_dir(&folder).unwrap();
+            let calls = std::cell::Cell::new(0);
+            let renaming = |p: &Path| {
+                let n = calls.replace(calls.get() + 1);
+                if n == after {
+                    std::fs::rename(&folder, &moved).unwrap();
+                    return Ok(moved.clone());
+                }
+                std::fs::canonicalize(p)
+            };
+            let got = folder_snapshot_with(&folder, &|| true, &renaming);
+            assert!(
+                matches!(got, Err(InstallError::FolderMissing(_))),
+                "after {after}: {got:?}"
+            );
         }
     }
 

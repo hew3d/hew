@@ -1089,3 +1089,48 @@ fn an_update_says_whether_the_window_is_the_plugins_first() {
     assert_eq!(newly(&windowed, &manifest(old)), json!(false));
     assert_eq!(newly(&manifest(json!({})), &windowless), json!(false));
 }
+
+#[test]
+fn a_windows_canonical_path_is_shown_without_its_prefix() {
+    use plugin_host::display_path;
+    for (canonical, shown) in [
+        (r"\\?\C:\Users\me\plugin", r"C:\Users\me\plugin"),
+        (r"\\?\d:\", r"d:\"),
+        (r"\\?\C:", "C:"),
+        (r"\\?\UNC\server\share\plugin", r"\\server\share\plugin"),
+    ] {
+        assert_eq!(display_path(canonical), shown, "{canonical}");
+    }
+    for same in [
+        r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\plugin",
+        r"\\?\GLOBALROOT\Device\x",
+        r"\\?\C:relative",
+        r"\\.\C:\x",
+        r"\\server\share",
+        r"C:\Users\me",
+        "/home/me/plugin",
+        "",
+    ] {
+        assert_eq!(display_path(same), same);
+    }
+}
+
+#[test]
+fn a_developer_folder_reads_without_the_windows_prefix() {
+    let manifest = manifest(json!({}));
+    let source = InstallSource::Dir {
+        path: r"\\?\C:\Users\me\plugin".into(),
+    };
+    let c = consent(&manifest, &source, None, None, None);
+    assert_eq!(
+        c.source,
+        InstallSource::Dir {
+            path: r"C:\Users\me\plugin".into()
+        }
+    );
+    assert!(
+        consent_summary(&c).contains("Developer folder:\nC:\\Users\\me\\plugin\n"),
+        "{}",
+        consent_summary(&c)
+    );
+}
