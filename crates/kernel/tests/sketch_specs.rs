@@ -2592,3 +2592,416 @@ fn a_refused_segment_stops_the_bulk_add_with_its_refusal() {
     assert_eq!(err, SketchError::PointOffPlane { which: 1 });
     assert_eq!(counts(&s), (2, 1, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Move on selected lines: the lines meeting them stretch
+// (`Sketch::move_edges_stretching`)
+// ---------------------------------------------------------------------------
+
+fn edge_xy(s: &Sketch, a: (f64, f64), b: (f64, f64)) -> kernel::SketchEdgeId {
+    let (va, vb) = (vertex_xy(s, a.0, a.1), vertex_xy(s, b.0, b.1));
+    s.edges()
+        .iter()
+        .find(|(_, e)| (e.from == va && e.to == vb) || (e.from == vb && e.to == va))
+        .map(|(id, _)| id)
+        .unwrap_or_else(|| panic!("no edge {a:?}–{b:?}"))
+}
+
+const NOTHING_PINNED: &dyn Fn(Point3) -> bool = &|_| false;
+
+#[test]
+fn moving_a_rectangles_side_stretches_its_neighbours_into_a_trapezoid() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 4.0, 2.0);
+    let top = edge_xy(&s, (0.0, 2.0), (4.0, 2.0));
+    s.move_edges_stretching(&[top], &translate(1.0, 1.0), NOTHING_PINNED)
+        .unwrap();
+
+    let mut drawn = xy_sketch();
+    for (a, b) in [
+        ((0.0, 0.0), (4.0, 0.0)),
+        ((4.0, 0.0), (5.0, 3.0)),
+        ((5.0, 3.0), (1.0, 3.0)),
+        ((1.0, 3.0), (0.0, 0.0)),
+    ] {
+        drawn.add_segment(pt(a.0, a.1), pt(b.0, b.1)).unwrap();
+    }
+    assert_eq!(edge_set(&s), edge_set(&drawn));
+    assert!(
+        regions_eq(&s, &drawn),
+        "the face follows: one trapezoid region"
+    );
+    assert_eq!(s.regions().len(), 1);
+}
+
+#[test]
+fn a_whole_shape_moved_this_way_just_moves() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 2.0, 2.0);
+    let all: Vec<_> = s.edges().keys().collect();
+    s.move_edges_stretching(&all, &translate(5.0, 0.0), NOTHING_PINNED)
+        .unwrap();
+    let mut drawn = xy_sketch();
+    draw_rect_into(&mut drawn, 5.0, 0.0, 7.0, 2.0);
+    assert_eq!(edge_set(&s), edge_set(&drawn));
+    assert!(regions_eq(&s, &drawn));
+}
+
+#[test]
+fn a_neighbour_stretched_to_nothing_goes_and_its_ends_weld() {
+    // A step: (0,0)–(2,0)–(2,1)–(3,1).
+    let mut s = xy_sketch();
+    s.add_segment(pt(0.0, 0.0), pt(2.0, 0.0)).unwrap();
+    s.add_segment(pt(2.0, 0.0), pt(2.0, 1.0)).unwrap();
+    s.add_segment(pt(2.0, 1.0), pt(3.0, 1.0)).unwrap();
+    // Move the last line down onto the base's end: the upright shrinks to
+    // nothing and goes; the moved line now starts at (2,0).
+    let tail = edge_xy(&s, (2.0, 1.0), (3.0, 1.0));
+    s.move_edges_stretching(&[tail], &translate(0.0, -1.0), NOTHING_PINNED)
+        .unwrap();
+    let mut drawn = xy_sketch();
+    drawn.add_segment(pt(0.0, 0.0), pt(2.0, 0.0)).unwrap();
+    drawn.add_segment(pt(2.0, 0.0), pt(3.0, 0.0)).unwrap();
+    assert_eq!(
+        edge_set(&s),
+        edge_set(&drawn),
+        "no zero-length line is left"
+    );
+    assert_eq!(s.vertices().len(), 3, "the ends welded at (2, 0)");
+}
+
+#[test]
+fn a_pinned_corner_stays_and_its_lines_do_not_stretch() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 4.0, 2.0);
+    let top = edge_xy(&s, (0.0, 2.0), (4.0, 2.0));
+    // (4,2) is pinned (as a solid's boundary corner would be): the top line
+    // leaves it, and the right side keeps its end there.
+    let pinned = |p: Point3| p.approx_eq(pt(4.0, 2.0), tol::POINT_MERGE);
+    s.move_edges_stretching(&[top], &translate(0.0, 1.0), &pinned)
+        .unwrap();
+    let mut drawn = xy_sketch();
+    for (a, b) in [
+        ((0.0, 0.0), (4.0, 0.0)),
+        ((4.0, 0.0), (4.0, 2.0)),
+        ((0.0, 0.0), (0.0, 3.0)),
+        ((0.0, 3.0), (4.0, 3.0)),
+    ] {
+        drawn.add_segment(pt(a.0, a.1), pt(b.0, b.1)).unwrap();
+    }
+    assert_eq!(edge_set(&s), edge_set(&drawn));
+}
+
+#[test]
+fn stretching_refuses_a_stale_edge_and_leaves_the_sketch_alone() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 1.0, 1.0);
+    let e = edge_xy(&s, (0.0, 1.0), (1.0, 1.0));
+    let before = edge_set(&s);
+    let mut other = s.clone();
+    other.remove_edge(e).unwrap();
+    assert_eq!(
+        other.move_edges_stretching(&[e], &translate(1.0, 0.0), NOTHING_PINNED),
+        Err(SketchError::UnknownEdge)
+    );
+    assert_eq!(edge_set(&s), before);
+}
+
+proptest! {
+    /// Any rectangle side moved anywhere in the plane keeps the shape
+    /// joined: the far corners stay, and the moved side lands where it was
+    /// sent.
+    #[test]
+    fn a_moved_side_keeps_the_far_corners(dx in -3.0f64..3.0, dy in 0.5f64..3.0) {
+        let mut s = xy_sketch();
+        draw_rect_into(&mut s, 0.0, 0.0, 4.0, 2.0);
+        let top = edge_xy(&s, (0.0, 2.0), (4.0, 2.0));
+        s.move_edges_stretching(&[top], &translate(dx, dy), NOTHING_PINNED).unwrap();
+        for (x, y) in [(0.0, 0.0), (4.0, 0.0), (dx, 2.0 + dy), (4.0 + dx, 2.0 + dy)] {
+            let _ = vertex_xy(&s, x, y);
+        }
+        prop_assert_eq!(s.regions().len(), 1);
+    }
+}
+
+/// A loop with no face stays one when its sides are stretched: it is the
+/// same loop reshaped, not one drawn.
+#[test]
+fn stretching_a_faceless_loops_side_leaves_it_faceless() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 4.0, 2.0);
+    s.make_regions_faceless();
+    let top = edge_xy(&s, (0.0, 2.0), (4.0, 2.0));
+    s.move_edges_stretching(&[top], &translate(1.0, 1.0), NOTHING_PINNED)
+        .unwrap();
+    assert_eq!(s.regions().len(), 1);
+    assert!(s.regions().values().all(|r| r.faceless));
+}
+
+#[test]
+fn stretching_a_window_holes_side_leaves_the_window_open() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 6.0, 6.0);
+    draw_rect_into(&mut s, 2.0, 2.0, 4.0, 4.0);
+    let window = s
+        .regions()
+        .iter()
+        .find(|(_, r)| r.holes.is_empty())
+        .map(|(id, _)| id)
+        .unwrap();
+    s.set_region_faceless(window, true).unwrap();
+    let top = edge_xy(&s, (2.0, 4.0), (4.0, 4.0));
+    s.move_edges_stretching(&[top], &translate(0.0, 1.0), NOTHING_PINNED)
+        .unwrap();
+    assert_eq!(s.regions().len(), 2);
+    for r in s.regions().values() {
+        assert_eq!(r.faceless, r.holes.is_empty(), "only the window is open");
+    }
+}
+
+/// Two loops sharing a side, one with a face and one without: moving the
+/// shared side leaves each as it was.
+#[test]
+fn stretching_a_side_shared_with_a_faceless_loop_keeps_both_as_they_were() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 2.0, 2.0);
+    draw_rect_into(&mut s, 2.0, 0.0, 4.0, 2.0);
+    let right_of_two = |s: &Sketch, r: &kernel::SketchRegion| {
+        r.outer.iter().any(|&v| s.vertices()[v].position.x > 3.0)
+    };
+    let right = s
+        .regions()
+        .iter()
+        .find(|(_, r)| right_of_two(&s, r))
+        .map(|(id, _)| id)
+        .unwrap();
+    s.set_region_faceless(right, true).unwrap();
+    let shared = edge_xy(&s, (2.0, 0.0), (2.0, 2.0));
+    s.move_edges_stretching(&[shared], &translate(0.5, 0.0), NOTHING_PINNED)
+        .unwrap();
+    assert_eq!(s.regions().len(), 2);
+    for r in s.regions().values() {
+        assert_eq!(r.faceless, right_of_two(&s, r));
+    }
+}
+
+#[test]
+fn a_faceless_loops_corner_collapsed_onto_its_neighbour_stays_faceless() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 4.0, 2.0);
+    s.make_regions_faceless();
+    let corner = vertex_xy(&s, 4.0, 2.0);
+    s.move_vertex_stretching(corner, pt(0.0, 2.0), NOTHING_FIXED)
+        .unwrap();
+    assert_eq!(s.regions().len(), 1);
+    assert!(s.regions().values().all(|r| r.faceless));
+}
+
+#[test]
+fn a_faceless_loops_corner_dragged_keeps_it_faceless() {
+    // Both of the corner drag's paths: arranged, and redrawn around a
+    // fixed edge.
+    let base = |a: Point3, b: Point3| a.y.abs() < tol::POINT_MERGE && b.y.abs() < tol::POINT_MERGE;
+    for fixed in [NOTHING_FIXED, &base] {
+        for to in [pt(5.0, 3.0), pt(4.0, 0.0), pt(-1.0, 1.0)] {
+            let mut s = xy_sketch();
+            draw_rect_into(&mut s, 0.0, 0.0, 4.0, 2.0);
+            s.make_regions_faceless();
+            let corner = vertex_xy(&s, 4.0, 2.0);
+            s.move_vertex_stretching(corner, to, fixed).unwrap();
+            assert!(
+                s.regions().values().all(|r| r.faceless),
+                "corner to {to:?} brought a face back"
+            );
+        }
+    }
+}
+
+// A corner drag that always lands (`Sketch::move_vertex_stretching`)
+
+const NOTHING_FIXED: &dyn Fn(Point3, Point3) -> bool = &|_, _| false;
+
+#[test]
+fn a_corner_dragged_onto_its_neighbour_welds_the_two() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 4.0, 2.0);
+    let corner = vertex_xy(&s, 4.0, 2.0);
+    assert_eq!(
+        s.clone().move_vertex_arranging(corner, pt(0.0, 2.0)),
+        Err(SketchError::DegenerateSegment),
+        "the plain drag refuses"
+    );
+    s.move_vertex_stretching(corner, pt(0.0, 2.0), NOTHING_FIXED)
+        .unwrap();
+    let mut drawn = xy_sketch();
+    for (a, b) in [
+        ((0.0, 0.0), (4.0, 0.0)),
+        ((4.0, 0.0), (0.0, 2.0)),
+        ((0.0, 2.0), (0.0, 0.0)),
+    ] {
+        drawn.add_segment(pt(a.0, a.1), pt(b.0, b.1)).unwrap();
+    }
+    assert_eq!(edge_set(&s), edge_set(&drawn));
+    assert!(regions_eq(&s, &drawn));
+}
+
+#[test]
+fn a_fixed_edge_at_the_dragged_corner_stays() {
+    let mut s = xy_sketch();
+    s.add_segment(pt(0.0, 0.0), pt(2.0, 0.0)).unwrap();
+    s.add_segment(pt(2.0, 0.0), pt(2.0, 1.0)).unwrap();
+    let corner = vertex_xy(&s, 2.0, 0.0);
+    let base = |a: Point3, b: Point3| a.y.abs() < tol::POINT_MERGE && b.y.abs() < tol::POINT_MERGE;
+    s.move_vertex_stretching(corner, pt(3.0, 0.5), &base)
+        .unwrap();
+    let mut drawn = xy_sketch();
+    drawn.add_segment(pt(0.0, 0.0), pt(2.0, 0.0)).unwrap();
+    drawn.add_segment(pt(3.0, 0.5), pt(2.0, 1.0)).unwrap();
+    assert_eq!(edge_set(&s), edge_set(&drawn));
+}
+
+#[test]
+fn a_corner_dragged_off_the_plane_is_refused_and_nothing_changes() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 1.0, 1.0);
+    let before = edge_set(&s);
+    let corner = vertex_xy(&s, 1.0, 1.0);
+    assert_eq!(
+        s.move_vertex_stretching(corner, Point3::new(1.0, 1.0, 1.0), NOTHING_FIXED),
+        Err(SketchError::PointOffPlane { which: 0 })
+    );
+    assert_eq!(edge_set(&s), before);
+}
+
+#[test]
+fn a_held_corner_dragged_away_leaves_an_unrelated_faceless_loop_bare() {
+    let mut s = Sketch::on_plane(
+        Plane::from_point_normal(Point3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0)).unwrap(),
+    );
+    let p = |x: f64, y: f64| Point3::new(x, y, 1.0);
+    let ring = |s: &mut Sketch, c: [Point3; 4]| {
+        for i in 0..4 {
+            s.add_segment(c[i], c[(i + 1) % 4]).unwrap();
+        }
+    };
+    ring(
+        &mut s,
+        [p(-1.1, -1.1), p(-0.9, -1.1), p(-0.9, -0.9), p(-1.1, -0.9)],
+    );
+    s.make_regions_faceless();
+    ring(&mut s, [p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]);
+    s.add_segment(p(0.0, 0.0), p(-1.0, -3.0)).unwrap();
+    let corner = s
+        .vertices()
+        .iter()
+        .find(|(_, v)| v.position.approx_eq(p(0.0, 0.0), tol::POINT_MERGE))
+        .map(|(id, _)| id)
+        .unwrap();
+    let on_solid = |q: Point3| (0.0..=1.0).contains(&q.x) && (0.0..=1.0).contains(&q.y);
+    let fixed = |a: Point3, b: Point3| on_solid(a) && on_solid(b);
+    s.move_vertex_stretching(corner, p(-3.0, -3.0), &fixed)
+        .unwrap();
+    assert_eq!(s.regions().values().filter(|r| r.faceless).count(), 1);
+}
+
+// A landing within the making tolerance of the plane lands on the plane.
+
+fn assert_on_plane(s: &Sketch) {
+    for v in s.vertices().values() {
+        assert_eq!(v.position.z, 0.0, "{:?} left the plane", v.position);
+    }
+}
+
+#[test]
+fn a_corner_dragged_a_hair_off_the_plane_lands_on_it() {
+    for dz in [1e-6, -1e-6] {
+        let mut s = xy_sketch();
+        draw_rect_into(&mut s, 0.0, 0.0, 1.0, 1.0);
+        let corner = vertex_xy(&s, 1.0, 1.0);
+        s.move_vertex_stretching(corner, Point3::new(2.0, 2.0, dz), NOTHING_FIXED)
+            .unwrap();
+        assert_on_plane(&s);
+        vertex_xy(&s, 2.0, 2.0);
+    }
+}
+
+#[test]
+fn edges_moved_a_hair_off_the_plane_land_on_it() {
+    let lift = Transform::translation(Vec3::new(0.0, 1.0, 1e-6));
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, 0.0, 0.0, 1.0, 1.0);
+    let a = vertex_xy(&s, 1.0, 1.0);
+    let b = vertex_xy(&s, 0.0, 1.0);
+    let top: Vec<_> = s
+        .edges()
+        .iter()
+        .filter(|(_, e)| [e.from, e.to] == [a, b] || [e.from, e.to] == [b, a])
+        .map(|(id, _)| id)
+        .collect();
+
+    let mut stretched = s.clone();
+    stretched
+        .move_edges_stretching(&top, &lift, NOTHING_PINNED)
+        .unwrap();
+    assert_on_plane(&stretched);
+    vertex_xy(&stretched, 1.0, 2.0);
+    assert_eq!(stretched.regions().len(), 1);
+
+    let mut moved = s.clone();
+    moved.apply_transform_edges(&top, &lift).unwrap();
+    assert_on_plane(&moved);
+
+    let mut copied = s.clone();
+    copied.copy_edges_transformed(&top, &lift).unwrap();
+    assert_on_plane(&copied);
+
+    let far = Transform::translation(Vec3::new(0.0, 1.0, 2e-5));
+    assert_eq!(
+        s.move_edges_stretching(&top, &far, NOTHING_PINNED),
+        Err(SketchError::PointOffPlane { which: 0 })
+    );
+}
+
+/// A solid's top face `[0,1]²` and a triangle outside it sharing its corner at
+/// the origin; returns the triangle's three edges.
+fn draw_triangle_at_a_solid_corner(s: &mut Sketch) -> Vec<kernel::SketchEdgeId> {
+    let tri = [pt(0.0, 0.0), pt(-1.0, 0.0), pt(0.0, -1.0)];
+    let earlier: Vec<_> = s.edges().keys().collect();
+    for i in 0..3 {
+        s.add_segment(tri[i], tri[(i + 1) % 3]).unwrap();
+    }
+    let edges = s.edges().keys().filter(|e| !earlier.contains(e)).collect();
+    draw_rect_into(s, 0.0, 0.0, 1.0, 1.0);
+    edges
+}
+
+fn on_the_solid(q: Point3) -> bool {
+    (0.0..=1.0).contains(&q.x) && (0.0..=1.0).contains(&q.y)
+}
+
+#[test]
+fn a_loop_moved_off_a_pinned_corner_stays_bare() {
+    let mut s = xy_sketch();
+    let edges = draw_triangle_at_a_solid_corner(&mut s);
+    s.make_regions_faceless();
+    s.move_edges_stretching(&edges, &translate(-4.0, 3.0), &on_the_solid)
+        .unwrap();
+    // The triangle where it landed, and no other loop without a face.
+    let bare: Vec<_> = s.regions().values().filter(|r| r.faceless).collect();
+    assert!(
+        bare.iter()
+            .any(|r| r.outer.iter().all(|&v| s.vertices()[v].position.x < -3.0)),
+        "the moved triangle gained a face"
+    );
+}
+
+#[test]
+fn a_loop_moved_off_a_pinned_corner_leaves_an_unrelated_faceless_loop_bare() {
+    let mut s = xy_sketch();
+    draw_rect_into(&mut s, -2.6, -0.4, -2.4, -0.2);
+    s.make_regions_faceless();
+    let edges = draw_triangle_at_a_solid_corner(&mut s);
+    s.move_edges_stretching(&edges, &translate(-4.0, 0.0), &on_the_solid)
+        .unwrap();
+    assert_eq!(s.regions().values().filter(|r| r.faceless).count(), 1);
+}

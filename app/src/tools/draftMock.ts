@@ -89,6 +89,10 @@ export function draftMock(opts: DraftMockOpts = {}) {
       if (open === null || open.handle !== d) throw new Error('StaleDraft: no such draft')
       log.moves.push([[x, y, z], [tx, ty, tz]])
     }),
+    draft_stretch_vertex: vi.fn((d: bigint, x: number, y: number, z: number, tx: number, ty: number, tz: number) => {
+      if (open === null || open.handle !== d) throw new Error('StaleDraft: no such draft')
+      log.moves.push([[x, y, z], [tx, ty, tz]])
+    }),
     draft_add_segment: vi.fn((d: bigint, ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       if (open === null || open.handle !== d) throw new Error('StaleDraft: no such draft')
       const n = segmentCount++

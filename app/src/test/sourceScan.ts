@@ -208,6 +208,7 @@ export const APP_ERROR_CODES = [
   'InvalidSelection',
   'LockEndOn',
   'NestedComponentInContext',
+  'NotInPlane',
   'RegionNotPushable',
   'RegionSliver',
   'RetypeEnded',

@@ -2993,6 +2993,10 @@ msgstr "Klicken Sie auf den Mittelpunkt des Kreises – auf der Bodenebene oder 
 msgid "Click the destination — type an exact distance, arrow keys lock an axis, tap {COPY_MODIFIER_LABEL} to place a copy."
 msgstr "Klicken Sie auf das Ziel – geben Sie einen genauen Abstand ein, Pfeiltasten sperren eine Achse, {COPY_MODIFIER_LABEL} drücken setzt eine Kopie."
 
+#: src/tools/MoveTool.ts
+msgid "Click the destination — type an exact distance, arrow keys lock an axis."
+msgstr "Klicken Sie auf das Ziel – geben Sie einen genauen Abstand ein, Pfeiltasten sperren eine Achse."
+
 #: src/tools/RectangleTool.ts
 msgid "Click the first corner — on the ground plane or any face or sketch."
 msgstr "Klicken Sie auf die erste Ecke – auf der Bodenebene oder einer beliebigen Fläche oder Skizze."
@@ -3092,6 +3096,10 @@ msgstr "Klicken, um vom Kreuzungspunkt aus zu messen."
 #: src/tools/TapeMeasureTool.ts
 msgid "Click to measure from where the edge meets the face."
 msgstr "Klicken, um von der Stelle aus zu messen, an der die Kante auf die Fläche trifft."
+
+#: src/tools/MoveTool.ts
+msgid "Click to pick up this point — its lines follow."
+msgstr "Klicken, um diesen Punkt aufzunehmen – seine Linien folgen."
 
 #: src/tools/TextPlaceTool.ts
 msgid "Click to place — 3D Text places at the top level while editing a component."
@@ -8115,7 +8123,7 @@ msgstr "Bewegen, um den Schnitt zu verschieben, klicken zum Festlegen – oder e
 msgid "Move Up"
 msgstr "Nach oben"
 
-#: src/tools/EditVertexTool.ts
+#: src/tools/vertexDrag.ts
 msgid "Move vertex"
 msgstr "Eckpunkt verschieben"
 

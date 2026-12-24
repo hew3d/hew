@@ -2999,6 +2999,10 @@ msgstr "انقر مركز الدائرة — على المستوى الأرضي 
 msgid "Click the destination — type an exact distance, arrow keys lock an axis, tap {COPY_MODIFIER_LABEL} to place a copy."
 msgstr "انقر الوجهة — اكتب مسافة محددة، ومفاتيح الأسهم تثبت محورا، واضغط {COPY_MODIFIER_LABEL} لوضع نسخة."
 
+#: src/tools/MoveTool.ts
+msgid "Click the destination — type an exact distance, arrow keys lock an axis."
+msgstr "انقر الوجهة — اكتب مسافة محددة، ومفاتيح الأسهم تثبت محورا."
+
 #: src/tools/RectangleTool.ts
 msgid "Click the first corner — on the ground plane or any face or sketch."
 msgstr "انقر الركن الأول — على المستوى الأرضي أو أي وجه أو رسم."
@@ -3098,6 +3102,10 @@ msgstr "انقر للقياس من نقطة التقاطع."
 #: src/tools/TapeMeasureTool.ts
 msgid "Click to measure from where the edge meets the face."
 msgstr "انقر للقياس من موضع التقاء الحافة بالوجه."
+
+#: src/tools/MoveTool.ts
+msgid "Click to pick up this point — its lines follow."
+msgstr ""
 
 #: src/tools/TextPlaceTool.ts
 msgid "Click to place — 3D Text places at the top level while editing a component."
@@ -8131,7 +8139,7 @@ msgstr "حرّك المؤشر لمسح القطع، وانقر لتثبيته �
 msgid "Move Up"
 msgstr "نقل لأعلى"
 
-#: src/tools/EditVertexTool.ts
+#: src/tools/vertexDrag.ts
 msgid "Move vertex"
 msgstr "تحريك الرأس"
 

@@ -22,6 +22,7 @@ import {
   planSketchTransforms,
   buildNodePreview,
   buildSelectionPreview,
+  isTranslationAffine,
 } from './transformSelection'
 import { isSessionGhost } from './transformPreview'
 import { setDraftSolidSelector, surfaceSketchTransformReports } from './draftCommit'
@@ -259,6 +260,23 @@ function makeScene(opts: FakeOpts = {}) {
         }
       }
     }),
+    // Move's path: the fake listing has no neighbouring lines to stretch, so
+    // it moves the listed edges exactly as draft_transform_edges does.
+    draft_stretch_edges: vi.fn((d: bigint, keys: BigUint64Array, affine: Float64Array) => {
+      order.push('stretch_edges')
+      const n = transforms++
+      if (opts.failTransformAt === n) throw new Error('EndpointNotOnBoundary: off the edge')
+      if (opts.noApply) return
+      const ctx = draftCtx.get(d) as string
+      const set = new Set([...keys].map(hex))
+      for (const u of listing[ctx] ?? []) {
+        for (const e of u.edges) {
+          if (!set.has(hex(e.key))) continue
+          e.a = applyAffineToPoint(affine, e.a)
+          e.b = applyAffineToPoint(affine, e.b)
+        }
+      }
+    }),
     draft_copy_edges: vi.fn((d: bigint, keys: BigUint64Array, affine: Float64Array) => {
       order.push('copy_edges')
       const n = copies++
@@ -444,21 +462,38 @@ describe('planSketchTransforms', () => {
 })
 
 describe('commitSelectionTransform', () => {
-  it('a selected draft-edge transforms alone: draft_transform_edges gets exactly its key (no silent no-op)', () => {
+  it('a selected draft-edge moved by Move: draft_stretch_edges gets exactly its key (no silent no-op)', () => {
     const { scene, raw } = makeScene({
       listing: { [CTX]: [chain(40n, [7n, 8n, 9n]), chain(41n, [10n], [0, 5, 0])] },
     })
     commitSelectionTransform(scene, [de(7n)], AFFINE)
     expect(raw.draft_begin_ctx).toHaveBeenCalledTimes(1)
     expect(raw.draft_begin_ctx).toHaveBeenCalledWith(CTX, 'Move')
-    expect(raw.draft_transform_edges).toHaveBeenCalledTimes(1)
-    const [d, keys, affine] = raw.draft_transform_edges.mock.calls[0]
+    expect(raw.draft_stretch_edges).toHaveBeenCalledTimes(1)
+    const [d, keys, affine] = raw.draft_stretch_edges.mock.calls[0]
     expect(d).toBe(1n)
     expect([...keys]).toEqual([7n])
     expect(affine).toBe(AFFINE)
     expect(raw.draft_end).toHaveBeenCalledWith(1n)
     expect(raw.transform_selection).not.toHaveBeenCalled()
     expect(raw.transform_sketch_islands).not.toHaveBeenCalled()
+  })
+
+  it('a selected draft-edge turned in its plane by Rotate moves alone: draft_transform_edges, never the stretch', () => {
+    const { scene, raw } = makeScene({
+      listing: { [CTX]: [chain(40n, [7n, 8n, 9n]), chain(41n, [10n], [0, 5, 0])] },
+    })
+    const quarter = affineToFloat64(rotateAboutPivotAxis(0, 0, 0, 0, 0, 1, Math.PI / 2))
+    commitSelectionTransform(scene, [de(7n)], quarter, null, 'Rotate')
+    expect(raw.draft_stretch_edges).not.toHaveBeenCalled()
+    expect(raw.draft_transform_edges).toHaveBeenCalledTimes(1)
+    expect([...raw.draft_transform_edges.mock.calls[0][1]]).toEqual([7n])
+  })
+
+  it('isTranslationAffine tells a Move from a rotation or a scale', () => {
+    expect(isTranslationAffine(AFFINE)).toBe(true)
+    expect(isTranslationAffine(affineToFloat64(rotateAboutPivotAxis(0, 0, 0, 0, 0, 1, 0.1)))).toBe(false)
+    expect(isTranslationAffine([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0])).toBe(false)
   })
 
   it('commits the units of each context with ONE draft per context', () => {
@@ -472,9 +507,9 @@ describe('commitSelectionTransform', () => {
     expect(raw.draft_begin_ctx).toHaveBeenCalledTimes(2)
     expect(raw.draft_begin_ctx).toHaveBeenNthCalledWith(1, CTX, 'Move')
     expect(raw.draft_begin_ctx).toHaveBeenNthCalledWith(2, CTX_UP, 'Move')
-    expect(raw.draft_transform_edges).toHaveBeenCalledTimes(2)
-    expect([...raw.draft_transform_edges.mock.calls[0][1]]).toEqual([7n, 8n, 9n])
-    expect([...raw.draft_transform_edges.mock.calls[1][1]]).toEqual([30n])
+    expect(raw.draft_stretch_edges).toHaveBeenCalledTimes(2)
+    expect([...raw.draft_stretch_edges.mock.calls[0][1]]).toEqual([7n, 8n, 9n])
+    expect([...raw.draft_stretch_edges.mock.calls[1][1]]).toEqual([30n])
     expect(raw.transform_sketch_islands).not.toHaveBeenCalled()
   })
 
@@ -537,7 +572,7 @@ describe('commitSelectionTransform', () => {
     })
     const after = commitSelectionTransform(scene, [de(7n), di(40n)], AFFINE)
     expect(raw.draft_begin_ctx).toHaveBeenCalledTimes(1)
-    expect([...raw.draft_transform_edges.mock.calls[0][1]]).toEqual([7n])
+    expect([...raw.draft_stretch_edges.mock.calls[0][1]]).toEqual([7n])
     expect(after).toEqual([di(99n)])
   })
 
@@ -677,7 +712,7 @@ describe('commitSelectionTransform', () => {
     })
     expect(() => commitSelectionTransform(scene, [di(50n, CTX_X), di(40n)], AFFINE_UP)).toThrow(/^NotInPlane: /)
     expect(raw.draft_begin_ctx).not.toHaveBeenCalled()
-    expect(raw.draft_transform_edges).not.toHaveBeenCalled()
+    expect(raw.draft_stretch_edges).not.toHaveBeenCalled()
     expect(raw.transform_sketch_islands).not.toHaveBeenCalled()
     expect(raw.transform_selection).not.toHaveBeenCalled()
     expect(raw.scene_undo).not.toHaveBeenCalled()
@@ -697,13 +732,13 @@ describe('commitSelectionTransform', () => {
     expect(raw.transform_sketch_islands).not.toHaveBeenCalled()
     // The same shape moved IN the plane is fine for a face shape.
     commitSelectionTransform(scene, [di(40n)], AFFINE)
-    expect(raw.draft_transform_edges).toHaveBeenCalledTimes(1)
+    expect(raw.draft_stretch_edges).toHaveBeenCalledTimes(1)
   })
 
   it('commits objects and drawn geometry together', () => {
     const { scene, raw } = makeScene({ listing: { [CTX]: [chain(40n, [7n])] } })
     commitSelectionTransform(scene, [{ kind: 'object', id: 9n }, di(40n)], AFFINE)
-    expect([...raw.draft_transform_edges.mock.calls[0][1]]).toEqual([7n])
+    expect([...raw.draft_stretch_edges.mock.calls[0][1]]).toEqual([7n])
     expect(raw.transform_selection).toHaveBeenCalledTimes(1)
     const ids = raw.transform_selection.mock.calls[0][1] as BigUint64Array
     expect([...ids]).toEqual([9n])
@@ -729,7 +764,7 @@ describe('commitSelectionTransform', () => {
       new BigUint64Array([]),
       AFFINE,
     )
-    expect([...raw.draft_transform_edges.mock.calls[0][1]]).toEqual([7n])
+    expect([...raw.draft_stretch_edges.mock.calls[0][1]]).toEqual([7n])
   })
 
   it('skips a stale edge like any pruned handle instead of throwing', () => {
@@ -865,7 +900,7 @@ describe('commitSelectionTransform', () => {
       const { scene, raw } = makeScene({ listing: { [CTX_INST]: [chain(40n, [7n])] } })
       commitSelectionTransform(scene, [di(40n, CTX_INST)], AFFINE, INSTANCE)
       expect(raw.draft_begin_ctx).toHaveBeenCalledWith(CTX_INST, 'Move')
-      expect([...raw.draft_transform_edges.mock.calls[0][1]]).toEqual([7n])
+      expect([...raw.draft_stretch_edges.mock.calls[0][1]]).toEqual([7n])
       expect(raw.transform_def_selection).not.toHaveBeenCalled()
     })
 
@@ -1828,7 +1863,7 @@ describe('duplicateSketchSelection — drawn shapes through draft_copy_edges', (
     expect(raw.draft_begin_ctx).toHaveBeenNthCalledWith(2, CTX_UP, 'Copy')
     expect([...raw.draft_copy_edges.mock.calls[0][1]]).toEqual([7n, 8n]) // edge + unit: once
     expect([...raw.draft_copy_edges.mock.calls[1][1]]).toEqual([30n])
-    expect(raw.draft_transform_edges).not.toHaveBeenCalled() // the originals stay
+    expect(raw.draft_stretch_edges).not.toHaveBeenCalled() // the originals stay
     // Copies are the fresh units (the fake mints edge keys then the unit key).
     expect(copies).toEqual([di(1002n), di(1004n, CTX_UP)])
   })
@@ -2041,7 +2076,7 @@ describe('drawn shapes ride with their own selected object', () => {
   it('an in-plane move of box + face shape transforms the object only, never the shape as a draft', () => {
     const { scene, raw } = makeScene({ listing: listing() })
     commitSelectionTransform(scene, [box, di(60n, CTX_UP)], AFFINE)
-    expect(raw.draft_transform_edges).not.toHaveBeenCalled()
+    expect(raw.draft_stretch_edges).not.toHaveBeenCalled()
     expect(raw.transform_selection).toHaveBeenCalledTimes(1)
   })
 
@@ -2067,7 +2102,7 @@ describe('a MIXED shape (part on a selected object\'s face, part over the void)'
   })
   const listing = () => ({ [CTX_UP]: [mixedUnit()] })
   const keysOf = (raw: ReturnType<typeof makeScene>['raw'], call: number): string[] =>
-    [...(raw.draft_transform_edges.mock.calls[call][1] as BigUint64Array)].map(hex)
+    [...(raw.draft_stretch_edges.mock.calls[call][1] as BigUint64Array)].map(hex)
 
   it('keeps the shape in the selection but plans only its non-riding edges, flagged mixed', () => {
     const { scene } = makeScene({ listing: listing() })
@@ -2088,7 +2123,7 @@ describe('a MIXED shape (part on a selected object\'s face, part over the void)'
     commitSelectionTransform(scene, [box, di(60n, CTX_UP)], AFFINE)
     // (a) erase the non-riding edges; no key-moving draft for a mixed shape
     expect(draws[0]).toBe(`remove:${[32n, 33n].join(',')}`)
-    expect(raw.draft_transform_edges).not.toHaveBeenCalled()
+    expect(raw.draft_stretch_edges).not.toHaveBeenCalled()
     // (b) the object moves; (c) the captured edges are drawn again, +5 in x
     expect(raw.transform_selection).toHaveBeenCalledTimes(1)
     expect(segs(draws)).toEqual(['seg:6,1,1>7,1,1', 'seg:7,1,1>7,0,1'])
@@ -2218,7 +2253,7 @@ describe('a MIXED shape (part on a selected object\'s face, part over the void)'
   it('a pure-void group (not mixed) still drafts BEFORE the object, as always', () => {
     const { scene, raw } = makeScene({ listing: { ...listing(), [CTX]: [chain(40n, [7n])] } })
     commitSelectionTransform(scene, [box, di(40n)], AFFINE)
-    expect(raw.draft_transform_edges.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(raw.draft_stretch_edges.mock.invocationCallOrder[0]).toBeLessThan(
       raw.transform_selection.mock.invocationCallOrder[0],
     )
   })
@@ -2378,14 +2413,14 @@ describe('detached shapes', () => {
     const { scene, raw } = sepScene()
     commitSelectionTransform(scene, [di(40n, SCTX)], AFFINE)
     expect(raw.draft_begin_ctx).toHaveBeenCalledWith(SCTX, expect.any(String))
-    expect(raw.draft_transform_edges).toHaveBeenCalledTimes(1)
+    expect(raw.draft_stretch_edges).toHaveBeenCalledTimes(1)
     expect(raw.transform_selection).not.toHaveBeenCalled()
   })
 
   it('a move OFF the sketch plane is out-of-plane (detaches through the sketch machinery), never a draft', () => {
     const { scene, raw, calls } = sepScene()
     commitSelectionTransform(scene, [di(40n, SCTX)], AFFINE_UP)
-    expect(raw.draft_transform_edges).not.toHaveBeenCalled()
+    expect(raw.draft_stretch_edges).not.toHaveBeenCalled()
     // The whole sketch (its one island) moves as a handle-stable bake.
     expect(calls.map((c) => c.name)).toEqual(['transform_selection'])
   })
@@ -2495,7 +2530,7 @@ describe('dimensions follow a moved drawing (#98)', () => {
     // Bracketed, so ONE undo reverts shape and dimension together.
     expect(order).toContain('bracket_open')
     expect(order.indexOf('update_dimension')).toBeGreaterThan(order.indexOf('bracket_open'))
-    expect(order.indexOf('update_dimension')).toBeGreaterThan(order.indexOf('transform_edges'))
+    expect(order.indexOf('update_dimension')).toBeGreaterThan(order.indexOf('stretch_edges'))
     expect(order.at(-1)).toBe('bracket_commit')
   })
 

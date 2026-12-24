@@ -3042,6 +3042,10 @@ msgstr ""
 msgid "Click the destination — type an exact distance, arrow keys lock an axis, tap {COPY_MODIFIER_LABEL} to place a copy."
 msgstr ""
 
+#: src/tools/MoveTool.ts
+msgid "Click the destination — type an exact distance, arrow keys lock an axis."
+msgstr ""
+
 #: src/tools/RectangleTool.ts
 msgid "Click the first corner — on the ground plane or any face or sketch."
 msgstr ""
@@ -3140,6 +3144,10 @@ msgstr ""
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Click to measure from where the edge meets the face."
+msgstr ""
+
+#: src/tools/MoveTool.ts
+msgid "Click to pick up this point — its lines follow."
 msgstr ""
 
 #: src/tools/TextPlaceTool.ts
@@ -8198,7 +8206,7 @@ msgstr ""
 msgid "Move Up"
 msgstr ""
 
-#: src/tools/EditVertexTool.ts
+#: src/tools/vertexDrag.ts
 msgid "Move vertex"
 msgstr ""
 

@@ -2959,6 +2959,10 @@ msgstr "Щёлкните центр окружности — на плоскос
 msgid "Click the destination — type an exact distance, arrow keys lock an axis, tap {COPY_MODIFIER_LABEL} to place a copy."
 msgstr "Щёлкните точку назначения — введите точное расстояние, стрелки фиксируют ось, нажмите {COPY_MODIFIER_LABEL}, чтобы разместить копию."
 
+#: src/tools/MoveTool.ts
+msgid "Click the destination — type an exact distance, arrow keys lock an axis."
+msgstr "Щёлкните точку назначения — введите точное расстояние, стрелки фиксируют ось."
+
 #: src/tools/RectangleTool.ts
 msgid "Click the first corner — on the ground plane or any face or sketch."
 msgstr "Щёлкните первый угол — на плоскости земли, любой грани или эскизе."
@@ -3054,6 +3058,10 @@ msgstr "Щёлкните, чтобы измерить от пересечени�
 #: src/tools/TapeMeasureTool.ts
 msgid "Click to measure from where the edge meets the face."
 msgstr "Щёлкните, чтобы измерить от места, где ребро встречает грань."
+
+#: src/tools/MoveTool.ts
+msgid "Click to pick up this point — its lines follow."
+msgstr ""
 
 #: src/tools/TextPlaceTool.ts
 msgid "Click to place — 3D Text places at the top level while editing a component."
@@ -8000,7 +8008,7 @@ msgstr "Двигайте, чтобы перемещать сечение, щёл
 msgid "Move Up"
 msgstr "Переместить вверх"
 
-#: src/tools/EditVertexTool.ts
+#: src/tools/vertexDrag.ts
 msgid "Move vertex"
 msgstr "Перемещение вершины"
 

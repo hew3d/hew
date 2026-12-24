@@ -26,6 +26,7 @@ files altogether says so under **Changed**.
 - Save As and Export write a SketchUp file for the exact version you pick, 2021 through 2027 included. Those seven used to be one choice, "SketchUp 2021 and later".
 - API and `hew-cli`: `hew.doc.save` and `hew.doc.export` take the formats `skp2021` to `skp2027`, beside `skp2013` to `skp2020` and `skp3` to `skp8`. `hew.doc.export` returns `simplified` and `writer_notes`, as `hew.doc.save` does.
 - API and `hew-cli`: `hew.print.pdf` embeds the same fonts. Text that no font covers prints as empty boxes, and the result names it in a new `warnings` field: `[{"code": "pdf_text_not_drawn", "strings": […]}]`. `hew-cli dispatch` also prints one line on stderr.
+- Move picks up a drawn corner: with nothing selected, click an endpoint of a drawing and the lines meeting there follow. (@mumpelmat)
 
 ### Changed
 
@@ -48,6 +49,7 @@ files altogether says so under **Changed**.
 - API and `hew-cli`: loading such a file fails with `too_many_placements` or `nesting_too_deep`. Both used to fail with `malformed_manifest`.
 - A flat face drawn at an angle, with several points in a straight line along its outline, can be divided into different triangles than before. It looks the same. An STL or glTF export of it can list different triangles.
 - A rectangle size typed in the Measurements box reads as the live size does: after the comma or `x`, it shows `4.3 m × ` and the next digits follow the `×`. (@mumpelmat)
+- Move on selected lines stretches the lines meeting them instead of detaching them, so a shape stays joined. (@mumpelmat)
 
 ### Fixed
 

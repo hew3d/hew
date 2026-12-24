@@ -9167,7 +9167,10 @@ export default function Viewport({
       // carries the selected one in.
       if (selection === undefined) tool.setGuideTarget(selectedGuideRef.current)
       tool.setCarriedGuides(selection === undefined ? carriedGuidesRef.current : guides)
-      tool.setGuideHooks(acquireGuideTarget, landGuideTransform)
+      tool.setGuideHooks(acquireGuideTarget, landGuideTransform, pickGuideTarget)
+      // A click on a point of the drawing with nothing selected moves just
+      // that point (vertexDrag.ts), refreshed as Edit Vertex refreshes.
+      tool.setVertexHooks(refreshAfterVertexMove)
       applyEditContext(tool, computeEditContext(wasmScene, activeContextRef.current))
       return tool
     }
@@ -9573,19 +9576,22 @@ export default function Viewport({
       )
     }
 
+    /** A vertex drag bakes new sketch geometry: refresh objects AND rebuild
+     *  sketch line buffers (handleSceneRefresh alone does NOT cover sketches
+     *  — same pairing as makeMoveTool's sketch branch and undo/redo). Shared
+     *  by Edit Vertex and Move's point drag. */
+    function refreshAfterVertexMove(): void {
+      handleSceneRefresh()
+      sceneRenderer.refreshAllSketches()
+      onDocumentChangedRef.current?.()
+      scheduleRender()
+    }
+
     function makeEditVertexTool(): EditVertexTool {
       const tool = new EditVertexTool(
         wasmScene,
         previewGroup,
-        // A vertex drag bakes new sketch geometry: refresh objects AND rebuild
-        // sketch line buffers (handleSceneRefresh alone does NOT cover sketches
-        // — same pairing as makeMoveTool's sketch branch and undo/redo).
-        () => {
-          handleSceneRefresh()
-          sceneRenderer.refreshAllSketches()
-          onDocumentChangedRef.current?.()
-          scheduleRender()
-        },
+        refreshAfterVertexMove,
         handleToast,
         (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )

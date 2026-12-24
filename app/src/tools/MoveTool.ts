@@ -105,6 +105,11 @@ import {
   buildSelectionPreview,
   dropRidingDrafts,
   copyOwnersAndDrawing,
+  planDraftTransforms,
+  heldToFace,
+  notInPlane,
+  StretchGhost,
+  type DraftGroup,
 } from './transformSelection'
 import { surfaceSketchTransformReports } from './draftCommit'
 import {
@@ -131,6 +136,14 @@ import { nextCopyState, linkedFor, type CopyState, type OnCopyModeChange } from 
 import { getCopiesLinked } from '../settings/editing'
 import { parseLinkedResult, type LinkedWrapRef } from '../viewport/linkedWraps'
 import { DashedLink } from './dashedLink'
+import {
+  buildVertexGhost,
+  commitCornerMove,
+  cornerHeldToFace,
+  disposeVertexGhost,
+  grabDrawingVertex,
+  type VertexGrab,
+} from './vertexDrag'
 
 /** Whether anything a live gesture captured (nodes, guides) has gone from
  *  the document, as after an Undo or a menu delete. Inside a component
@@ -183,6 +196,14 @@ type Stage =
       previewMesh: THREE.Object3D | null
       /** Last snapped/computed destination (updated every pointer move). */
       dest: [number, number, number]
+      /** The drawing vertex being dragged instead of nodes (then `nodes` is
+       *  empty and `guide` null): Move's click landed on a point of the
+       *  drawing, so only that point moves and its lines follow. */
+      vertex: VertexGrab | null
+      /** The drawn shapes among `nodes`, planned when the gesture began. */
+      drawn: DraftGroup[]
+      /** The ghost of the lines that stretch with the selected ones. */
+      stretch: StretchGhost | null
     }
 
 /**
@@ -198,7 +219,7 @@ type Stage =
  *  copies, or a lone guide's (the last one). */
 type ArrayLanding = { nodes: NodeRef[]; guides: bigint[] } | { guide: bigint }
 
-type RetypeSpec = { nodes: NodeRef[]; guide: bigint | null; guides: bigint[]; vector: [number, number, number]; copyState: CopyState; linked: boolean }
+type RetypeSpec = { nodes: NodeRef[]; guide: bigint | null; guides: bigint[]; vector: [number, number, number]; copyState: CopyState; linked: boolean; vertex?: VertexGrab }
 
 /** The keys the open window takes, which the ended one takes too (Q1). */
 const isArrayToken = (k: string): boolean => k === 'x' || k === 'X' || k === '*' || k === '/'
@@ -220,17 +241,21 @@ export class MoveTool implements Tool {
    * but the guide already selected. */
   clickAcquire(): ClickAcquire | null {
     if (this.stage.kind !== 'idle' || this.selection.length > 0 || this.carriedGuides.length > 0) return null
+    // A hovered drawing point is what the click takes: no shape highlight.
+    if (this.hoverVertex) return null
     const guides = this.guides.canAcquire
     const nodes = this.guides.selected === null && this.acquireSelection !== null
     return guides || nodes ? { guides, nodes } : null
   }
 
-  /** The end-on lock's reason while its blocked state is on, else null. */
+  /** Why the click would do nothing: an end-on lock, or a drawing on a face
+   *  asked to leave it. Null when nothing blocks. */
   blockedReason(): string | null {
-    return this.stage.kind === 'base' && this.lockAxis !== null ? this.endOn.reason() : null
+    if (this.stage.kind !== 'base') return null
+    return (this.lockAxis !== null ? this.endOn.reason() : null) ?? this.heldReason
   }
 
-  /** Beside the cursor: the end-on lock's reason while it blocks the click. */
+  /** Beside the cursor: the reason while it blocks the click. */
   hoverHint(): string | null {
     return this.blockedReason()
   }
@@ -249,6 +274,7 @@ export class MoveTool implements Tool {
         return this._armedArrayHint()
       }
       if (this.selection.length === 0 && this.guides.selected === null && this.carriedGuides.length === 0) {
+        if (this.hoverVertex) return t`Click to pick up this point — its lines follow.`
         return t`Click the object you want to move.`
       }
       const kind = this._copyKindLabel()
@@ -257,6 +283,8 @@ export class MoveTool implements Tool {
         ? t`Click a base point to start the move.`
         : t`${kind} is on — click a base point to start the copy. Tap ${COPY_MODIFIER_LABEL} to ${next}.`
     }
+    // A dragged point has no copy to offer.
+    if (this.stage.vertex !== null) return t`Click the destination — type an exact distance, arrow keys lock an axis.`
     const next = this._cycleNextLabel()
     return this.copyState === 'off'
       ? t`Click the destination — type an exact distance, arrow keys lock an axis, tap ${COPY_MODIFIER_LABEL} to place a copy.`
@@ -420,8 +448,46 @@ export class MoveTool implements Tool {
     this.carriedGuides = [...guides]
   }
   /** The Viewport's guide click pick and post-commit refresh. */
-  setGuideHooks(acquire: ((ray: Ray) => bigint | null) | null, onCommit: OnGuideCommit): void {
-    this.guides.setHooks(acquire, onCommit)
+  setGuideHooks(
+    acquire: ((ray: Ray) => bigint | null) | null,
+    onCommit: OnGuideCommit,
+    probe: ((ray: Ray) => bigint | null) | null = null,
+  ): void {
+    this.guides.setHooks(acquire, onCommit, probe)
+  }
+
+  /** The Viewport's refresh after a drawing point was moved. Set, it lets a
+   *  click with nothing selected pick up the point of the drawing under the
+   *  cursor (SketchUp's Move on a hovered endpoint); unset, Move takes whole
+   *  shapes only. */
+  private vertexCommit: (() => void) | null = null
+  setVertexHooks(onCommit: (() => void) | null): void {
+    this.vertexCommit = onCommit
+  }
+  /** Whether a drawing point is under the cursor for a click to pick up. */
+  private hoverVertex = false
+  /** The incident-edge ghost of a point being dragged. */
+  private vertexGhost: THREE.LineSegments | null = null
+  /** Why the destination is blocked (a face drawing asked off its face). */
+  private heldReason: string | null = null
+  /** The blocked X at a held destination. */
+  private readonly heldCue = new LockEndOnCue()
+
+  /** The drawing point a click with `snap` / `ray` would pick up: only on an
+   *  endpoint snap (the cue the person sees), only a point of the drawing (a
+   *  solid's own corners never pick), and only with nothing selected or
+   *  carried, no guide targeted, and Move not copying (a point has no copy;
+   *  the copy toggle keeps taking whole shapes). */
+  private _vertexUnder(snap: Snap | null, ray: Ray): VertexGrab | null {
+    if (snap === null || snap.kind !== 'endpoint' || this.vertexCommit === null) return null
+    if (this.selection.length > 0 || this.carriedGuides.length > 0 || this.guides.selected !== null) return null
+    if (this.copyMode || this._activeInstance !== null) return null
+    // A guide under the click is what the click takes.
+    if (this.guides.under(ray) !== null) return null
+    const grab = grabDrawingVertex(this.wasmScene, ray, this._editContext)
+    if (grab === null || grab.incident.length === 0) return null
+    const d = Math.hypot(grab.base[0] - snap.x, grab.base[1] - snap.y, grab.base[2] - snap.z)
+    return d < 1e-5 ? grab : null
   }
 
   /** The current editing context (component-edit-parity.md phase A1). When
@@ -501,10 +567,15 @@ export class MoveTool implements Tool {
    * for the next pointer move.
    */
   toggleCopyMode(): void {
+    // A dragged point has no copy.
+    if (this.stage.kind === 'base' && this.stage.vertex !== null) return
     this.copyState = nextCopyState(this.copyState)
     this.onCopyModeChange(this.copyState, linkedFor(this.copyState, getCopiesLinked()))
     if (this.stage.kind === 'base') {
       this._reportMeasurement(this.stage.base, this.stage.dest)
+      // A copy takes the selected lines alone: nothing stretches.
+      if (this.stage.stretch !== null) this.stage.stretch.lines.visible = !this.copyMode
+      this._judgeHeld()
     }
   }
 
@@ -555,12 +626,25 @@ export class MoveTool implements Tool {
     if (this.lockAxis !== null) {
       result.lockAxis = this.lockAxis
     }
+    // A dragged drawing point stays on its plane unless an arrow lock takes
+    // it off; a free one also reaches a point snapped off the plane.
+    const grab = this.stage.vertex
+    if (grab !== null) {
+      if (this.lockAxis === null) {
+        result.constraintPlane = grab.plane
+        if (grab.free) result.offPlanePoints = true
+      }
+      return result
+    }
     // A selection of drawn shapes with a face edge slides ON its plane: constrain the destination snap to it so a corner
     // snapped on some other face never lands the shape off its own (which the
     // kernel would refuse `NotInPlane`). Mixed selections and shapes on
     // different planes stay unconstrained — the kernel still refuses honestly.
     const plane = this._drawingPlane(this.selection)
-    if (plane !== null) result.constraintPlane = plane
+    // A lock that leaves the plane is followed, so the blocked state shows.
+    if (plane !== null && !(this.lockAxis !== null && this._leaves(this.lockAxis, plane.normal))) {
+      result.constraintPlane = plane
+    }
     return result
   }
 
@@ -576,6 +660,32 @@ export class MoveTool implements Tool {
     if (nodes.every((n) => allFree(this.wasmScene, n))) return null
     const pl = planeOfCtx(ctx)
     return pl === null ? null : { point: [...pl.point], normal: [...pl.normal] }
+  }
+
+  private _leaves(axis: 0 | 1 | 2, normal: readonly number[]): boolean {
+    const d = this.axisDir(axis)
+    return Math.abs(d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2]) > 1e-9
+  }
+
+  /** The refusal a move to `dest` would raise, known before the click. */
+  private _heldAt(dest: readonly [number, number, number]): Error | null {
+    if (this.stage.kind !== 'base') return null
+    const { base, vertex, drawn } = this.stage
+    if (vertex !== null) {
+      return cornerHeldToFace(vertex, [dest[0], dest[1], dest[2]]) ? notInPlane() : null
+    }
+    if (this.copyMode || drawn.length === 0) return null
+    return heldToFace(drawn, affineToFloat64(translationAffine(dest[0] - base[0], dest[1] - base[1], dest[2] - base[2])))
+  }
+
+  /** Show or clear the blocked state for the current destination. */
+  private _judgeHeld(): boolean {
+    if (this.stage.kind !== 'base') return false
+    const err = this._heldAt(this.stage.dest)
+    this.heldReason = err === null ? null : kernelErrorMessage('NotInPlane', err.message)
+    if (err === null) this.heldCue.hide(this.preview)
+    else this.heldCue.show(this.preview, this.stage.dest)
+    return err !== null
   }
 
   /** The two-click move itself, without the post-commit array window that
@@ -834,8 +944,12 @@ export class MoveTool implements Tool {
   // ── Tool interface ──────────────────────────────────────────────────────────
 
   onPointerMove(snap: Snap | null, ray: Ray): void {
-    if (this.stage.kind !== 'base' || snap === null) return
-    const { base, previewMesh } = this.stage
+    if (this.stage.kind === 'idle') {
+      this.hoverVertex = this._vertexUnder(snap, ray) !== null
+      return
+    }
+    if (snap === null) return
+    const { base, previewMesh, vertex, stretch } = this.stage
     if (this.endOn.judge(this.lockAxis !== null, snap, base, ray)) this.endOn.show(this.preview, base)
     else this.endOn.hide(this.preview)
 
@@ -849,6 +963,9 @@ export class MoveTool implements Tool {
       const dz = snap.z - base[2]
       previewMesh.position.set(dx, dy, dz)
     }
+    if (vertex !== null) this._showVertexGhost(vertex, dest)
+    stretch?.update(affineToFloat64(translationAffine(dest[0] - base[0], dest[1] - base[1], dest[2] - base[2])))
+    this._judgeHeld()
 
     this._reportMeasurement(base, dest)
   }
@@ -876,6 +993,19 @@ export class MoveTool implements Tool {
       // point, a guide's snap included.
       const guide = this.guides.start(ray, nodes.length === 0 && carried.length === 0, true)
       this.nodesAcquired = false
+      // Nothing selected and the click is on a point of the drawing: pick up
+      // that point (its lines follow). A guide under the click still wins.
+      const grab = guide === null ? this._vertexUnder(snap, ray) : null
+      if (grab !== null) {
+        this.hoverVertex = false
+        this.arrayHot = null
+        this.arrayTyped = ''
+        this.stage = { kind: 'base', nodes: [], guide: null, guides: [], base: grab.base, previewMesh: null, dest: [...grab.base], vertex: grab, drawn: [], stretch: null }
+        this._setLink(grab.base, grab.base)
+        this._showVertexGhost(grab, grab.base)
+        this._updateGuideLine()
+        return
+      }
       if (nodes.length === 0 && guide === null && carried.length === 0 && this.acquireSelection !== null) {
         // Empty selection: auto-select whatever the click landed on and
         // start the move on it in the same gesture (no separate Select step).
@@ -920,7 +1050,15 @@ export class MoveTool implements Tool {
         this.preview.add(previewMesh)
       }
 
-      this.stage = { kind: 'base', nodes, guide, guides: carried, base, previewMesh, dest: [...base] }
+      const moving = guide === null ? dropRidingDrafts(this.wasmScene, nodes) : []
+      const drawn = moving.some(isDraftRef) ? planDraftTransforms(this.wasmScene, moving) : []
+      const stretch = drawn.length > 0 ? StretchGhost.of(this.wasmScene, moving) : null
+      if (stretch !== null) {
+        stretch.lines.visible = !this.copyMode
+        this.preview.add(stretch.lines)
+        stretch.update(affineToFloat64(translationAffine(0, 0, 0)))
+      }
+      this.stage = { kind: 'base', nodes, guide, guides: carried, base, previewMesh, dest: [...base], vertex: null, drawn, stretch }
       this._setLink(base, base)
       this._updateGuideLine()
     } else if (this.stage.kind === 'base') {
@@ -932,6 +1070,9 @@ export class MoveTool implements Tool {
         this.endOn.show(this.preview, base)
         return
       }
+      // Blocked before the click: the gesture stays open.
+      this.stage.dest = [snap.x, snap.y, snap.z]
+      if (this._judgeHeld()) return
       const tx = snap.x - base[0]
       const ty = snap.y - base[1]
       const tz = snap.z - base[2]
@@ -958,6 +1099,10 @@ export class MoveTool implements Tool {
         }
       }
 
+      if (this.stage.vertex !== null) {
+        this._commitVertexAndReset(this.stage.vertex, tx, ty, tz)
+        return
+      }
       this._commitAndReset(nodes, guide, guides, tx, ty, tz)
     }
   }
@@ -1057,6 +1202,8 @@ export class MoveTool implements Tool {
       this.shiftAxisLock = false
       // A changed lock is judged again at the next pointer event.
       this.endOn.clear(this.preview)
+      this.heldReason = null
+      this.heldCue.hide(this.preview)
       this._updateGuideLine()
       this._reportMeasurement(this.stage.base, this.stage.dest)
       return
@@ -1074,10 +1221,22 @@ export class MoveTool implements Tool {
     // explicit unit-suffix letters, Backspace) into the buffer.
     if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      // Report the typed buffer as the measurement readout, tagged with the
-      // current display unit so the user knows what they're typing in.
-      this.onMeasurementCb(this._decorate(this._typedReadout()))
+      this._reportTyped()
     }
+  }
+
+  /** Report the typed buffer as the measurement readout, tagged with the
+   *  current display unit; a distance that cannot work shows red, with its
+   *  reason, before Enter. */
+  private _reportTyped(): void {
+    const readout = this._decorate(this._typedReadout())
+    const meters = parseLengthToMeters(this.typed)
+    const offset = meters === null ? null : this._typedOffset(meters)
+    const held = offset === null || this.stage.kind !== 'base'
+      ? null
+      : this._heldAt([this.stage.base[0] + offset[0], this.stage.base[1] + offset[1], this.stage.base[2] + offset[2]])
+    if (held === null) this.onMeasurementCb(readout)
+    else this.onMeasurementCb(readout, { blocked: { code: 'NotInPlane', reason: kernelErrorMessage('NotInPlane', held.message) } })
   }
 
   /** The typed-buffer readout, suffixed for metric formats (imperial tokens
@@ -1124,6 +1283,47 @@ export class MoveTool implements Tool {
     this.retype.ownWrite(() => this._commit(nodes, guide, guides, tx, ty, tz))
   }
 
+  /** Move the dragged drawing point by (tx, ty, tz) as one undo step, and
+   *  arm the retype window on it. True when the kernel accepted it. */
+  private _commitVertex(grab: VertexGrab, tx: number, ty: number, tz: number): boolean {
+    try {
+      commitCornerMove(this.wasmScene, grab, [grab.base[0] + tx, grab.base[1] + ty, grab.base[2] + tz])
+    } catch (err) {
+      const code = parseKernelErrorCode(err)
+      const rawMsg = err instanceof Error ? err.message : String(err)
+      this.onToast(kernelErrorMessage(code ?? 'Unknown', rawMsg), code ?? undefined)
+      return false
+    }
+    this.vertexCommit?.()
+    this.retype.arm({ nodes: [], guide: null, guides: [], vector: [tx, ty, tz], copyState: 'off', linked: false, vertex: grab })
+    return true
+  }
+
+  private _commitVertexAndReset(grab: VertexGrab, tx: number, ty: number, tz: number): void {
+    this._resetToIdle()
+    this.retype.ownWrite(() => this._commitVertex(grab, tx, ty, tz))
+  }
+
+  /** Redraw the dragged point's incident-edge ghost at `cursor`. */
+  private _showVertexGhost(grab: VertexGrab, cursor: [number, number, number]): void {
+    if (this.vertexGhost !== null) disposeVertexGhost(this.vertexGhost)
+    this.vertexGhost = buildVertexGhost(grab, cursor)
+    this.preview.add(this.vertexGhost)
+  }
+
+  /** The offset a typed `dist` moves by, along the lock or toward the cursor. */
+  private _typedOffset(dist: number): [number, number, number] | null {
+    if (this.stage.kind !== 'base') return null
+    const { base, dest } = this.stage
+    // Signed along a lock: match the cursor side so typing "2" means "2 in
+    // the direction the cursor is pointing".
+    const dir: [number, number, number] = this.lockAxis !== null
+      ? lockedTypedDirection(this.axisDir(this.lockAxis), base, dest)
+      : [dest[0] - base[0], dest[1] - base[1], dest[2] - base[2]]
+    const endpoint = pointAlong(base, dir, dist)
+    return [endpoint[0] - base[0], endpoint[1] - base[1], endpoint[2] - base[2]]
+  }
+
   /**
    * Commit from the typed VCB buffer.  The direction is:
    *   - The locked axis (signed by which side of the base the cursor is on),
@@ -1131,37 +1331,33 @@ export class MoveTool implements Tool {
    */
   private _commitFromTyped(dist: number): void {
     if (this.stage.kind !== 'base') return
-    const { nodes, guide, guides, base, dest } = this.stage
-
-    let dir: [number, number, number]
-    if (this.lockAxis !== null) {
-      // Signed direction: match the cursor side so typing "2" means "2 in the
-      // direction the cursor is pointing".
-      dir = lockedTypedDirection(this.axisDir(this.lockAxis), base, dest)
-    } else {
-      dir = [dest[0] - base[0], dest[1] - base[1], dest[2] - base[2]]
-    }
-
-    const endpoint = pointAlong(base, dir, dist)
-    const tx = endpoint[0] - base[0]
-    const ty = endpoint[1] - base[1]
-    const tz = endpoint[2] - base[2]
+    const { nodes, guide, guides, base, dest, vertex } = this.stage
+    const offset = this._typedOffset(dist)
+    if (offset === null) return
+    const [tx, ty, tz] = offset
+    // Blocked, as its readout already says: Enter does nothing.
+    if (this._heldAt([base[0] + tx, base[1] + ty, base[2] + tz]) !== null) return
 
     if (Math.abs(tx) < 1e-9 && Math.abs(ty) < 1e-9 && Math.abs(tz) < 1e-9) {
       // A distance typed before the cursor left the base point has no
       // direction to go in; say so rather than silently doing nothing.
       // The gesture ends here, like every other exit from a live one.
+      const aimless = this.lockAxis === null && Math.hypot(dest[0] - base[0], dest[1] - base[1], dest[2] - base[2]) < 1e-12
       this._resetToIdle()
       this.guides.ended()
       this._releaseAcquiredNodes()
       // With a direction (a lock, or a moved cursor) a length too small to
       // matter just ends the gesture, like a click in place.
-      if (dist !== 0 && Math.hypot(...dir) < 1e-12) {
+      if (dist !== 0 && aimless) {
         this.onToast(t`Move the cursor the way it should go, or lock an axis with an arrow key, then type the distance.`)
       }
       return
     }
 
+    if (vertex !== null) {
+      this._commitVertexAndReset(vertex, tx, ty, tz)
+      return
+    }
     this._commitAndReset(nodes, guide, guides, tx, ty, tz)
   }
 
@@ -1169,6 +1365,8 @@ export class MoveTool implements Tool {
     this._closeRetype()
     this._endedText = ''
     this.endOn.clear(this.preview)
+    this.heldReason = null
+    this.heldCue.hide(this.preview)
     this.stage = { kind: 'idle' }
     this.lockAxis = null
     this.shiftAxisLock = false
@@ -1176,6 +1374,7 @@ export class MoveTool implements Tool {
     this.arrayHot = null
     this.arrayTyped = ''
     clearPreview(this.preview)
+    this.vertexGhost = null // clearPreview disposed it
     this.guideLine = null   // clearPreview removed it
     this.link = null        // and disposed this one
     this.onMeasurementCb('')
@@ -1418,6 +1617,7 @@ export class MoveTool implements Tool {
 
   /** Lay the hot move down along `v`, under the copy toggle it was committed with. */
   private _commitHot(hot: RetypeSpec, v: [number, number, number]): boolean {
+    if (hot.vertex !== undefined) return this._commitVertex(hot.vertex, v[0], v[1], v[2])
     const prev = this.copyState
     this.copyState = hot.copyState
     this.retypeLinked = hot.linked
@@ -1778,7 +1978,7 @@ export class MoveTool implements Tool {
    */
   private _reportMeasurement(base: [number, number, number], dest: [number, number, number]): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(this._decorate(this._typedReadout()))
+      this._reportTyped()
       return
     }
 
@@ -1821,6 +2021,7 @@ export class MoveTool implements Tool {
   updateDiskScale(camera: THREE.Camera, worldPerPixel: (dist: number) => number): void {
     this.link?.fitDash(camera, worldPerPixel)
     this.endOn.updateScale(camera, worldPerPixel)
+    this.heldCue.updateScale(camera, worldPerPixel)
   }
 
   /**

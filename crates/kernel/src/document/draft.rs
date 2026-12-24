@@ -1919,6 +1919,83 @@ impl Document {
         moved
     }
 
+    /// The open draft's fixed edges (the ones a drawing move never reshapes:
+    /// a solid's own boundary among them), as segments in the draft's frame.
+    /// Empty with no open draft. A preview reads it to leave those still, so
+    /// foreign edges are dropped from the lift first, as
+    /// [`Document::draft_stretch_edges`] drops them.
+    pub fn draft_fixed_segments(&mut self) -> &[(Point3, Point3)] {
+        self.draft_drop_foreign_edges();
+        self.current_draft().map_or(&[], |d| &d.lifted.fixed)
+    }
+
+    /// **Move on selected lines** in the open draft: the draft edges these
+    /// listing keys name move by `t`, the lines meeting them stretching to
+    /// follow ([`Sketch::move_edges_stretching`]). A corner on one of the
+    /// lift's fixed edges (a solid's own boundary) is pinned. Like a vertex
+    /// drag, this moves its plane's drawing and never another plane's line,
+    /// so foreign edges are dropped from the lift first.
+    ///
+    /// Returns `None` with no open draft. A refusal leaves the draft as it
+    /// was; so does a key no draft edge has (`Some(Err(UnknownEdge))`).
+    pub fn draft_stretch_edges(
+        &mut self,
+        keys: &[u64],
+        t: &crate::Transform,
+    ) -> Option<Result<(), SketchError>> {
+        self.current_draft()?;
+        let saved = self.pending_draft.clone();
+        self.draft_drop_foreign_edges();
+        let (edges, missing) = self.draft_edges_for_keys(keys);
+        let fixed = self.current_draft()?.lifted.fixed.clone();
+        let out = if missing.is_empty() {
+            let pinned = move |p: Point3| {
+                fixed
+                    .iter()
+                    .any(|&(a, b)| point_near_segment(p, a, b, tol::POINT_MERGE))
+            };
+            self.draft_sketch_mut()?
+                .move_edges_stretching(&edges, t, &pinned)
+        } else {
+            Err(SketchError::UnknownEdge)
+        };
+        self.draft_settle_drag(out.is_ok(), saved);
+        Some(out)
+    }
+
+    /// **A corner drag that always lands** (Move on a drawn corner): the
+    /// draft vertex at `at` moves to `to`, the lines there following
+    /// ([`Sketch::move_vertex_stretching`], the lift's fixed edges staying).
+    /// Returns and restores as [`Document::draft_drag_vertex`].
+    pub fn draft_stretch_vertex(
+        &mut self,
+        at: Point3,
+        to: Point3,
+    ) -> Option<Result<(), SketchError>> {
+        self.draft_vertex_at(at)?;
+        let saved = self.pending_draft.clone();
+        self.draft_drop_foreign_edges();
+        let fixed = self.current_draft()?.lifted.fixed.clone();
+        let moved = self.draft_vertex_at(at).and_then(|v| {
+            let is_fixed = |a: Point3, b: Point3| fixed.iter().any(|&(c, d)| along(a, b, c, d));
+            let work = self.draft_sketch_mut()?;
+            Some(work.move_vertex_stretching(v, to, &is_fixed))
+        });
+        self.draft_settle_drag(matches!(moved, Some(Ok(()))), saved);
+        moved
+    }
+
+    /// Ends a drag on the open draft: a landed one never closes against a
+    /// line it did not move, on its own plane (§13); a refused one puts the
+    /// draft back as it was, its lift included.
+    fn draft_settle_drag(&mut self, landed: bool, saved: Option<Box<PendingDraft>>) {
+        if !landed {
+            self.pending_draft = saved;
+        } else if let Some(d) = self.pending_draft.as_deref_mut() {
+            d.lifted.gather = Gather::No;
+        }
+    }
+
     /// Lifts the open draft again without foreign edges, while nothing is
     /// drawn in it yet ([`Document::draft_drag_vertex`]). Returns whether
     /// the lift changed: `false` with no open draft, no foreign edge in its

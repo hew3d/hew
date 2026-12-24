@@ -91,7 +91,8 @@ function makeWasmScene(frame: number[] = WORLD_FRAME_FLAT) {
   const state = { hash: 1n, gen: 1n }
   // --- drawing surface (drafting engine). The ground plane's listing holds
   // two single-edge units: 40 (edge 10) and 41 (edge 20). A draft's
-  // `draft_transform_edges` moves the listed edges; `draft_copy_edges` lands
+  // `draft_stretch_edges` (Move's path) moves the listed edges (the fake has no
+  // neighbouring lines to stretch); `draft_copy_edges` lands
   // a fresh unit 77 holding the copies. Mutate `drawing.units` (and bump
   // `state.gen`) to simulate an arranging landing or an undo.
   const drawing: { units: Unit[] } = {
@@ -143,7 +144,7 @@ function makeWasmScene(frame: number[] = WORLD_FRAME_FLAT) {
       }),
     ),
     draft_begin_ctx: vi.fn((_ctx: string, _label: string) => 1n),
-    draft_transform_edges: vi.fn((_d: bigint, keys: BigUint64Array, affine: Float64Array) => {
+    draft_stretch_edges: vi.fn((_d: bigint, keys: BigUint64Array, affine: Float64Array) => {
       const set = new Set([...keys].map(hex))
       for (const u of drawing.units) {
         for (const e of u.edges) {
@@ -644,7 +645,7 @@ describe('MoveTool — drawn-shape copy (playtest: "you can\'t Copy a Sketch")',
     expect(t.scene.sketch_begin_gesture).not.toHaveBeenCalled()
     // A COPY, not a move — and no object-duplicate call for a pure drawing
     // selection.
-    expect(t.scene.draft_transform_edges).not.toHaveBeenCalled()
+    expect(t.scene.draft_stretch_edges).not.toHaveBeenCalled()
     expect(t.scene.transform_sketch_island).not.toHaveBeenCalled()
     expect(t.scene.transform_sketch_islands).not.toHaveBeenCalled()
     expect(t.scene.transform_sketch).not.toHaveBeenCalled()
@@ -1368,8 +1369,8 @@ describe('MoveTool — retype after an arranging drawn-shape move', () => {
     // The first landing arranges (unit 40 merges into fresh unit 99 holding
     // the moved edge under a new key); the undo the retype window runs
     // restores the original keys.
-    const applyImpl = scene.draft_transform_edges.getMockImplementation() as (...a: unknown[]) => void
-    scene.draft_transform_edges.mockImplementation((...args: unknown[]) => {
+    const applyImpl = scene.draft_stretch_edges.getMockImplementation() as (...a: unknown[]) => void
+    scene.draft_stretch_edges.mockImplementation((...args: unknown[]) => {
       applyImpl(...args)
       // EVERY landing arranges: the moved edge re-keys into fresh unit 99.
       t.drawing.units = [
@@ -1391,11 +1392,11 @@ describe('MoveTool — retype after an arranging drawn-shape move', () => {
     typeKeys(t.tool, '3')
     t.tool.onKey(makeKeyEvent('Enter'))
     expect(scene.scene_undo).toHaveBeenCalledTimes(1)
-    expect(scene.draft_transform_edges).toHaveBeenCalledTimes(2)
+    expect(scene.draft_stretch_edges).toHaveBeenCalledTimes(2)
     // Both commits name the ORIGINAL unit's edge, never the dead merged key 60.
-    expect([...(scene.draft_transform_edges.mock.calls[0][1] as BigUint64Array)]).toEqual([10n])
-    expect([...(scene.draft_transform_edges.mock.calls[1][1] as BigUint64Array)]).toEqual([10n])
-    expect(translationOf(scene.draft_transform_edges.mock.calls[1][2] as Float64Array)).toEqual([3, 0, 0])
+    expect([...(scene.draft_stretch_edges.mock.calls[0][1] as BigUint64Array)]).toEqual([10n])
+    expect([...(scene.draft_stretch_edges.mock.calls[1][1] as BigUint64Array)]).toEqual([10n])
+    expect(translationOf(scene.draft_stretch_edges.mock.calls[1][2] as Float64Array)).toEqual([3, 0, 0])
     // The visible selection after the retype is the re-resolved unit again.
     expect(t.onCommit).toHaveBeenLastCalledWith([di(99n)], [])
   })

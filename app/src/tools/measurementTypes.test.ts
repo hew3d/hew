@@ -13,11 +13,11 @@ describe('the measurement types', () => {
       (text: string, opts?: { frozen?: boolean; blocked?: BlockedEntry }) => void
     >()
     expectTypeOf<BlockedEntry>().toEqualTypeOf<{ code: BlockedEntryCode; reason: string }>()
-    expectTypeOf<BlockedEntryCode>().toEqualTypeOf<'RetypeEnded' | 'TypedZeroDistance' | 'TypedValueUnused' | 'NonUniformInstance'>()
+    expectTypeOf<BlockedEntryCode>().toEqualTypeOf<'RetypeEnded' | 'TypedZeroDistance' | 'TypedValueUnused' | 'NonUniformInstance' | 'NotInPlane'>()
   })
 
-  it('the three codes are app error codes', () => {
-    for (const code of ['RetypeEnded', 'TypedZeroDistance', 'TypedValueUnused']) {
+  it('the codes are app error codes', () => {
+    for (const code of ['RetypeEnded', 'TypedZeroDistance', 'TypedValueUnused', 'NotInPlane']) {
       expect(APP_ERROR_CODES as readonly string[]).toContain(code)
     }
   })

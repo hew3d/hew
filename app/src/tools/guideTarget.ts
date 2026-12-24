@@ -47,6 +47,7 @@ export class GuideTarget {
   selected: bigint | null = null
   private acquire: ((ray: Ray) => bigint | null) | null = null
   private onCommit: OnGuideCommit = () => { /* no-op */ }
+  private probe: ((ray: Ray) => bigint | null) | null = null
   /** Set while the guide in hand was taken by the click: `to` is the guide
    *  selected before it (null: none), restored once the gesture is over. */
   private restore: { to: bigint | null } | null = null
@@ -59,9 +60,19 @@ export class GuideTarget {
 
   /** `acquire` picks the guide under the click ray, selects it in the app,
    *  and returns it (null: none there). */
-  setHooks(acquire: ((ray: Ray) => bigint | null) | null, onCommit: OnGuideCommit): void {
+  setHooks(
+    acquire: ((ray: Ray) => bigint | null) | null,
+    onCommit: OnGuideCommit,
+    probe: ((ray: Ray) => bigint | null) | null = null,
+  ): void {
     this.acquire = acquire
+    this.probe = probe
     this.onCommit = onCommit
+  }
+
+  /** The guide under `ray`, without selecting it (null: none, or no probe). */
+  under(ray: Ray): bigint | null {
+    return this.probe?.(ray) ?? null
   }
 
   /**

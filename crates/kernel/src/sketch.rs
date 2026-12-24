@@ -448,6 +448,9 @@ pub struct EdgeRemoved {
     pub regions_created: Vec<SketchRegionId>,
 }
 
+/// A line to draw back after a stretch: its ends and the chain it was on.
+type Stretched = (Point3, Point3, Option<SketchCurveId>);
+
 /// What [`Sketch::move_vertex_arranging`] did.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VertexMoved {
@@ -1482,6 +1485,7 @@ impl Sketch {
         }
         let source = self.clone();
         let mut target = self.clone();
+        let t = &source.settled_on_plane(edges, t);
         source.replay_edges_into(edges, t, &mut target)?;
         target.add_seams(source.carried_seams(edges, t));
         *self = target;
@@ -1509,6 +1513,7 @@ impl Sketch {
         if edges.iter().any(|e| !self.edges.contains_key(*e)) {
             return Err(SketchError::UnknownEdge);
         }
+        let t = &self.settled_on_plane(edges, t);
         for &e in edges {
             let ed = self.edges[e];
             for v in [ed.from, ed.to] {
@@ -1524,6 +1529,292 @@ impl Sketch {
         moved.remove_edges(&set);
         self.replay_edges_into(edges, t, &mut moved)?;
         *self = moved;
+        Ok(())
+    }
+
+    /// Moves a set of EDGES by one in-plane transform, keeping the drawing
+    /// joined: the edges land as [`Sketch::apply_transform_edges`] lands
+    /// them, and every other line that meets them at a moved corner
+    /// STRETCHES to follow, its far end staying where it is (a rectangle's
+    /// side moved outward makes a trapezoid; a whole shape moved alone has
+    /// no such line and simply moves). A stretched line that would shrink to
+    /// nothing (under [`tol::POINT_MERGE`]) goes, its two ends welding. A
+    /// stretched curve chain stays one selectable unit and drops its circle
+    /// (map-or-drop), as [`Sketch::move_vertex_arranging`] does.
+    ///
+    /// A corner `pinned` answers true for stays where it is: the selected
+    /// edges leave it and the lines through it do not stretch. The drafting
+    /// engine pins the corners on a solid's own boundary, which a drawing
+    /// move never reshapes.
+    ///
+    /// # Errors
+    /// [`SketchError::UnknownEdge`] for a stale edge;
+    /// [`SketchError::PointOffPlane`] for an off-plane landing; any typed
+    /// refusal of the replay. Strong guarantee: untouched on `Err`.
+    pub fn move_edges_stretching(
+        &mut self,
+        edges: &[SketchEdgeId],
+        t: &crate::Transform,
+        pinned: &dyn Fn(Point3) -> bool,
+    ) -> Result<(), SketchError> {
+        if edges.iter().any(|e| !self.edges.contains_key(*e)) {
+            return Err(SketchError::UnknownEdge);
+        }
+        let selected: std::collections::BTreeSet<SketchEdgeId> = edges.iter().copied().collect();
+        let moving: std::collections::BTreeSet<SketchVertexId> = edges
+            .iter()
+            .flat_map(|&e| [self.edges[e].from, self.edges[e].to])
+            .filter(|&v| !pinned(self.vertices[v].position))
+            .collect();
+        let t = &self.settled_on_plane(edges, t);
+        // The lines that follow: not selected, meeting a moving corner.
+        let followers: Vec<(SketchEdgeId, SketchEdge)> = self
+            .edges
+            .iter()
+            .filter(|(id, e)| {
+                !selected.contains(id) && (moving.contains(&e.from) || moving.contains(&e.to))
+            })
+            .map(|(id, e)| (id, *e))
+            .collect();
+        let at = |v: SketchVertexId| {
+            let p = self.vertices[v].position;
+            if moving.contains(&v) {
+                t.apply_point(p)
+            } else {
+                p
+            }
+        };
+        let stretched: Vec<Stretched> = followers
+            .iter()
+            .map(|&(_, e)| (at(e.from), at(e.to), e.curve))
+            .collect();
+
+        let mut s = self.clone();
+        s.remove_edges(&followers.iter().map(|&(id, _)| id).collect());
+        s.apply_transform_edges(edges, t)?;
+        s.redraw_stretched(&stretched)?;
+        // An old loop as the move leaves it. A selected line leaves even a
+        // pinned corner, so a loop running along one goes with it there; one
+        // that also runs along a line staying at that corner reaches both.
+        let taken: std::collections::BTreeSet<(SketchVertexId, SketchVertexId)> = edges
+            .iter()
+            .flat_map(|&e| {
+                let e = self.edges[e];
+                [(e.from, e.to), (e.to, e.from)]
+            })
+            .collect();
+        let loop_after = |vs: &[SketchVertexId]| -> Vec<Point3> {
+            let n = vs.len();
+            let mut out = Vec::with_capacity(n);
+            for i in 0..n {
+                let v = vs[i];
+                let end = |u: SketchVertexId| {
+                    if taken.contains(&(v, u)) {
+                        t.apply_point(self.vertices[v].position)
+                    } else {
+                        at(v)
+                    }
+                };
+                let (arriving, leaving) = (end(vs[(i + n - 1) % n]), end(vs[(i + 1) % n]));
+                out.push(arriving);
+                if leaving != arriving {
+                    out.push(leaving);
+                }
+            }
+            out
+        };
+        s.keep_stretched_faces(self, &loop_after);
+        *self = s;
+        Ok(())
+    }
+
+    /// `t`, followed by the drop onto this plane where it takes an end of
+    /// `edges` off the plane by no more than [`tol::MAKING`]: such a landing
+    /// is on the plane. Any other `t` comes back as it is, for the caller's
+    /// own gate to judge.
+    fn settled_on_plane(&self, edges: &[SketchEdgeId], t: &crate::Transform) -> crate::Transform {
+        let off = edges
+            .iter()
+            .flat_map(|&e| [self.edges[e].from, self.edges[e].to])
+            .map(|v| {
+                let p = t.apply_point(self.vertices[v].position);
+                self.plane.signed_distance(p).abs()
+            })
+            .fold(0.0, f64::max);
+        if off <= tol::PLANE_DIST || off > tol::MAKING {
+            return *t;
+        }
+        let n = self.plane.normal();
+        let d = n.dot(self.plane.point().to_vec());
+        t.then(&crate::Transform::from_affine(&[
+            1.0 - n.x * n.x,
+            -n.x * n.y,
+            -n.x * n.z,
+            n.x * d,
+            -n.y * n.x,
+            1.0 - n.y * n.y,
+            -n.y * n.z,
+            n.y * d,
+            -n.z * n.x,
+            -n.z * n.y,
+            1.0 - n.z * n.z,
+            n.z * d,
+        ]))
+    }
+
+    /// Moves the drawn corner at `v` to `to`, the lines meeting it following:
+    /// [`Sketch::move_vertex_arranging`] wherever that works. Where it cannot
+    /// (a line would shrink to nothing, the drag would pinch a shape, or an
+    /// edge at the corner is `fixed`), the drag adapts instead of refusing:
+    /// the lines at the corner are drawn again from their far ends to `to`, a
+    /// line with nothing left of it goes and its ends weld, and a `fixed`
+    /// edge (a solid's own boundary) stays as it is. A `to` within
+    /// [`tol::MAKING`] of the plane lands on it.
+    ///
+    /// # Errors
+    /// [`SketchError::UnknownVertex`], [`SketchError::PointOffPlane`], and
+    /// any typed refusal of the redraw. Strong guarantee: untouched on `Err`.
+    pub fn move_vertex_stretching(
+        &mut self,
+        v: SketchVertexId,
+        to: Point3,
+        fixed: &dyn Fn(Point3, Point3) -> bool,
+    ) -> Result<(), SketchError> {
+        if !self.vertices.contains_key(v) {
+            return Err(SketchError::UnknownVertex);
+        }
+        let off = self.plane.signed_distance(to);
+        if off.abs() > self.plane_tol.max(tol::MAKING) {
+            return Err(SketchError::PointOffPlane { which: 0 });
+        }
+        let to = if off.abs() > self.plane_tol {
+            to - self.plane.normal() * off
+        } else {
+            to
+        };
+        let mut held = false;
+        // The far ends of the fixed edges at `v`.
+        let mut anchors: Vec<SketchVertexId> = Vec::new();
+        let mut followers: Vec<(SketchEdgeId, SketchEdge)> = Vec::new();
+        for (id, e) in &self.edges {
+            if e.from != v && e.to != v {
+                continue;
+            }
+            if fixed(self.vertices[e.from].position, self.vertices[e.to].position) {
+                held = true;
+                anchors.push(if e.from == v { e.to } else { e.from });
+            } else {
+                followers.push((id, *e));
+            }
+        }
+        let at = |u: SketchVertexId| {
+            if u == v {
+                to
+            } else {
+                self.vertices[u].position
+            }
+        };
+        // An old loop as the drag leaves it. One running along a fixed edge
+        // at `v` keeps its corner there: that edge stays, and so does `v` on
+        // it.
+        let loop_after = |vs: &[SketchVertexId]| -> Vec<Point3> {
+            let n = vs.len();
+            (0..n)
+                .map(|i| {
+                    let beside = [vs[(i + n - 1) % n], vs[(i + 1) % n]];
+                    if vs[i] == v && beside.iter().any(|u| anchors.contains(u)) {
+                        self.vertices[v].position
+                    } else {
+                        at(vs[i])
+                    }
+                })
+                .collect()
+        };
+        if !held {
+            let mut s = self.clone();
+            if s.move_vertex_arranging(v, to).is_ok() {
+                s.keep_stretched_faces(self, &loop_after);
+                *self = s;
+                return Ok(());
+            }
+        }
+        let stretched: Vec<Stretched> = followers
+            .iter()
+            .map(|&(_, e)| (at(e.from), at(e.to), e.curve))
+            .collect();
+        let mut s = self.clone();
+        s.remove_edges(&followers.iter().map(|&(id, _)| id).collect());
+        s.redraw_stretched(&stretched)?;
+        s.keep_stretched_faces(self, &loop_after);
+        *self = s;
+        Ok(())
+    }
+
+    /// Stretching reshapes loops; it draws none. A region of `self` that
+    /// lies in a loop of `before` keeps that loop's face, or its lack of
+    /// one (module docs, rule 6), `ring` giving where each of `before`'s
+    /// loops went. A region under both keeps a face.
+    fn keep_stretched_faces(
+        &mut self,
+        before: &Sketch,
+        ring: &dyn Fn(&[SketchVertexId]) -> Vec<Point3>,
+    ) {
+        if before.regions.values().all(|r| !r.faceless) {
+            return;
+        }
+        let normal = self.plane.normal();
+        let old: Vec<_> = before
+            .regions
+            .values()
+            .map(|r| {
+                let holes: Vec<Vec<Point3>> = r.holes.iter().map(|h| ring(h)).collect();
+                (r.faceless, ring(&r.outer), holes)
+            })
+            .collect();
+        let vertices = &self.vertices;
+        for r in self.regions.values_mut() {
+            let positions = |vs: &[SketchVertexId]| -> Vec<Point3> {
+                vs.iter().map(|&v| vertices[v].position).collect()
+            };
+            let holes: Vec<Vec<Point3>> = r.holes.iter().map(|h| positions(h)).collect();
+            let Some(p) = interior_point_of_loops(&positions(&r.outer), &holes, normal) else {
+                continue;
+            };
+            let covering = old
+                .iter()
+                .filter(|(_, outer, holes)| {
+                    point_inside_polygon(p, outer, normal)
+                        && !holes.iter().any(|h| point_inside_polygon(p, h, normal))
+                })
+                .map(|&(faceless, _, _)| faceless)
+                .reduce(|a, b| a && b);
+            if let Some(faceless) = covering {
+                r.faceless = faceless;
+            }
+        }
+    }
+
+    /// Draws stretched lines back, each on its own chain (while the chain
+    /// still exists), then drops those chains' circles. A line with no length
+    /// left is not drawn.
+    fn redraw_stretched(&mut self, lines: &[Stretched]) -> Result<(), SketchError> {
+        let prior_active = self.active_curve;
+        for &(a, b, curve) in lines {
+            if (b - a).length() <= tol::POINT_MERGE {
+                continue;
+            }
+            self.active_curve = curve.filter(|c| self.curves.contains_key(*c));
+            let added = self.add_segment_inner(a, b);
+            self.active_curve = prior_active;
+            added?;
+        }
+        for &(_, _, curve) in lines {
+            if let Some(cid) = curve
+                && let Some(slot) = self.curves.get_mut(cid)
+            {
+                *slot = None;
+            }
+        }
         Ok(())
     }
 

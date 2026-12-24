@@ -1,9 +1,11 @@
 /**
- * A single drawn segment selected out of a series is detached from the series
- * at its ends: Move, Rotate, Scale, Flip, and every copy act on that segment
- * alone, as Delete already does. Several selected segments act together and
- * stay joined to each other. Selecting the whole shape (`draft-island`) still
- * takes the whole shape. Against the REAL compiled wasm kernel.
+ * A single drawn segment selected out of a series. Move (in its plane) moves
+ * it and the lines meeting it STRETCH to follow, SketchUp's way: a closed
+ * shape stays closed, its face follows. Rotate, Scale, Flip, every copy, and
+ * a move out of the plane act on that segment alone, detached at its ends,
+ * as Delete does. Several selected segments act together and stay joined to
+ * each other. Selecting the whole shape (`draft-island`) still takes the
+ * whole shape. Against the REAL compiled wasm kernel.
  */
 
 import { readFile } from 'node:fs/promises'
@@ -122,13 +124,15 @@ const BC = seg(B, C)
 const CD = seg(C, D)
 
 describe('Move one segment of a series', () => {
-  it('in plane: the segment moves, its neighbors stay, and it stays selected', () => {
+  it('in plane: the segment moves, its neighbors stretch to follow, and it stays selected', () => {
     const { scene, ctx } = path()
     const ref = edge(scene, ctx, B, C)
-    const after = oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], shift(3, 3)))
-    const moved = seg([4, 3, 0], [4, 4, 0])
-    expect(allSegments(scene)).toEqual([AB, CD, moved].sort())
+    const after = oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], shift(2, 1)))
+    const moved = seg([3, 1, 0], [3, 2, 0])
+    expect(allSegments(scene)).toEqual([seg(A, [3, 1, 0]), seg([3, 2, 0], D), moved].sort())
     expect(selected(scene, after)).toEqual([moved])
+    // Still one shape: the stretched lines stay joined to the moved one.
+    expect(readPlaneUnits(ws(scene), ctx)?.units.map((u) => u.edges.length)).toEqual([3])
   })
 
   it('out of plane: only that segment lifts off the ground', () => {
@@ -140,15 +144,14 @@ describe('Move one segment of a series', () => {
     expect(selected(scene, after)).toEqual([moved])
   })
 
-  it('two adjacent selected segments move together, joined to each other only', () => {
+  it('two adjacent selected segments move together; the next one stretches', () => {
     const { scene, ctx } = path()
     const refs = [edge(scene, ctx, A, B), edge(scene, ctx, B, C)]
     const after = oneStep(scene, () => commitSelectionTransform(ws(scene), refs, shift(0, 3)))
     const moved = [seg([0, 3, 0], [1, 3, 0]), seg([1, 3, 0], [1, 4, 0])]
-    expect(allSegments(scene)).toEqual([CD, ...moved].sort())
+    expect(allSegments(scene)).toEqual([seg([1, 4, 0], D), ...moved].sort())
     expect(selected(scene, after)).toEqual(moved.sort())
-    // The two moved segments are one shape; the one left behind is another.
-    expect(readPlaneUnits(ws(scene), ctx)?.units.map((u) => u.edges.length).sort()).toEqual([1, 2])
+    expect(readPlaneUnits(ws(scene), ctx)?.units.map((u) => u.edges.length)).toEqual([3])
   })
 
   it('two adjacent selected segments lift together', () => {
@@ -158,14 +161,16 @@ describe('Move one segment of a series', () => {
     expect(allSegments(scene)).toEqual([CD, seg([0, 0, 1], [1, 0, 1]), seg([1, 0, 1], [1, 1, 1])].sort())
   })
 
-  it('two separate selected segments move; the one between them stays', () => {
+  it('two separate selected segments move; the one between them, both its ends moving, comes along', () => {
     const { scene, ctx } = path()
     const refs = [edge(scene, ctx, A, B), edge(scene, ctx, C, D)]
     oneStep(scene, () => commitSelectionTransform(ws(scene), refs, shift(0, 3)))
-    expect(allSegments(scene)).toEqual([BC, seg([0, 3, 0], [1, 3, 0]), seg([1, 4, 0], [2, 4, 0])].sort())
+    expect(allSegments(scene)).toEqual(
+      [seg([0, 3, 0], [1, 3, 0]), seg([1, 3, 0], [1, 4, 0]), seg([1, 4, 0], [2, 4, 0])].sort(),
+    )
   })
 
-  it('a side of a closed shape detaches; the other sides stay and the face opens', () => {
+  it('a side of a closed shape moved out: its neighbours stretch and the face grows with it', () => {
     const scene = new Scene()
     const ctx = ctxGround()
     const sq: P[] = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]
@@ -173,9 +178,9 @@ describe('Move one segment of a series', () => {
     const ref = edge(scene, ctx, sq[1], sq[2])
     oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], shift(2, 0)))
     expect(allSegments(scene)).toEqual(
-      [seg(sq[0], sq[1]), seg(sq[2], sq[3]), seg(sq[3], sq[0]), seg([3, 0, 0], [3, 1, 0])].sort(),
+      [seg(sq[0], [3, 0, 0]), seg([3, 0, 0], [3, 1, 0]), seg([3, 1, 0], sq[3]), seg(sq[3], sq[0])].sort(),
     )
-    expect(readPlaneUnits(ws(scene), ctx)?.regions).toHaveLength(0)
+    expect(readPlaneUnits(ws(scene), ctx)?.regions).toHaveLength(1)
   })
 
   it('selecting the whole shape still moves the whole shape', () => {
@@ -200,7 +205,7 @@ describe('Move one segment of a series', () => {
 })
 
 describe('what stays selected afterwards', () => {
-  it('turned about the corner it shares: still only that segment, and the next Move takes it alone', () => {
+  it('turned about the corner it shares: still only that segment, and the next Move drags AB along', () => {
     const { scene, ctx } = path()
     // About B: BC swings from +Y to -Y and stays touching AB at B.
     const turn = affineToFloat64(rotateAboutPivotAxis(1, 0, 0, 0, 0, 1, Math.PI))
@@ -208,13 +213,16 @@ describe('what stays selected afterwards', () => {
     const turned = seg(B, [1, -1, 0])
     expect(selected(scene, after)).toEqual([turned])
     commitSelectionTransform(ws(scene), after, shift(3, 0))
-    expect(allSegments(scene)).toEqual([AB, CD, seg([4, 0, 0], [4, -1, 0])].sort())
+    expect(allSegments(scene)).toEqual([seg(A, [4, 0, 0]), CD, seg([4, 0, 0], [4, -1, 0])].sort())
   })
 
   it('landed across another segment: the pieces of the moved segment, nothing else', () => {
     const { scene, ctx } = path()
-    // BC lands on x = 0.5, from y = -0.5 to 0.5, crossing AB.
-    const after = commitSelectionTransform(ws(scene), [edge(scene, ctx, B, C)], shift(-0.5, -0.5))
+    // A second run below the path: its upright segment lands on x = 0.5,
+    // from y = -0.5 to 0.5, crossing AB; the run's other segment stretches.
+    drawPath(scene, ctx, [[0, -2, 0], [0.5, -2, 0], [0.5, -1, 0]])
+    const after = commitSelectionTransform(ws(scene), [edge(scene, ctx, [0.5, -2, 0], [0.5, -1, 0])], shift(0, 1.5))
+    expect(allSegments(scene)).toContain(seg([0, -2, 0], [0.5, -0.5, 0]))
     expect(selected(scene, after)).toEqual(
       [seg([0.5, -0.5, 0], [0.5, 0, 0]), seg([0.5, 0, 0], [0.5, 0.5, 0])].sort(),
     )
@@ -311,12 +319,12 @@ describe('a side of a shape drawn on a solid face', () => {
     return (readPlaneUnits(ws(scene), ctx)?.units ?? []).flatMap((u) => u.edges.map((e) => seg(e.a, e.b))).sort()
   }
 
-  it('moves alone within the face', () => {
+  it('moves within the face, its neighbours stretching', () => {
     const { scene, ctx } = box()
     const ref = edge(scene, ctx, sq[1], sq[2])
     oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], shift(0.2, 0)))
     expect(drawnOn(scene, ctx)).toEqual(
-      [seg(sq[0], sq[1]), seg(sq[2], sq[3]), seg(sq[3], sq[0]), seg([0.8, 0.2, T], [0.8, 0.6, T])].sort(),
+      [seg(sq[0], [0.8, 0.2, T]), seg([0.8, 0.2, T], [0.8, 0.6, T]), seg([0.8, 0.6, T], sq[3]), seg(sq[3], sq[0])].sort(),
     )
   })
 
@@ -359,17 +367,22 @@ describe('inside a component', () => {
     return [p[0] + m[3], p[1] + m[7], p[2] + m[11]]
   }
 
-  for (const [name, dz] of [['moves in plane', 0], ['lifts out of plane', 1]] as const) {
-    it(`${name}, alone, and stays in the component`, () => {
-      const { scene, ctx, inst, comp } = component()
-      const ref = edge(scene, ctx, at(scene, inst, B), at(scene, inst, C))
-      expect(inDefinition(scene, comp)).toEqual([AB, BC, CD].sort())
-      const off = dz === 0 ? 3 : 0
-      oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], shift(off, off, dz), inst))
-      expect(inDefinition(scene, comp)).toEqual([AB, CD, seg([1 + off, off, dz], [1 + off, 1 + off, dz])].sort())
-      expect(scene.sketch_ids()).toHaveLength(0) // nothing leaked into the world
-    })
-  }
+  it('moves in plane, its neighbours stretching, and stays in the component', () => {
+    const { scene, ctx, inst, comp } = component()
+    const ref = edge(scene, ctx, at(scene, inst, B), at(scene, inst, C))
+    expect(inDefinition(scene, comp)).toEqual([AB, BC, CD].sort())
+    oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], shift(2, 1), inst))
+    expect(inDefinition(scene, comp)).toEqual([seg(A, [3, 1, 0]), seg([3, 2, 0], D), seg([3, 1, 0], [3, 2, 0])].sort())
+    expect(scene.sketch_ids()).toHaveLength(0) // nothing leaked into the world
+  })
+
+  it('lifts out of plane, alone, and stays in the component', () => {
+    const { scene, ctx, inst, comp } = component()
+    const ref = edge(scene, ctx, at(scene, inst, B), at(scene, inst, C))
+    oneStep(scene, () => commitSelectionTransform(ws(scene), [ref], shift(0, 0, 1), inst))
+    expect(inDefinition(scene, comp)).toEqual([AB, CD, seg([1, 0, 1], [1, 1, 1])].sort())
+    expect(scene.sketch_ids()).toHaveLength(0) // nothing leaked into the world
+  })
 })
 
 describe('a detached shape', () => {
@@ -386,10 +399,10 @@ describe('a detached shape', () => {
     return { scene, ctx: ctxOfSketchOnly(sketch) }
   }
 
-  it('moves one segment of it', () => {
+  it('moves one segment of it, its neighbours stretching', () => {
     const { scene, ctx } = detached()
-    oneStep(scene, () => commitSelectionTransform(ws(scene), [edge(scene, ctx, B, C)], shift(3, 3)))
-    expect(allSegments(scene)).toEqual([AB, CD, seg([4, 3, 0], [4, 4, 0])].sort())
+    oneStep(scene, () => commitSelectionTransform(ws(scene), [edge(scene, ctx, B, C)], shift(2, 1)))
+    expect(allSegments(scene)).toEqual([seg(A, [3, 1, 0]), seg([3, 2, 0], D), seg([3, 1, 0], [3, 2, 0])].sort())
   })
 
   it('copies one segment of it', () => {

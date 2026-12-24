@@ -694,6 +694,22 @@ below.
   edge) is orange and pushes the solid itself. The viewport colors each edge
   by its store (`Scene::sketch_owner_object`); the rubber band is orange only
   when the shape would join a face, and Offset's ghost takes its source's color
+- Move picks up a drawn point: with nothing selected, a click on a corner
+  of drawing (the endpoint inference) moves that corner and its lines
+  follow, with Move's axis locks, typed and retyped distances
+  (`app/src/tools/vertexDrag.ts`). The drag adapts where Edit Vertex would
+  refuse (a collapsed line welds, a solid's own edge stays:
+  `Sketch::move_vertex_stretching`, wasm `draft_stretch_vertex`). A corner
+  of free drawing leaves its plane by a lock or an off-plane snap, its
+  lines drawn again where they now lie; on a face it shows blocked
+- `Sketch::move_edges_stretching` and wasm `draft_stretch_edges`: moving
+  selected lines with the lines meeting them stretching to follow
+  (SketchUp's Move on lines), a solid's boundary corners pinned and a line
+  stretched to nothing welding away, previewed by a ghost of the following
+  lines (`draft_fixed_segments` says which corners stay). Move uses it for
+  selected lines that stay in their plane; Rotate, Scale, Flip, every copy
+  and a move off the plane still take the lines alone, detached at their
+  ends (unified-drafting §8)
 
 ### Curves and curved surfaces
 

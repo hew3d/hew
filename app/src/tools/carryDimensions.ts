@@ -34,6 +34,47 @@ export interface CarriedDimension {
   offset: V3
   plane: [number, number, number, number, number, number]
   textOverride: string | undefined
+  /** Where it goes when the map is not what carries it: an end followed a
+   *  corner of its own. */
+  to?: Placement
+}
+
+type Placement = Pick<CarriedDimension, 'a' | 'b' | 'offset' | 'plane'>
+
+/** A corner of the drawing that moves while the lines on it stretch. */
+export type MovedCorner = readonly [from: V3, to: V3]
+
+const dot3 = (p: V3, q: V3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2]
+const cross3 = (p: V3, q: V3): V3 => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]
+const unit3 = (v: V3): V3 | null => {
+  const l = Math.hypot(v[0], v[1], v[2])
+  return l > EPS ? [v[0] / l, v[1] / l, v[2] / l] : null
+}
+
+/** `d` with its ends on moved corners taken along, its offset and plane
+ *  turned with the measured line. Null when no end moves, or the ends meet. */
+function followCorners(d: Placement, corners: readonly MovedCorner[]): Placement | null {
+  const at = (p: V3) => corners.find(([from]) => Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) <= EPS)?.[1]
+  const [movedA, movedB] = [at(d.a), at(d.b)]
+  if (movedA === undefined && movedB === undefined) return null
+  const a = movedA ?? d.a
+  const b = movedB ?? d.b
+  const before = unit3([d.b[0] - d.a[0], d.b[1] - d.a[1], d.b[2] - d.a[2]])
+  const after = unit3([b[0] - a[0], b[1] - a[1], b[2] - a[2]])
+  if (before === null || after === null) return null
+  const n: V3 = [d.plane[3], d.plane[4], d.plane[5]]
+  const c = dot3(before, after)
+  const x = cross3(before, after)
+  const s = Math.hypot(x[0], x[1], x[2])
+  // Turned end for end, any axis square to the line would do: take the plane's.
+  const k: V3 = s > 1e-12 ? [x[0] / s, x[1] / s, x[2] / s] : n
+  const turn = (v: V3): V3 => {
+    const kv = cross3(k, v)
+    const along = dot3(k, v) * (1 - c)
+    return [0, 1, 2].map((i) => v[i] * c + kv[i] * s + k[i] * along) as V3
+  }
+  const p = turn([d.plane[0] - d.a[0], d.plane[1] - d.a[1], d.plane[2] - d.a[2]])
+  return { a, b, offset: turn(d.offset), plane: [a[0] + p[0], a[1] + p[1], a[2] + p[2], ...turn(n)] }
 }
 
 function onSegment(p: V3, [a, b]: Seg): boolean {
@@ -86,15 +127,18 @@ export function isRigid(affine: ArrayLike<number>): boolean {
 
 /** The free-anchored linear dimensions with both ends on `segments` (the
  *  drawing about to move, in its pre-move positions), except those measuring
- *  along a line in `staying` and along none that moves. Empty for a
- *  non-rigid `affine`. */
+ *  along a line in `staying` and along none that moves. Any other with an end
+ *  on one of `corners()` (asked only when there is such a dimension) takes
+ *  that end along. Empty for a non-rigid `affine`. */
 export function planDimensionCarry(
   wasmScene: WasmScene,
   segments: readonly Seg[],
   affine: ArrayLike<number>,
   staying: readonly Seg[] = [],
+  corners?: () => readonly MovedCorner[],
 ): CarriedDimension[] {
-  if (segments.length === 0 || !isRigid(affine)) return []
+  if ((segments.length === 0 && corners === undefined) || !isRigid(affine)) return []
+  let moved: readonly MovedCorner[] | null = null
   const out: CarriedDimension[] = []
   for (const id of wasmScene.annotation_ids()) {
     if (wasmScene.annotation_kind(id) !== 'linear') continue
@@ -107,16 +151,22 @@ export function planDimensionCarry(
     if (pa === undefined || pb === undefined || offset === undefined || plane === undefined) continue
     const a: V3 = [pa[0], pa[1], pa[2]]
     const b: V3 = [pb[0], pb[1], pb[2]]
-    if (!segments.some((s) => onSegment(a, s)) || !segments.some((s) => onSegment(b, s))) continue
-    if (covers(staying, a, b) && !covers(segments, a, b)) continue
-    out.push({
-      id,
+    const rides = segments.some((s) => onSegment(a, s)) && segments.some((s) => onSegment(b, s))
+      && !(covers(staying, a, b) && !covers(segments, a, b))
+    if (!rides && corners === undefined) continue
+    const d: Placement = {
       a,
       b,
       offset: [offset[0], offset[1], offset[2]],
       plane: [plane[0], plane[1], plane[2], plane[3], plane[4], plane[5]],
-      textOverride: wasmScene.annotation_text_override(id),
-    })
+    }
+    let to: Placement | undefined
+    if (!rides) {
+      moved ??= corners!()
+      to = followCorners(d, moved) ?? undefined
+      if (to === undefined) continue
+    }
+    out.push({ id, ...d, textOverride: wasmScene.annotation_text_override(id), ...(to && { to }) })
   }
   return out
 }
@@ -143,14 +193,21 @@ export function applyDimensionCarry(
 ): void {
   for (const d of carry) {
     try {
-      const p = applyAffineToPoint(affine, [d.plane[0], d.plane[1], d.plane[2]])
-      const n = rotate(affine, [d.plane[3], d.plane[4], d.plane[5]])
+      const to = d.to ?? {
+        a: applyAffineToPoint(affine, d.a),
+        b: applyAffineToPoint(affine, d.b),
+        offset: rotate(affine, d.offset),
+        plane: [
+          ...applyAffineToPoint(affine, [d.plane[0], d.plane[1], d.plane[2]]),
+          ...rotate(affine, [d.plane[3], d.plane[4], d.plane[5]]),
+        ],
+      }
       wasmScene.update_linear_dimension(
         d.id,
-        -1, 0n, new Float64Array(applyAffineToPoint(affine, d.a)),
-        -1, 0n, new Float64Array(applyAffineToPoint(affine, d.b)),
-        new Float64Array(rotate(affine, d.offset)),
-        new Float64Array([...p, ...n]),
+        -1, 0n, new Float64Array(to.a),
+        -1, 0n, new Float64Array(to.b),
+        new Float64Array(to.offset),
+        new Float64Array(to.plane),
         d.textOverride,
       )
     } catch (err) {

@@ -104,10 +104,10 @@ describe('dimensions when some lines of a shape move', () => {
     commitSelectionTransform(ws(scene), refs, shift(5, 0))
   }
 
-  it('leaves the one on a side that stays', () => {
+  it('takes the one on a side carried along by both its corners', () => {
     const { scene, id } = dimensioned([0, 0, 0], [0, 1, 0])
     moveTopAndBottom(scene)
-    expect(ends(scene, id)).toBe(seg([0, 0, 0], [0, 1, 0]))
+    expect(ends(scene, id)).toBe(seg([5, 0, 0], [5, 1, 0]))
   })
 
   it('carries the one on a side that moves', () => {

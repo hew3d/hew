@@ -1352,6 +1352,61 @@ impl Scene {
         Ok(())
     }
 
+    /// The draft's edges a drawing move never reshapes (a solid's own
+    /// boundary among them), as world `[ax,ay,az, bx,by,bz, ...]`. A preview
+    /// of [`Scene::draft_stretch_edges`] leaves their corners still.
+    /// Read-only.
+    ///
+    /// # Errors
+    /// `StaleDraft`.
+    pub fn draft_fixed_segments(&mut self, draft: u64) -> Result<Vec<f64>, ApiError> {
+        self.ensure_not_busy()?;
+        let pose = self.draft_check(draft)?;
+        let mut out = Vec::new();
+        for &(a, b) in self.doc.draft_fixed_segments() {
+            for p in [a, b] {
+                let p = pose.map_or(p, |m| m.to_world(p));
+                out.extend([p.x, p.y, p.z]);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Moves the draft edges with these keys by `affine` (as
+    /// [`Scene::draft_transform_edges`]), the lines meeting them stretching
+    /// to follow: Move on selected lines. A corner on a solid's
+    /// own boundary stays, and the lines through it do not stretch; a line
+    /// stretched to nothing goes and its ends weld
+    /// ([`kernel::Document::draft_stretch_edges`]).
+    ///
+    /// # Errors
+    /// `StaleDraft`; `UnknownEdge` (a key no draft edge has);
+    /// `PointOffPlane` (an off-plane landing); any refusal the replay of
+    /// the lines raises, leaving the draft as it was.
+    pub fn draft_stretch_edges(
+        &mut self,
+        draft: u64,
+        keys: &[u64],
+        affine: &[f64],
+    ) -> Result<(), ApiError> {
+        self.ensure_not_busy()?;
+        let pose = self.draft_check(draft)?;
+        let (rows, t) = Self::draft_world_transform(pose, affine)?;
+        // Named first for the refusal that says which key is missing.
+        self.draft_edges(keys)?;
+        self.doc
+            .draft_stretch_edges(keys, &t)
+            .ok_or_else(stale_draft)?
+            .map_err(|e| api_err(&e, &e))?;
+        self.draft_mark_unusable();
+        recording::record(recording::RecordedCall::DraftStretchEdges {
+            draft,
+            keys: keys.to_vec(),
+            affine: rows,
+        });
+        Ok(())
+    }
+
     /// Copies the draft edges with these keys by `affine` (as
     /// [`Scene::draft_transform_edges`]), leaving the originals.
     pub fn draft_copy_edges(
@@ -1411,6 +1466,52 @@ impl Scene {
         }
         self.draft_mark_unusable();
         recording::record(recording::RecordedCall::DraftMoveVertex {
+            draft,
+            at: [x, y, z],
+            to: [tx, ty, tz],
+        });
+        Ok(())
+    }
+
+    /// Moves the drafted corner at `(x,y,z)` to `(tx,ty,tz)` (world, as
+    /// [`Scene::draft_move_vertex`]), adapting the drawing where that move
+    /// would refuse: a line with nothing left of it goes and its ends weld,
+    /// and a solid's own edge at the corner stays while the drawn lines
+    /// there follow ([`kernel::Document::draft_stretch_vertex`]). Move on a
+    /// drawn corner.
+    ///
+    /// # Errors
+    /// `StaleDraft`; `UnknownVertex`; `PointOffPlane`, leaving the draft as
+    /// it was.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draft_stretch_vertex(
+        &mut self,
+        draft: u64,
+        x: f64,
+        y: f64,
+        z: f64,
+        tx: f64,
+        ty: f64,
+        tz: f64,
+    ) -> Result<(), ApiError> {
+        self.ensure_not_busy()?;
+        let pose = self.draft_check(draft)?;
+        let at = pose.map_or(Point3::new(x, y, z), |p| p.to_local(Point3::new(x, y, z)));
+        let to = pose.map_or(Point3::new(tx, ty, tz), |p| {
+            p.to_local(Point3::new(tx, ty, tz))
+        });
+        match self.doc.draft_stretch_vertex(at, to) {
+            None => {
+                return Err(ApiError::new(
+                    "UnknownVertex",
+                    "no draft vertex at that position",
+                ));
+            }
+            Some(Err(e)) => return Err(api_err(&e, &e)),
+            Some(Ok(())) => {}
+        }
+        self.draft_mark_unusable();
+        recording::record(recording::RecordedCall::DraftStretchVertex {
             draft,
             at: [x, y, z],
             to: [tx, ty, tz],

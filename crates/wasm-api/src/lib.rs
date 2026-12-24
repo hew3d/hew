@@ -17431,6 +17431,13 @@ impl Scene {
                 } => {
                     self.draft_transform_edges(draft, &keys, &affine)?;
                 }
+                DraftStretchEdges {
+                    draft,
+                    keys,
+                    affine,
+                } => {
+                    self.draft_stretch_edges(draft, &keys, &affine)?;
+                }
                 DraftCopyEdges {
                     draft,
                     keys,
@@ -17440,6 +17447,9 @@ impl Scene {
                 }
                 DraftMoveVertex { draft, at, to } => {
                     self.draft_move_vertex(draft, at[0], at[1], at[2], to[0], to[1], to[2])?;
+                }
+                DraftStretchVertex { draft, at, to } => {
+                    self.draft_stretch_vertex(draft, at[0], at[1], at[2], to[0], to[1], to[2])?;
                 }
                 DraftOffsetRegion {
                     draft,

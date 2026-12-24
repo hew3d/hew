@@ -216,6 +216,8 @@ A rubber-band drag selects the shapes it encloses (or touches, dragging right to
 
 Drag a vertex across or onto other lines and the drawing arranges itself the way a drawn line would: lines split where they cross and the regions re-form, as one undoable step. If a move would collapse a segment to nothing, Hew refuses with a message and leaves the vertex where it was. A solid's own corner isn't a drawing vertex, so it can't be grabbed this way.
 
+**Move** does the same with nothing selected: click an endpoint and then its new place. Unlike Edit Vertex, it joins the two ends when a drag would collapse a line. See [Move, Rotate, and Scale](/learn/moving-and-transforming/).
+
 **Circle segments.** Select a drawn circle and change **Segments** in Object Info to refacet it. This works on a face as it does on the ground.
 
 ## Inference while drawing

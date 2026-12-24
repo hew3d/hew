@@ -1469,6 +1469,12 @@ pub enum RecordedCall {
         keys: Vec<u64>,
         affine: [f64; 12],
     },
+    /// `draft_stretch_edges(draft, keys, affine)`.
+    DraftStretchEdges {
+        draft: u64,
+        keys: Vec<u64>,
+        affine: [f64; 12],
+    },
     /// `draft_copy_edges(draft, keys, affine)`.
     DraftCopyEdges {
         draft: u64,
@@ -1477,6 +1483,12 @@ pub enum RecordedCall {
     },
     /// `draft_move_vertex(draft, at, to)`.
     DraftMoveVertex {
+        draft: u64,
+        at: [f64; 3],
+        to: [f64; 3],
+    },
+    /// `draft_stretch_vertex(draft, at, to)`.
+    DraftStretchVertex {
         draft: u64,
         at: [f64; 3],
         to: [f64; 3],

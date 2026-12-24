@@ -258,6 +258,8 @@ longer replay.
 | `draft_add_segment` | `draft`, `a[3]`, `b[3]` | add a segment to the open draft's drawing |
 | `draft_begin_curve` / `draft_begin_curve_with` / `draft_begin_polygon_with` / `draft_end_curve` | `draft`, plus `center[3]`, `radius` for the `_with` forms | bracket segments into one curve chain (a plain run such as a flat arc), circle, or regular polygon |
 | `draft_remove_edges` / `draft_transform_edges` / `draft_copy_edges` | `draft`, `keys[]` (edge keys), `affine[12]` | erase, move, or copy drawing by edge key |
+| `draft_stretch_edges` | `draft`, `keys[]` (edge keys), `affine[12]` | Move on selected lines: the lines meeting them stretch to follow |
+| `draft_stretch_vertex` | `draft`, `at[3]`, `to[3]` | Move on a drawn corner: the lines there follow, adapting where `draft_move_vertex` would refuse |
 | `draft_move_vertex` / `draft_offset_region` / `draft_refacet_curve` | `draft` plus the point, region key and distance, or curve key and segment count | the vertex, offset, and re-facet edits |
 | `draft_twin_if_unchanged` | `draft` | ask that a draw which records nothing be drawn again as a new separate shape at `draft_end`; the redraw's own calls are not recorded, replaying `draft_end` reproduces them |
 | `draft_end` / `draft_cancel` | `draft` | lower the draft as one undo step / drop it |
