@@ -3001,7 +3001,10 @@ export default function App() {
       loadBytes: (bytes) => applyLoadedBytesRef.current?.(bytes) ?? false,
       toggleTagPath: (path) => toggleTagPathRef.current(path),
       deleteTag: (path) => deleteTagRef.current(path),
-      toggleNodeHidden: (node) => handleToggleHiddenRef.current(node),
+      // Rendered before returning: the handler works from the hidden set of the
+      // last render, so a second call that beat the render would repeat the
+      // first toggle instead of undoing it. A click is rendered this way too.
+      toggleNodeHidden: (node) => flushSync(() => handleToggleHiddenRef.current(node)),
       isNodeHidden: (node) => hiddenKeysRef.current.has(nodeKey(node)),
       reconcileVisibility: () => reconcileVisibilityRef.current(),
       setPrintRecorder: (r) => {

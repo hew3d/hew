@@ -1367,6 +1367,10 @@ test.describe('Tape Measure loupe', () => {
     // onto a fixed feature regardless of this fix (which would make the
     // press and jittered outcomes indistinguishable no matter which one the
     // code actually used).
+    // The page's clock, so that a tap can be quick on any machine: it is held
+    // still while the button is down, and the hold timer (`LOUPE_HOLD_MS`,
+    // 300 ms) cannot fire however long the four jitter moves take to arrive.
+    await page.clock.install()
     const px = await setUpTapeMeasureAt(page, { x: 0.35, y: 0.65, z: 1 }, CLOSE_FACE_CAMERA)
 
     /** One quick tap at `px`, optionally drifting `jitterPx` STRAIGHT ALONG
@@ -1383,9 +1387,11 @@ test.describe('Tape Measure loupe', () => {
       await page.getByRole('button', { name: 'Select', exact: true }).click()
       await page.getByRole('button', { name: /^tape measure$/i }).click()
       await page.mouse.move(px.x, px.y)
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
       await page.mouse.down()
       if (jitterPx !== 0) await page.mouse.move(px.x + jitterPx, px.y, { steps: 4 })
       await page.mouse.up()
+      await page.clock.resume()
       await settleFrame(page)
       const marker = page.getByTestId('tape-anchor-marker')
       await expect(marker).toHaveCount(1)

@@ -237,6 +237,9 @@ test('live siblings: the other copy stays visible while one copy is edited, and 
 test('live siblings: a Push/Pull drag previews on the other copy mid-drag, and Escape takes it away', async ({
   page,
 }) => {
+  // Eight screenshots of a software-rendered viewport: CPU time, which a
+  // loaded machine stretches past the 30 s default.
+  test.slow()
   const ctx = await ready(page).then(() => aim(page, CAMERA))
   const bRegion = screenBox(ctx, [4, 0, 0], [6, 1, 2.2])
   const downOntoB = { origin: [5, 0.5, 5] as [number, number, number], dir: [0, 0, -1] as [number, number, number] }

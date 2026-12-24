@@ -89,6 +89,14 @@ function stripPreviewRegistry(): Plugin {
       __HEW_BETA__: JSON.stringify(isBeta),
       __HEW_REPORT_DEV_PROXY__: JSON.stringify(command === 'serve' && Boolean(reportProxyTarget)),
     },
+    // Scan the app's own page only. By default Vite scans every HTML file under
+    // the root, including viewer-bundle/example.html, whose script exists only
+    // after the viewer is built. That one unresolved import makes the whole scan
+    // fail, so nothing is pre-bundled: a cold cache then optimizes dependencies
+    // as the first pages ask for them and reloads those pages under them.
+    optimizeDeps: {
+      entries: ['index.html'],
+    },
     server: {
       // Under `tauri dev` the shell's webview loads the FIXED devUrl from
       // tauri.conf.json (http://localhost:5173). If another dev server —

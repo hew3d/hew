@@ -62,7 +62,15 @@ test('an orbit drag advances frames, then the pump settles again', async ({ page
   // idle again on its own.
   await page.mouse.move(cx, cy)
   await page.mouse.down({ button: 'middle' })
-  await page.mouse.move(cx + 40, cy + 15, { steps: 5 })
+  // One step at a time, each followed by a browser frame: sent back to back
+  // the whole drag can be over before the browser draws once, on a renderer
+  // whose frames are slower than its input, and then there is nothing to
+  // count. The pump's frame for a step is requested while its pointer event
+  // is handled, so it runs no later than the frame waited for here.
+  for (let step = 1; step <= 5; step++) {
+    await page.mouse.move(cx + 8 * step, cy + 3 * step)
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+  }
   await page.mouse.up({ button: 'middle' })
   const afterDrag = await page.evaluate(() => window.__hew_test!.frameCount())
   // The drag itself (each pointermove calls scheduleRender) rendered real

@@ -156,7 +156,13 @@ test.describe('a submenu flyout near the bottom edge', () => {
     await expect(flyout).toHaveCount(1)
     const item = flyout.getByText('Revolve', { exact: true })
     const ib = (await item.boundingBox())!
-    await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2, { steps: 8 })
+    // Across into the flyout at the row's own height, then up or down inside
+    // it. How far the wheel scrolled, and so how high the flyout sits beside
+    // its row, depends on how many wheel events fit before the smooth scroll
+    // caught up, and a straight line to the item can then cross a sibling row,
+    // which closes the flyout.
+    await page.mouse.move(ib.x + ib.width / 2, rb.y + rb.height / 2, { steps: 8 })
+    await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2, { steps: 4 })
     await expect(flyout, 'the flyout stays open while the pointer moves into it').toHaveCount(1)
     await clickRowWithMouse(page, item, 'Revolve')
     await expect(page.locator('[data-testid="menu-bar"] [style*="z-index: 1000"]'), 'the click closes the menu').toHaveCount(0)

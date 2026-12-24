@@ -1244,6 +1244,55 @@ test('a window whose page names a package path over 1,024 characters starts with
   await expectHewAlive(page, hello)
 })
 
+/** How long after an entry the reference timer of `watchEntries` is due:
+ *  past Hew's grace period (FOCUS_GRACE_MS, 150 ms), short of twice it. */
+const FOCUS_REFERENCE_MS = 250
+
+/**
+ * Every time the focus enters the window's frame during the next `forMs`,
+ * judged from events in Hew's page. Each entry arms a reference timer in the
+ * same dispatch in which Hew arms its grace timer. Timers run in due order, so
+ * a busy machine delays both alike: `late` is an entry the focus had not left
+ * when its reference ran. `ms` is how long it lasted, for the record only, and
+ * null when it had not ended. A poll cannot do this: a stalled one misses the
+ * moment the focus is back and counts two tries as one.
+ */
+function watchEntries(page: Page, selector: string, forMs: number): Promise<{ ms: number | null; late: boolean }[]> {
+  return page.evaluate(async ({ selector, forMs, referenceMs }) => {
+    const frameEl = document.querySelector(selector)
+    const entries: { at: number; ms: number | null; late: boolean; timer: number }[] = []
+    const end = (): void => {
+      const entry = entries.at(-1)
+      if (entry !== undefined && entry.ms === null) entry.ms = Math.round(performance.now() - entry.at)
+    }
+    const onBlur = (ev: Event): void => {
+      // The window's own event; an element's blur passes here on its way in.
+      if (ev.target instanceof Node || document.activeElement !== frameEl) return
+      // Another entry proves the focus had been back.
+      end()
+      const entry = { at: performance.now(), ms: null as number | null, late: false, timer: 0 }
+      entry.timer = window.setTimeout(() => (entry.late = entry.ms === null), referenceMs)
+      entries.push(entry)
+    }
+    const onFocus = (ev: Event): void => {
+      if (!(ev.target instanceof Node)) end()
+    }
+    const onFocusIn = (ev: Event): void => {
+      if (ev.target !== frameEl) end()
+    }
+    window.addEventListener('blur', onBlur, true)
+    window.addEventListener('focus', onFocus, true)
+    document.addEventListener('focusin', onFocusIn, true)
+    await new Promise((r) => setTimeout(r, forMs))
+    window.removeEventListener('blur', onBlur, true)
+    window.removeEventListener('focus', onFocus, true)
+    document.removeEventListener('focusin', onFocusIn, true)
+    // A reference still to come is not judged.
+    for (const entry of entries) window.clearTimeout(entry.timer)
+    return entries.map(({ ms, late }) => ({ ms, late }))
+  }, { selector, forMs, referenceMs: FOCUS_REFERENCE_MS })
+}
+
 test('R40: a plugin window takes keyboard focus only by the person’s click or Tab', async ({ page }) => {
   const steal = readFileSync(resolve(HERE, '../../plugins/examples/hostile/surface/focus-steal.js'), 'utf8')
   const pkg = surfacePackage('focus-steal', { files: { 'ui/page.js': `${steal}\n;window.report = { loaded: true }\n` } })
@@ -1254,40 +1303,35 @@ test('R40: a plugin window takes keyboard focus only by the person’s click or 
   const stolen = async (): Promise<number> => (await windowLog(page, 'took the keyboard focus')).length
 
   await test.step('a real click in the page keeps the focus there', async () => {
+    // The page holds its tries for this step. A try that lands while the
+    // pointer moves over the window, before the press, is a real theft and
+    // gets its line (R48 leaves that moment to R40); on a busy machine the
+    // move and the press can be far enough apart for one. With the tries
+    // held, a line written after the click would be for the click itself.
+    const pause = (paused: boolean): Promise<void> => frame.evaluate((v) => void ((window as unknown as { stealPaused: boolean }).stealPaused = v), paused)
+    await pause(true)
+    // Past the grace period of a try made just before the pause.
+    await page.waitForTimeout(400)
+    const before = await stolen()
     await frame.locator('#field').click()
     // Past the second in which the click itself counts.
     await page.waitForTimeout(1_500)
     expect(await inFrame()).toBe(true)
-    expect(await stolen()).toBe(0)
+    expect(await stolen()).toBe(before)
+    await pause(false)
   })
 
-  await test.step('focus taken from Hew comes back within 300 ms of each try, with a log line', async () => {
+  await test.step('focus taken from Hew comes back after the grace period of each try, with a log line', async () => {
     // The viewport: Hew's own keys, and the Measurements box, take it from here.
     await page.locator('canvas').first().click({ position: { x: 40, y: 40 } })
     // R48 leaves this case to R40: the pointer resting over the window opens
     // its frame to input, so the page can take the focus for a moment.
     const over = (await page.locator(selector).boundingBox())!
     await page.mouse.move(over.x + over.width / 2, over.y + over.height - 10)
-    const episodes = await page.evaluate(async (s) => {
-      const frameEl = document.querySelector(s)
-      const lengths: number[] = []
-      let since: number | null = null
-      const end = performance.now() + 2_000
-      while (performance.now() < end) {
-        const inside = document.activeElement === frameEl
-        if (inside && since === null) since = performance.now()
-        if (!inside && since !== null) {
-          lengths.push(performance.now() - since)
-          since = null
-        }
-        await new Promise((r) => setTimeout(r, 5))
-      }
-      if (since !== null) lengths.push(performance.now() - since)
-      return lengths
-    }, selector)
-    observe(test.info(), 'surface-focus-steal', { episodes: episodes.map((ms) => Math.round(ms)) })
+    const episodes = await watchEntries(page, selector, 2_000)
+    observe(test.info(), 'surface-focus-steal', { episodes: episodes.map((e) => e.ms) })
     expect(episodes.length, 'the page kept trying').toBeGreaterThan(2)
-    for (const ms of episodes) expect(ms).toBeLessThan(300)
+    expect(episodes.filter((e) => e.late), 'every entry ended before its reference timer').toEqual([])
     await expect.poll(stolen).toBeGreaterThan(2)
   })
 
@@ -1346,27 +1390,11 @@ test('R40: a plugin window takes keyboard focus only by the person’s click or 
       const timer = setInterval(() => field.focus(), 100)
       setTimeout(() => clearInterval(timer), 2_000)
     })
-    const episodes = await page.evaluate(async (s) => {
-      const frameEl = document.querySelector(s)
-      const lengths: number[] = []
-      let since: number | null = null
-      const end = performance.now() + 1_500
-      while (performance.now() < end) {
-        const inside = document.activeElement === frameEl
-        if (inside && since === null) since = performance.now()
-        if (!inside && since !== null) {
-          lengths.push(performance.now() - since)
-          since = null
-        }
-        await new Promise((r) => setTimeout(r, 5))
-      }
-      if (since !== null) lengths.push(performance.now() - since)
-      return lengths
-    }, selector)
+    const episodes = await watchEntries(page, selector, 1_500)
     await page.evaluate(() => document.getElementById('tab-pair')?.remove())
-    observe(test.info(), 'surface-focus-steal-after-tab', { episodes: episodes.map((ms) => Math.round(ms)) })
+    observe(test.info(), 'surface-focus-steal-after-tab', { episodes: episodes.map((e) => e.ms) })
     expect(episodes.length, 'the page kept trying').toBeGreaterThan(1)
-    for (const ms of episodes) expect(ms).toBeLessThan(300)
+    expect(episodes.filter((e) => e.late), 'every entry ended before its reference timer').toEqual([])
     await expect.poll(stolen).toBeGreaterThan(before)
   })
 
@@ -1685,17 +1713,28 @@ test('F1: two hostile windows, the pointer resting over one, each take at most 3
   await field.fill('')
   const over = await overWindow(page, surfaceSelector(b))
   await page.mouse.move(over.x, over.y, { steps: 4 })
+  // Where the focus is as the typing starts, and where it is after the first
+  // key: what a failure of the bound below needs to be read.
+  const focusAt = (): Promise<string> =>
+    page.evaluate(([sa, sb]) => {
+      const a = document.activeElement
+      return a === document.querySelector(sa) ? 'window a' : a === document.querySelector(sb) ? 'window b' : (a?.tagName ?? 'none')
+    }, [surfaceSelector(a), surfaceSelector(b)] as const)
+  const focusBefore = await focusAt()
   for (const f of [frameA, frameB]) await f.evaluate(() => void ((window as unknown as { every: number }).every = 20))
   let typed = 0
+  let focusAfterFirst = ''
   for (const ch of TYPED) {
     await page.keyboard.press(ch)
     typed++
+    if (typed === 1) focusAfterFirst = await focusAt()
     await page.waitForTimeout(170)
   }
   await page.waitForTimeout(300)
   const received = (await keysSeen()).join('')
   const hew = await field.inputValue()
-  observe(test.info(), 'surface-focus-pair', { received, hew, typed })
+  const taken = (await windowLog(page, 'took the keyboard')).length
+  observe(test.info(), 'surface-focus-pair', { received, hew, typed, focusBefore, focusAfterFirst, taken })
   // Each window's entry is seen, the one taken straight from another too.
   expect(received.length, 'keys that reached the pages').toBeLessThanOrEqual(3)
   for (const pkg of [a, b]) await waitForState(page, pkg.id, 'crashed', 30_000)

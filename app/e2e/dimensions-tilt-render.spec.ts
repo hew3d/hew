@@ -71,6 +71,9 @@ async function findOnscreenBackground(
 }
 
 test('a linear dimension drawn via the real gesture renders its line and label across a tilt sweep', async ({ page }) => {
+  // Nine tilts, about 26 full software renders and readbacks each: CPU time
+  // and nothing to wait for, 33 s on one CPU against a 30 s default.
+  test.slow()
   const canvas = await page.locator('canvas').first().boundingBox()
   if (canvas === null) throw new Error('no canvas')
   const toPage = async (world: [number, number, number]) => {

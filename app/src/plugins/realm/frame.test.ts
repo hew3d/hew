@@ -139,6 +139,14 @@ describe('the surface document (C8)', () => {
 
 describe('createSurfaceFrame', () => {
   beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+  // "In the same moment" is measured on `performance.now()` (R40). The
+  // clock stands still within a case, so a busy machine cannot stretch one
+  // moment past it, and jumps between cases, so nothing carries over.
+  let clock = 0
+  beforeEach(() => {
+    clock = Math.max(clock, performance.now()) + 10_000
+    vi.spyOn(performance, 'now').mockReturnValue(clock)
+  })
   afterEach(() => {
     vi.useRealTimers()
     document.body.innerHTML = ''
