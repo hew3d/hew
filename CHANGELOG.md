@@ -16,6 +16,9 @@ files altogether says so under **Changed**.
 ### Added
 
 - Russian interface, translated by YakovBond. (7fe59f6c, 472e9397, [#189], @yakovbond)
+- **View ▸ Realistic Materials** draws metallic and polished materials with reflections. They reflect a built-in studio, not the model, so a mirror does not show the objects in front of it. Plain materials and unpainted faces look the same on or off. The setting is kept for the app on this computer and every window follows it. It starts on where the graphics card draws the view and off under software rendering. Shop Mode, the Library's View in 3D and As shown prints show the reflections too, and `<hew-viewer>` shows them wherever the browser draws with the graphics card.
+- The Materials panel has a **Presets** row: Mirror, Glass, Water, Polished metal, and Matte. One click sets the selected material's opacity, metallic, and roughness, as one undo step.
+- GLB and USDZ export write a material's metallic and roughness, and importing a glTF or GLB file reads them. A Mirror or Glass material survives a GLB export and import.
 - `<hew-viewer>` shows SketchUp files. A `.skp` from SketchUp 3 through SketchUp 2027 appears with its materials, textures, groups, and components, read by the importer Hew itself uses. A large file shows a percentage while it loads. Two new files in the bundle, `hew-viewer-skp.js` and `hew-viewer-skp.wasm`, hold the importer; a page that shows only `.hew` files never downloads them.
 - `<hew-viewer>` takes a file the page already holds: `element.load(file)` accepts a `File`, a `Blob`, an `ArrayBuffer`, or a typed array and resolves to the outcome. The element has a `state` property and fires a `hew-viewer-state` event when the state changes. The file is read in the visitor's browser and uploaded nowhere.
 - Web: the protocol for a website to hand one `.skp` or `.hew` file to Hew in a new tab, behind an "Open this file?" question. Hew accepts files only from the sites on a list built into it. This release accepts only `https://skpwright.com`; adding a site takes a release. `docs/dev/SITE_HANDOFF.md` describes it.
@@ -26,6 +29,10 @@ files altogether says so under **Changed**.
 
 ### Changed
 
+- With Realistic Materials on, a SketchUp or glTF file whose materials state metallic and roughness draws with reflections where it drew with a highlight before. Turn the setting off in the View menu to get the earlier look.
+- A GLB export of a material with metallic or roughness set writes those values. Every material used to export as metallic 0 and roughness 0.8, and plain materials still do. A material that carries a metallic or roughness map exports its values without the map, usually 1 and 1, so another viewer draws it fully metallic.
+- A GLB export of a see-through material writes `"alphaMode": "BLEND"`, so other viewers draw it see-through. They used to draw it opaque. A model with only opaque plain materials exports the same file as before.
+- Importing a glTF or GLB file merges two materials only when their metallic and roughness match as well as their color and texture.
 - The `<hew-viewer>` bundle is nine files, up from seven. Replace the whole `hew-viewer` folder on your site when you update, and keep the files together.
 - `<hew-viewer>` says "This isn't a Hew or SketchUp file." for a file it can't identify. It used to say "This isn't a Hew file."
 - Save As and Export have one **SketchUp (.skp)** entry with a **Version** list: SketchUp 2027 down to 2013, then 8 down to 3. It replaces "SketchUp 2021 and later (.skp)", the "Older SketchUp versions" group, and the checkbox "Avoid features older SketchUp versions cannot open". The list starts on the version of the file you opened, and on SketchUp 2027 for a document that did not come from a `.skp`.

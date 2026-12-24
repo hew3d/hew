@@ -718,6 +718,14 @@ pub enum RecordedCall {
         metallic: f32,
         roughness: f32,
     },
+    /// `set_material_look(material, alpha, metallic, roughness)`. Additive
+    /// variant: old recordings replay unchanged.
+    SetMaterialLook {
+        material: u64,
+        alpha: u8,
+        metallic: f32,
+        roughness: f32,
+    },
     /// `set_material_name(material, name)` — palette material rename (v1.1
     /// assets lane). Additive variant (the [`RecordedCall::SketchBeginCurveWith`]
     /// posture): old recordings replay unchanged; one that renames a

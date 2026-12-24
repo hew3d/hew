@@ -14,15 +14,15 @@ bring outside geometry in, or send Hew models out to other tools. SketchUp
 | COLLADA `.dae` | Import | Supported | SketchUp's own COLLADA export, and any COLLADA 1.4 source. Geometry, materials/textures, node hierarchy, and component instancing all map through. |
 | SketchUp `.skp` | Import / open | Supported | Direct read via Skpwright (see below) of every SketchUp version, 3 through 2027 (3 to 8, then 2013 to 2027), the free web app's files included. A file is read by its content, whatever its version. Names, materials, textures, tags (from layers), guides, scenes, and component instancing carry over. File ▸ Open makes the file the document's own; File ▸ Import… adds it to the current document. |
 | SketchUp `.skp` | Save / Save As / Export | Supported | Writes every SketchUp version, 3 through 2027, each as that version's own file: a file opens in the SketchUp version it was written for and in every later one. Save writes a file back in the version it was opened in, so a SketchUp 2023 file stays a SketchUp 2023 file. Save As and Export have one **SketchUp (.skp)** entry with a **Version** list under it, SketchUp 2027 down to 2013 and then 8 down to 3, preselected to the file's own version; a document that did not come from a `.skp` starts at SketchUp 2027. On the API the formats are `skp2013` to `skp2027` and `skp3` to `skp8`; bare `skp` writes SketchUp 2026's file, or SketchUp 2027's when the model holds something only 2027 saves. Every version can always be chosen, and a version leaves out what it cannot hold. SketchUp 2026 and older leave out hatch patterns, environments, snaps, procedures, layer page behaviors, occlusion maps and the coordinate reference system. SketchUp 2025 and older also leave out some attributes of physically based materials, and SketchUp 2024 and older leave out their metallic, roughness, normal and occlusion data altogether (the material, its color and its texture stay). SketchUp 2021 and older take nested tags as flat layers named by their path, and SketchUp 2021 leaves out a scene's own transition and delay. SketchUp 3 and 4 carry fewer kinds of content than newer versions (no layer or attribute records, and SketchUp 3 neither hidden state nor radial dimensions). What a SketchUp file cannot hold exactly, and what the chosen version leaves out (one entry per kind of content, for the document's own content and for what the opened file carried), is reported as a short list in the app (a one-time notice per document for Save, every time for Save As and Export); nothing is reported when nothing is lost. |
-| glTF / GLB | Import | Supported | `.gltf` and `.glb`, including Hew's own export output. Geometry, materials, and embedded textures round-trip; see known gaps below. |
-| glTF / GLB | Export | Supported | Binary `.glb`, written by the shared kernel-side writer in `mesh-export`. Y-up, meters. |
+| glTF / GLB | Import | Supported | `.gltf` and `.glb`, including Hew's own export output. Geometry, materials, and embedded textures round-trip, and a material's metallic and roughness factors are read; see known gaps below. |
+| glTF / GLB | Export | Supported | Binary `.glb`, written by the shared kernel-side writer in `mesh-export`. Y-up, meters. Materials carry color, embedded texture, opacity, and metallic and roughness factors; see [Metallic, roughness and opacity](#metallic-roughness-and-opacity-in-glb-usdz-and-gltf). |
 | STL | Export | Supported | Binary STL, Z-up, millimeters (the slicer convention). Export is gated on the model being watertight — a non-solid Object is flagged before writing. |
 | STL | Import | Supported | Binary and ASCII, auto-detected (`stl-import`). STL carries no units, so the app asks for the source unit on import. |
 | PNG / JPEG picture | Import (place) | Supported | File ▸ Import Image…, a dropped picture, or `hew.doc.import` of a `.png`/`.jpg` (`image-import`): placed as a component holding one face painted with the picture, the shape a `.skp` image arrives in. The bytes are kept verbatim; over 64 megapixels is refused. |
 | OBJ | Import / Export | Not implemented | No OBJ path exists in either direction. |
 | 3MF | Export | Supported | OPC container with explicit millimeter units, Z-up; one `<object>` per world object / instance member carrying its display name and per-face colors (core-spec `basematerials`). Solid-gated like STL. |
 | 3MF | Import | Not implemented | No `.3mf` reader exists yet. |
-| USDZ | Export | Supported | Uncompressed USD zip (`model.usda`), Y-up, meters; one `Mesh` per part with `UsdPreviewSurface` materials. Validates under the ARKit profile, so it opens directly in AR Quick Look. |
+| USDZ | Export | Supported | Uncompressed USD zip (`model.usda`), Y-up, meters; one `Mesh` per part with `UsdPreviewSurface` materials that carry color, opacity, metallic and roughness. Validates under the ARKit profile, so it opens directly in AR Quick Look. |
 | SVG line drawing | Export | Supported | True-size hidden-line drawing of a view at a chosen scale, millimeter `viewBox`, hidden lines removed or dashed; the same engine (`hlr`) that draws vector Line art on a printed page. Also headless as `hew.view.line_drawing`. |
 | PDF | Export (print) | Supported | File ▸ Print… ▸ Save PDF…: the composed print pages (Standard or Scaled, tiled), written by `pdfwrite` — vector Line art stays vector; also headless as `hew.print.pdf`. A document with text beyond Western European embeds subset Noto Sans (Noto Sans Arabic for Arabic), and its Latin, Greek, Cyrillic and Arabic text can be selected and searched; a document with only Western European text is written in Helvetica with no embedded font. The app draws text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean, Thai, and some symbols) as an image that matches the preview and cannot be selected. Headless, that text prints as empty boxes and `hew.print.pdf` names it in `warnings`. |
 | STEP / IGES | Import / Export | Planned, not started | Planned as a C++ sidecar using OpenCASCADE, invoked from the desktop shell and converting through the native format. A full B-rep converter is a heavyweight piece of work and is not on the near-term path. |
@@ -83,7 +83,41 @@ Objects**.
 |---|---|---|---|---|---|
 | COLLADA `.dae` | Yes | Yes (nodes, component instancing) | Yes | No | No |
 | SketchUp `.skp` | Yes | Yes (components/groups as instances) | Yes | Yes (layers → tags) | Yes |
-| glTF / GLB | Yes (node/mesh names) | No — instancing flattens to independent Objects | Yes, deduplicated by content (identical materials collapse to one) | No | No |
+| glTF / GLB | Yes (node/mesh names) | No — instancing flattens to independent Objects | Yes, with metallic and roughness factors; deduplicated by content (identical materials collapse to one) | No | No |
+
+## Metallic, roughness and opacity in GLB, USDZ and glTF
+
+A material with physically based properties exports its metallic and
+roughness to GLB and USDZ, and glTF import reads them back. STL and 3MF
+are unaffected.
+
+**GLB export.** A material with physically based properties writes its
+own `metallicFactor` and `roughnessFactor`. A plain material writes `0.0`
+and `0.8`, as every Hew export has. A material with opacity below 100%
+writes `"alphaMode": "BLEND"`, plain or not, so a viewer blends it instead
+of drawing it opaque; an opaque material writes no `alphaMode`. A model
+with only opaque plain materials exports the same bytes as before these
+fields existed.
+
+**USDZ export.** A material with physically based properties writes its
+own `inputs:metallic` and `inputs:roughness`; a plain one writes 0 and
+0.8. Materials are told apart by color, opacity, metallic and roughness.
+A plain material's prim is named `Color_RRGGBB`, or `Color_RRGGBBAA` when
+it is not opaque. One with physically based properties adds
+`_M<metallic>_R<roughness>` with the decimal point written `p`, as in
+`Color_FF0000_M1_R0p25`. USDZ carries no textures.
+
+**glTF import.** The two factors are read as the file gives them and
+clamped to 0 through 1. The material is plain when they are (0, 1),
+(0, 0.8) or (1, 1), each to within 0.001; any other pair gives the
+material physically based properties with both values. (0, 0.8) is what
+Hew writes for a plain material, (1, 1) is what a file that states
+neither factor reads as, and (0, 1) is Hew's own plain. A file from
+another tool that states any other pair draws with reflections when
+View ▸ Realistic Materials is on.
+
+A Mirror or Glass material survives a GLB export and import with its
+metallic, roughness and opacity.
 
 ## SketchUp import provenance
 
@@ -131,7 +165,7 @@ every corpus file's 2026 save to its fully decoded 2017 original, and a
 - What gates opening in SketchUp is the model revision, not the header's version or label: revision 18 and below open in SketchUp 2027, and SketchUp 2027 desktop refuses a hand-edited file of revision 19 or above (the web app accepted it; no real file above 18 exists). Hew reads any revision (one above 18 as 18) and writes the revision of the version chosen: 11 for SketchUp 2021, 13 for 2022 and 2023, 14 for 2024, 17 for 2025 and 2026, and 18 for 2027. The file to hand someone on SketchUp 2021 to 2025 is the one saved as their version or an older one.
 - Hatch patterns, environments, snaps, procedures, layer line styles, the current style record and layer page behaviors are kept through a save back verbatim but are neither shown nor editable; an open reports a count of each kind in one line.
 - Geo reference (coordinate reference system) opens and is shown read-only at the top of Model Info; `hew.geo.get` / `hew.geo.set` read and set it. Layer folders map to tags, and scene timing, guide dash and the section plane's look are kept.
-- Physically based materials: metallic and roughness are editable (sliders in the material palette, `hew.material.set_pbr`) and drawn with a Phong approximation; the maps and the workflow are kept as the file held them.
+- Physically based materials: metallic and roughness are editable (sliders and presets in the material palette, `hew.material.set_pbr`). They are drawn with reflections of a built-in studio when View ▸ Realistic Materials is on, and with a Phong approximation when it is off. Of the maps, only the normal map is drawn; the maps and the workflow are kept as the file held them.
 - `compat` is deprecated: name the version instead. With `skp` it writes `skp2026`; with `skp2021` to `skp2027` it has no effect; with `hew` or a version from SketchUp 3 to 2020 it is refused, as `invalid_params` when the format is named and as `format_mismatch` when the format comes from the path or the working file.
 - A save back matches the file's scenes (pages) to Hew's by name, so a scene renamed in Hew loses the file-side state of the page it replaces (its display name, timing, environment, hidden entities, style, and shadow and thumbnail settings).
 - A record a future SketchUp version adds to the container SketchUp 2021
@@ -186,8 +220,20 @@ every corpus file's 2026 save to its fully decoded 2017 original, and a
   `.dae`, and `.skp` all preserve instancing; glTF is interchange-only in
   this respect.
 - **glTF/GLB material identity collapses to content.** Materials that share
-  a color and texture merge into one on import, even if the source file gave
-  them distinct names or slots.
+  a color, a texture, and the same metallic and roughness merge into one on
+  import, even if the source file gave them distinct names or slots. The
+  three plain pairs below count as the same metallic and roughness.
+- **Metallic and roughness maps are not exported.** A material that carries
+  a metallic or roughness map exports its two factors without the map. Such
+  a material usually holds 1 and 1, so another viewer draws it fully
+  metallic and fully rough where the map would have varied it. Hew's own
+  view does the same, because it does not draw those maps either.
+- **glTF import does not read `alphaMode` or the metallic-roughness
+  texture.** Opacity comes from the base color's alpha alone.
+- **Three metallic and roughness pairs import as plain**: (0, 1), (0, 0.8)
+  and (1, 1). A material that means one of them comes in without physically
+  based properties, including a Hew material set to exactly (0, 0.8) or
+  (1, 1) and exported.
 - **Curved/faceted surfaces stay triangulated on glTF import.** Coplanar
   merge only reconstructs a face where the source triangles are actually
   coplanar; genuinely curved geometry keeps its triangle-fan structure.

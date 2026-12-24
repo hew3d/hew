@@ -240,7 +240,7 @@ fn export_roots(
         "usdz" => {
             let solids =
                 collect_export_solids(doc, roots, segments_per_turn, solids_only, whole, cages)?;
-            write_usdz(&solids).ok_or(ExportError::NothingToExport)
+            write_usdz(&solids, doc.materials()).ok_or(ExportError::NothingToExport)
         }
         other => Err(ExportError::UnsupportedFormat(other.to_string())),
     }
@@ -1249,7 +1249,9 @@ fn write_3mf(solids: &[ExportSolid]) -> Option<Vec<u8>> {
 /// and referenced as `baseColorTexture` alongside the same tint factor —
 /// exactly the modulation `kernel::Material` itself defines. An unpainted
 /// face shares one `"Default"` material (the same neutral gray the
-/// viewport falls back to). Positions (and, for a textured primitive, UVs)
+/// viewport falls back to). A reflective material writes its own metallic
+/// and roughness factors, a plain one `0.0` and `0.8`, and any material
+/// that is not fully opaque writes `alphaMode: "BLEND"`. Positions (and, for a textured primitive, UVs)
 /// are welded per primitive the same way 3MF's vertices are.
 ///
 /// Hew's world frame is +Z up (docs/agents/HEW_API.md §4.3); glTF's convention —
@@ -1290,6 +1292,20 @@ pub fn export_glb(
     write_glb(&solids, doc.materials()).ok_or(ExportError::NothingToExport)
 }
 
+/// The `(metallic, roughness)` factors of a reflective material (one whose
+/// `pbr` is set), or `None` for a plain material, the default gray and a
+/// stale id. GLB and USDZ write these; a plain material keeps each writer's
+/// own constants. Factor maps, like base textures in USDZ, are not exported.
+fn reflective_factors(
+    material_id: Option<MaterialId>,
+    palette: &MaterialPalette,
+) -> Option<(f32, f32)> {
+    material_id
+        .and_then(|id| palette.get(id))
+        .and_then(|m| m.pbr.as_ref())
+        .map(|pbr| (pbr.metallic, pbr.roughness))
+}
+
 /// One glTF material: a resolved tint plus an optional embedded texture
 /// (authored bytes + MIME, straight from `kernel::Texture`). Index 0 is
 /// always the shared `"Default"` material for unpainted faces.
@@ -1297,6 +1313,8 @@ struct GlbMaterialDef {
     name: String,
     color: Rgba8,
     texture: Option<(Vec<u8>, &'static str)>,
+    /// [`reflective_factors`].
+    factors: Option<(f32, f32)>,
 }
 
 /// One primitive: a single material's triangles from one solid, welded
@@ -1369,6 +1387,7 @@ fn build_glb_meshes(
         name: "Default".to_string(),
         color: tessellate::DEFAULT_MATERIAL_RGBA,
         texture: None,
+        factors: None,
     }];
     let mut material_index: BTreeMap<MaterialId, usize> = BTreeMap::new();
     let mut meshes = Vec::new();
@@ -1397,6 +1416,7 @@ fn build_glb_meshes(
                         texture: mat
                             .and_then(|m| m.texture.as_ref())
                             .map(|tex| (tex.image.clone(), tex.format.mime())),
+                        factors: reflective_factors(Some(id), palette),
                     });
                     materials.len() - 1
                 }),
@@ -1647,10 +1667,20 @@ fn write_glb(solids: &[ExportSolid], palette: &MaterialPalette) -> Option<Vec<u8
             textures.push(serde_json::json!({ "source": image_idx, "sampler": 0 }));
             pbr["baseColorTexture"] = serde_json::json!({ "index": texture_idx });
         }
-        gltf_materials.push(serde_json::json!({
+        if let Some((metallic, roughness)) = mat.factors {
+            pbr["metallicFactor"] = serde_json::json!(metallic);
+            pbr["roughnessFactor"] = serde_json::json!(roughness);
+        }
+        let mut material = serde_json::json!({
             "name": mat.name,
             "pbrMetallicRoughness": pbr,
-        }));
+        });
+        // glTF ignores `baseColorFactor`'s alpha under the default
+        // `alphaMode`, so a translucent material has to ask for blending.
+        if mat.color.a != 255 {
+            material["alphaMode"] = serde_json::json!("BLEND");
+        }
+        gltf_materials.push(material);
     }
 
     let mut document = serde_json::json!({
@@ -1716,7 +1746,8 @@ fn write_glb(solids: &[ExportSolid], palette: &MaterialPalette) -> Option<Vec<u8
 /// (x, z, −y)` transform [`export_glb`] uses (same proper rotation, so
 /// winding survives untouched). One `Xform` + `Mesh` prim per exported
 /// part: a part using more than one distinct resolved color (module doc,
-/// "Materials") splits its faces into `GeomSubset`s, one per color, each
+/// "Materials") splits its faces into `GeomSubset`s, one per USD material
+/// (color, opacity, and a reflective material's metallic and roughness), each
 /// bound to its own `UsdPreviewSurface` `Material`; a part painted
 /// uniformly — or left entirely unpainted, which resolves to the shared
 /// default gray the same way 3MF/GLB fall back — binds its `Material`
@@ -1743,7 +1774,7 @@ pub fn export_usdz(
         true,
         cages,
     )?;
-    write_usdz(&solids).ok_or(ExportError::NothingToExport)
+    write_usdz(&solids, doc.materials()).ok_or(ExportError::NothingToExport)
 }
 
 /// One exported USD part: a sanitized-and-uniquified prim identifier (the
@@ -1751,14 +1782,49 @@ pub fn export_usdz(
 /// original display name (carried as `displayName` prim metadata), the
 /// part's own welded point list (Y-up already applied) and triangle fan
 /// (`faceVertexIndices`, 3 per face), and each kept triangle's index into
-/// the document-wide [`ColorPalette`] (module doc, "Materials" — the same
-/// dedup-by-resolved-color 3MF's own palette uses).
+/// the document-wide [`UsdPalette`].
 struct UsdPart {
     xform_name: String,
     display_name: String,
     points: Vec<[f32; 3]>,
     face_vertex_indices: Vec<u32>,
-    face_colors: Vec<u32>,
+    face_materials: Vec<u32>,
+}
+
+/// One `Material` prim: its identifier and what its shader is written from.
+struct UsdMaterial {
+    name: String,
+    color: Rgba8,
+    /// [`reflective_factors`].
+    factors: Option<(f32, f32)>,
+}
+
+/// USDZ's own material list, in first-use order, one entry per distinct
+/// color, opacity and reflective factors. Separate from [`ColorPalette`]
+/// because 3MF has no surface properties to tell two same-color materials
+/// apart. The prim name encodes that whole key, so it doubles as the dedup
+/// key.
+#[derive(Default)]
+struct UsdPalette {
+    index: BTreeMap<String, u32>,
+    order: Vec<UsdMaterial>,
+}
+
+impl UsdPalette {
+    fn index_of(&mut self, color: Rgba8, factors: Option<(f32, f32)>) -> u32 {
+        let name = material_name(color, factors);
+        if let Some(&i) = self.index.get(&name) {
+            return i;
+        }
+        let i = self.order.len() as u32;
+        self.index.insert(name.clone(), i);
+        self.order.push(UsdMaterial {
+            name,
+            color,
+            factors,
+        });
+        i
+    }
 }
 
 /// Uniquifies a base identifier against every name handed out so far,
@@ -1834,23 +1900,20 @@ fn format_usd_float(n: f32) -> String {
     format!("{n}")
 }
 
-/// A palette entry's display name into a `Material` prim identifier:
-/// `#RRGGBB`/`#RRGGBBAA` are already valid identifier characters once the
-/// leading `#` is dropped, so no further sanitizing is needed.
-fn material_name(hex: &str) -> String {
-    format!("Color_{}", hex.trim_start_matches('#'))
-}
-
-/// Inverts [`color_hex`] exactly (`#RRGGBB`/`#RRGGBBAA` back to an
-/// [`Rgba8`]), so the `Material` block can render a palette entry's
-/// `diffuseColor` without the USDZ writer keeping a second, parallel color
-/// table alongside [`ColorPalette`]'s hex strings.
-fn parse_color_hex(hex: &str) -> Rgba8 {
-    let h = hex.trim_start_matches('#');
-    let byte = |o: usize| u8::from_str_radix(&h[o..o + 2], 16).unwrap_or(0);
-    let (r, g, b) = (byte(0), byte(2), byte(4));
-    let a = if h.len() >= 8 { byte(6) } else { 255 };
-    Rgba8::rgba(r, g, b, a)
+/// A `Material` prim identifier: `Color_RRGGBB` (`Color_RRGGBBAA` when not
+/// opaque) for a plain material, with `_M<metallic>_R<roughness>` appended
+/// for a reflective one, the decimal point written `p` (`Color_FF0000_M1_R0p25`).
+/// Factors are finite and in 0..=1 (`kernel::Pbr::is_valid`), so their
+/// shortest decimal form holds no sign or exponent, and two different values
+/// never print alike.
+fn material_name(color: Rgba8, factors: Option<(f32, f32)>) -> String {
+    let hex = color_hex(color);
+    let mut name = format!("Color_{}", hex.trim_start_matches('#'));
+    if let Some((metallic, roughness)) = factors {
+        let factor = |v: f32| format_usd_float(v).replace('.', "p");
+        name.push_str(&format!("_M{}_R{}", factor(metallic), factor(roughness)));
+    }
+    name
 }
 
 /// Builds one [`UsdPart`] per solid with at least one surviving triangle,
@@ -1858,17 +1921,20 @@ fn parse_color_hex(hex: &str) -> Rgba8 {
 /// positions only, never a tolerance — same rule 3MF's own vertex welding
 /// uses) and dropping a triangle a weld collapsed to fewer than 3 distinct
 /// vertices, exactly like [`build_3mf_objects`]. Also returns the
-/// document-wide [`ColorPalette`] every part's triangles index into.
+/// document-wide [`UsdPalette`] every part's triangles index into.
 ///
 /// Welding happens once per whole part rather than once per material
 /// bucket (unlike [`build_glb_meshes`]'s per-primitive welding): USDZ keeps
-/// one `Mesh` per part regardless of how many colors it uses, and
+/// one `Mesh` per part regardless of how many materials it uses, and
 /// `GeomSubset` binds materials by face index, not by a separate vertex
 /// stream — so there is nothing to gain from welding more narrowly, and
 /// welding once keeps the point list smaller.
-fn build_usdz_parts(solids: &[ExportSolid]) -> (Vec<UsdPart>, ColorPalette) {
+fn build_usdz_parts(
+    solids: &[ExportSolid],
+    materials: &MaterialPalette,
+) -> (Vec<UsdPart>, UsdPalette) {
     let mut parts = Vec::new();
-    let mut palette = ColorPalette::default();
+    let mut palette = UsdPalette::default();
     let mut namer = UniqueNamer::default();
 
     for solid in solids {
@@ -1880,7 +1946,7 @@ fn build_usdz_parts(solids: &[ExportSolid]) -> (Vec<UsdPart>, ColorPalette) {
         let mut vertex_index: BTreeMap<(u32, u32, u32), u32> = BTreeMap::new();
         let mut points: Vec<[f32; 3]> = Vec::new();
         let mut face_vertex_indices: Vec<u32> = Vec::new();
-        let mut face_colors: Vec<u32> = Vec::new();
+        let mut face_materials: Vec<u32> = Vec::new();
 
         let mut vertex_at = |o: usize| -> u32 {
             let x = solid.triangles[o] as f32;
@@ -1920,10 +1986,11 @@ fn build_usdz_parts(solids: &[ExportSolid]) -> (Vec<UsdPart>, ColorPalette) {
             face_vertex_indices.push(v1);
             face_vertex_indices.push(v2);
             face_vertex_indices.push(v3);
-            face_colors.push(palette.index_of(solid.colors[t]));
+            let factors = reflective_factors(solid.materials[t], materials);
+            face_materials.push(palette.index_of(solid.colors[t], factors));
         }
 
-        if face_colors.is_empty() {
+        if face_materials.is_empty() {
             continue;
         }
 
@@ -1934,7 +2001,7 @@ fn build_usdz_parts(solids: &[ExportSolid]) -> (Vec<UsdPart>, ColorPalette) {
             display_name: solid.name.clone(),
             points,
             face_vertex_indices,
-            face_colors,
+            face_materials,
         });
     }
 
@@ -1950,7 +2017,7 @@ fn build_usdz_parts(solids: &[ExportSolid]) -> (Vec<UsdPart>, ColorPalette) {
 /// pure sRGB red/blue (as the module's own tests use) round-trips to exact
 /// `0`/`1` linear values, so this needs no floating-point tolerance to
 /// pin in a test.
-fn render_usda(parts: &[UsdPart], palette: &ColorPalette, version: &str) -> String {
+fn render_usda(parts: &[UsdPart], palette: &UsdPalette, version: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
     lines.push("#usda 1.0".to_string());
     lines.push("(".to_string());
@@ -1972,15 +2039,15 @@ fn render_usda(parts: &[UsdPart], palette: &ColorPalette, version: &str) -> Stri
         lines.push("    )".to_string());
         lines.push("    {".to_string());
 
-        let mut distinct: Vec<u32> = part.face_colors.clone();
+        let mut distinct: Vec<u32> = part.face_materials.clone();
         distinct.sort_unstable();
         distinct.dedup();
 
-        // A single-color part binds its Material directly on the Mesh, so
+        // A single-material part binds its Material directly on the Mesh, so
         // the Mesh itself needs `MaterialBindingAPI` applied (the applied
         // API schema `rel material:binding` belongs to — usdchecker's
         // `--arkit` pass, the same check AR Quick Look runs, refuses a
-        // binding without it); a multi-color part instead binds per
+        // binding without it); a multi-material part instead binds per
         // `GeomSubset` below, each carrying its own `MaterialBindingAPI`.
         if distinct.len() <= 1 {
             lines.push(format!("        def Mesh \"{}_Mesh\" (", part.xform_name));
@@ -2025,8 +2092,7 @@ fn render_usda(parts: &[UsdPart], palette: &ColorPalette, version: &str) -> Stri
         ));
 
         if distinct.len() <= 1 {
-            let color_idx = part.face_colors[0];
-            let mname = material_name(&palette.order[color_idx as usize]);
+            let mname = &palette.order[part.face_materials[0] as usize].name;
             lines.push(format!(
                 "            rel material:binding = </Materials/{mname}>"
             ));
@@ -2035,13 +2101,13 @@ fn render_usda(parts: &[UsdPart], palette: &ColorPalette, version: &str) -> Stri
                 "            uniform token subsetFamily:materialBind:familyType = \"partition\""
                     .to_string(),
             );
-            for &color_idx in &distinct {
-                let mname = material_name(&palette.order[color_idx as usize]);
+            for &material_idx in &distinct {
+                let mname = &palette.order[material_idx as usize].name;
                 let face_indices: Vec<String> = part
-                    .face_colors
+                    .face_materials
                     .iter()
                     .enumerate()
-                    .filter(|&(_, &c)| c == color_idx)
+                    .filter(|&(_, &m)| m == material_idx)
                     .map(|(i, _)| i.to_string())
                     .collect();
                 lines.push(format!("            def GeomSubset \"{mname}_faces\" ("));
@@ -2073,9 +2139,9 @@ fn render_usda(parts: &[UsdPart], palette: &ColorPalette, version: &str) -> Stri
 
     lines.push("def Scope \"Materials\"".to_string());
     lines.push("{".to_string());
-    for hex in &palette.order {
-        let color = parse_color_hex(hex);
-        let mname = material_name(hex);
+    for material in &palette.order {
+        let color = material.color;
+        let mname = &material.name;
         lines.push(format!("    def Material \"{mname}\""));
         lines.push("    {".to_string());
         lines.push(format!(
@@ -2091,8 +2157,15 @@ fn render_usda(parts: &[UsdPart], palette: &ColorPalette, version: &str) -> Stri
             format_usd_float(srgb_channel_to_linear(color.g)),
             format_usd_float(srgb_channel_to_linear(color.b)),
         ));
-        lines.push("            float inputs:metallic = 0".to_string());
-        lines.push("            float inputs:roughness = 0.8".to_string());
+        let (metallic, roughness) = material.factors.unwrap_or((0.0, 0.8));
+        lines.push(format!(
+            "            float inputs:metallic = {}",
+            format_usd_float(metallic)
+        ));
+        lines.push(format!(
+            "            float inputs:roughness = {}",
+            format_usd_float(roughness)
+        ));
         if color.a != 255 {
             lines.push(format!(
                 "            float inputs:opacity = {}",
@@ -2112,8 +2185,8 @@ fn render_usda(parts: &[UsdPart], palette: &ColorPalette, version: &str) -> Stri
 /// `model.usda` entry. Returns `None` when no solid contributes a triangle
 /// (every part empty or fully degenerate), matching [`write_3mf`]/
 /// [`write_glb`]'s own "nothing survived" contract.
-fn write_usdz(solids: &[ExportSolid]) -> Option<Vec<u8>> {
-    let (parts, palette) = build_usdz_parts(solids);
+fn write_usdz(solids: &[ExportSolid], materials: &MaterialPalette) -> Option<Vec<u8>> {
+    let (parts, palette) = build_usdz_parts(solids, materials);
     if parts.is_empty() {
         return None;
     }
@@ -3651,5 +3724,312 @@ mod tests {
             2,
             "one quad triangulates to 2 triangles: {usda}"
         );
+    }
+}
+
+/// USDZ material decisions (D27 of docs/design/reflective-materials.md in
+/// the Hew repository). These call `write_usdz` with the palette, the way
+/// `write_glb` receives it, so they fail to compile until that signature
+/// lands.
+#[cfg(test)]
+mod reflective_usdz_tests {
+    use super::*;
+    use kernel::{ImportNode, ImportScene, Material, MeshRecipe, Pbr, serialize::NO_MATERIAL};
+    use std::io::Read;
+
+    /// A unit-cube mesh recipe (CCW from outside), the same shape the in-file
+    /// tests above use.
+    fn unit_box_mesh(name: &str) -> MeshRecipe {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 1.0, 1.0),
+            Point3::new(0.0, 1.0, 1.0),
+        ];
+        let faces = vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        let face_count = faces.len();
+        MeshRecipe {
+            name: name.to_string(),
+            positions,
+            faces,
+            face_materials: vec![NO_MATERIAL; face_count],
+            face_uv_frames: vec![None; face_count],
+            face_holes: vec![Vec::new(); face_count],
+            base_material: NO_MATERIAL,
+            tags: Vec::new(),
+            extra: Default::default(),
+        }
+    }
+
+    /// A box with the given palette and `(face, palette index)` paintings.
+    fn box_document(materials: Vec<Material>, painted: &[(usize, u32)]) -> Document {
+        let mut doc = Document::new();
+        let mut mesh = unit_box_mesh("Box");
+        for &(face, material) in painted {
+            mesh.face_materials[face] = material;
+        }
+        let scene = ImportScene {
+            materials,
+            defs: Vec::new(),
+            roots: vec![ImportNode::Mesh(mesh)],
+            guides: Vec::new(),
+            tags: Vec::new(),
+            camera: None,
+            scenes: Vec::new(),
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        };
+        doc.ingest(scene, Vec::new()).expect("ingest a box");
+        doc
+    }
+
+    /// Paints all six faces with one palette index, so the box is a single
+    /// material and no default-gray material joins the layer.
+    fn all_faces(index: u32) -> Vec<(usize, u32)> {
+        (0..6).map(|f| (f, index)).collect()
+    }
+
+    /// A palette material with physically based factors set and no maps.
+    fn with_factors(mut material: Material, metallic: f32, roughness: f32) -> Material {
+        material.pbr = Some(Pbr {
+            metallic,
+            roughness,
+            ..Pbr::PLAIN
+        });
+        material
+    }
+
+    /// The document's USDZ export through the new `write_usdz(solids,
+    /// palette)` signature.
+    fn write_usdz_for(doc: &Document) -> Vec<u8> {
+        let normalized = doc.session_closed();
+        let doc: &Document = &normalized;
+        let solids = collect_export_solids(doc, &world_roots(doc), 0, true, true, false)
+            .expect("the box has solids");
+        write_usdz(&solids, doc.materials()).expect("the box writes usdz")
+    }
+
+    fn usda_text(bytes: Vec<u8>) -> String {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).expect("a valid zip");
+        let mut usda = String::new();
+        zip.by_name("model.usda")
+            .expect("model.usda entry present")
+            .read_to_string(&mut usda)
+            .unwrap();
+        usda
+    }
+
+    /// The `def Material "<name>"` block: from its header to the closing brace
+    /// at the same indent.
+    fn material_block<'a>(usda: &'a str, name: &str) -> &'a str {
+        let header = format!("    def Material \"{name}\"");
+        let start = usda
+            .find(&header)
+            .unwrap_or_else(|| panic!("no Material {name}: {usda}"));
+        let rest = &usda[start..];
+        let end = rest.find("\n    }\n").expect("the block closes") + "\n    }\n".len();
+        &rest[..end]
+    }
+
+    /// Every `Material` prim name the layer defines, in order.
+    fn material_names(usda: &str) -> Vec<String> {
+        usda.lines()
+            .filter_map(|l| l.strip_prefix("    def Material \""))
+            .map(|rest| rest.split('"').next().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// A plain material keeps the prim name `Color_<hex>` and the values
+    /// metallic 0 and roughness 0.8, with no opacity input when opaque.
+    #[test]
+    fn export_usdz_plain_material_keeps_prim_name_and_values() {
+        let doc = box_document(
+            vec![Material::solid("Red", Rgba8::rgb(0xff, 0x00, 0x00))],
+            &all_faces(0),
+        );
+        let usda = usda_text(write_usdz_for(&doc));
+
+        let block = material_block(&usda, "Color_FF0000");
+        assert!(
+            block.contains("float inputs:metallic = 0\n"),
+            "plain metallic is 0: {block}"
+        );
+        assert!(
+            block.contains("float inputs:roughness = 0.8\n"),
+            "plain roughness is 0.8: {block}"
+        );
+        assert!(
+            !block.contains("inputs:opacity"),
+            "an opaque plain material writes no opacity: {block}"
+        );
+    }
+
+    /// A reflective material gets a prim name other than `Color_<hex>`, and
+    /// its block writes its real metallic and roughness.
+    #[test]
+    fn export_usdz_reflective_material_gets_a_distinct_prim_with_real_inputs() {
+        let doc = box_document(
+            vec![with_factors(
+                Material::solid("Mirror", Rgba8::rgb(0xff, 0x00, 0x00)),
+                1.0,
+                0.0,
+            )],
+            &all_faces(0),
+        );
+        let bytes = write_usdz_for(&doc);
+        let usda = usda_text(bytes.clone());
+
+        let names = material_names(&usda);
+        assert_eq!(names.len(), 1, "one reflective material, one prim: {usda}");
+        assert_ne!(
+            names[0], "Color_FF0000",
+            "a reflective prim is not named like the plain prim of its color"
+        );
+
+        let block = material_block(&usda, &names[0]);
+        assert!(
+            block.contains("float inputs:metallic = 1\n"),
+            "reflective metallic is written: {block}"
+        );
+        assert!(
+            block.contains("float inputs:roughness = 0\n"),
+            "reflective roughness is written: {block}"
+        );
+
+        let binding = format!("rel material:binding = </Materials/{}>", names[0]);
+        assert!(
+            usda.contains(&binding),
+            "the part binds the prim it defines: {usda}"
+        );
+
+        assert_eq!(
+            write_usdz_for(&doc),
+            bytes,
+            "the reflective prim name is stable across exports"
+        );
+    }
+
+    /// Same color, different factors: three palette materials, three prims. A
+    /// plain one and two reflective ones with different roughness.
+    #[test]
+    fn export_usdz_same_color_different_factors_get_separate_prims() {
+        let doc = box_document(
+            vec![
+                with_factors(
+                    Material::solid("Mirror", Rgba8::rgb(0xff, 0x00, 0x00)),
+                    1.0,
+                    0.0,
+                ),
+                with_factors(
+                    Material::solid("Polished", Rgba8::rgb(0xff, 0x00, 0x00)),
+                    1.0,
+                    0.25,
+                ),
+                Material::solid("Plain", Rgba8::rgb(0xff, 0x00, 0x00)),
+            ],
+            &[(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (5, 2)],
+        );
+        let usda = usda_text(write_usdz_for(&doc));
+
+        let names = material_names(&usda);
+        assert_eq!(names.len(), 3, "three factor sets, three prims: {usda}");
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 3, "the three prim names differ: {names:?}");
+
+        let blocks: Vec<&str> = names.iter().map(|n| material_block(&usda, n)).collect();
+        assert_eq!(
+            blocks
+                .iter()
+                .filter(|b| b.contains("float inputs:roughness = 0.25\n"))
+                .count(),
+            1,
+            "the polished prim writes roughness 0.25: {usda}"
+        );
+        assert_eq!(
+            blocks
+                .iter()
+                .filter(|b| b.contains("float inputs:roughness = 0\n"))
+                .count(),
+            1,
+            "the mirror prim writes roughness 0: {usda}"
+        );
+        assert_eq!(
+            blocks
+                .iter()
+                .filter(|b| b.contains("float inputs:roughness = 0.8\n"))
+                .count(),
+            1,
+            "the plain prim keeps roughness 0.8: {usda}"
+        );
+    }
+
+    /// Same color, different opacity: two prims. The translucent one carries
+    /// an opacity input, the opaque one does not.
+    #[test]
+    fn export_usdz_same_color_different_opacity_get_separate_prims() {
+        let doc = box_document(
+            vec![
+                Material::solid("Red", Rgba8::rgb(0xff, 0x00, 0x00)),
+                Material::solid("RedGlass", Rgba8::rgba(0xff, 0x00, 0x00, 128)),
+            ],
+            &[(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 1)],
+        );
+        let usda = usda_text(write_usdz_for(&doc));
+
+        let names = material_names(&usda);
+        assert_eq!(names.len(), 2, "two opacities, two prims: {usda}");
+        assert!(
+            names.iter().any(|n| n == "Color_FF0000"),
+            "the opaque prim keeps its plain name: {names:?}"
+        );
+        let translucent = names
+            .iter()
+            .find(|n| *n != "Color_FF0000")
+            .expect("a second prim");
+        assert!(
+            material_block(&usda, translucent).contains("inputs:opacity"),
+            "the translucent prim writes its opacity: {usda}"
+        );
+    }
+
+    /// Glass (alpha 64, metallic 0, roughness 0): its prim is not the plain
+    /// translucent name, and it writes opacity with zero factors.
+    #[test]
+    fn export_usdz_glass_material_writes_opacity_and_zero_factors() {
+        let doc = box_document(
+            vec![with_factors(
+                Material::solid("Glass", Rgba8::rgba(0xff, 0xff, 0xff, 64)),
+                0.0,
+                0.0,
+            )],
+            &all_faces(0),
+        );
+        let usda = usda_text(write_usdz_for(&doc));
+
+        let names = material_names(&usda);
+        assert_eq!(names.len(), 1, "{usda}");
+        assert_ne!(
+            names[0], "Color_FFFFFF40",
+            "a reflective translucent prim is not the plain translucent name"
+        );
+        let block = material_block(&usda, &names[0]);
+        assert!(block.contains("float inputs:metallic = 0\n"), "{block}");
+        assert!(block.contains("float inputs:roughness = 0\n"), "{block}");
+        assert!(block.contains("inputs:opacity"), "{block}");
     }
 }

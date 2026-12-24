@@ -5,6 +5,9 @@
 //! (GLB buffer view or `data:` URI), attaches a kernel [`Texture`] carrying the
 //! image's **encoded** bytes (PNG/JPEG) — the pixel data is never decoded here.
 //!
+//! `metallicFactor` and `roughnessFactor` become a kernel [`Pbr`], except for
+//! the pairs that mean a plain material (see [`surface`]).
+//!
 //! The resulting `materials` vec is dense and parallel to `document.materials()`,
 //! so a primitive's `material().index()` is also its kernel material index.
 
@@ -12,7 +15,7 @@ use std::collections::HashMap;
 
 use gltf::Gltf;
 use gltf::image::Source as ImageSource;
-use kernel::{ImageFormat, Material, Rgba8, Texture};
+use kernel::{ImageFormat, Material, Pbr, Rgba8, Texture};
 
 use crate::buffers::decode_data_uri;
 
@@ -26,20 +29,30 @@ pub struct MaterialTable {
     pub missing: Vec<String>,
 }
 
+/// Identifies a resulting material: packed color, image index, and the bits of
+/// the metallic and roughness factors (`None` for a plain material).
+type MaterialKey = (u32, Option<usize>, Option<(u32, u32)>);
+
+/// Factor pairs that import as plain: the kernel's own plain, what Hew's GLB
+/// export writes for every plain material, and what the `gltf` crate reports
+/// when a file states neither.
+const PLAIN_PAIRS: [(f32, f32); 3] = [(0.0, 1.0), (0.0, 0.8), (1.0, 1.0)];
+const PLAIN_TOLERANCE: f32 = 0.001;
+
 /// Build the deduplicated material table from a parsed glTF document.
 ///
 /// SketchUp→glTF (and many exporters) emit a separate material per object even
 /// when they share the same color + texture image — here, 748 materials over
 /// just 17 images. Resolving a texture per material copies the (often large)
 /// encoded image bytes once *per material*, ballooning a 21 MB file to ~1.5 GB
-/// resident. We dedup by (color, image): each distinct (color, image) pair
-/// becomes one kernel material (image resolved once), and `remap` rewrites each
-/// glTF material index onto it.
+/// resident. We dedup by the resulting material: each distinct (color, image,
+/// surface) triple becomes one kernel material (image resolved once), and
+/// `remap` rewrites each glTF material index onto it.
 pub fn build(gltf: &Gltf, buffers: &[Option<Vec<u8>>]) -> MaterialTable {
     let mut materials: Vec<Material> = Vec::new();
     let mut missing = Vec::new();
     let mut remap: Vec<u32> = Vec::new();
-    let mut seen: HashMap<(u32, Option<usize>), u32> = HashMap::new();
+    let mut seen: HashMap<MaterialKey, u32> = HashMap::new();
 
     for (i, mat) in gltf.document.materials().enumerate() {
         let pbr = mat.pbr_metallic_roughness();
@@ -48,7 +61,15 @@ pub fn build(gltf: &Gltf, buffers: &[Option<Vec<u8>>]) -> MaterialTable {
             .base_color_texture()
             .map(|info| info.texture().source().index());
 
-        let key = (pack_rgba(color), img_idx);
+        let surface = surface(pbr.metallic_factor(), pbr.roughness_factor());
+
+        let key = (
+            pack_rgba(color),
+            img_idx,
+            surface
+                .as_ref()
+                .map(|p| (p.metallic.to_bits(), p.roughness.to_bits())),
+        );
         if let Some(&dense) = seen.get(&key) {
             remap.push(dense);
             continue;
@@ -76,10 +97,12 @@ pub fn build(gltf: &Gltf, buffers: &[Option<Vec<u8>>]) -> MaterialTable {
         });
 
         let dense = materials.len() as u32;
-        materials.push(match texture {
+        let mut material = match texture {
             Some(tex) => Material::textured(name, color, tex),
             None => Material::solid(name, color),
-        });
+        };
+        material.pbr = surface;
+        materials.push(material);
         seen.insert(key, dense);
         remap.push(dense);
     }
@@ -89,6 +112,31 @@ pub fn build(gltf: &Gltf, buffers: &[Option<Vec<u8>>]) -> MaterialTable {
         remap,
         missing,
     }
+}
+
+/// The surface properties for a glTF factor pair, or `None` for a plain
+/// material. A non-finite factor counts as unstated (the glTF default, 1.0)
+/// and a finite one is clamped to 0..=1, so the result is always valid to
+/// store and to export again.
+fn surface(metallic: f32, roughness: f32) -> Option<Pbr> {
+    // Adding 0.0 turns -0.0 into 0.0, so both dedup to one material.
+    let unit = |x: f32| {
+        if x.is_finite() {
+            x.clamp(0.0, 1.0) + 0.0
+        } else {
+            1.0
+        }
+    };
+    let (metallic, roughness) = (unit(metallic), unit(roughness));
+    let near = |a: f32, b: f32| (a - b).abs() <= PLAIN_TOLERANCE;
+    let plain = PLAIN_PAIRS
+        .iter()
+        .any(|&(m, r)| near(metallic, m) && near(roughness, r));
+    (!plain).then_some(Pbr {
+        metallic,
+        roughness,
+        ..Pbr::PLAIN
+    })
 }
 
 /// Pack an `Rgba8` into a `u32` for use as a hash key.
@@ -142,4 +190,21 @@ fn uri_mime(uri: &str) -> Option<&str> {
 fn factor_to_rgba8(f: [f32; 4]) -> Rgba8 {
     let c = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
     Rgba8::rgba(c(f[0]), c(f[1]), c(f[2]), c(f[3]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::surface;
+
+    /// NaN cannot be written in JSON, so it is only reachable here.
+    #[test]
+    fn non_finite_factors_count_as_unstated() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(surface(bad, bad), None);
+            let p = surface(bad, 0.25).expect("(1, 0.25) is reflective");
+            assert_eq!((p.metallic, p.roughness), (1.0, 0.25));
+            let p = surface(0.25, bad).expect("(0.25, 1) is reflective");
+            assert_eq!((p.metallic, p.roughness), (0.25, 1.0));
+        }
+    }
 }

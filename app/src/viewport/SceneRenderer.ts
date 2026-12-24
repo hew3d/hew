@@ -56,6 +56,7 @@ import type { SectionPlane } from './sectionManager'
 import { inlineTextQuaternion, TextBillboard } from './TextBillboard'
 import { applyGuideStipple, GUIDE_DEFAULT_STIPPLE } from './guideStipple'
 import { GUIDE_COLOR } from './guideColors'
+import { ReflectiveMaterial } from './reflectiveMaterial'
 import { phongLook } from './pbrLook'
 import { windowFor, guideReach, guideSpanOf, stretchToUse, guideOverlayPositions, GUIDE_POINT_MARKER_HALF_SIZE, type GuideWindow } from './guideWindow'
 
@@ -705,6 +706,11 @@ const _boundsBox = new THREE.Box3()
 const _boundsSphere = new THREE.Sphere()
 const _boundsPoint = new THREE.Vector3()
 
+/** A committed face's material: Phong, or standard (physically based) for a
+ *  reflective material in realistic mode. `userData.kind` records which. */
+type FaceMaterial = THREE.MeshPhongMaterial | THREE.MeshStandardMaterial
+type FaceKind = 'phong' | 'standard'
+
 /** What `SceneRenderer.beginPrintPass` reshapes the live scene into. */
 export interface PrintPassOptions {
   style: 'shaded' | 'lineart'
@@ -818,6 +824,12 @@ export interface SceneRendererEnv {
   /** The largest texture side to use for the drawings inside components.
    *  Default: 2048, which every WebGL2 context supports. */
   maxTextureSize?: number
+  /** The prefiltered environment reflective materials reflect, asked for
+   *  only in realistic mode, each time such a material is built. The host
+   *  owns the texture: it creates it, disposes it, and calls `refresh()`
+   *  after replacing it. Null means none is available, and every face then
+   *  draws as with the mode off. Default: none. */
+  reflectionEnvironment?: () => THREE.Texture | null
 }
 
 const DEFAULT_ENV: Required<Omit<SceneRendererEnv, 'fatLines' | 'worldBatchMinimum'>> = {
@@ -829,6 +841,7 @@ const DEFAULT_ENV: Required<Omit<SceneRendererEnv, 'fatLines' | 'worldBatchMinim
   attachedSketches: true,
   onTextureLoaded: () => {},
   maxTextureSize: DEFAULT_MAX_TEXTURE_SIZE,
+  reflectionEnvironment: () => null,
 }
 
 /** The kernel as stored: a targeted refresh, which only an editing host
@@ -1125,6 +1138,7 @@ export class SceneRenderer {
       attachedSketches: env.attachedSketches ?? DEFAULT_ENV.attachedSketches,
       onTextureLoaded: env.onTextureLoaded ?? DEFAULT_ENV.onTextureLoaded,
       maxTextureSize: env.maxTextureSize ?? DEFAULT_ENV.maxTextureSize,
+      reflectionEnvironment: env.reflectionEnvironment ?? DEFAULT_ENV.reflectionEnvironment,
     }
     this.fatLines = env.fatLines ?? defaultFatLineContext
     this.edgeTheme = this.env.theme()
@@ -1166,8 +1180,57 @@ export class SceneRenderer {
     threeScene.add(this.hoverGroup)
   }
 
+  // ── Reflective materials ─────────────────────────────────────────────────
+
+  private realisticMaterials = false
+  private reflectionStrength = 1
+  private reflectionUnavailableLogged = false
+  /** A mode change or palette sync that arrived while a print pass was open,
+   *  to be applied by `endPrintPass` (which would otherwise put disposed
+   *  materials back). */
+  private refreshAfterPrint = false
+  private syncAfterPrint = false
+  /** Whether `refresh()` has run: until it has, there are no faces to rebuild. */
+  private built = false
+
+  /** Draw materials that have physically based properties with the standard
+   *  shader and the host's reflection environment, or (off) draw every face
+   *  with Phong. A change rebuilds through `refresh()`. */
+  setRealisticMaterials(on: boolean): void {
+    if (on === this.realisticMaterials) return
+    this.realisticMaterials = on
+    if (this.printPassUndo !== null) this.refreshAfterPrint = true
+    else if (this.built) this.refresh()
+  }
+
+  /** How strongly reflective materials reflect the environment (1 = as is). */
+  setReflectionStrength(strength: number): void {
+    this.reflectionStrength = strength
+    this._applyReflectionStrength()
+  }
+
+  private _applyReflectionStrength(): void {
+    this._forEachSolidMaterial((m) => {
+      if (m.userData.kind === 'standard') (m as THREE.MeshStandardMaterial).envMapIntensity = this.reflectionStrength
+    })
+  }
+
+  /** The environment to build a material with these properties with, or null
+   *  when it is to be drawn with Phong. */
+  private _reflectionFor(info: ViewerMaterialJs | undefined): THREE.Texture | null {
+    if (!this.realisticMaterials || info === undefined || !info.has_pbr()) return null
+    const environment = this.env.reflectionEnvironment()
+    if (environment === null && !this.reflectionUnavailableLogged) {
+      this.reflectionUnavailableLogged = true
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- diagnostic log
+      console.warn('No reflection environment; realistic materials draw as if off')
+    }
+    return environment
+  }
+
   /** Rebuild all object geometry from the WASM scene. Returns watertight map. */
   refresh(): Map<bigint, boolean> {
+    this.built = true
     const ids = this.wasmScene.object_ids()
 
     // Determine which object IDs are new, existing, or removed
@@ -2421,7 +2484,8 @@ export class SceneRenderer {
    * Build the parallel THREE.Material[] for a multi-material mesh.
    *
    * For each group: calls `geometry.addGroup(start, count, i)` and creates a
-   * `MeshPhongMaterial` with either a solid `vertexColors` (material id ==
+   * face material (`MeshPhongMaterial`, or `MeshStandardMaterial` for a
+   * reflective material in realistic mode; see `FaceMaterial`) with either a solid `vertexColors` (material id ==
    * `u64::MAX` = default) or the palette color (and an image `map` if the
    * material has a texture, cached by material id). For the default group
    * (id == `u64::MAX`) the material uses `vertexColors: true` so the per-vertex
@@ -2471,8 +2535,8 @@ export class SceneRenderer {
     flatShading: boolean = false,
     groupBacks?: Uint8Array,
     backSide?: THREE.Side,
-  ): THREE.MeshPhongMaterial[] {
-    const materials: THREE.MeshPhongMaterial[] = []
+  ): FaceMaterial[] {
+    const materials: FaceMaterial[] = []
     const SENTINEL = BigInt('18446744073709551615') // u64::MAX
 
     for (let i = 0; i < groupMaterialIds.length; i++) {
@@ -2491,6 +2555,7 @@ export class SceneRenderer {
             polygonOffsetUnits: DEPTH_BIAS.FACE,
           }),
         )
+        materials[materials.length - 1].userData.kind = 'phong' satisfies FaceKind
       } else {
         const midStr = mid.toString()
         const info = this.wasmScene.material_info(mid)
@@ -2543,7 +2608,7 @@ export class SceneRenderer {
         // at all leaves the constructor's own default (color white, map
         // null), identical to what the `undefined` value did once
         // `setValues` skipped it — no rendering change, just no warning.
-        const m = new THREE.MeshPhongMaterial({
+        const params = {
           vertexColors: tex === undefined, // use vertex colors when no texture
           ...(tex !== undefined ? { color, map: tex } : {}),
           flatShading,
@@ -2554,7 +2619,18 @@ export class SceneRenderer {
           polygonOffset: true,
           polygonOffsetFactor: DEPTH_BIAS.FACE,
           polygonOffsetUnits: DEPTH_BIAS.FACE,
-        })
+        }
+        const environment = this._reflectionFor(info)
+        const m =
+          environment === null
+            ? new THREE.MeshPhongMaterial(params)
+            : new ReflectiveMaterial({
+                ...params,
+                envMap: environment,
+                envMapIntensity: this.reflectionStrength,
+              })
+        // Before `_applyFaceMat`, which writes `viewFade` on standard ones.
+        m.userData.kind = (environment === null ? 'phong' : 'standard') satisfies FaceKind
         m.userData.baseOpacity = baseOpacity
         m.userData.baseColor = m.color.clone()
         this._applyFaceMat(m, 1)
@@ -2592,6 +2668,7 @@ export class SceneRenderer {
           polygonOffsetUnits: DEPTH_BIAS.FACE,
         }),
       )
+      materials[0].userData.kind = 'phong' satisfies FaceKind
     }
 
     // Remember the side each material was given here (watertight/bucket/
@@ -2612,36 +2689,45 @@ export class SceneRenderer {
 
   /**
    * Shade a face material with its palette entry's metallic and roughness
-   * factors (`pbrLook`), and its normal map when the material is textured
-   * (the only face material that carries UVs). A material with no
-   * physically based properties keeps Phong's defaults. Safe to re-run: it
-   * rebuilds the look from the material's remembered base colour.
+   * factors (as they are on a standard material, approximated by `pbrLook`
+   * on a Phong one), and its normal map when the material is textured (the
+   * only face material that carries UVs). A material with no physically
+   * based properties keeps Phong's defaults. Safe to re-run: it rebuilds
+   * the look from the material's remembered base colour.
    */
   private _applyPbrLook(
-    m: THREE.MeshPhongMaterial,
+    m: FaceMaterial,
     midStr: string,
     info: ViewerMaterialJs,
     textured: boolean,
   ): void {
     const base = (m.userData.baseColor as THREE.Color | undefined) ?? new THREE.Color(1, 1, 1)
-    if (!info.has_pbr()) {
-      m.color.copy(base)
-      m.shininess = 30
-      m.specular.setRGB(0x11 / 255, 0x11 / 255, 0x11 / 255)
-      return
+    if (m.userData.kind === 'standard') {
+      const standard = m as THREE.MeshStandardMaterial
+      standard.color.copy(base)
+      standard.metalness = Math.min(1, Math.max(0, info.metallic()))
+      standard.roughness = Math.min(1, Math.max(0, info.roughness()))
+    } else {
+      const phong = m as THREE.MeshPhongMaterial
+      if (!info.has_pbr()) {
+        phong.color.copy(base)
+        phong.shininess = 30
+        phong.specular.setRGB(0x11 / 255, 0x11 / 255, 0x11 / 255)
+        return
+      }
+      // The tint the palette colour gives a textured face, or the colour the
+      // per-vertex colours carry: either way the palette entry's own colour.
+      const look = phongLook(
+        [info.r() / 255, info.g() / 255, info.b() / 255].map((c) =>
+          new THREE.Color().setRGB(c, c, c, THREE.SRGBColorSpace).r,
+        ) as [number, number, number],
+        info.metallic(),
+        info.roughness(),
+      )
+      phong.color.copy(base).multiplyScalar(look.diffuseScale)
+      phong.shininess = look.shininess
+      phong.specular.setRGB(look.specular[0], look.specular[1], look.specular[2])
     }
-    // The tint the palette colour gives a textured face, or the colour the
-    // per-vertex colours carry: either way the palette entry's own colour.
-    const look = phongLook(
-      [info.r() / 255, info.g() / 255, info.b() / 255].map((c) =>
-        new THREE.Color().setRGB(c, c, c, THREE.SRGBColorSpace).r,
-      ) as [number, number, number],
-      info.metallic(),
-      info.roughness(),
-    )
-    m.color.copy(base).multiplyScalar(look.diffuseScale)
-    m.shininess = look.shininess
-    m.specular.setRGB(look.specular[0], look.specular[1], look.specular[2])
     if (textured && info.has_normal_map() && m.normalMap === null) {
       const key = `${midStr}:normal`
       if (!this.textureCache.has(key)) {
@@ -4972,6 +5058,17 @@ export class SceneRenderer {
     this.printPassUndo = null
     for (let i = undo.length - 1; i >= 0; i--) undo[i]()
     this.worldBatches.touchAll()
+    const refresh = this.refreshAfterPrint
+    const sync = this.syncAfterPrint
+    this.refreshAfterPrint = false
+    this.syncAfterPrint = false
+    // A rebuild reads the palette and the strength afresh. Otherwise the
+    // materials just restored missed any strength set during a line-art pass.
+    if (refresh) this.refresh()
+    else {
+      this._applyReflectionStrength()
+      if (sync) this.syncPaletteOpacity()
+    }
   }
 
   /**
@@ -5333,7 +5430,7 @@ export class SceneRenderer {
     root.matrix.makeRotationX(-Math.PI / 2)
     root.matrixWorldNeedsUpdate = true
 
-    const toStandard = (m: THREE.MeshPhongMaterial): THREE.MeshStandardMaterial => {
+    const toStandard = (m: FaceMaterial): THREE.MeshStandardMaterial => {
       const baseOpacity = (m.userData.baseOpacity as number | undefined) ?? 1
       return new THREE.MeshStandardMaterial({
         color: m.color.clone(),
@@ -5350,8 +5447,8 @@ export class SceneRenderer {
     const exportMesh = (src: THREE.Mesh, name: string): THREE.Mesh => {
       const mat = src.material
       const newMat = Array.isArray(mat)
-        ? mat.map((m) => toStandard(m as THREE.MeshPhongMaterial))
-        : toStandard(mat as THREE.MeshPhongMaterial)
+        ? mat.map((m) => toStandard(m as FaceMaterial))
+        : toStandard(mat as FaceMaterial)
       const out = new THREE.Mesh(src.geometry, newMat)
       out.name = name
       return out
@@ -5427,12 +5524,33 @@ export class SceneRenderer {
    * GPU buffer re-upload. Effective opacities (base × isolation dim) are
    * reasserted by re-running `_applyIsolation`, the same path that already
    * owns the transparent/depthWrite flags.
+   *
+   * The one exception: when a material now calls for the other face shader
+   * (it gained or lost its physically based properties in realistic mode),
+   * this rebuilds through `refresh()` instead. During a print pass the whole
+   * sync waits for `endPrintPass` (a line-art pass has the real materials
+   * swapped out, so nothing here would reach them).
    */
-  syncPaletteOpacity(): void {
+  syncPaletteOpacity(): boolean {
+    if (this.printPassUndo !== null) {
+      this.syncAfterPrint = true
+      return false
+    }
     const infoCache = new Map<string, ViewerMaterialJs | undefined>()
     const infoOf = (midStr: string): ViewerMaterialJs | undefined => {
       if (!infoCache.has(midStr)) infoCache.set(midStr, this.wasmScene.material_info(BigInt(midStr)))
       return infoCache.get(midStr)
+    }
+    let kindChanged = false
+    const checkKind = (mat: THREE.Material | THREE.Material[]) => {
+      for (const m of Array.isArray(mat) ? mat : [mat]) {
+        const midStr = m.userData.materialId as string | undefined
+        if (midStr === undefined || kindChanged) continue
+        // Against what would be built now, not the palette alone: with the
+        // mode off or no environment, every material is built Phong.
+        const kind: FaceKind = this._reflectionFor(infoOf(midStr)) === null ? 'phong' : 'standard'
+        kindChanged = kind !== m.userData.kind
+      }
     }
     const touch = (mat: THREE.Material | THREE.Material[]) => {
       for (const m of Array.isArray(mat) ? mat : [mat]) {
@@ -5442,17 +5560,23 @@ export class SceneRenderer {
         m.userData.baseOpacity = info !== undefined ? info.a() / 255 : 1
         // The surface factors are palette state too (`set_material_pbr`).
         if (info !== undefined) {
-          this._applyPbrLook(m as THREE.MeshPhongMaterial, midStr, info, (m as THREE.MeshPhongMaterial).map !== null)
+          this._applyPbrLook(m as FaceMaterial, midStr, info, (m as FaceMaterial).map !== null)
         }
       }
     }
-    for (const g of this.objectGroups.values()) touch(g.facesMesh.material)
-    for (const b of this.batches.values()) touch(b.mesh.material)
-    for (const g of this.instanceGroups.values()) {
-      for (const mesh of g.facesMeshes) touch(mesh.material)
+    const forEachFaceMaterial = (fn: (mat: THREE.Material | THREE.Material[]) => void) => {
+      for (const g of this.objectGroups.values()) fn(g.facesMesh.material)
+      for (const b of this.batches.values()) fn(b.mesh.material)
+      for (const g of this.instanceGroups.values()) {
+        for (const mesh of g.facesMeshes) fn(mesh.material)
+      }
     }
+    forEachFaceMaterial(checkKind)
+    if (!kindChanged) forEachFaceMaterial(touch)
     for (const info of infoCache.values()) info?.free?.()
-    this._applyIsolation()
+    if (kindChanged) this.refresh()
+    else this._applyIsolation()
+    return kindChanged
   }
 
   // ── Section plane (DESIGN §3/§4) ─────────────────────────────────────────
@@ -5526,7 +5650,7 @@ export class SceneRenderer {
       m.clippingPlanes = planes
       const naturalSide = m.userData.naturalSide as THREE.Side | undefined
       if (naturalSide !== undefined) {
-        (m as THREE.MeshPhongMaterial).side = plane !== null ? THREE.DoubleSide : naturalSide
+        m.side = plane !== null ? THREE.DoubleSide : naturalSide
       }
     })
     if (this.hoverEdgeMaterial !== null) this.hoverEdgeMaterial.clippingPlanes = planes
@@ -6268,7 +6392,11 @@ export class SceneRenderer {
    */
   private _applyFaceMat(m: THREE.Material, factor: number): void {
     const base = (m.userData.baseOpacity as number | undefined) ?? 1
-    const eff = factor * base * (this.renderMode === 'xray' ? XRAY_FACE_OPACITY : 1)
+    const viewFade = factor * (this.renderMode === 'xray' ? XRAY_FACE_OPACITY : 1)
+    // The view's share of the opacity, apart from the material's own: what a
+    // reflection fades by.
+    if (m.userData.kind === 'standard') m.userData.viewFade = viewFade
+    const eff = viewFade * base
     m.opacity = eff
     // three compiles an OPAQUE variant (alpha forced to 1) of a material
     // that is not `transparent`, so flipping the flag needs a recompile.
@@ -6282,14 +6410,14 @@ export class SceneRenderer {
   }
 
   private _setBatchOpacity(batch: MemberBatch, opacity: number): void {
-    const setFaceMatOpacity = (m: THREE.MeshPhongMaterial) => this._applyFaceMat(m, opacity)
+    const setFaceMatOpacity = (m: THREE.Material) => this._applyFaceMat(m, opacity)
     const mat = batch.mesh.material
     if (Array.isArray(mat)) {
       for (const m of mat) {
-        setFaceMatOpacity(m as THREE.MeshPhongMaterial)
+        setFaceMatOpacity(m as THREE.Material)
       }
     } else {
-      setFaceMatOpacity(mat as THREE.MeshPhongMaterial)
+      setFaceMatOpacity(mat as THREE.Material)
     }
     const edgeMat = batch.edges.material as THREE.LineBasicMaterial
     edgeMat.opacity = opacity
@@ -6304,14 +6432,14 @@ export class SceneRenderer {
       // Isolation fades the members that are only context.
       const factor = this._isolationMemberFactor(g.instanceId, g.memberIds[i])
       const op = opacity * factor
-      const setFaceMatOpacity = (m: THREE.MeshPhongMaterial) => this._applyFaceMat(m, op)
+      const setFaceMatOpacity = (m: THREE.Material) => this._applyFaceMat(m, op)
       const mat = mesh.material
       if (Array.isArray(mat)) {
         for (const m of mat) {
-          setFaceMatOpacity(m as THREE.MeshPhongMaterial)
+          setFaceMatOpacity(m as THREE.Material)
         }
       } else {
-        setFaceMatOpacity(mat as THREE.MeshPhongMaterial)
+        setFaceMatOpacity(mat as THREE.Material)
       }
       const edgeMat = g.edgesLines[i].material as THREE.LineBasicMaterial
       edgeMat.opacity = op
@@ -6325,13 +6453,13 @@ export class SceneRenderer {
     this.worldBatches.touch(g.objectId)
     const opacity = baseOpacity * (this.isolationFade?.objects.has(g.objectId) ? ISOLATION_FADE_OPACITY : 1)
     const mat = g.facesMesh.material
-    const setFaceMatOpacity = (m: THREE.MeshPhongMaterial) => this._applyFaceMat(m, opacity)
+    const setFaceMatOpacity = (m: THREE.Material) => this._applyFaceMat(m, opacity)
     if (Array.isArray(mat)) {
       for (const m of mat) {
-        setFaceMatOpacity(m as THREE.MeshPhongMaterial)
+        setFaceMatOpacity(m as THREE.Material)
       }
     } else {
-      setFaceMatOpacity(mat as THREE.MeshPhongMaterial)
+      setFaceMatOpacity(mat as THREE.Material)
     }
     const edgeMat = g.edgesLines.material as THREE.LineBasicMaterial
     edgeMat.opacity = opacity

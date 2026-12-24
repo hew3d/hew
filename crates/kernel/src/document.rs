@@ -1358,6 +1358,7 @@ pub fn render_history_label(kind: &HistoryKind) -> String {
         }
         "material-opacity" => "Change material opacity".to_string(),
         "material-surface" => "Change material surface".to_string(),
+        "material-look" => MATERIAL_LOOK_LABEL.to_string(),
         "rename-material" => "Rename material".to_string(),
         "delete-material" => "Delete material".to_string(),
         "delete-component" => "Delete component".to_string(),
@@ -1590,6 +1591,11 @@ const LAST_COPY_LABEL: &str = "Unlink last copy";
 /// ([`Document::attr_set`]). Internal like [`LAST_COPY_LABEL`]: the entry
 /// reads as the attribute write.
 const SET_LOCK_LABEL: &str = "Move lock onto linked set";
+
+/// The label of the one undo step that sets a material's opacity and
+/// surface factors together. A user entry carrying it has the
+/// `material-look` history kind, which the app localizes.
+pub const MATERIAL_LOOK_LABEL: &str = "Change material look";
 
 /// Whether `action` is the nested lock move of an attribute write
 /// ([`SET_LOCK_LABEL`]).
@@ -31167,6 +31173,11 @@ impl Document {
                 meta: Some(meta), ..
             } if meta.label == clipboard::PASTE_LABEL && meta.origin == HistoryOrigin::User => {
                 k("paste")
+            }
+            DocAction::Compound {
+                meta: Some(meta), ..
+            } if meta.label == MATERIAL_LOOK_LABEL && meta.origin == HistoryOrigin::User => {
+                k("material-look")
             }
             DocAction::Compound {
                 meta: Some(meta), ..

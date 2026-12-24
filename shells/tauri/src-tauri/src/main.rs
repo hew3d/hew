@@ -1621,6 +1621,7 @@ fn menu_action_for(id: &str) -> Option<&'static str> {
         "object-model-health" => "model-health",
         "view-axes" => "toggle-axes",
         "view-part-axes" => "toggle-part-axes",
+        "view-realistic-materials" => "toggle-realistic-materials",
         "view-reset-axes" => "reset-axes",
         "view-grid" => "toggle-grid",
         "view-guides" => "toggle-guides",
@@ -5251,6 +5252,15 @@ fn main() {
                 None,
                 None,
             )?;
+            // Realistic Materials: the resolved preference, shared with the web View menu.
+            let view_realistic_materials = check_item(
+                handle,
+                &mut checks,
+                "view-realistic-materials",
+                lbl!("view-realistic-materials"),
+                None,
+                None,
+            )?;
             // Reset the movable drawing axes (tool-parity §4) back to world
             // identity — a plain action, not a checkable toggle like Axes/
             // Grid/Guides above, so it's built with `MenuItemBuilder`
@@ -5506,6 +5516,7 @@ fn main() {
             let view_menu = SubmenuBuilder::with_id(handle, "submenu:view", lbl!("submenu:view"))
                 .item(&view_axes)
                 .item(&view_part_axes)
+                .item(&view_realistic_materials)
                 .item(&view_reset_axes)
                 .item(&view_grid)
                 .item(&view_guides)

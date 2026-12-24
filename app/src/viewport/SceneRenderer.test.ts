@@ -32,6 +32,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { EDGE_COLOR_HOVER, EDGE_COLOR_SEE_THROUGH_DARK, EDGE_COLOR_SELECTED, SceneRenderer as HostedRenderer, edgeColorFor, toggledRenderMode, type SectionWidgetCoverage } from './SceneRenderer'
 import { appSceneEnv } from './appSceneEnv'
+import { phongLook } from './pbrLook'
 import { facePlaneBasis } from './geoHelpers'
 import { buildInstancePreviewClone } from '../tools/transformPreview'
 import { buildSelectionPreview } from '../tools/transformSelection'
@@ -3855,5 +3856,832 @@ describe('SceneRenderer — the face cue of a component member (OW-14)', () => {
     ])
     expect(r.memberPlacementPose(1n, 10n)).toBeNull()
     expect(r.faceTrianglePositions(1n, 7n, 10n)).toBeNull()
+  })
+})
+
+// ── Reflective materials ────────────────────────────────────────────────────
+//
+// With realistic mode on, a material with physically based properties
+// (`has_pbr`) draws with `MeshStandardMaterial` and the environment the host
+// supplies; every other material, and everything with the mode off, draws with
+// `MeshPhongMaterial` as before. `userData.kind` ('phong' | 'standard')
+// records which was built.
+
+/** One palette entry of the mock kernel. `pbr` absent = a plain material. */
+interface PaletteSpec {
+  rgb: [number, number, number]
+  a?: number
+  pbr?: { metallic: number; roughness: number }
+  textured?: boolean
+  normalMap?: boolean
+}
+
+const PLAIN_ID = 7n
+const SHINY_ID = 8n
+const PBR_TEXTURE_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+
+function basePalette(): Map<bigint, PaletteSpec> {
+  return new Map<bigint, PaletteSpec>([
+    [PLAIN_ID, { rgb: [200, 100, 50] }],
+    [SHINY_ID, { rgb: [180, 180, 190], pbr: { metallic: 1, roughness: 0.25 } }],
+  ])
+}
+
+/** A mesh with one triangle group per listed material. */
+function paintedMeshOf(
+  materials: readonly bigint[],
+  watertight: boolean,
+  backs: readonly number[] = materials.map(() => 0),
+) {
+  return {
+    ...makeMesh(watertight),
+    indices: () => new Uint32Array(materials.flatMap(() => [0, 1, 2])),
+    group_material_ids: () => BigUint64Array.from(materials),
+    group_starts: () => Uint32Array.from(materials, (_, i) => i * 3),
+    group_counts: () => Uint32Array.from(materials, () => 3),
+    group_backs: () => Uint8Array.from(backs),
+  }
+}
+
+/** A `makeScene` whose objects (or definition members) are painted from a
+ *  palette. `palette` and `paint` are live: a test edits them the way a
+ *  slider, an undo or a paint does, then syncs or refreshes. */
+function makePaintedScene(opts: {
+  /** Object or member id → the material of each of its face groups. */
+  paint: Record<string, bigint[]>
+  objects?: Record<string, boolean>
+  instances?: NonNullable<Parameters<typeof makeScene>[0]['instances']>
+  backs?: Record<string, number[]>
+  palette?: Map<bigint, PaletteSpec>
+}) {
+  const palette = opts.palette ?? basePalette()
+  const paint = opts.paint
+  const scene = makeScene({ objects: opts.objects, instances: opts.instances })
+  const patched = scene as unknown as Record<string, unknown>
+  const watertightOf = (id: bigint): boolean => {
+    const direct = opts.objects?.[id.toString()]
+    if (direct !== undefined) return direct
+    for (const inst of Object.values(opts.instances ?? {})) {
+      if (inst.memberIds.includes(id)) return inst.memberWatertight[id.toString()]
+    }
+    return true
+  }
+  patched.object_mesh = vi.fn((id: bigint) =>
+    paintedMeshOf(paint[id.toString()] ?? [SENTINEL], watertightOf(id), opts.backs?.[id.toString()]),
+  )
+  patched.material_info = (id: bigint) => {
+    const spec = palette.get(id)
+    if (spec === undefined) return undefined
+    const snapshot = structuredClone(spec)
+    return {
+      has_texture: () => snapshot.textured === true,
+      r: () => snapshot.rgb[0],
+      g: () => snapshot.rgb[1],
+      b: () => snapshot.rgb[2],
+      a: () => snapshot.a ?? 255,
+      has_pbr: () => snapshot.pbr !== undefined,
+      metallic: () => snapshot.pbr?.metallic ?? 0,
+      roughness: () => snapshot.pbr?.roughness ?? 1,
+      has_normal_map: () => snapshot.normalMap === true,
+      free: () => {},
+    }
+  }
+  patched.material_texture_bytes = () => PBR_TEXTURE_BYTES
+  patched.material_normal_map_bytes = () => PBR_TEXTURE_BYTES
+  return { scene, palette, paint }
+}
+
+/** A renderer as a host with a reflection environment builds it. `env` is
+ *  what the getter answers; reassign `host.env` to change it. */
+function makeHost(scene: WasmScene, env: THREE.Texture | null = new THREE.Texture()) {
+  const host = { env, getter: vi.fn((): THREE.Texture | null => host.env) }
+  const threeScene = new THREE.Scene()
+  const renderer = new HostedRenderer(threeScene, scene, {
+    ...appSceneEnv(),
+    reflectionEnvironment: host.getter,
+  })
+  return { renderer, threeScene, host }
+}
+
+/** One painted object per entry: object `i+1` carries `materials[i]`. */
+function paintedObjects(materials: bigint[], palette?: Map<bigint, PaletteSpec>) {
+  return makePaintedScene({
+    objects: Object.fromEntries(materials.map((_, i) => [String(i + 1), true])),
+    paint: Object.fromEntries(materials.map((m, i) => [String(i + 1), [m]])),
+    palette,
+  })
+}
+
+/** Three placements of one single-member definition painted `material`. */
+function paintedInstances(material: bigint, poses: Record<string, number[]> = {
+  '10': IDENTITY_POSE,
+  '11': [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0],
+  '12': [1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 0],
+}) {
+  return makePaintedScene({
+    instances: Object.fromEntries(
+      Object.entries(poses).map(([id, pose]) => [id, { def: 100n, pose, memberIds: [1n], memberWatertight: { '1': true } }]),
+    ),
+    paint: { '1': [material] },
+  })
+}
+
+type FaceMaterial = THREE.MeshPhongMaterial | THREE.MeshStandardMaterial
+
+function materialsOf(mesh: THREE.Mesh): FaceMaterial[] {
+  return (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as FaceMaterial[]
+}
+
+function objectMesh(renderer: HostedRenderer, id: number): THREE.Mesh {
+  return (renderer.objectsGroup.getObjectByName(`Object_${id}`) as THREE.Group).children[0] as THREE.Mesh
+}
+
+function objectMat(renderer: HostedRenderer, id: number): FaceMaterial {
+  return materialsOf(objectMesh(renderer, id))[0]
+}
+
+function standardMat(m: THREE.Material): THREE.MeshStandardMaterial {
+  expect((m as THREE.MeshStandardMaterial).isMeshStandardMaterial).toBe(true)
+  return m as THREE.MeshStandardMaterial
+}
+
+function expectStandard(m: THREE.Material, env: THREE.Texture | null): void {
+  const s = standardMat(m)
+  expect(s.userData.kind).toBe('standard')
+  expect(s.envMap).toBe(env)
+}
+
+function expectPhong(m: THREE.Material): void {
+  expect((m as THREE.MeshPhongMaterial).isMeshPhongMaterial).toBe(true)
+  expect(m.userData.kind).toBe('phong')
+  expect((m as THREE.MeshPhongMaterial).envMap ?? null).toBeNull()
+}
+
+/** Everything about a Phong face material that decides how it draws. */
+function phongState(m: THREE.Material) {
+  const p = m as THREE.MeshPhongMaterial
+  return {
+    type: p.type,
+    color: p.color.toArray(),
+    specular: p.specular.toArray(),
+    shininess: p.shininess,
+    vertexColors: p.vertexColors,
+    flatShading: p.flatShading,
+    side: p.side,
+    opacity: p.opacity,
+    transparent: p.transparent,
+    depthWrite: p.depthWrite,
+    colorWrite: p.colorWrite,
+    polygonOffset: [p.polygonOffset, p.polygonOffsetFactor, p.polygonOffsetUnits],
+    envMap: p.envMap,
+    map: p.map !== null,
+    normalMap: p.normalMap !== null,
+  }
+}
+
+/** The flags a face keeps on either shader. */
+function faceFlags(m: THREE.Material) {
+  const f = m as FaceMaterial
+  return {
+    vertexColors: f.vertexColors,
+    flatShading: f.flatShading,
+    side: f.side,
+    naturalSide: f.userData.naturalSide,
+    opacity: f.opacity,
+    baseOpacity: f.userData.baseOpacity,
+    transparent: f.transparent,
+    depthWrite: f.depthWrite,
+    colorWrite: f.colorWrite,
+    polygonOffset: [f.polygonOffset, f.polygonOffsetFactor, f.polygonOffsetUnits],
+  }
+}
+
+function disposeSpy(m: THREE.Material): ReturnType<typeof vi.fn> {
+  const spy = vi.fn()
+  m.addEventListener('dispose', spy)
+  return spy
+}
+
+describe('SceneRenderer — reflective materials: two face shaders (D1, D2)', () => {
+  it('mode on: a reflective material is standard with the environment and its own factors', () => {
+    const { renderer, host } = makeHost(paintedObjects([SHINY_ID]).scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    const m = objectMat(renderer, 1)
+    expectStandard(m, host.env)
+    const s = standardMat(m)
+    expect(s.metalness).toBeCloseTo(1)
+    expect(s.roughness).toBeCloseTo(0.25)
+    // No Phong-style diffuse darkening: the factors drive the shader.
+    expect(s.color.equals(s.userData.baseColor as THREE.Color)).toBe(true)
+    expect(s.userData.materialId).toBe(SHINY_ID.toString())
+  })
+
+  it('mode on: a plain material and the default material are Phong, exactly as with the mode off', () => {
+    const scene = paintedObjects([PLAIN_ID, SENTINEL]).scene
+    const off = makeHost(scene).renderer
+    off.setRealisticMaterials(false)
+    off.refresh()
+    const on = makeHost(scene).renderer
+    on.setRealisticMaterials(true)
+    on.refresh()
+    for (const id of [1, 2]) {
+      expectPhong(objectMat(on, id))
+      expectPhong(objectMat(off, id))
+      expect(phongState(objectMat(on, id))).toEqual(phongState(objectMat(off, id)))
+    }
+  })
+
+  it('mode off: a reflective material draws the Phong approximation and no environment is asked for', () => {
+    const { renderer, host } = makeHost(paintedObjects([SHINY_ID]).scene)
+    renderer.setRealisticMaterials(false)
+    renderer.refresh()
+    renderer.syncPaletteOpacity()
+    const m = objectMat(renderer, 1) as THREE.MeshPhongMaterial
+    expectPhong(m)
+    const linear = new THREE.Color().setRGB(180 / 255, 180 / 255, 190 / 255, THREE.SRGBColorSpace)
+    const look = phongLook([linear.r, linear.g, linear.b], 1, 0.25)
+    expect(m.shininess).toBeCloseTo(look.shininess)
+    look.specular.forEach((v, i) => expect(m.specular.toArray()[i]).toBeCloseTo(v))
+    const base = m.userData.baseColor as THREE.Color
+    expect(m.color.r).toBeCloseTo(base.r * look.diffuseScale)
+    expect(host.getter).not.toHaveBeenCalled()
+  })
+
+  it('a renderer whose mode was never set draws Phong', () => {
+    const { renderer, host } = makeHost(paintedObjects([SHINY_ID]).scene)
+    renderer.refresh()
+    expectPhong(objectMat(renderer, 1))
+    expect(host.getter).not.toHaveBeenCalled()
+  })
+
+  it('never sets scene.environment or scene.background', () => {
+    const { renderer, threeScene } = makeHost(paintedObjects([SHINY_ID, PLAIN_ID]).scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    renderer.syncPaletteOpacity()
+    renderer.setRealisticMaterials(false)
+    renderer.setRealisticMaterials(true)
+    expect(threeScene.environment).toBeNull()
+    expect(threeScene.background).toBeNull()
+  })
+
+  it('takes the environment the getter answers at each rebuild, and never disposes one (context restore)', () => {
+    const { renderer, host } = makeHost(paintedObjects([SHINY_ID]).scene)
+    const first = host.env as THREE.Texture
+    const disposed = vi.fn()
+    first.addEventListener('dispose', disposed)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    expectStandard(objectMat(renderer, 1), first)
+    const second = new THREE.Texture()
+    host.env = second
+    renderer.refresh()
+    expectStandard(objectMat(renderer, 1), second)
+    expect(disposed).not.toHaveBeenCalled()
+  })
+})
+
+describe('SceneRenderer — reflective materials: no environment (D4)', () => {
+  const spyConsole = () =>
+    (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}))
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('draws as if the mode were off and logs once', () => {
+    const painted = paintedObjects([SHINY_ID, SHINY_ID])
+    const off = makeHost(painted.scene).renderer
+    off.setRealisticMaterials(false)
+    off.refresh()
+    const spies = spyConsole()
+    const { renderer } = makeHost(painted.scene, null)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    for (const id of [1, 2]) {
+      expectPhong(objectMat(renderer, id))
+      expect(phongState(objectMat(renderer, id))).toEqual(phongState(objectMat(off, id)))
+    }
+    renderer.refresh()
+    renderer.setRealisticMaterials(false)
+    renderer.setRealisticMaterials(true)
+    renderer.syncPaletteOpacity()
+    expect(spies.reduce((n, s) => n + s.mock.calls.length, 0)).toBe(1)
+  })
+
+  it('a slider commit updates in place: no endless rebuild over a kind that cannot be built', () => {
+    spyConsole()
+    const painted = paintedObjects([SHINY_ID])
+    const { renderer } = makeHost(painted.scene, null)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    const before = objectMat(renderer, 1)
+    const refresh = vi.spyOn(renderer, 'refresh')
+    painted.palette.get(SHINY_ID)!.pbr = { metallic: 1, roughness: 0.9 }
+    renderer.syncPaletteOpacity()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(objectMat(renderer, 1)).toBe(before)
+    expect((before as THREE.MeshPhongMaterial).shininess).toBeCloseTo(phongLook([0.5, 0.5, 0.5], 1, 0.9).shininess)
+  })
+})
+
+describe('SceneRenderer — reflective materials: view factors (D7)', () => {
+  /** A translucent reflective material, so the view factor and the material's
+   *  own opacity can be told apart. */
+  function glassHost() {
+    const palette = basePalette()
+    palette.set(SHINY_ID, { rgb: [255, 255, 255], a: 64, pbr: { metallic: 0, roughness: 0 } })
+    const { renderer } = makeHost(paintedObjects([SHINY_ID, PLAIN_ID], palette).scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    return renderer
+  }
+  const BASE = 64 / 255
+  /** `opacity` is view factor × own opacity; `viewFade` is the view factor. */
+  function expectFade(m: THREE.Material, viewFade: number, base = BASE) {
+    expect(m.userData.viewFade).toBeCloseTo(viewFade)
+    expect(m.opacity).toBeCloseTo(viewFade * base)
+  }
+
+  it('is 1 on a freshly built material, whatever its own opacity', () => {
+    expectFade(objectMat(glassHost(), 1), 1)
+  })
+
+  it('X-ray fades it, and leaving X-ray restores it', () => {
+    const renderer = glassHost()
+    renderer.setRenderMode('xray')
+    expectFade(objectMat(renderer, 1), 0.4)
+    renderer.setRenderMode('shaded')
+    expectFade(objectMat(renderer, 1), 1)
+  })
+
+  it('edit-scope dim, alone and with X-ray', () => {
+    const renderer = glassHost()
+    renderer.setActiveContext(new Set([99n]), null)
+    const m = objectMat(renderer, 1)
+    const dim = m.userData.viewFade as number
+    expect(dim).toBeGreaterThan(0)
+    expect(dim).toBeLessThan(1)
+    expectFade(m, dim)
+    renderer.setRenderMode('xray')
+    expectFade(m, dim * 0.4)
+    renderer.setRenderMode('shaded')
+    renderer.setActiveContext(null, null)
+    expectFade(m, 1)
+  })
+
+  it('isolation fade', () => {
+    const renderer = glassHost()
+    renderer.setIsolationFade({ objects: new Set([1n]), instances: new Map() })
+    renderer.setHidden([1n], [])
+    expectFade(objectMat(renderer, 1), 0.25)
+    renderer.setIsolationFade(null)
+    renderer.setHidden([], [])
+    expectFade(objectMat(renderer, 1), 1)
+  })
+
+  it('a hide fade (Shop Mode) runs on the view factor too', () => {
+    const renderer = glassHost()
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(1_000)
+    renderer.setHiddenFaded([1n], [], 240)
+    nowSpy.mockRestore()
+    renderer.tickFades(1_120)
+    const m = objectMat(renderer, 1)
+    expect(m.userData.viewFade).toBeGreaterThan(0)
+    expect(m.userData.viewFade).toBeLessThan(1)
+    expectFade(m, m.userData.viewFade as number)
+    renderer.tickFades(1_240)
+    expectFade(m, 1)
+  })
+
+  it('batched and materialized instances carry it', () => {
+    const { renderer } = makeHost(paintedInstances(SHINY_ID).scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    renderer.setSelectedInstances([11n])
+    const batched = () => materialsOf(instancedBatches(renderer.instancesGroup)[0])[0]
+    const loose = () => materialsOf(materializedGroups(renderer.instancesGroup)[0].children[0] as THREE.Mesh)[0]
+    renderer.setRenderMode('xray')
+    expectFade(batched(), 0.4, 1)
+    expectFade(loose(), 0.4, 1)
+    renderer.setRenderMode('shaded')
+    renderer.setActiveContext(new Set([99n]), new Set())
+    expect(batched().userData.viewFade).toBeLessThan(1)
+    expectFade(batched(), batched().userData.viewFade as number, 1)
+    expect(loose().userData.viewFade).toBeCloseTo(batched().userData.viewFade as number)
+  })
+
+  it('wireframe hides reflective faces as it does any other', () => {
+    const renderer = glassHost()
+    renderer.setRenderMode('wireframe')
+    const m = objectMat(renderer, 1)
+    expect([m.colorWrite, m.depthWrite]).toEqual([false, false])
+  })
+})
+
+describe('SceneRenderer — reflective materials: reflection strength (D8)', () => {
+  it('scales the environment on built and rebuilt reflective materials, without a rebuild', () => {
+    const { renderer } = makeHost(paintedObjects([SHINY_ID]).scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    const m = standardMat(objectMat(renderer, 1))
+    const full = m.envMapIntensity
+    expect(full).toBeGreaterThan(0)
+    const refresh = vi.spyOn(renderer, 'refresh')
+    renderer.setReflectionStrength(0.5)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(objectMat(renderer, 1)).toBe(m)
+    expect(m.envMapIntensity).toBeCloseTo(full * 0.5)
+    renderer.refresh()
+    expect(standardMat(objectMat(renderer, 1)).envMapIntensity).toBeCloseTo(full * 0.5)
+    renderer.setReflectionStrength(1)
+    expect(standardMat(objectMat(renderer, 1)).envMapIntensity).toBeCloseTo(full)
+  })
+})
+
+describe('SceneRenderer — reflective materials: palette sync (D9)', () => {
+  function shinyHost() {
+    const painted = paintedObjects([SHINY_ID, PLAIN_ID])
+    const { renderer, host } = makeHost(painted.scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    const refresh = vi.spyOn(renderer, 'refresh')
+    return { renderer, host, refresh, ...painted }
+  }
+
+  it('a reflective material that stays reflective is updated in place', () => {
+    const { renderer, palette, refresh } = shinyHost()
+    const before = objectMat(renderer, 1)
+    palette.set(SHINY_ID, { rgb: [180, 180, 190], a: 128, pbr: { metallic: 0.5, roughness: 0.7 } })
+    renderer.syncPaletteOpacity()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(objectMat(renderer, 1)).toBe(before)
+    const m = standardMat(before)
+    expect(m.metalness).toBeCloseTo(0.5)
+    expect(m.roughness).toBeCloseTo(0.7)
+    expect(m.color.equals(m.userData.baseColor as THREE.Color)).toBe(true)
+    expect(m.opacity).toBeCloseTo(128 / 255)
+    expect(m.userData.viewFade).toBeCloseTo(1)
+  })
+
+  it('plain to reflective rebuilds through refresh(), and back again (undo, redo)', () => {
+    const { renderer, host, palette, refresh } = shinyHost()
+    expectPhong(objectMat(renderer, 2))
+    const plain = palette.get(PLAIN_ID)!
+    palette.set(PLAIN_ID, { ...plain, pbr: { metallic: 0.5, roughness: 0.05 } })
+    renderer.syncPaletteOpacity()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expectStandard(objectMat(renderer, 2), host.env)
+    expect(standardMat(objectMat(renderer, 2)).metalness).toBeCloseTo(0.5)
+    palette.set(PLAIN_ID, plain)
+    renderer.syncPaletteOpacity()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expectPhong(objectMat(renderer, 2))
+    expect((objectMat(renderer, 2) as THREE.MeshPhongMaterial).shininess).toBe(30)
+    palette.set(PLAIN_ID, { ...plain, pbr: { metallic: 0.5, roughness: 0.05 } })
+    renderer.syncPaletteOpacity()
+    expectStandard(objectMat(renderer, 2), host.env)
+  })
+
+  it('with the mode off, a kind change in the palette stays in place', () => {
+    const painted = paintedObjects([SHINY_ID, PLAIN_ID])
+    const { renderer } = makeHost(painted.scene)
+    renderer.setRealisticMaterials(false)
+    renderer.refresh()
+    const [a, b] = [objectMat(renderer, 1), objectMat(renderer, 2)]
+    const refresh = vi.spyOn(renderer, 'refresh')
+    renderer.syncPaletteOpacity()
+    painted.palette.set(PLAIN_ID, { rgb: [200, 100, 50], pbr: { metallic: 1, roughness: 0 } })
+    painted.palette.set(SHINY_ID, { rgb: [180, 180, 190] })
+    renderer.syncPaletteOpacity()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(objectMat(renderer, 1)).toBe(a)
+    expect(objectMat(renderer, 2)).toBe(b)
+    expect((a as THREE.MeshPhongMaterial).shininess).toBe(30)
+    expect((b as THREE.MeshPhongMaterial).shininess).toBeCloseTo(160)
+  })
+
+  it('a kind change swaps batches and materialized instances in the same call', () => {
+    const painted = paintedInstances(PLAIN_ID)
+    const { renderer, host } = makeHost(painted.scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    renderer.setSelectedInstances([11n])
+    const all = () => [
+      ...instancedBatches(renderer.instancesGroup).flatMap(materialsOf),
+      ...materializedGroups(renderer.instancesGroup).flatMap((g) => materialsOf(g.children[0] as THREE.Mesh)),
+    ]
+    expect(all()).toHaveLength(2)
+    all().forEach(expectPhong)
+    painted.palette.set(PLAIN_ID, { rgb: [200, 100, 50], pbr: { metallic: 1, roughness: 0 } })
+    renderer.syncPaletteOpacity()
+    expect(all()).toHaveLength(2)
+    all().forEach((m) => expectStandard(m, host.env))
+    painted.palette.set(PLAIN_ID, { rgb: [200, 100, 50] })
+    renderer.syncPaletteOpacity()
+    expect(all()).toHaveLength(2)
+    all().forEach(expectPhong)
+  })
+
+  it('a kind swap keeps X-ray, the section cut, dim and selection', () => {
+    const { renderer, palette } = shinyHost()
+    renderer.setSelected([2n])
+    renderer.setRenderMode('xray')
+    renderer.setActiveContext(new Set([99n]), null)
+    renderer.setSectionPlane({ origin: [0.5, 0, 0], normal: [1, 0, 0], active: true })
+    const fade = objectMat(renderer, 1).userData.viewFade as number
+    palette.set(PLAIN_ID, { rgb: [200, 100, 50], pbr: { metallic: 1, roughness: 0 } })
+    renderer.syncPaletteOpacity()
+    const m = standardMat(objectMat(renderer, 2))
+    expect(m.clippingPlanes).toHaveLength(1)
+    expect(m.side).toBe(THREE.DoubleSide)
+    expect(m.userData.viewFade).toBeCloseTo(fade)
+    expect(m.opacity).toBeCloseTo(fade)
+    expect(renderer.getSelectedIds().objects).toEqual([2n])
+  })
+
+  it('painting, replacing or deleting a material gives rebuilt faces the new shader', () => {
+    const { renderer, host, paint } = shinyHost()
+    const repaint = (material: bigint) => {
+      paint['2'] = [material]
+      renderer.refreshTouched({ objectIds: [2n] })
+      return objectMat(renderer, 2)
+    }
+    expectStandard(repaint(SHINY_ID), host.env)
+    expectPhong(repaint(PLAIN_ID))
+    expectStandard(repaint(SHINY_ID), host.env)
+    expectPhong(repaint(SENTINEL))
+  })
+})
+
+describe('SceneRenderer — reflective materials: toggling the mode (D10)', () => {
+  function toggleHost() {
+    const painted = paintedObjects([SHINY_ID, PLAIN_ID, SHINY_ID])
+    const { renderer, host } = makeHost(painted.scene)
+    renderer.setRealisticMaterials(false)
+    renderer.refresh()
+    return { renderer, host }
+  }
+
+  it('rebuilds through refresh(): on draws standard, off draws what a never-toggled renderer draws', () => {
+    const { renderer, host } = toggleHost()
+    const today = phongState(objectMat(renderer, 1))
+    const refresh = vi.spyOn(renderer, 'refresh')
+    renderer.setRealisticMaterials(true)
+    expect(refresh).toHaveBeenCalled()
+    expectStandard(objectMat(renderer, 1), host.env)
+    expectPhong(objectMat(renderer, 2))
+    renderer.setRealisticMaterials(false)
+    expectPhong(objectMat(renderer, 1))
+    expect(phongState(objectMat(renderer, 1))).toEqual(today)
+  })
+
+  it('selection, hidden set, X-ray and edit-scope dim survive both ways', () => {
+    const { renderer } = toggleHost()
+    renderer.setSelected([2n])
+    renderer.setHidden([3n], [])
+    renderer.setRenderMode('xray')
+    renderer.setActiveContext(new Set([99n]), null)
+    const opacity = objectMat(renderer, 1).opacity
+    const edge = () =>
+      ((renderer.objectsGroup.getObjectByName('Object_2') as THREE.Group).children[1] as THREE.LineSegments)
+        .material as THREE.LineBasicMaterial
+    for (const on of [true, false]) {
+      renderer.setRealisticMaterials(on)
+      expect(renderer.getRenderMode()).toBe('xray')
+      const m = objectMat(renderer, 1)
+      expect([m.opacity, m.transparent, m.depthWrite]).toEqual([expect.closeTo(opacity), true, false])
+      if (on) expect(m.userData.viewFade).toBeCloseTo(opacity)
+      expect(edge().color.getHex()).toBe(EDGE_COLOR_SELECTED)
+      expect(renderer.getSelectedIds().objects).toEqual([2n])
+      expect(renderer.objectsGroup.getObjectByName('Object_3')?.visible).toBe(false)
+    }
+  })
+
+  it('wireframe survives the toggle', () => {
+    const { renderer } = toggleHost()
+    renderer.setRenderMode('wireframe')
+    renderer.setRealisticMaterials(true)
+    expect(objectMat(renderer, 1).colorWrite).toBe(false)
+    expect(objectMat(renderer, 1).depthWrite).toBe(false)
+  })
+
+  it('an isolation fade survives the toggle', () => {
+    const { renderer } = toggleHost()
+    renderer.setIsolationFade({ objects: new Set([1n]), instances: new Map() })
+    renderer.setHidden([1n], [])
+    renderer.setRealisticMaterials(true)
+    expect(renderer.objectsGroup.getObjectByName('Object_1')?.visible).toBe(true)
+    expect(objectMat(renderer, 1).opacity).toBeCloseTo(0.25)
+    expect(objectMat(renderer, 1).userData.viewFade).toBeCloseTo(0.25)
+  })
+
+  it('a section cut still clips and draws both sides, and releasing it restores the natural side', () => {
+    const { renderer } = toggleHost()
+    renderer.setSectionPlane({ origin: [0.5, 0, 0], normal: [1, 0, 0], active: true })
+    for (const on of [true, false, true]) {
+      renderer.setRealisticMaterials(on)
+      expect(objectMat(renderer, 1).clippingPlanes).toHaveLength(1)
+      expect(objectMat(renderer, 1).side).toBe(THREE.DoubleSide)
+    }
+    renderer.setSectionPlane(null)
+    expect(objectMat(renderer, 1).clippingPlanes).toBeFalsy()
+    expect(objectMat(renderer, 1).side).toBe(THREE.FrontSide)
+  })
+
+  it('a selected instance stays materialized and takes the new shader, as its batch does', () => {
+    const { renderer, host } = makeHost(paintedInstances(SHINY_ID).scene)
+    renderer.refresh()
+    renderer.setSelectedInstances([11n])
+    renderer.setRealisticMaterials(true)
+    const groups = materializedGroups(renderer.instancesGroup)
+    expect(groups.map((g) => g.name)).toEqual(['Instance_11'])
+    expectStandard(materialsOf(groups[0].children[0] as THREE.Mesh)[0], host.env)
+    expectStandard(materialsOf(instancedBatches(renderer.instancesGroup)[0])[0], host.env)
+  })
+})
+
+describe('SceneRenderer — reflective materials: print pass (D11)', () => {
+  function printHost() {
+    const painted = paintedObjects([SHINY_ID, PLAIN_ID])
+    const { renderer, host } = makeHost(painted.scene)
+    renderer.setRealisticMaterials(false)
+    renderer.refresh()
+    return { renderer, host, ...painted }
+  }
+  const opts = (style: 'shaded' | 'lineart') => ({ style, restrictTo: null, includeGuides: true })
+
+  for (const style of ['shaded', 'lineart'] as const) {
+    it(`a toggle during a ${style} pass waits for endPrintPass`, () => {
+      const { renderer, host } = printHost()
+      const saved = objectMat(renderer, 1)
+      const disposed = disposeSpy(saved)
+      renderer.beginPrintPass(opts(style))
+      const during = objectMesh(renderer, 1).material
+      const refresh = vi.spyOn(renderer, 'refresh')
+      renderer.setRealisticMaterials(true)
+      expect(refresh).not.toHaveBeenCalled()
+      expect(objectMesh(renderer, 1).material).toBe(during)
+      expect(disposed).not.toHaveBeenCalled()
+      renderer.endPrintPass()
+      expectStandard(objectMat(renderer, 1), host.env)
+      expect(objectMat(renderer, 1)).not.toBe(saved)
+      expect(disposed).toHaveBeenCalled()
+    })
+
+    it(`a kind swap during a ${style} pass waits for endPrintPass`, () => {
+      const { renderer, host, palette } = printHost()
+      renderer.setRealisticMaterials(true)
+      const saved = objectMat(renderer, 2)
+      const disposed = disposeSpy(saved)
+      renderer.beginPrintPass(opts(style))
+      const during = objectMesh(renderer, 2).material
+      const refresh = vi.spyOn(renderer, 'refresh')
+      palette.set(PLAIN_ID, { rgb: [200, 100, 50], pbr: { metallic: 1, roughness: 0 } })
+      renderer.syncPaletteOpacity()
+      expect(refresh).not.toHaveBeenCalled()
+      expect(objectMesh(renderer, 2).material).toBe(during)
+      expect(disposed).not.toHaveBeenCalled()
+      renderer.endPrintPass()
+      expectStandard(objectMat(renderer, 2), host.env)
+      expect(disposed).toHaveBeenCalled()
+    })
+  }
+
+  it('toggled twice during a pass, the last request wins', () => {
+    const { renderer } = printHost()
+    renderer.beginPrintPass(opts('lineart'))
+    renderer.setRealisticMaterials(true)
+    renderer.setRealisticMaterials(false)
+    renderer.endPrintPass()
+    expectPhong(objectMat(renderer, 1))
+  })
+
+  it('the deferred change is applied once, not again at the next pass', () => {
+    const { renderer } = printHost()
+    renderer.beginPrintPass(opts('shaded'))
+    renderer.setRealisticMaterials(true)
+    renderer.endPrintPass()
+    const m = objectMat(renderer, 1)
+    renderer.beginPrintPass(opts('shaded'))
+    renderer.endPrintPass()
+    expect(objectMat(renderer, 1)).toBe(m)
+  })
+
+  it('a shaded pass keeps the current shaders; a line-art pass prints flat white and restores them', () => {
+    const { renderer, host } = printHost()
+    renderer.setRealisticMaterials(true)
+    const m = objectMat(renderer, 1)
+    renderer.beginPrintPass(opts('shaded'))
+    expect(objectMat(renderer, 1)).toBe(m)
+    renderer.endPrintPass()
+    renderer.beginPrintPass(opts('lineart'))
+    expect((objectMesh(renderer, 1).material as unknown as THREE.MeshBasicMaterial).isMeshBasicMaterial).toBe(true)
+    renderer.endPrintPass()
+    expect(objectMat(renderer, 1)).toBe(m)
+    expectStandard(m, host.env)
+  })
+})
+
+describe('SceneRenderer — reflective materials: instances (D12)', () => {
+  const placements: [string, number[]][] = [
+    ['an ordinary', IDENTITY_POSE],
+    ['a mirrored', REFLECTED_POSE],
+  ]
+  for (const [name, pose] of placements) {
+    it(`hovering or selecting ${name} placement keeps its shader and factors`, () => {
+      const { renderer, host } = makeHost(paintedInstances(SHINY_ID, { '10': pose, '11': pose }).scene)
+      renderer.setRealisticMaterials(true)
+      renderer.refresh()
+      const batched = standardMat(materialsOf(instancedBatches(renderer.instancesGroup)[0])[0])
+      expectStandard(batched, host.env)
+      const look = (m: THREE.Material) => {
+        const s = standardMat(m)
+        return [s.userData.kind, s.envMap, s.envMapIntensity, s.metalness, s.roughness, s.color.getHex(), s.opacity, s.userData.viewFade]
+      }
+      const loose = () => materialsOf(materializedGroups(renderer.instancesGroup)[0].children[0] as THREE.Mesh)[0]
+      renderer.setHoveredInstance(11n)
+      expect(look(loose())).toEqual(look(batched))
+      renderer.setHoveredInstance(null)
+      renderer.setSelectedInstances([11n])
+      expect(look(loose())).toEqual(look(batched))
+    })
+  }
+
+  it('a plain material stays Phong in batches and materialized instances', () => {
+    const { renderer } = makeHost(paintedInstances(PLAIN_ID).scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    renderer.setSelectedInstances([11n])
+    expectPhong(materialsOf(instancedBatches(renderer.instancesGroup)[0])[0])
+    expectPhong(materialsOf(materializedGroups(renderer.instancesGroup)[0].children[0] as THREE.Mesh)[0])
+  })
+})
+
+describe('SceneRenderer — reflective materials: maps, flags and groups (D13)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('a textured reflective material keeps its image and normal map and draws no other map', () => {
+    vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation(() => new THREE.Texture())
+    const palette = basePalette()
+    palette.set(SHINY_ID, { rgb: [255, 0, 0], textured: true, normalMap: true, pbr: { metallic: 0.5, roughness: 0.5 } })
+    const { renderer, host } = makeHost(paintedObjects([SHINY_ID], palette).scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    const check = () => {
+      const m = standardMat(objectMat(renderer, 1))
+      expectStandard(m, host.env)
+      expect(m.vertexColors).toBe(false)
+      expect(m.map).not.toBeNull()
+      expect(m.color.getHex()).toBe(0xff0000)
+      expect(m.normalMap).not.toBeNull()
+      expect([m.metalnessMap, m.roughnessMap, m.aoMap]).toEqual([null, null, null])
+    }
+    check()
+    renderer.syncPaletteOpacity()
+    check()
+  })
+
+  it('back paint, open shells and translucency keep their flags on either shader', () => {
+    const palette = basePalette()
+    palette.set(SHINY_ID, { rgb: [180, 180, 190], a: 100, pbr: { metallic: 1, roughness: 0.25 } })
+    const painted = makePaintedScene({
+      objects: { '1': true, '2': false },
+      paint: { '1': [SHINY_ID, SHINY_ID], '2': [SHINY_ID, SHINY_ID] },
+      backs: { '1': [0, 1], '2': [0, 1] },
+      palette,
+    })
+    const { renderer } = makeHost(painted.scene)
+    renderer.refresh()
+    const flags = () => [1, 2].flatMap((id) => materialsOf(objectMesh(renderer, id)).map(faceFlags))
+    const off = flags()
+    renderer.setRealisticMaterials(true)
+    for (const id of [1, 2]) materialsOf(objectMesh(renderer, id)).forEach(standardMat)
+    expect(flags()).toEqual(off)
+  })
+
+  it('flat-shaded batch buckets stay flat on either shader', () => {
+    const { renderer } = makeHost(paintedInstances(SHINY_ID, { '10': REFLECTED_POSE }).scene)
+    renderer.refresh()
+    const flags = () => instancedBatches(renderer.instancesGroup).flatMap((b) => materialsOf(b).map(faceFlags))
+    const off = flags()
+    expect(off[0].flatShading).toBe(true)
+    renderer.setRealisticMaterials(true)
+    materialsOf(instancedBatches(renderer.instancesGroup)[0]).forEach(standardMat)
+    expect(flags()).toEqual(off)
+  })
+
+  it('a mesh with mixed groups picks the shader per group', () => {
+    const painted = makePaintedScene({ objects: { '1': true }, paint: { '1': [PLAIN_ID, SHINY_ID, SENTINEL] } })
+    const { renderer, host } = makeHost(painted.scene)
+    renderer.setRealisticMaterials(true)
+    renderer.refresh()
+    const [plain, shiny, unpainted] = materialsOf(objectMesh(renderer, 1))
+    expectPhong(plain)
+    expectStandard(shiny, host.env)
+    expectPhong(unpainted)
+    expect(objectMesh(renderer, 1).geometry.groups.map((g) => g.materialIndex)).toEqual([0, 1, 2])
   })
 })

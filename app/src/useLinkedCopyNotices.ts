@@ -68,7 +68,7 @@ const KEEPS_SHAPE: ReadonlySet<string> = new Set([
   'rename', 'clear-name', 'rename-component', 'rename-material', 'rename-tag',
   'tag', 'untag', 'change-tags', 'delete-tags', 'lock', 'unlock',
   'paint-face', 'paint-object', 'paint-instance', 'replace-material', 'position-texture',
-  'material-opacity', 'material-surface', 'delete-material',
+  'material-opacity', 'material-surface', 'material-look', 'delete-material',
 ])
 
 /** The same edits made through the API, where the entry is labeled with the

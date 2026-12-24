@@ -23,6 +23,7 @@
 import { msg } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { isTauri } from '../io/fileHost'
+import { sessionRenderProfile } from '../viewport/gpuCapability'
 
 export interface ViewSetting<T> {
   get(): T
@@ -250,6 +251,30 @@ const showPartAxes = makeSetting<boolean>(
 export const getShowPartAxes = showPartAxes.get
 export const setShowPartAxes = showPartAxes.set
 export const subscribeShowPartAxes = showPartAxes.subscribe
+
+// ---------------------------------------------------------------------------
+// Realistic materials
+// ---------------------------------------------------------------------------
+
+/** View ▸ Realistic Materials. `null` is "never chosen", which follows the GPU. */
+const realisticMaterials = makeSetting<boolean | null>(
+  'hew.settings.realisticMaterials', 'realisticMaterials', null, parseBool, String,
+)
+/** The stored choice, or `null`; what draws is `currentRealisticMaterials`. */
+export const getRealisticMaterials = realisticMaterials.get
+export const setRealisticMaterials: (on: boolean) => void = realisticMaterials.set
+export const subscribeRealisticMaterials = realisticMaterials.subscribe
+
+/** A stored choice wins; with none, on for a hardware GPU and off for a
+ *  software rasterizer or no WebGL at all. */
+export function resolveRealisticMaterials(stored: boolean | null, software: boolean): boolean {
+  return stored ?? !software
+}
+
+/** Whether this window draws realistic materials right now. */
+export function currentRealisticMaterials(): boolean {
+  return resolveRealisticMaterials(realisticMaterials.get(), sessionRenderProfile().software)
+}
 
 // ---------------------------------------------------------------------------
 // Outliner sort

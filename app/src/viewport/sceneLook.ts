@@ -33,5 +33,9 @@ export const MODEL_LIGHT_RIG: Record<'light' | 'dark', { ambient: number; direct
   light: { ambient: 0.72 * Math.PI, directional: 0.55 * Math.PI },
 }
 
+/** How strongly reflective materials reflect their environment. Dark takes
+ * the ratio of the two themes' directional lights. */
+export const REFLECTION_STRENGTH: Record<'light' | 'dark', number> = { dark: 0.52, light: 1 }
+
 /** Where the directional light comes from. */
 export const MODEL_SUN_POSITION: [number, number, number] = [3, -5, 8]

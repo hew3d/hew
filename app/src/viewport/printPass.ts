@@ -103,6 +103,8 @@ export interface PrintPassHandles {
   dirLight: THREE.DirectionalLight
   /** Light-theme rig intensities (prints are always on white paper). */
   lightRig: { ambient: number; directional: number }
+  /** The live reflection strength, put back after a pass, which draws at 1. */
+  reflectionStrength: number
   gridAxes: THREE.Object3D[]
   hideAlways: THREE.Object3D[]
   /** Live viewport CSS size, to restore fat-line resolution / billboards. */
@@ -580,6 +582,19 @@ class SilhouetteCompositor {
 /** Print passes run one at a time: a preview pass still in flight when the
  * user clicks Print… must finish before the print pass reshapes the scene. */
 let passChain: Promise<unknown> = Promise.resolve()
+/** Calls to `renderPrintPages` that have not settled yet. */
+let pendingPasses = 0
+
+/**
+ * Run `apply` now, or, while a pass is running or queued, once they are all
+ * done. A pass yields between pages and restores what it saved at the end, so
+ * a change to the live view made in between would reach the remaining pages
+ * and then be overwritten.
+ */
+export function afterPrintPasses(apply: () => void): void {
+  if (pendingPasses === 0) apply()
+  else void passChain.then(apply)
+}
 
 /**
  * Render every requested page and return one encoded Blob per page (in
@@ -593,7 +608,12 @@ export function renderPrintPages(
   opts: PrintRenderOptions,
   onProgress?: (done: number, total: number) => void,
 ): Promise<Blob[]> {
-  const run = passChain.then(() => renderPrintPagesNow(h, pages, opts, onProgress))
+  pendingPasses++
+  const run = passChain
+    .then(() => renderPrintPagesNow(h, pages, opts, onProgress))
+    .finally(() => {
+      pendingPasses--
+    })
   passChain = run.catch(() => undefined)
   return run
 }
@@ -643,6 +663,11 @@ async function renderPrintPagesNow(
   for (const o of h.hideAlways) hide(o)
   if (!opts.includeGridAxes) for (const o of h.gridAxes) hide(o)
   if (!opts.includeAnnotations) hide(sceneRenderer.annotationsGroup)
+
+  // Pushed before `beginPrintPass`, so it is undone after `endPrintPass` has
+  // put the live materials back.
+  sceneRenderer.setReflectionStrength(1)
+  undo.push(() => sceneRenderer.setReflectionStrength(h.reflectionStrength))
 
   const edgeWidthPx = mmToDevicePx(EDGE_WEIGHT_MM[opts.style], opts.dpi)
   sceneRenderer.beginPrintPass({ style: opts.style, restrictTo: opts.restrictTo, includeGuides: opts.includeGuides, sketchLineWidthPx: edgeWidthPx, hiddenOverride: opts.hiddenOverride ?? null })

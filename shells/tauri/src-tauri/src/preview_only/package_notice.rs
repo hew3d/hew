@@ -14,6 +14,7 @@ pub struct PendingPackageNotice(AtomicBool);
 
 impl PendingPackageNotice {
     /// The state of a launch with `args` (argv\[0\] included).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn for_launch(args: impl Iterator<Item = String>) -> Self {
         Self(AtomicBool::new(args.skip(1).any(|a| is_package_name(&a))))
     }

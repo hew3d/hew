@@ -3,7 +3,8 @@
  * (docs/design/model-viewer.md D31, D32). It draws the header (the item's
  * name and "Back to Library"), owns the viewer for as long as it is mounted,
  * and passes the app's live settings in: theme, length unit and precision,
- * and language (D28, D29). The viewer itself reads none of them.
+ * language (D28, D29) and Realistic Materials. The viewer itself reads none
+ * of them.
  *
  * It runs the viewer kernel, never the app's (D18), and shows the bytes it
  * was opened with whatever happens to the item in the store afterwards.
@@ -16,6 +17,7 @@ import { intlLocale } from '../i18n/format'
 import { friendlyErrorText } from '../kernelErrors'
 import { entityLabel } from '../panels/treeModel'
 import { getLengthUnit, getPrecision, subscribe as subscribeUnits } from '../settings/units'
+import { currentRealisticMaterials, subscribeRealisticMaterials } from '../settings/view'
 import { readAppliedTheme } from '../theme/applyTheme'
 import { ModelViewer, type ViewerLength, type ViewerStrings } from './ModelViewer'
 
@@ -85,6 +87,7 @@ export function LibraryViewer({ itemName, bytes, onBack, ref }: LibraryViewerPro
       strings: viewerStrings(),
       theme: readAppliedTheme(),
       length: currentLength(),
+      realisticMaterials: currentRealisticMaterials(),
     })
     viewerRef.current = viewer
     // The button that opened this is hidden now; keys start in the viewer.
@@ -107,6 +110,12 @@ export function LibraryViewer({ itemName, bytes, onBack, ref }: LibraryViewerPro
   }, [])
 
   useEffect(() => subscribeUnits(() => bumpLength()), [])
+
+  // Toggled here or in another window.
+  useEffect(
+    () => subscribeRealisticMaterials(() => viewerRef.current?.setRealisticMaterials(currentRealisticMaterials())),
+    [],
+  )
 
   useEffect(() => {
     viewerRef.current?.setStrings(strings)

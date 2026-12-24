@@ -14,8 +14,8 @@
  * The latest of `load`, `setLoading` and `showError` wins. The "idle"
  * placeholder an embed shows before its first click is the host's.
  *
- * The host owns the live settings: it calls `setTheme`, `setLength` and
- * `setStrings` when they change, and `dispose()` when the viewer closes,
+ * The host owns the live settings: it calls `setTheme`, `setLength`,
+ * `setStrings` and `setRealisticMaterials` when they change, and `dispose()` when the viewer closes,
  * which frees the kernel scene and releases the WebGL context.
  *
  * ## Focus, keyboard and the page
@@ -58,8 +58,9 @@ import { HOME_EYE_OFFSET, MOUNT_LIMITS, orthoZoomBounds, zoomExtentsViewLimits, 
 import { MultiClickTracker } from '../viewport/multiClick'
 import { stopInertia } from '../viewport/orbitDragSwitch'
 import { RenderScheduler } from '../viewport/renderScheduler'
-import { CANVAS_CLEAR_COLOR, MODEL_LIGHT_RIG, MODEL_SUN_POSITION } from '../viewport/sceneLook'
+import { CANVAS_CLEAR_COLOR, MODEL_LIGHT_RIG, MODEL_SUN_POSITION, REFLECTION_STRENGTH } from '../viewport/sceneLook'
 import { SceneRenderer } from '../viewport/SceneRenderer'
+import { createReflectionEnvironment, type ReflectionEnvironment } from '../viewport/studioEnvironment'
 import { expandByVisibleObject } from '../viewport/visibleBounds'
 import { Chrome, type ViewerState, type ViewerStrings } from './chrome'
 import {
@@ -118,6 +119,9 @@ export interface ModelViewerOptions {
   /** Already resolved: a host that follows the system passes the result. */
   theme: 'light' | 'dark'
   length: ViewerLength
+  /** Draw materials that have metallic or roughness set with reflections.
+   *  Already resolved, like the theme. Default: no. */
+  realisticMaterials?: boolean
   /** The opening view: fitted (the default), or the camera saved in the
    *  file where it has one (D37). "Fit" always fits. */
   view?: 'fit' | 'saved'
@@ -172,6 +176,8 @@ interface Graphics {
   rig: CameraRig
   controls: OrbitControls
   fatLines: FatLineContext
+  /** What reflective materials reflect, built when one first asks. */
+  environment: ReflectionEnvironment
   detach: () => void
 }
 
@@ -285,6 +291,7 @@ export class ModelViewer {
   private strings: ViewerStrings
   private theme: 'light' | 'dark'
   private length: ViewerLength
+  private realisticMaterials: boolean
 
   private currentState: ViewerState = { kind: 'loading' }
   private graphics: Graphics | null = null
@@ -320,6 +327,7 @@ export class ModelViewer {
     this.strings = options.strings
     this.theme = options.theme
     this.length = options.length
+    this.realisticMaterials = options.realisticMaterials === true
     this.reducedMotion = options.reducedMotion ?? prefersReducedMotion
 
     const retry = options.onRetry
@@ -624,10 +632,21 @@ export class ModelViewer {
       this.graphics?.gl.setClearColor(CANVAS_CLEAR_COLOR[theme])
       if (this.model !== null) {
         this.lightModel(this.model)
+        this.model.renderer.setReflectionStrength(REFLECTION_STRENGTH[theme])
         this.model.renderer.setEdgeTheme(theme)
         if (this.session.context.length > 0) this.model.renderer.refreshThemeDependentIsolation()
       }
       this.updateChrome()
+      this.scheduler.request()
+    })
+  }
+
+  /** The Realistic Materials setting changed. */
+  setRealisticMaterials(on: boolean): void {
+    if (this.disposed || on === this.realisticMaterials) return
+    this.realisticMaterials = on
+    this.guard(() => {
+      this.model?.renderer.setRealisticMaterials(on)
       this.scheduler.request()
     })
   }
@@ -879,6 +898,7 @@ export class ModelViewer {
         // the work in progress on it).
         attachedSketches: false,
         fatLines: graphics.fatLines,
+        reflectionEnvironment: graphics.environment.get,
         onTextureLoaded: () => this.scheduler.request(),
       })
     } catch (error) {
@@ -888,6 +908,9 @@ export class ModelViewer {
     const model: Model = { scene, three, renderer, ambient, sun }
     this.model = model
     this.lightModel(model)
+    renderer.setReflectionStrength(REFLECTION_STRENGTH[this.theme])
+    // Before the first `refresh`, so the faces are built once.
+    renderer.setRealisticMaterials(this.realisticMaterials)
 
     const hidden = computeHidden(scene)
     scene.set_hidden(BigUint64Array.from(hidden.objectIds), BigUint64Array.from(hidden.instanceIds))
@@ -971,6 +994,7 @@ export class ModelViewer {
       rig,
       controls: this.makeControls(rig, canvas, new THREE.Vector3()),
       fatLines: createFatLineContext(),
+      environment: createReflectionEnvironment(gl),
       detach: () => {
         canvas.removeEventListener('webglcontextlost', onContextLost)
         canvas.removeEventListener('pointerdown', down)
@@ -993,6 +1017,7 @@ export class ModelViewer {
     graphics.detach()
     try {
       graphics.controls.dispose()
+      graphics.environment.dispose()
       graphics.gl.dispose()
       // Browsers cap live contexts, and collection is too late to free one.
       if (!graphics.gl.getContext().isContextLost()) graphics.gl.forceContextLoss()

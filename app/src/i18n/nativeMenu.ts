@@ -131,6 +131,7 @@ export const NATIVE_MENU_LABELS: Record<string, MessageDescriptor> = {
   // View
   'view-axes': msg`Axes`,
   'view-part-axes': msg`Part Axes`,
+  'view-realistic-materials': msg`Realistic Materials`,
   'view-grid': msg`Grid`,
   'view-guides': msg`Guides`,
   'view-tangent-edges': msg`Tangent Edges`,

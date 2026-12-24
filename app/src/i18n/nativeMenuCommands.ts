@@ -66,6 +66,7 @@ export const NATIVE_MENU_COMMANDS: Readonly<Record<string, string>> = {
   'object-model-health': 'model-health',
   'view-axes': 'toggle-axes',
   'view-part-axes': 'toggle-part-axes',
+  'view-realistic-materials': 'toggle-realistic-materials',
   'view-reset-axes': 'reset-axes',
   'view-grid': 'toggle-grid',
   'view-guides': 'toggle-guides',

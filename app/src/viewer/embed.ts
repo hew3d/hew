@@ -15,6 +15,7 @@
 
 import { LENGTH_SYSTEM_OF, type LengthFormat } from '../units/lengthFormat'
 import { lengthFormatForLocale } from '../units/localeUnit'
+import { isSoftwareRenderer, probeGpuAcceleration } from '../viewport/gpuClassify'
 import { CANVAS_CLEAR_COLOR } from '../viewport/sceneLook'
 import { EMBED_STRINGS, resolveEmbedLanguage, viewerStringsFrom, type EmbedLanguage } from './embedStrings'
 import { loadViewerKernel } from './loadViewerKernel'
@@ -400,6 +401,8 @@ class HewViewerElement extends HTMLElement {
       strings: viewerStringsFrom(EMBED_STRINGS[locale]),
       theme: this.resolvedTheme(),
       length: this.viewerLength(),
+      // A software rasterizer draws flat: reflections cost it too much.
+      realisticMaterials: !isSoftwareRenderer(probeGpuAcceleration()),
       view: this.getAttribute('view') === 'saved' ? 'saved' : 'fit',
       hewLink: true,
       yieldsToPage: true,

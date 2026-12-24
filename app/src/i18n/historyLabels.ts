@@ -88,6 +88,7 @@ const SIMPLE: Record<string, MessageDescriptor> = {
   'position-texture': msg`Position texture`,
   'material-opacity': msg`Change material opacity`,
   'material-surface': msg`Change material surface`,
+  'material-look': msg`Change material look`,
   'rename-material': msg`Rename material`,
   'delete-material': msg`Delete material`,
   'delete-component': msg`Delete component`,

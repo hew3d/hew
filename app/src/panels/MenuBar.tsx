@@ -198,6 +198,9 @@ export interface MenuBarProps {
   /** Whether part axes are drawn for the selected or edited component (View ▸ Part Axes). */
   showPartAxes?: boolean
   onTogglePartAxes?: () => void
+  /** Whether realistic materials are drawn (View ▸ Realistic Materials), the resolved value. */
+  showRealisticMaterials?: boolean
+  onToggleRealisticMaterials?: () => void
   /** Reset the movable drawing axes to world identity (View ▸ Reset Drawing Axes). */
   onResetAxes?: () => void
   /** Toggle the ground grid. */
@@ -1010,6 +1013,8 @@ export function MenuBar({
   onToggleAxes,
   showPartAxes = false,
   onTogglePartAxes,
+  showRealisticMaterials = false,
+  onToggleRealisticMaterials,
   onResetAxes,
   onToggleGrid,
   xray = false,
@@ -1600,6 +1605,11 @@ export function MenuBar({
               label={t`Part Axes`} command="toggle-part-axes"
               checked={showPartAxes}
               onClick={withClose(() => onTogglePartAxes?.())}
+            />
+            <CheckMenuItem
+              label={t`Realistic Materials`} command="toggle-realistic-materials"
+              checked={showRealisticMaterials}
+              onClick={withClose(() => onToggleRealisticMaterials?.())}
             />
             <MenuItem
               label={t`Reset Drawing Axes`} command="reset-axes"

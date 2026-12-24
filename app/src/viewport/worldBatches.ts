@@ -122,6 +122,15 @@ export function sameLook(a: THREE.Material, b: THREE.Material): boolean {
   const pa = a as THREE.MeshPhongMaterial
   const pb = b as THREE.MeshPhongMaterial
   if (!pa.color.equals(pb.color)) return false
+  if (a instanceof THREE.MeshStandardMaterial) {
+    const sb = b as THREE.MeshStandardMaterial
+    return (
+      a.map === sb.map && a.normalMap === sb.normalMap && a.metalness === sb.metalness &&
+      a.roughness === sb.roughness && a.envMap === sb.envMap && a.envMapIntensity === sb.envMapIntensity &&
+      a.premultipliedAlpha === sb.premultipliedAlpha && a.flatShading === sb.flatShading &&
+      a.wireframe === sb.wireframe && (a.userData.viewFade ?? 1) === (sb.userData.viewFade ?? 1)
+    )
+  }
   if (!(a instanceof THREE.MeshPhongMaterial)) return true
   return (
     pa.map === pb.map && pa.normalMap === pb.normalMap && pa.shininess === pb.shininess &&

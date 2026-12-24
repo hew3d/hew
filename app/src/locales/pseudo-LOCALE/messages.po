@@ -2665,6 +2665,10 @@ msgid "Change component axes"
 msgstr ""
 
 #: src/i18n/historyLabels.ts
+msgid "Change material look"
+msgstr ""
+
+#: src/i18n/historyLabels.ts
 msgid "Change material opacity"
 msgstr ""
 
@@ -5559,6 +5563,10 @@ msgstr ""
 msgid "Give this panel a thickness so it becomes solid"
 msgstr ""
 
+#: src/panels/MaterialPalette.tsx
+msgid "Glass"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "glb"
 msgstr ""
@@ -7742,6 +7750,10 @@ msgstr ""
 msgid "Materials added from the Library"
 msgstr ""
 
+#: src/panels/MaterialPalette.tsx
+msgid "Matte"
+msgstr ""
+
 #: src/TitleBar.tsx
 msgid "Maximize"
 msgstr ""
@@ -7921,6 +7933,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "mirror"
+msgstr ""
+
+#: src/panels/MaterialPalette.tsx
+msgid "Mirror"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -9839,6 +9855,10 @@ msgstr ""
 msgid "Points"
 msgstr ""
 
+#: src/panels/MaterialPalette.tsx
+msgid "Polished metal"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "polygon"
 msgstr ""
@@ -9919,6 +9939,10 @@ msgstr ""
 #: src/panels/PrintDialog.tsx
 #: src/shop/DocumentMenu.tsx
 msgid "Preparing…"
+msgstr ""
+
+#: src/panels/MaterialPalette.tsx
+msgid "Presets"
 msgstr ""
 
 #: src/settings/ControlsPane.tsx
@@ -10244,6 +10268,11 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Ready"
+msgstr ""
+
+#: src/i18n/nativeMenu.ts
+#: src/panels/MenuBar.tsx
+msgid "Realistic Materials"
 msgstr ""
 
 #: src/settings/ControlsPane.tsx
@@ -14511,6 +14540,10 @@ msgid "Toggle Part Axes"
 msgstr ""
 
 #: src/palette/registry.ts
+msgid "Toggle Realistic Materials"
+msgstr ""
+
+#: src/palette/registry.ts
 msgid "Toggle Scenes"
 msgstr ""
 
@@ -14698,6 +14731,10 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Turn open shapes into solids so you can push, pull, combine, or 3D print them."
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "Turn realistic reflective materials on or off."
 msgstr ""
 
 #: src/palette/curveEntries.ts
@@ -15432,6 +15469,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "wasd"
+msgstr ""
+
+#: src/panels/MaterialPalette.tsx
+msgid "Water"
 msgstr ""
 
 #: src/palette/registry.ts

@@ -95,6 +95,7 @@ import { classifyDroppedFile } from '../io/dropRouting'
 import { createAfterModalSheets } from '../io/whenNoModalSheet'
 import { ScenePill } from './ScenePill'
 import { getSceneTransitions, SCENE_TRANSITION_MS } from '../settings/sceneTransitions'
+import { currentRealisticMaterials, subscribeRealisticMaterials } from '../settings/view'
 import {
   parseScenesJson,
   parseCameraJson,
@@ -346,6 +347,11 @@ export function ShopApp() {
     return true
   }, [])
   const viewportApi = useRef<ViewportApi | null>(null)
+  // `Viewport` reads Realistic Materials at mount; this follows later changes.
+  useEffect(
+    () => subscribeRealisticMaterials(() => viewportApi.current?.setRealisticMaterials(currentRealisticMaterials())),
+    [],
+  )
 
   // Document identity is display-only — Shop Mode tracks no dirty/save
   // state at all (it never mutates the document, so there is nothing to

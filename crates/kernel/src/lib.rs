@@ -94,10 +94,10 @@ pub use document::{
     DraftUnit, DrawingInsert, DrawnInsert, DrawnSource, EntityRef, FlipAbout, FollowMePath,
     FreezeReason, HEW_ATTR_NS, HistoryArg, HistoryEntries, HistoryEntryInfo, HistoryKind,
     HistoryOrigin, IngestJob, IngestProgress, InsertOptions, InsertReport, LINKED_ATTR_KEY,
-    LibraryProvenance, LinkPolicy, LinkedJoin, LinkedWrap, MAX_COMPONENT_DEPTH,
-    MAX_EXPANDED_PLACEMENTS, MAX_OCCURRENCES, MaterialScope, NodeId, Occurrence, OpenEdges,
-    PendingActionKind, PlaneListing, PlaneUnits, PlaneUnitsMemo, PurgeReport, PushSite, Remap,
-    RenderRoot, WRAPPED_DEF_SID,
+    LibraryProvenance, LinkPolicy, LinkedJoin, LinkedWrap, MATERIAL_LOOK_LABEL,
+    MAX_COMPONENT_DEPTH, MAX_EXPANDED_PLACEMENTS, MAX_OCCURRENCES, MaterialScope, NodeId,
+    Occurrence, OpenEdges, PendingActionKind, PlaneListing, PlaneUnits, PlaneUnitsMemo,
+    PurgeReport, PushSite, Remap, RenderRoot, WRAPPED_DEF_SID,
 };
 pub use document::{
     CONTENT_PRINT_SCHEME, LibraryLink, LibraryLinkState, LibraryPrints, LibraryStamp,

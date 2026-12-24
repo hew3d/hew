@@ -281,3 +281,39 @@ describe('sameLook', () => {
     expect(sameLook(a, b)).toBe(true)
   })
 })
+
+describe('sameLook, reflective materials', () => {
+  const base = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: 0xff0000, metalness: 0, roughness: 0.6 })
+
+  it('takes two materials set alike for the same', () => {
+    expect(sameLook(base(), base())).toBe(true)
+  })
+
+  it('tells them apart by each thing the renderer sets on one', () => {
+    const texture = new THREE.Texture()
+    const changes: ((m: THREE.MeshStandardMaterial) => void)[] = [
+      (m) => { m.metalness = 1 },
+      (m) => { m.roughness = 0.05 },
+      (m) => { m.envMap = texture },
+      (m) => { m.envMapIntensity = 0.5 },
+      (m) => { m.map = texture },
+      (m) => { m.normalMap = texture },
+      (m) => { m.flatShading = true },
+      (m) => { m.wireframe = true },
+      (m) => { m.premultipliedAlpha = true },
+      (m) => { m.userData.viewFade = 0.2 },
+    ]
+    for (const change of changes) {
+      const other = base()
+      change(other)
+      expect(sameLook(other, base()), String(change)).toBe(false)
+      expect(sameLook(base(), other), String(change)).toBe(false)
+    }
+  })
+
+  it('counts no view factor as a factor of one', () => {
+    const faded = base()
+    faded.userData.viewFade = 1
+    expect(sameLook(faded, base())).toBe(true)
+  })
+})

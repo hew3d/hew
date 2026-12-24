@@ -2669,6 +2669,10 @@ msgid "Change component axes"
 msgstr "Change component axes"
 
 #: src/i18n/historyLabels.ts
+msgid "Change material look"
+msgstr "Change material look"
+
+#: src/i18n/historyLabels.ts
 msgid "Change material opacity"
 msgstr "Change material opacity"
 
@@ -5569,6 +5573,10 @@ msgstr "Give these panels a thickness so they become solid"
 msgid "Give this panel a thickness so it becomes solid"
 msgstr "Give this panel a thickness so it becomes solid"
 
+#: src/panels/MaterialPalette.tsx
+msgid "Glass"
+msgstr "Glass"
+
 #: src/palette/registry.ts
 msgid "glb"
 msgstr "glb"
@@ -7755,6 +7763,10 @@ msgstr "Materials added"
 msgid "Materials added from the Library"
 msgstr "Materials added from the Library"
 
+#: src/panels/MaterialPalette.tsx
+msgid "Matte"
+msgstr "Matte"
+
 #: src/TitleBar.tsx
 msgid "Maximize"
 msgstr "Maximize"
@@ -7935,6 +7947,10 @@ msgstr "Minimize"
 #: src/palette/registry.ts
 msgid "mirror"
 msgstr "mirror"
+
+#: src/panels/MaterialPalette.tsx
+msgid "Mirror"
+msgstr "Mirror"
 
 #: src/palette/registry.ts
 msgid "Mirror the selection across a plane through its center or across a face, in place or as a copy."
@@ -9852,6 +9868,10 @@ msgstr "Point the camera at the QR code on the desktop."
 msgid "Points"
 msgstr "Points"
 
+#: src/panels/MaterialPalette.tsx
+msgid "Polished metal"
+msgstr "Polished metal"
+
 #: src/palette/registry.ts
 msgid "polygon"
 msgstr "polygon"
@@ -9933,6 +9953,10 @@ msgstr "preferences"
 #: src/shop/DocumentMenu.tsx
 msgid "Preparing…"
 msgstr "Preparing…"
+
+#: src/panels/MaterialPalette.tsx
+msgid "Presets"
+msgstr "Presets"
 
 #: src/settings/ControlsPane.tsx
 msgid "Press a key…"
@@ -10258,6 +10282,11 @@ msgstr "Reading the file ({size})"
 #: src/health/healthCopy.ts
 msgid "Ready"
 msgstr "Ready"
+
+#: src/i18n/nativeMenu.ts
+#: src/panels/MenuBar.tsx
+msgid "Realistic Materials"
+msgstr "Realistic Materials"
 
 #: src/settings/ControlsPane.tsx
 msgid "Reassign"
@@ -14533,6 +14562,10 @@ msgid "Toggle Part Axes"
 msgstr "Toggle Part Axes"
 
 #: src/palette/registry.ts
+msgid "Toggle Realistic Materials"
+msgstr "Toggle Realistic Materials"
+
+#: src/palette/registry.ts
 msgid "Toggle Scenes"
 msgstr "Toggle Scenes"
 
@@ -14721,6 +14754,10 @@ msgstr "Turn on this plugin?"
 #: src/health/healthCopy.ts
 msgid "Turn open shapes into solids so you can push, pull, combine, or 3D print them."
 msgstr "Turn open shapes into solids so you can push, pull, combine, or 3D print them."
+
+#: src/palette/registry.ts
+msgid "Turn realistic reflective materials on or off."
+msgstr "Turn realistic reflective materials on or off."
 
 #: src/palette/curveEntries.ts
 msgid "Turn Smooth off for the selected objects."
@@ -15455,6 +15492,10 @@ msgstr "Warnings from Hew"
 #: src/palette/registry.ts
 msgid "wasd"
 msgstr "wasd"
+
+#: src/panels/MaterialPalette.tsx
+msgid "Water"
+msgstr "Water"
 
 #: src/palette/registry.ts
 msgid "watertight"

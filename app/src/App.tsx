@@ -243,7 +243,8 @@ import { SettingsWindow } from './settings/SettingsWindow'
 import { FluentSettingsPage } from './settings/FluentSettingsPage'
 import { getDebugMode, subscribe as subscribeDebugMode } from './settings/debugMode'
 import { getTrayLayout, setTrayLayout, subscribe as subscribeTrayLayout } from './settings/trayLayout'
-import { getMeasurementsPosition, subscribeMeasurementsPosition, getShowPartAxes, setShowPartAxes, subscribeShowPartAxes } from './settings/view'
+import { getMeasurementsPosition, subscribeMeasurementsPosition, getShowPartAxes, setShowPartAxes, subscribeShowPartAxes, getRealisticMaterials, setRealisticMaterials, subscribeRealisticMaterials, resolveRealisticMaterials, currentRealisticMaterials } from './settings/view'
+import { sessionRenderProfile } from './viewport/gpuCapability'
 import { useViewSetting } from './settings/useViewSetting'
 import { getSceneTransitions, setSceneTransitions, subscribe as subscribeSceneTransitions } from './settings/sceneTransitions'
 import { useScenesController } from './scenes/useScenesController'
@@ -1694,6 +1695,11 @@ export default function App() {
   const copiesLinked = useViewSetting(getCopiesLinked, subscribeCopiesLinked)
   /** View ▸ Part Axes: an app-wide setting kept in localStorage and synced across windows (settings/view.ts). */
   const showPartAxes = useViewSetting(getShowPartAxes, subscribeShowPartAxes)
+  /** View ▸ Realistic Materials, resolved: the stored choice, or what suits this GPU. */
+  const realisticMaterials = resolveRealisticMaterials(
+    useViewSetting(getRealisticMaterials, subscribeRealisticMaterials),
+    sessionRenderProfile().software,
+  )
   const [sceneTransitionsOn, setSceneTransitionsOn] = useState(() => getSceneTransitions())
   useEffect(() => subscribeSceneTransitions(setSceneTransitionsOn), [])
 
@@ -8539,6 +8545,7 @@ export default function App() {
       case 'toggle-debug-log':    setShowDebugLog((v) => !v); break
       case 'toggle-axes':         setShowAxes((v) => !v); break
       case 'toggle-part-axes':    setShowPartAxes(!getShowPartAxes()); break
+      case 'toggle-realistic-materials': setRealisticMaterials(!currentRealisticMaterials()); break
       case 'reset-axes':         viewportApi.current?.resetAxes(); break
       case 'toggle-grid':         setShowGrid((v) => !v); break
       case 'toggle-xray':         toggleXray(); break
@@ -9295,6 +9302,7 @@ export default function App() {
   }, [showAxes])
   useEffect(() => { viewportApi.current?.setGridVisible(showGrid) }, [showGrid])
   useEffect(() => { viewportApi.current?.setPartAxesVisible(showPartAxes) }, [showPartAxes])
+  useEffect(() => { viewportApi.current?.setRealisticMaterials(realisticMaterials) }, [realisticMaterials])
   useEffect(() => { viewportApi.current?.setRenderMode(renderMode) }, [renderMode])
   useEffect(() => { viewportApi.current?.setGuidesVisible(showGuides) }, [showGuides])
   useEffect(() => { viewportApi.current?.setTangentEdgesVisible(tangentEdgesVisible) }, [tangentEdgesVisible])
@@ -9340,6 +9348,7 @@ export default function App() {
     const checked: Record<string, boolean> = {
       'view-axes': showAxes,
       'view-part-axes': showPartAxes,
+      'view-realistic-materials': realisticMaterials,
       'view-grid': showGrid,
       'view-xray': xrayOn,
       'view-wireframe': wireframeOn,
@@ -9456,6 +9465,7 @@ export default function App() {
     deformMode,
     showAxes,
     showPartAxes,
+    realisticMaterials,
     showGrid,
     xrayOn,
     wireframeOn,
@@ -10583,6 +10593,8 @@ export default function App() {
         }}
         showPartAxes={showPartAxes}
         onTogglePartAxes={() => setShowPartAxes(!getShowPartAxes())}
+        showRealisticMaterials={realisticMaterials}
+        onToggleRealisticMaterials={() => setRealisticMaterials(!currentRealisticMaterials())}
         onResetAxes={() => menuActionRef.current('reset-axes')}
         onToggleGrid={() => setShowGrid((v) => !v)}
         xray={xrayOn}

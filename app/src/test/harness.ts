@@ -33,6 +33,7 @@ import type { PrintPageModel } from '../print/PrintDocument'
 import type { PrintPlan } from '../print/printJob'
 import { buildPdfFromSpec, setPdfPlanTap, type PdfSpec } from '../print/pdf'
 import type { ViewportApi } from '../viewport/Viewport'
+import { setRealisticMaterials as setRealisticMaterialsSetting } from '../settings/view'
 import type { IsolationTarget } from '../viewport/isolation'
 import { nodeKindToNumber, type NodeKind, type NodeRef, type SelItem } from '../panels/treeModel'
 import { worldBoundsForSelection } from '../panels/objectBounds'
@@ -1394,6 +1395,9 @@ export interface HewTestHarness {
    * origin is corrected here.
    */
   pixelColorAt(world: Vec3): { r: number; g: number; b: number } | null
+  /** Set the Realistic Materials preference and apply it to the viewport
+   *  before returning, so the next `pixelColorAt` reads the new mode. */
+  setRealisticMaterials(on: boolean): void
 }
 
 declare global {
@@ -1953,6 +1957,13 @@ export function installTestHarness(deps: HarnessDeps): () => void {
       const api = deps.getViewportApi()
       if (api === null) throw new Error('__hew_test: viewport not ready')
       api.selectAll()
+    },
+
+    setRealisticMaterials: (on) => {
+      const api = deps.getViewportApi()
+      if (api === null) throw new Error('__hew_test: viewport not ready')
+      setRealisticMaterialsSetting(on)
+      api.setRealisticMaterials(on)
     },
 
     setCamera: (pose) => {

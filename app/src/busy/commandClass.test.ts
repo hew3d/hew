@@ -221,6 +221,7 @@ describe('class by family (section 5)', () => {
       'toggle-wireframe',
       'toggle-tangent-edges',
       'toggle-part-axes',
+      'toggle-realistic-materials',
       'toggle-section-active',
       'scenes-transitions',
     ]

@@ -81,6 +81,7 @@ function props(log: string[], open: boolean): MenuBarProps {
     onToggleLibrary: run('toggle-library'),
     onToggleAxes: run('toggle-axes'),
     onTogglePartAxes: run('toggle-part-axes'),
+    onToggleRealisticMaterials: run('toggle-realistic-materials'),
     onResetAxes: run('reset-axes'),
     onToggleGrid: run('toggle-grid'),
     onToggleXray: run('toggle-xray'),

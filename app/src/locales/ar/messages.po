@@ -2626,6 +2626,10 @@ msgid "Change component axes"
 msgstr "تغيير محاور المكوّن"
 
 #: src/i18n/historyLabels.ts
+msgid "Change material look"
+msgstr "تغيير مظهر المادة"
+
+#: src/i18n/historyLabels.ts
 msgid "Change material opacity"
 msgstr "تغيير عتامة المادة"
 
@@ -5498,6 +5502,10 @@ msgstr "امنح هذه الألواح سماكة لتصبح مجسّمات مص
 msgid "Give this panel a thickness so it becomes solid"
 msgstr "امنح هذا اللوح سماكة ليصبح مجسّمًا مصمتًا"
 
+#: src/panels/MaterialPalette.tsx
+msgid "Glass"
+msgstr "زجاج"
+
 #: src/palette/registry.ts
 msgid "glb"
 msgstr "glb"
@@ -7675,6 +7683,10 @@ msgstr "مواد مضافة"
 msgid "Materials added from the Library"
 msgstr "مواد مضافة من المكتبة"
 
+#: src/panels/MaterialPalette.tsx
+msgid "Matte"
+msgstr "مطفي"
+
 #: src/TitleBar.tsx
 msgid "Maximize"
 msgstr "تكبير"
@@ -7854,6 +7866,10 @@ msgstr "تصغير"
 
 #: src/palette/registry.ts
 msgid "mirror"
+msgstr "مرآة"
+
+#: src/panels/MaterialPalette.tsx
+msgid "Mirror"
 msgstr "مرآة"
 
 #: src/palette/registry.ts
@@ -9743,6 +9759,10 @@ msgstr "وجه الكاميرا نحو رمز QR على الحاسوب."
 msgid "Points"
 msgstr "النقاط"
 
+#: src/panels/MaterialPalette.tsx
+msgid "Polished metal"
+msgstr "معدن مصقول"
+
 #: src/palette/registry.ts
 msgid "polygon"
 msgstr "مضلّع"
@@ -9824,6 +9844,10 @@ msgstr "التفضيلات"
 #: src/shop/DocumentMenu.tsx
 msgid "Preparing…"
 msgstr "جارٍ التحضير…"
+
+#: src/panels/MaterialPalette.tsx
+msgid "Presets"
+msgstr "إعدادات جاهزة"
 
 #: src/settings/ControlsPane.tsx
 msgid "Press a key…"
@@ -10149,6 +10173,11 @@ msgstr "قراءة الملف ({size})"
 #: src/health/healthCopy.ts
 msgid "Ready"
 msgstr "جاهز"
+
+#: src/i18n/nativeMenu.ts
+#: src/panels/MenuBar.tsx
+msgid "Realistic Materials"
+msgstr "المواد الواقعية"
 
 #: src/settings/ControlsPane.tsx
 msgid "Reassign"
@@ -14351,6 +14380,10 @@ msgid "Toggle Part Axes"
 msgstr "تبديل إظهار محاور القطعة"
 
 #: src/palette/registry.ts
+msgid "Toggle Realistic Materials"
+msgstr "تبديل إظهار المواد الواقعية"
+
+#: src/palette/registry.ts
 msgid "Toggle Scenes"
 msgstr "تبديل إظهار المشاهد"
 
@@ -14539,6 +14572,10 @@ msgstr "أتريد تشغيل هذه الإضافة؟"
 #: src/health/healthCopy.ts
 msgid "Turn open shapes into solids so you can push, pull, combine, or 3D print them."
 msgstr "تحويل الأشكال المفتوحة إلى مجسّمات مصمتة بحيث يمكنك دفعها أو سحبها أو دمجها أو طباعتها ثلاثية الأبعاد."
+
+#: src/palette/registry.ts
+msgid "Turn realistic reflective materials on or off."
+msgstr ""
 
 #: src/palette/curveEntries.ts
 msgid "Turn Smooth off for the selected objects."
@@ -15273,6 +15310,10 @@ msgstr "تحذيرات من Hew"
 #: src/palette/registry.ts
 msgid "wasd"
 msgstr "wasd"
+
+#: src/panels/MaterialPalette.tsx
+msgid "Water"
+msgstr "ماء"
 
 #: src/palette/registry.ts
 msgid "watertight"

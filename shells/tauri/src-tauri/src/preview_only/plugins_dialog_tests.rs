@@ -77,9 +77,17 @@ impl Drop for Temp {
     }
 }
 
+/// The temp folder in its canonical form: on macOS `/var` is a link to
+/// `/private/var`, and a staged folder is named by its canonical path.
+fn temp_root() -> PathBuf {
+    std::env::temp_dir()
+        .canonicalize()
+        .unwrap_or_else(|_| std::env::temp_dir())
+}
+
 fn setup() -> (Temp, PluginState) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
+    let path = temp_root().join(format!(
         "hew-dialogs-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
@@ -171,7 +179,7 @@ fn values(root: &Path, more: &[&str]) -> Vec<String> {
 /// The value lines of a body that name a folder under `root` (a long path
 /// is cut in the middle, so it cannot be matched as a whole).
 fn with_paths(mut values: Vec<String>, body: &str) -> Vec<String> {
-    let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+    let tmp = temp_root().to_string_lossy().into_owned();
     let head: String = tmp.chars().take(4).collect();
     values.extend(
         body.lines()

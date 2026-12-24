@@ -1172,10 +1172,39 @@ below.
 - Materials survive splitting, imprinting, and boolean operations
 - Physically based materials: metallic and roughness factors (Metallic and
   Roughness sliders, `hew.material.set_pbr`) and metallic, roughness, normal
-  and occlusion maps carried from a `.skp`, approximated in the viewport with
-  Phong shading and written back whole on a save as SketchUp 2027 (2026
-  leaves out occlusion maps, 2025 some further attributes, and 2021 to
-  2024 all of the physically based data, each with a notice)
+  and occlusion maps carried from a `.skp`, written back whole on a save as
+  SketchUp 2027 (2026 leaves out occlusion maps, 2025 some further
+  attributes, and 2021 to 2024 all of the physically based data, each with a
+  notice). Only the normal map is drawn
+- Realistic Materials (View menu on the web and native menus, command
+  palette as `toggle-realistic-materials`, no default shortcut): a material
+  with physically based properties is drawn with `MeshStandardMaterial` and
+  reflects a studio environment built in code and prefiltered once per WebGL
+  context (`studioEnvironment.ts`, `reflectiveMaterial.ts`). Plain materials
+  and the default material keep the Phong shader and look the same on or
+  off. The environment adds reflection only, so diffuse brightness still
+  comes from the light rig. A material's opacity does not dim its
+  reflection, and a reflection covers what is behind it in proportion to its
+  brightness; X-ray, edit-scope dimming and isolation fade the reflection
+  with the surface. Reflection strength is 1 on the light theme, 0.52 on the
+  dark theme and 1 in a print pass. The preference
+  (`hew.settings.realisticMaterials`) is per machine, broadcast to every
+  window, not in the document and not stored by Scenes; unset, it is on for
+  a hardware GPU and off for a software rasterizer. Shop Mode and the
+  Library's viewer follow it, and `<hew-viewer>` is on unless the context is
+  software. With the mode off, every face draws with the Phong
+  approximation. The reflection is of the studio, never of the model; the
+  software rasterizer behind `hew.view.snapshot`, `hew-cli` images and
+  Library thumbnails ignores it
+- Material presets in the Materials panel: Mirror, Glass, Water, Polished
+  metal and Matte each set opacity, metallic and roughness in one undo
+  entry ("Change material look", history kind `material-look`) through
+  `set_material_look` on the wasm scene. No API or CLI command
+- GLB and USDZ export write a physically based material's metallic and
+  roughness (a plain material keeps 0 and 0.8), and GLB writes
+  `alphaMode: BLEND` for any material that is not opaque. glTF import
+  reads the two factors, treating (0, 1), (0, 0.8) and (1, 1) as plain.
+  Metallic and roughness maps are not exported
 - Per-material opacity (glass, scrim, etc.), adjustable from the Materials
   panel and applying uniformly to flat colors and textures alike
 - Alt-click to sample a face's material into the current swatch, and
@@ -1978,6 +2007,12 @@ below.
   is offered once complete. The headless API, CLI, file format,
   user-typed names, and the website stay English. Comma-decimal
   measurement parsing is separate, later work
+- **Planar mirrors.** Realistic Materials reflects a studio environment,
+  so a Mirror face never shows the model. Planned: a flat mirror face that
+  reflects the objects in front of it. Also open from the same effort:
+  drawing metallic, roughness and occlusion maps, exporting those maps to
+  GLB, and reflections in the software rasterizer behind
+  `hew.view.snapshot` and Library thumbnails
 - **Flat-path push/pull into a face's own holes.** Both push/pull paths
   are shipped (translate-and-build for any planar face, whole-wall radial
   offset for analytic curved walls — see Shipped). The one flat-path case

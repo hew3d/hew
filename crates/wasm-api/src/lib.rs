@@ -12899,6 +12899,49 @@ impl Scene {
         Ok(())
     }
 
+    /// Set a palette material's opacity and its metallic and roughness
+    /// factors together, as ONE undo step. Units and ranges are those of
+    /// [`Scene::set_material_alpha`] and [`Scene::set_material_pbr`].
+    /// Values the material already has record no step.
+    ///
+    /// # Errors
+    /// - `UnknownMaterial` — material handle is not in the palette.
+    /// - `InvalidMaterialPbr` — a factor is not a number from 0 to 1; the
+    ///   opacity is left as it was.
+    pub fn set_material_look(
+        &mut self,
+        material: u64,
+        alpha: u8,
+        metallic: f32,
+        roughness: f32,
+    ) -> Result<(), ApiError> {
+        self.ensure_not_busy()?;
+        let mid = MaterialId::from(KeyData::from_ffi(material));
+        let txn = self.doc.begin_transaction();
+        let applied = self
+            .doc
+            .set_material_alpha(mid, alpha)
+            .and_then(|_| self.doc.set_material_pbr(mid, metallic, roughness));
+        if let Err(e) = applied {
+            self.doc.abort_transaction(txn);
+            self.full_resync();
+            return Err(doc_err(e));
+        }
+        let meta = kernel::CompoundMeta {
+            label: kernel::MATERIAL_LOOK_LABEL.to_string(),
+            origin: kernel::HistoryOrigin::User,
+            coalesce: None,
+        };
+        self.doc.commit_transaction(txn, meta).map_err(doc_err)?;
+        recording::record(recording::RecordedCall::SetMaterialLook {
+            material,
+            alpha,
+            metallic,
+            roughness,
+        });
+        Ok(())
+    }
+
     /// Handles of all palette materials, in unspecified but stable order.
     /// Excludes deleted (tombstoned) materials.
     pub fn material_ids(&self) -> Vec<u64> {
@@ -16639,6 +16682,14 @@ impl Scene {
                     roughness,
                 } => {
                     self.set_material_pbr(material, metallic, roughness)?;
+                }
+                SetMaterialLook {
+                    material,
+                    alpha,
+                    metallic,
+                    roughness,
+                } => {
+                    self.set_material_look(material, alpha, metallic, roughness)?;
                 }
                 SetMaterialName { material, name } => {
                     self.set_material_name(material, name)?;
@@ -22797,6 +22848,71 @@ mod tests {
         assert_eq!(replayed.replay(&json).unwrap(), golden);
         assert_eq!(replayed.save(), scene.save(), "byte-identical document");
         assert!(replayed.node_locked(2, copy).unwrap());
+    }
+
+    /// A material preset sets opacity, metallic and roughness as one user
+    /// undo entry of its own kind; values already there add none.
+    #[test]
+    fn set_material_look_is_one_undo_entry() {
+        recording::reset();
+        let mut scene = Scene::new();
+        scene.start_recording();
+        let m = scene
+            .add_material("Paint".to_string(), 200, 100, 50, 255)
+            .unwrap();
+        let look = |scene: &Scene| {
+            let info = scene.material_info(m).unwrap();
+            (info.a(), info.metallic(), info.roughness())
+        };
+        let newest = |scene: &Scene| {
+            let json: serde_json::Value =
+                serde_json::from_str(&scene.history_entries_json()).unwrap();
+            json["undo"].as_array().unwrap().last().unwrap().clone()
+        };
+        let plain = look(&scene);
+        let depth = scene.doc.undo_depth();
+
+        scene.set_material_look(m, 64, 0.5, 0.25).unwrap();
+        assert_eq!(look(&scene), (64, 0.5, 0.25));
+        assert_eq!(scene.doc.undo_depth(), depth + 1, "one entry");
+        assert_eq!(newest(&scene)["kind"]["id"], "material-look");
+        assert_eq!(newest(&scene)["origin"], "user");
+        scene.scene_undo().unwrap();
+        assert_eq!(look(&scene), plain, "one undo restores all three");
+        scene.scene_redo().unwrap();
+        assert_eq!(look(&scene), (64, 0.5, 0.25));
+
+        let generation = scene.history_generation();
+        scene.set_material_look(m, 64, 0.5, 0.25).unwrap();
+        assert_eq!(scene.doc.undo_depth(), depth + 1, "no change, no entry");
+        assert_eq!(scene.history_generation(), generation);
+
+        // Only the opacity, then only the surface factors.
+        for (alpha, metallic, roughness) in [(255, 0.5, 0.25), (255, 0.0, 1.0)] {
+            let before = look(&scene);
+            let depth = scene.doc.undo_depth();
+            scene
+                .set_material_look(m, alpha, metallic, roughness)
+                .unwrap();
+            assert_eq!(scene.doc.undo_depth(), depth + 1);
+            assert_eq!(newest(&scene)["kind"]["id"], "material-look");
+            scene.scene_undo().unwrap();
+            assert_eq!(look(&scene), before);
+            scene.scene_redo().unwrap();
+        }
+
+        // A bad factor changes nothing, the opacity included.
+        let before = look(&scene);
+        let depth = scene.doc.undo_depth();
+        assert!(scene.set_material_look(m, 10, 2.0, 0.5).is_err());
+        assert_eq!(look(&scene), before);
+        assert_eq!(scene.doc.undo_depth(), depth);
+
+        scene.stop_recording();
+        let golden = scene.state_hash();
+        let json = scene.take_recording();
+        let mut replayed = Scene::new();
+        assert_eq!(replayed.replay(&json).unwrap(), golden);
     }
 
     /// `object_materials` lists each distinct material once: base plus face
