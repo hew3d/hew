@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use gltf::Gltf;
 use gltf::image::Source as ImageSource;
-use kernel::{ImageFormat, Material, Pbr, Rgba8, Texture};
+use kernel::{ImageFormat, Material, Pbr, Rgba8, Texture, trig};
 
 use crate::buffers::decode_data_uri;
 
@@ -186,15 +186,45 @@ fn uri_mime(uri: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// Convert a linear `[r,g,b,a]` factor in `[0,1]` to 8-bit channels.
+/// Convert a glTF `[r,g,b,a]` base color factor to Hew's 8-bit sRGB color.
+/// The factor's red, green and blue are linear light and take the sRGB curve
+/// (IEC 61966-2-1); its alpha is a coverage and takes none.
 fn factor_to_rgba8(f: [f32; 4]) -> Rgba8 {
-    let c = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Rgba8::rgba(c(f[0]), c(f[1]), c(f[2]), c(f[3]))
+    let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let srgb = |x: f32| {
+        let l = x.clamp(0.0, 1.0);
+        byte(if l <= 0.003_130_8 {
+            l * 12.92
+        } else {
+            1.055 * trig::powf(f64::from(l), 1.0 / 2.4) as f32 - 0.055
+        })
+    };
+    Rgba8::rgba(srgb(f[0]), srgb(f[1]), srgb(f[2]), byte(f[3]))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::surface;
+    use super::{factor_to_rgba8, surface, trig};
+
+    /// The sRGB decoding curve (IEC 61966-2-1), which a glTF writer applies.
+    fn decode(c: u8) -> f32 {
+        let s = f32::from(c) / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            trig::powf(f64::from((s + 0.055) / 1.055), 2.4) as f32
+        }
+    }
+
+    /// The factor is linear light; alpha is not a color and has no curve.
+    #[test]
+    fn every_channel_value_survives_the_linear_factor() {
+        for c in 0..=255u8 {
+            let alpha = f32::from(c) / 255.0;
+            let got = factor_to_rgba8([decode(c), decode(c), decode(c), alpha]);
+            assert_eq!((got.r, got.g, got.b, got.a), (c, c, c, c));
+        }
+    }
 
     /// NaN cannot be written in JSON, so it is only reachable here.
     #[test]

@@ -7,7 +7,6 @@
 use kernel::{Document, ImportNode, ImportScene, Material, MeshRecipe, Point3, Rgba8};
 
 #[test]
-#[ignore = "glTF import reads the linear baseColorFactor as sRGB, darkening colors"]
 fn base_color_survives_a_glb_export_and_import() {
     let color = Rgba8::rgb(0xc0, 0x80, 0x40);
     let mut doc = Document::new();
