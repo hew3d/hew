@@ -542,6 +542,45 @@ fn a_roof_drawn_on_a_box_reports_grew() {
     assert_eq!(doc.visible_object_ids().len(), 1);
 }
 
+/// The unit-key form of `hew.sketch.offset` carries the fields too: the
+/// inset square it makes is the base of four lines already at the apex.
+#[test]
+fn an_offset_that_closes_a_pyramid_reports_solid() {
+    let (mut conn, mut doc) = session();
+    for q in CORNERS {
+        let inset = [0.25 + q[0] * 0.5, 0.25 + q[1] * 0.5, 0.0];
+        call_ok(
+            &mut conn,
+            &mut doc,
+            "hew.sketch.draw_line",
+            json!({ "plane": vertical_plane(inset, APEX), "points": [inset, APEX] }),
+        );
+    }
+    ground_rect(&mut conn, &mut doc);
+    let units = call(
+        &mut conn,
+        &mut doc,
+        "hew.sketch.units",
+        json!({ "plane": { "ground": true } }),
+    )
+    .result
+    .unwrap();
+    let regions = units["regions"].as_array().unwrap();
+    let rgn = regions[0]["key"].as_str().unwrap();
+    let r = call_ok(
+        &mut conn,
+        &mut doc,
+        "hew.sketch.offset",
+        json!({ "plane": { "ground": true }, "region": rgn, "distance": -0.25 }),
+    );
+    assert_solid(
+        &doc,
+        r["solid"]["object_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{r}")),
+    );
+}
+
 /// `hew.sketch.move` carries the fields too: the last line drawn a meter
 /// too high and moved down onto the apex closes the pyramid.
 #[test]

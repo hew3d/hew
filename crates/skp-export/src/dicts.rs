@@ -14,6 +14,7 @@
 //! | model | `folders` | true: the file's layer folders spell the tags' hierarchy (a reader takes a layer's folders over its recorded `tag_paths`) |
 //! | model | `scene_display` | `[[scene name, grid, axes, guides], …]` |
 //! | definition | `unnamed` | true: the definition's geometry is a solid that had no name of its own |
+//! | definition | `linked` | true: the definition is a linked set (made by copying an Object or a group), not a named component; a reader leaves such a set unnamed when its name is the writer's own `Component#N` |
 //! | definition | `built` | true: Hew wrote the definition's geometry (a reader takes it as written, unrepaired) |
 //! | model | `loose_built` | true: Hew wrote the model's loose geometry (likewise) |
 //! | model | `view_style` | true: the display settings were written from the document's view style (absent: it had none) |
@@ -30,7 +31,7 @@
 //! | edge | `sketch` | index into the list's `sketch_planes`: the sketch the edge was drawn in (written when the list holds more than one sketch) |
 //! | edge | `sketches` | `[index, …]` into the list's `sketch_planes`: every sketch that owns the edge, the first being `sketch` (written only for an edge two or more sketches share; a reader gives the edge to each owner it names that is in range, and falls back to `sketch` when none is) |
 //! | text, dimension, radius dimension | `annotation` | the Hew annotation it was written from ([`encode_annotation`]) |
-//! | model | `annotations` | Hew annotations with no SketchUp form here (a radius dimension of a circle not drawn) |
+//! | model | `annotations` | Hew annotations with no SketchUp form here (a radius dimension with no circle of its own in the file) |
 //! | curve | `polygon` | `[center xyz, circumradius]`: the welded curve is a regular polygon's sides |
 //! | curve | `one_curve` | a number: the welded curves of one sketch that carry the same number are one curve in Hew (a circle whose chains a `.skp` curve cannot hold together; a reader joins them while they still lie on one circle, and ignores a number whose chains do not) |
 

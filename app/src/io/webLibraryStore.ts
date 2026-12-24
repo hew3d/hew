@@ -57,6 +57,8 @@ const SOURCES_CACHE_DIR = '.sources'
 
 /** Web Lock name prefix held by a window editing a Library item. */
 const EDIT_LOCK_PREFIX = 'hew-library-edit:'
+/* oxlint-disable-next-line lingui/no-unlocalized-strings -- Web Lock name, an identifier */
+const SOURCES_LOCK = 'hew-library-sources'
 
 /** BroadcastChannel message for a sources-file change. Any other message
  * is the item/root notice. */
@@ -86,14 +88,15 @@ export function webLibrarySupported(): boolean {
 }
 
 /**
- * Validate a relative item name, mirroring the desktop shell's rule
- * (main.rs `library_*` commands): at most one subfolder segment, and only
+ * Validate a relative item name, mirroring the desktop's rule
+ * (`valid_item_name` in crates/library): at most one subfolder segment, and only
  * one of the three category names in that position; every segment
- * non-empty, no `..`, no backslashes. Throws on violation — same posture
+ * non-empty with no leading `.` (so no `..` segment), no backslashes and no
+ * drive prefix. Throws on violation — same posture
  * as the shell, which rejects rather than sanitizes.
  */
 function validateItemName(name: string): { dir: string | null; base: string } {
-  if (name.includes('\\') || name.includes('..') || name.includes(':')) {
+  if (name.includes('\\') || name.split('/').some((s) => /^[a-z]:/i.test(s))) {
     throw new Error(`invalid library item name: ${name}`)
   }
   const segments = name.split('/')
@@ -245,6 +248,15 @@ function isNotFound(err: unknown): boolean {
   )
 }
 
+function isValidItemName(name: string): boolean {
+  try {
+    validateItemName(name)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** List the `.hew` files directly inside `dir`, names prefixed with
  * `prefix` (`''` or `'Components/'` …). */
 async function listHewIn(
@@ -253,7 +265,8 @@ async function listHewIn(
 ): Promise<LibraryFileEntry[]> {
   const out: LibraryFileEntry[] = []
   for await (const [name, handle] of dir.entries()) {
-    if (handle.kind !== 'file' || name.startsWith('.') || !name.toLowerCase().endsWith('.hew')) continue
+    // A name `read` and `remove` would reject is not listed, as on desktop.
+    if (handle.kind !== 'file' || !isValidItemName(prefix + name)) continue
     try {
       const file = await (handle as unknown as FileSystemFileHandle).getFile()
       out.push({ fileName: prefix + name, size: file.size, mtimeMs: file.lastModified })
@@ -606,7 +619,9 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
       const thumbs = await subdir(r, THUMB_DIR, false)
       if (thumbs === null) return null
       try {
-        return await readFileIn(thumbs, `${key}.png`)
+        const png = await readFileIn(thumbs, `${key}.png`)
+        // An empty file is a write or a sync cut short, not a picture.
+        return png.length === 0 ? null : png
       } catch {
         return null // absent = cache miss, never an error
       }
@@ -643,7 +658,14 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
         await writeFileIn(r, SOURCES_FILE, mergeSourceEntry(current, source, entry))
         notifySourcesAll()
       }
-      const next = sourcesWrites.then(run, run)
+      // `sourcesWrites` orders this tab's writes; the Web Lock keeps another
+      // tab from reading the file between this read and its write.
+      const locked = async (): Promise<void> => {
+        const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+        if (!locks || typeof locks.request !== 'function') return run()
+        await locks.request(SOURCES_LOCK, run)
+      }
+      const next = sourcesWrites.then(locked, locked)
       sourcesWrites = next.catch(() => {})
       return next
     },

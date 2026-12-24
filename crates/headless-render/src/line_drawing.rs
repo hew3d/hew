@@ -15,9 +15,9 @@ pub fn line_drawing(
     let (scene, hidden) = (eval.scene, eval.hidden);
     let sdoc: &Document = &eval.doc;
     let items = match &params.selection {
-        Some(roots) => softrender::selection_items_hiding(sdoc, roots, &hidden)
+        Some(roots) => softrender::selection_geometry_hiding(sdoc, roots, &hidden)
             .map_err(|e| Refusal::from_document_error(&e))?,
-        None => softrender::document_items_hiding(sdoc, &hidden),
+        None => softrender::document_geometry_hiding(sdoc, &hidden),
     };
     if items.is_empty() {
         return Err(Refusal::api(

@@ -212,6 +212,39 @@ struct V {
     z: f64,
 }
 
+/// The view-plane basis `(right, up)` of a view along the unit vector `dir`:
+/// the one rule the line drawing and the pages laid out around it share.
+///
+/// Only the direction of `up` matters, not its length. An `up` that names no
+/// direction across the view (parallel to `dir`, zero, or with a non-finite
+/// component) takes world +X as "right" (else +Y when the view runs along X),
+/// orthogonalized against `dir`: the same rule the app's print pass uses, so
+/// vector and raster pages agree.
+pub fn view_basis(dir: Vec3, up: Vec3) -> (Vec3, Vec3) {
+    // Bring the largest component to 1 first: the squares in `length`
+    // overflow for a long vector (from about 1e154), and a short one would
+    // fail the parallel test below. Divided, not multiplied by the
+    // reciprocal, which overflows for the smallest numbers.
+    let longest = up.x.abs().max(up.y.abs()).max(up.z.abs());
+    let up = if longest > 0.0 && longest.is_finite() {
+        Vec3::new(up.x / longest, up.y / longest, up.z / longest)
+    } else {
+        up
+    };
+    let mut right = cross(dir, up);
+    let len = right.length();
+    if len.is_nan() || len < 1e-9 {
+        let seed = if dir.x.abs() < 0.9 {
+            Vec3::new(1.0, 0.0, 0.0)
+        } else {
+            Vec3::new(0.0, 1.0, 0.0)
+        };
+        right = seed - dir * dot(seed, dir);
+    }
+    let right = right * (1.0 / right.length());
+    (right, cross(right, dir))
+}
+
 impl Frame {
     fn new(cam: &Camera) -> Result<Frame, HlrError> {
         let to_target = cam.target - cam.eye;
@@ -220,24 +253,7 @@ impl Frame {
             return Err(HlrError::DegenerateCamera);
         }
         let dir = to_target * (1.0 / dist);
-        let mut right = cross(dir, cam.up);
-        if right.length() < 1e-9 {
-            // Looking straight along `up` (a plan or an underside): take
-            // world +X as "right" (else +Y when the view runs along X),
-            // orthogonalized against the direction — the same rule the app's
-            // print pass uses, so vector and raster pages agree.
-            let seed = if dir.x.abs() < 0.9 {
-                Vec3::new(1.0, 0.0, 0.0)
-            } else {
-                Vec3::new(0.0, 1.0, 0.0)
-            };
-            right = seed - dir * dot(seed, dir);
-            if right.length() < 1e-9 {
-                return Err(HlrError::DegenerateCamera);
-            }
-        }
-        let right = right * (1.0 / right.length());
-        let upv = cross(right, dir);
+        let (right, upv) = view_basis(dir, cam.up);
         Ok(Frame {
             eye: cam.eye,
             target: cam.target,
@@ -340,7 +356,23 @@ struct Occ {
 
 /// Triangles by world edge (sorted endpoint bits): (triangle index, index
 /// of the vertex opposite that edge).
-type EdgeTris = std::collections::BTreeMap<([u64; 3], [u64; 3]), Vec<(usize, usize)>>;
+type EdgeTris = std::collections::BTreeMap<WorldEdgeKey, Vec<(usize, usize)>>;
+
+/// A world edge by the exact bits of its endpoints, in either direction.
+type WorldEdgeKey = ([u64; 3], [u64; 3]);
+
+fn world_edge_key(a: Point3, b: Point3) -> WorldEdgeKey {
+    // `+ 0.0` turns -0.0 into 0.0 so the two zeros share a key.
+    let bits = |p: Point3| {
+        [
+            (p.x + 0.0).to_bits(),
+            (p.y + 0.0).to_bits(),
+            (p.z + 0.0).to_bits(),
+        ]
+    };
+    let (a, b) = (bits(a), bits(b));
+    if a <= b { (a, b) } else { (b, a) }
+}
 
 fn tri_normal(t: &Tri) -> Vec3 {
     cross(t.b - t.a, t.c - t.a)
@@ -859,10 +891,16 @@ fn line_drawing_impl(
         }
         // Section clipping.
         if let (Some(sec), Some(tol)) = (&opts.section, section_tol) {
+            // Every removed triangle on an edge that lies in the plane reports
+            // that whole edge as its cut (both sides of a valley, each in its
+            // own direction); it is one line.
+            let mut drawn = std::collections::BTreeSet::new();
             for t in &item_tris {
                 let (kept, cut) = clip_tri(t, sec, tol);
                 tris.extend(kept);
-                if let Some((a, b)) = cut {
+                if let Some((a, b)) = cut
+                    && drawn.insert(world_edge_key(a, b))
+                {
                     cands.push(Cand {
                         a,
                         b,
@@ -889,22 +927,34 @@ fn line_drawing_impl(
 
     // ---- 2. project occluders
     let near = frame.dist * NEAR_REL;
-    // Extent of the drawing, from the vertices actually in front of the eye
-    // (a vertex at the near plane projects 1000× off-page and would
-    // swamp every tolerance below).
+    // Cut a hair in front of `near`, so the pieces are strictly in front of it.
+    let clip_z = near * 1.0001;
+    // Extent of the drawing. A caller's window bounds it: what projects past
+    // it is off the page and must not set the scale of anything on it.
+    // Without one, a point beside the eye projects up to 1000x off-page and
+    // would swamp every tolerance, so a point counts only as far as a limit
+    // that follows its depth: +-2 x the eye-target distance at the near plane
+    // (`beside_eye`, where the cut below leaves its ends), growing in
+    // proportion to the depth. By the target's depth that is 1000x wider, so
+    // nothing a normal distance ahead is held back, and moving a part through
+    // the near plane never makes the extent jump.
+    let beside_eye = window.unwrap_or((
+        [-2.0 * frame.dist, -2.0 * frame.dist],
+        [2.0 * frame.dist, 2.0 * frame.dist],
+    ));
     let mut all_min = [f64::INFINITY; 2];
     let mut all_max = [f64::NEG_INFINITY; 2];
     let mut note = |p: Point3| {
         let v = frame.view(p);
-        if frame.perspective && v.z <= near {
-            return;
-        }
         let mut q = frame.proj(&v);
-        // A caller's window bounds the extent: what projects past it is off
-        // the page and must not set the scale of anything on it.
-        if let Some((wmin, wmax)) = window {
+        if frame.perspective || window.is_some() {
+            let grow = if window.is_some() {
+                1.0
+            } else {
+                (v.z / clip_z).max(1.0)
+            };
             for k in 0..2 {
-                q[k] = q[k].clamp(wmin[k], wmax[k]);
+                q[k] = q[k].clamp(beside_eye.0[k] * grow, beside_eye.1[k] * grow);
             }
         }
         for k in 0..2 {
@@ -912,24 +962,44 @@ fn line_drawing_impl(
             all_max[k] = all_max[k].max(q[k]);
         }
     };
-    // Only triangles wholly in front count: a straddling one has a vertex
-    // that may sit just past the near plane and project hundreds of times
-    // off-page, which would inflate every tolerance derived from the extent.
+    // Cut everything at the perspective near plane instead of dropping what
+    // straddles it: a long ceiling sheet in a close view has vertices
+    // behind the eye, and dropping it let whatever lay above show through.
+    // The pieces count toward the extent: an edge running past the eye
+    // reaches the border of the page.
+    let mut kept_tris: Vec<Tri> = Vec::with_capacity(tris.len());
     for t in &tris {
-        let in_front =
-            !frame.perspective || [t.a, t.b, t.c].iter().all(|&p| frame.view(p).z > near);
-        if in_front {
+        let zs = [frame.view(t.a).z, frame.view(t.b).z, frame.view(t.c).z];
+        if !frame.perspective || zs.iter().all(|&z| z > clip_z) {
             for p in [t.a, t.b, t.c] {
                 note(p);
             }
+            kept_tris.push(*t);
+            continue;
+        }
+        for piece in clip_tri_near(t, zs, clip_z) {
+            for p in [piece.a, piece.b, piece.c] {
+                note(p);
+            }
+            kept_tris.push(piece);
         }
     }
+    let tris = kept_tris;
     // Candidates contribute to the extent too (a lone segment scene).
-    for c in &cands {
-        for p in [c.a, c.b] {
-            note(p);
+    let mut kept_cands: Vec<Cand> = Vec::with_capacity(cands.len());
+    for c in cands {
+        let (za, zb) = (frame.view(c.a).z, frame.view(c.b).z);
+        if !frame.perspective {
+            note(c.a);
+            note(c.b);
+            kept_cands.push(c);
+        } else if let Some((a, b)) = clip_seg_near(c.a, c.b, za, zb, clip_z) {
+            note(a);
+            note(b);
+            kept_cands.push(Cand { a, b, ..c });
         }
     }
+    let mut cands = kept_cands;
     let diag = if all_min[0].is_finite() {
         ((all_max[0] - all_min[0]).powi(2) + (all_max[1] - all_min[1]).powi(2))
             .sqrt()
@@ -937,62 +1007,29 @@ fn line_drawing_impl(
     } else {
         1.0
     };
-    // The page window: the drawing's extent. Geometry cut at the near plane
-    // projects far outside it; what runs past it is trimmed here (the
-    // drawing's `bounds` therefore never exceed the extent a caller frames
-    // the page by) and its footprint is clamped for the acceleration grid.
+    // The page: the drawing's extent (inside the caller's window, if any).
+    // What runs past it is trimmed here (the drawing's `bounds` therefore
+    // never exceed the extent a caller frames the page by) and its footprint
+    // is clamped for the acceleration grid.
     let (win_min, win_max) = if all_min[0].is_finite() {
         (all_min, all_max)
-    } else if let Some(w) = window {
-        w
     } else {
-        (
-            [-2.0 * frame.dist, -2.0 * frame.dist],
-            [2.0 * frame.dist, 2.0 * frame.dist],
-        )
+        beside_eye
     };
-    // Cut everything at the perspective near plane instead of dropping what
-    // straddles it: a long ceiling sheet in a close view has vertices
-    // behind the eye, and dropping it let whatever lay above show through.
-    // The cut sits a hair in front of `near` so the pieces are strictly in
-    // front of it.
-    let clip_z = near * 1.0001;
-    if frame.perspective {
-        let mut kept_tris: Vec<Tri> = Vec::with_capacity(tris.len());
-        for t in &tris {
-            let zs = [frame.view(t.a).z, frame.view(t.b).z, frame.view(t.c).z];
-            if zs.iter().all(|&z| z > clip_z) {
-                kept_tris.push(*t);
-            } else {
-                kept_tris.extend(clip_tri_near(t, zs, clip_z));
-            }
-        }
-        tris = kept_tris;
-        cands = cands
-            .into_iter()
-            .filter_map(|c| {
-                let (za, zb) = (frame.view(c.a).z, frame.view(c.b).z);
-                if za > clip_z && zb > clip_z {
-                    return Some(c);
-                }
-                clip_seg_near(c.a, c.b, za, zb, clip_z).map(|(a, b)| Cand { a, b, ..c })
-            })
-            .collect();
-    }
     // Trim what runs off the page to the window BEFORE the occlusion test:
     // in perspective the near-plane cut leaves pieces running far off the
     // page, and an unbounded footprint would query the whole grid and spend
     // the pair budget on invisible work; with a caller's window, what lies
     // outside it is out of view.
+    let page_eps = diag * 1e-9;
     if frame.perspective || window.is_some() {
         cands = cands
             .into_iter()
             .filter_map(|c| {
-                let eps = diag * 1e-9;
                 let (va, vb) = (frame.view(c.a), frame.view(c.b));
                 let (pa, pb) = (frame.proj(&va), frame.proj(&vb));
                 let outside = |p: [f64; 2]| {
-                    (0..2).any(|k| p[k] < win_min[k] - eps || p[k] > win_max[k] + eps)
+                    (0..2).any(|k| p[k] < win_min[k] - page_eps || p[k] > win_max[k] + page_eps)
                 };
                 if !outside(pa) && !outside(pb) {
                     return Some(c);
@@ -1030,24 +1067,12 @@ fn line_drawing_impl(
     // Triangle edges by exact world endpoint bits (a vertex shared by two
     // triangles is posed from the same mesh point, so it matches bit for
     // bit), for the coplanar-neighbor test below.
-    // `+ 0.0` turns -0.0 into 0.0 so the two zeros share a key.
-    let wbits = |p: Point3| {
-        [
-            (p.x + 0.0).to_bits(),
-            (p.y + 0.0).to_bits(),
-            (p.z + 0.0).to_bits(),
-        ]
-    };
-    let wkey = |a: Point3, b: Point3| {
-        let (a, b) = (wbits(a), wbits(b));
-        if a <= b { (a, b) } else { (b, a) }
-    };
     let mut by_edge: EdgeTris = std::collections::BTreeMap::new();
     for (ti, (t, _)) in pending.iter().enumerate() {
         let pts = [t.a, t.b, t.c];
         for e in 0..3 {
             by_edge
-                .entry(wkey(pts[e], pts[(e + 1) % 3]))
+                .entry(world_edge_key(pts[e], pts[(e + 1) % 3]))
                 .or_default()
                 .push((ti, (e + 2) % 3));
         }
@@ -1055,6 +1080,15 @@ fn line_drawing_impl(
 
     for (ti, (t, vs)) in pending.iter().enumerate() {
         let ps = [frame.proj(&vs[0]), frame.proj(&vs[1]), frame.proj(&vs[2])];
+        // Wholly off the page: it covers no trimmed candidate. Clamped to the
+        // border it would only be queried by, and billed to, the lines there.
+        let off_page = (0..2).any(|k| {
+            ps.iter().all(|p| p[k] < win_min[k] - page_eps)
+                || ps.iter().all(|p| p[k] > win_max[k] + page_eps)
+        });
+        if off_page {
+            continue;
+        }
         let area2 = (ps[1][0] - ps[0][0]) * (ps[2][1] - ps[0][1])
             - (ps[2][0] - ps[0][0]) * (ps[1][1] - ps[0][1]);
         if area2.abs() * 0.5 < min_area {
@@ -1087,7 +1121,7 @@ fn line_drawing_impl(
             let (a, b, own) = (pts[e], pts[(e + 1) % 3], pts[(e + 2) % 3]);
             let side = cross(b - a, own - a);
             *flat = nlen > 0.0
-                && by_edge[&wkey(a, b)].iter().any(|&(tj, k)| {
+                && by_edge[&world_edge_key(a, b)].iter().any(|&(tj, k)| {
                     if tj == ti {
                         return false;
                     }

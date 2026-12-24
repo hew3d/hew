@@ -570,10 +570,15 @@ struct PageBuild {
     xobjects: Vec<(String, usize)>,
 }
 
+/// Image objects already written, by (blob, width, height, JPEG,
+/// precompressed) → object number.
+type SharedImages = std::collections::BTreeMap<(usize, u32, u32, bool, bool), usize>;
+
 fn build_page(
     page: &PageSpec,
     blobs: &[&[u8]],
     image_objects: &mut Vec<(usize, Vec<u8>, String)>,
+    shared_images: &mut SharedImages,
     next_obj: &mut usize,
     mut emb: Option<&mut embed::Embedder<'_>>,
 ) -> Result<PageBuild, PdfError> {
@@ -617,8 +622,31 @@ fn build_page(
                         });
                     }
                 }
+                // One image object for every item drawing the same blob the
+                // same way, on this page or another.
+                let key = (*data, *w, *ih, is_jpeg, precompressed);
+                let draw = |c: &mut String, name: &str| {
+                    let _ = writeln!(
+                        c,
+                        "q {} 0 0 {} {} {} cm /{} Do Q",
+                        fmt(pt(rect.w)),
+                        fmt(pt(rect.h)),
+                        fmt(px(rect.x)),
+                        fmt(py(rect.y + rect.h)),
+                        name
+                    );
+                };
+                if let Some(&obj) = shared_images.get(&key) {
+                    let name = format!("Im{obj}");
+                    if !xobjects.iter().any(|(_, n)| *n == obj) {
+                        xobjects.push((name.clone(), obj));
+                    }
+                    draw(&mut c, &name);
+                    continue;
+                }
                 let obj = *next_obj;
                 *next_obj += 1;
+                shared_images.insert(key, obj);
                 let name = format!("Im{obj}");
                 let (stream, dict) = if is_jpeg {
                     (
@@ -641,15 +669,7 @@ fn build_page(
                 };
                 image_objects.push((obj, stream, dict));
                 xobjects.push((name.clone(), obj));
-                let _ = writeln!(
-                    c,
-                    "q {} 0 0 {} {} {} cm /{} Do Q",
-                    fmt(pt(rect.w)),
-                    fmt(pt(rect.h)),
-                    fmt(px(rect.x)),
-                    fmt(py(rect.y + rect.h)),
-                    name
-                );
+                draw(&mut c, &name);
             }
             Item::Mask {
                 x_mm,
@@ -973,13 +993,21 @@ pub fn build(spec: &PdfSpec, blobs: &[&[u8]]) -> Result<Vec<u8>, PdfError> {
         Some(embed::Embedder::new(&spec.fonts, blobs)?)
     };
     let mut built_pages = Vec::with_capacity(spec.pages.len());
+    let mut shared_images = SharedImages::new();
     for page in &spec.pages {
         let page_obj = next_obj;
         next_obj += 1;
         let content_obj = next_obj;
         next_obj += 1;
         let mut image_objects: Vec<(usize, Vec<u8>, String)> = Vec::new();
-        let built = build_page(page, blobs, &mut image_objects, &mut next_obj, emb.as_mut())?;
+        let built = build_page(
+            page,
+            blobs,
+            &mut image_objects,
+            &mut shared_images,
+            &mut next_obj,
+            emb.as_mut(),
+        )?;
         built_pages.push((page, page_obj, content_obj, built, image_objects));
     }
     let (embedded_fonts, font_bodies) = match emb {
@@ -1040,7 +1068,7 @@ pub fn build(spec: &PdfSpec, blobs: &[&[u8]]) -> Result<Vec<u8>, PdfError> {
             None,
         ),
     ));
-    let title = pdf_string(&encode_info(&spec.title));
+    let title = pdf_string(&encode_info(&clean_text(&spec.title)));
     objects.push((
         3,
         obj_body(

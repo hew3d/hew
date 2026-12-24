@@ -13,7 +13,7 @@ import { assertNever, type FurnitureItem, type ShapeOp } from './furniture'
 import type { PrintLayout, TileSpec } from './layout'
 import { createMaskMaker } from './pdfMask'
 import { loadPdfFonts } from './pdfFonts'
-import { LINE_ART_WEIGHTS_MM, type AnnotationOverlay, type LineDrawingData } from './lineArt'
+import { arrowheadPath, labelAnchor, labelHalfSizeMm, LINE_ART_WEIGHTS_MM, type AnnotationOverlay, type LineDrawingData } from './lineArt'
 
 /**
  * Test seam (e2e `print.lastPdfPlan`): called with every spec the font plan
@@ -137,15 +137,44 @@ export function vectorTileToPdfItems(
       const q = toMm(a.segments[i + 2], a.segments[i + 3])
       segs.push([p[0], p[1], q[0], q[1]])
     }
+    // Each arrowhead is two wings: the points arrive as tip, end, tip, end.
+    const wings: [number, number][] = []
+    arrowheadPath(a.arrows ?? [], 1 / k, (x, y) => {
+      wings.push(toMm(x, y))
+      return ''
+    })
+    for (let i = 0; i + 1 < wings.length; i += 2) segs.push([...wings[i], ...wings[i + 1]])
     if (segs.length > 0) out.push({ kind: 'path', segs, width_mm: LINE_ART_WEIGHTS_MM.annotation, gray: 0, clip })
     for (const l of a.labels) {
-      const p = toMm(l.x, l.y)
-      if (p[0] < img.x || p[0] > img.x + img.w || p[1] < img.y || p[1] > img.y + img.h) continue
+      const at = labelAnchor(l, 1 / k)
+      const p = toMm(at.x, at.y)
+      // Left out only when its whole box misses the image: the preview
+      // shows whatever part of a label is inside.
+      const half = labelHalfSizeMm(l.text)
+      if (p[0] + half.w < img.x || p[0] - half.w > img.x + img.w || p[1] + half.h < img.y || p[1] - half.h > img.y + img.h) continue
       // Baseline ≈ centre + 0.35 em for a 3 mm label.
       out.push({ kind: 'text', x: p[0], y: p[1] + 1.05, size_mm: 3, bold: false, text: l.text, gray: l.detached ? 0.3 : 0, align: 'center', origin: 'annotation' })
     }
   }
   return out
+}
+
+/** The pixel size in a JPEG's frame header, or null when there is none. */
+function jpegSize(data: Uint8Array): { w: number; h: number } | null {
+  let i = 2 // past the start-of-image marker
+  while (i + 8 < data.length && data[i] === 0xff) {
+    const marker = data[i + 1]
+    if (marker === 0xff) {
+      i += 1 // a fill byte
+      continue
+    }
+    // SOF0 to SOF15, less the Huffman, JPEG-extension and arithmetic tables.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { h: (data[i + 5] << 8) | data[i + 6], w: (data[i + 7] << 8) | data[i + 8] }
+    }
+    i += 2 + ((data[i + 2] << 8) | data[i + 3])
+  }
+  return null
 }
 
 /**
@@ -236,8 +265,10 @@ export async function buildPrintPdf(args: { pages: PdfPageInput[]; title: string
       items.push(...vectorTileToPdfItems(p.vector.drawing, p.tile, p.vector.ratio, { hiddenDashed: p.vector.hiddenDashed, annotations: p.vector.annotations }))
     } else if (p.raster !== null) {
       if (p.raster.type === 'image/jpeg') {
-        blobs.push(new Uint8Array(await p.raster.arrayBuffer()))
-        items.push({ kind: 'jpeg', data: blobs.length - 1, w: p.tile.imagePx.w, h: p.tile.imagePx.h, rect: { x: r.x, y: r.y, w: r.w, h: r.h } })
+        const data = new Uint8Array(await p.raster.arrayBuffer())
+        blobs.push(data)
+        // The GPU may have rendered the page smaller than planned.
+        items.push({ kind: 'jpeg', data: blobs.length - 1, ...(jpegSize(data) ?? p.tile.imagePx), rect: { x: r.x, y: r.y, w: r.w, h: r.h } })
       } else {
         const rgb = await blobToRgb(p.raster)
         blobs.push(rgb.data)

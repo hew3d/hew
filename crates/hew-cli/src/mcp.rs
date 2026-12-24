@@ -926,6 +926,11 @@ pub fn generate_tools(registry: &Registry, grant: &Grant) -> Vec<Value> {
                 "properties": {
                     "view": { "type": "string", "enum": ["iso", "front", "back", "left", "right", "top", "bottom"] },
                     "camera": { "type": "object" },
+                    "selection": { "type": "array", "minItems": 1, "description": "draw only these: node ids, occurrence locators {path}, or a definition's cmp_ id; not with scene" },
+                    "scope": { "type": "string", "enum": ["own", "all"], "description": "with selection: own takes a container's direct objects and its groups' objects, never a nested instance's (default all)" },
+                    "scene": { "type": "string", "description": "a Scene's id: its camera and hidden sets; not with camera or view" },
+                    "background": { "type": "string", "description": "\"transparent\", #rrggbb, or #rrggbbaa" },
+                    "orient": { "type": "string", "enum": ["world", "part"], "description": "part takes the view in the part frame of the one selection entry" },
                     "width": { "type": "integer", "minimum": 16, "maximum": 2048 },
                     "height": { "type": "integer", "minimum": 16, "maximum": 2048 },
                     "include_ids": { "type": "boolean" },
@@ -987,9 +992,13 @@ pub fn generate_tools(registry: &Registry, grant: &Grant) -> Vec<Value> {
                 "properties": {
                     "view": { "type": "string", "enum": ["iso", "front", "back", "left", "right", "top", "bottom"] },
                     "camera": { "type": "object" },
+                    "selection": { "type": "array", "minItems": 1, "description": "draw only these: node ids, occurrence locators {path}, or a definition's cmp_ id; not with scene" },
+                    "scope": { "type": "string", "enum": ["own", "all"], "description": "with selection: own takes a container's direct objects and its groups' objects, never a nested instance's (default all)" },
+                    "scene": { "type": "string", "description": "a Scene's id: its camera and hidden sets; not with camera or view" },
                     "format": { "type": "string", "enum": ["svg", "segments"] },
                     "scale": { "type": "number" },
                     "include_hidden": { "type": "boolean" },
+                    "include_soft": { "type": "boolean" },
                     "path": { "type": "string" },
                 },
                 "additionalProperties": false,
@@ -1807,6 +1816,27 @@ mod tests {
             snapshot["inputSchema"]["properties"]["path"]["type"],
             "string"
         );
+    }
+
+    /// A tool that stands for one command offers every parameter the
+    /// command takes; `additionalProperties: false` blocks the rest.
+    #[test]
+    fn render_tool_schemas_expose_every_command_parameter() {
+        let registry = Registry::protocol_1();
+        let tools = generate_tools(&registry, &Grant::core());
+        for (tool, command) in [
+            ("hew_snapshot", "hew.view.snapshot"),
+            ("hew_line_drawing", "hew.view.line_drawing"),
+        ] {
+            let tool = tools.iter().find(|t| t["name"] == tool).unwrap();
+            let params = &registry.get(command).unwrap().params_schema;
+            for name in params["properties"].as_object().unwrap().keys() {
+                assert!(
+                    tool["inputSchema"]["properties"].get(name).is_some(),
+                    "{command} takes {name}"
+                );
+            }
+        }
     }
 
     #[test]

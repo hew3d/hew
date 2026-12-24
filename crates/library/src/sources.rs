@@ -32,6 +32,8 @@ pub fn merge_source_entry(
         None => json!({ "hew": 1, "sources": [] }),
         Some([]) => json!({ "hew": 1, "sources": [] }),
         Some(b) => {
+            // Some editors save a byte-order mark; the app's reader skips it.
+            let b = b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b);
             serde_json::from_slice(b).map_err(|e| format!("sources file is not JSON: {e}"))?
         }
     };

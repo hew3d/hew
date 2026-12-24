@@ -623,6 +623,8 @@ export function LibraryDialog({
   // on the subscription round-trip.
   useEffect(() => {
     clearTextureCache()
+    // An armed delete was asked of the old folder's item.
+    setDeleteConfirmFor(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderPath])
 
@@ -1106,7 +1108,8 @@ export function LibraryDialog({
           { id: 'rename', label: t`Rename` },
           { id: 'collection', label: t`Add to Collection` },
           { id: 'sep1', label: '', separator: true },
-          { id: 'rerender', label: t`Re-render Thumbnail` },
+          // A material has no model to draw: its tile is the swatch.
+          ...(item.category !== 'material' ? [{ id: 'rerender', label: t`Re-render Thumbnail` }] : []),
           // Models are their own source, never extracted from another model
           // — Remove Source Info only ever applies to components/materials.
           ...(item.category !== 'model' && item.meta.sourceDoc !== undefined
@@ -1341,7 +1344,7 @@ export function LibraryDialog({
       setActionError(null)
     } catch (err) {
       const errorText = describeError(err)
-      setActionError(t`Couldn't save changes: ${errorText}`)
+      setActionError(t`Couldn't delete the item: ${errorText}`)
     }
   }
 
@@ -2098,6 +2101,7 @@ export function LibraryDialog({
             onOpenAsDocument={() => handleOpenAsDocument(menuItem)}
             onAddToCollection={() => setSelectedFileName(menuItem.file.fileName)}
             onRename={() => setSelectedFileName(menuItem.file.fileName)}
+            canRerender={menuItem.category !== 'material'}
             onRerenderThumbnail={() => void handleRerenderThumbnail(menuItem)}
             onRemoveSourceInfo={() => handleRemoveSourceInfo(menuItem)}
             onReveal={() => void handleReveal(menuItem)}

@@ -36,6 +36,8 @@ struct PushCheckEntry {
     /// [`Object::push_sweep_wall_line_start`] by face (a push only: a pull
     /// never meets a wall line).
     wall_starts: BTreeMap<crate::ids::FaceId, Option<f64>>,
+    /// The same on the solid without the blends beside the face.
+    sharp_wall_starts: BTreeMap<crate::ids::FaceId, Option<f64>>,
     /// [`Object::wall_touch_prep`] by face.
     wall_touches: BTreeMap<crate::ids::FaceId, std::sync::Arc<WallTouchPrep>>,
 }
@@ -89,6 +91,7 @@ impl PushCheckMemo {
                 stamp: obj.stamp(),
                 overshoots: BTreeMap::new(),
                 wall_starts: BTreeMap::new(),
+                sharp_wall_starts: BTreeMap::new(),
                 wall_touches: BTreeMap::new(),
             });
         }
@@ -146,6 +149,39 @@ impl PushCheckMemo {
             let start = obj.push_sweep_wall_line_start(face);
             Self::current(&mut self.lock(), object, obj)
                 .wall_starts
+                .insert(face, start);
+            start
+        });
+        Object::wall_line_within(start, distance)
+    }
+
+    /// [`PushCheckMemo::meets_wall_line`] on the solid without the blends
+    /// beside `face`, whose corners stand where the blends took them off.
+    /// A face that touches no blend is scanned as it stands.
+    pub(super) fn sharp_meets_wall_line(
+        &self,
+        object: ObjectId,
+        obj: &Object,
+        face: crate::ids::FaceId,
+        distance: f64,
+    ) -> bool {
+        if distance.is_nan() || distance >= 0.0 {
+            return false;
+        }
+        let held = self
+            .lock()
+            .as_ref()
+            .filter(|e| e.object == object && obj.has_stamp(&e.stamp))
+            .and_then(|e| e.sharp_wall_starts.get(&face).copied());
+        let start = held.unwrap_or_else(|| {
+            #[cfg(test)]
+            count_scan();
+            let start = match obj.sharp_for_push(face, -tol::POINT_MERGE) {
+                Some((sharp, target)) => sharp.push_sweep_wall_line_start(target),
+                None => obj.push_sweep_wall_line_start(face),
+            };
+            Self::current(&mut self.lock(), object, obj)
+                .sharp_wall_starts
                 .insert(face, start);
             start
         });

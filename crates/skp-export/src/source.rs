@@ -13,6 +13,8 @@ use kernel::{
 };
 pub use skp_import::{AnnotationOrigin, Origin};
 
+use crate::Target;
+
 /// A source file and its provenance.
 #[derive(Debug, Clone)]
 pub struct SkpSource {
@@ -61,6 +63,9 @@ pub struct SkpSource {
     /// retagged in Hew (or one the record does not know) is written on its
     /// own tag. `None` (an older blob) means the tags are unchanged.
     pub sketch_tags: Option<BTreeMap<u64, Vec<Vec<String>>>>,
+    /// What the document was last saved as, when `bytes` is not that file
+    /// but the one before it (`pids::rebound`). See [`SkpSource::target`].
+    pub saved_as: Option<Target>,
 }
 
 /// Every free sketch's tags, by stable id ([`SkpSource::sketch_tags`]).
@@ -379,7 +384,14 @@ impl SkpSource {
             root_drawing,
             materials,
             sketch_tags: Some(free_sketch_tags(doc)),
+            saved_as: None,
         }
+    }
+
+    /// The SketchUp version of the document's file, as last opened or saved.
+    pub fn target(&self) -> Target {
+        self.saved_as
+            .unwrap_or_else(|| crate::target_of(&self.bytes))
     }
 
     /// The source as one opaque blob (for crash recovery): a magic line,
@@ -453,6 +465,10 @@ impl SkpSource {
                 .iter()
                 .map(|(sid, paths)| serde_json::json!([sid, paths]))
                 .collect();
+        }
+        // Optional: left out when `bytes` is the document's file.
+        if let Some(target) = self.saved_as {
+            json["saved_as"] = crate::target_name(target).into();
         }
         let json = json.to_string();
         let mut out = Vec::with_capacity(MAGIC.len() + 8 + json.len() + self.bytes.len());
@@ -647,6 +663,10 @@ impl SkpSource {
                 }
                 _ => None,
             },
+            saved_as: v
+                .get("saved_as")
+                .and_then(serde_json::Value::as_str)
+                .and_then(crate::target_from_name),
         })
     }
 }
@@ -751,6 +771,9 @@ pub(crate) fn material_hash(doc: &Document, m: Option<kernel::MaterialId>) -> u6
             // stored in existing files stay valid.
             if ordinal > 0 {
                 h.u64(ordinal as u64);
+            } else if mat.name.is_empty() {
+                // (An empty name alone would hash as no material does.)
+                h.u64(u64::MAX);
             }
         }
         None => h.u64(0),
@@ -1162,6 +1185,12 @@ mod tests {
         let b = doc.add_material(Material::solid("Red", Rgba8::rgb(120, 0, 0)));
         assert_ne!(material_hash(&doc, Some(a)), material_hash(&doc, Some(b)));
         assert_ne!(material_hash(&doc, Some(a)), material_hash(&doc, None));
+        let unnamed = doc.add_material(Material::solid(String::new(), Rgba8::rgb(1, 2, 3)));
+        let second = doc.add_material(Material::solid(String::new(), Rgba8::rgb(4, 5, 6)));
+        let hashes = [Some(unnamed), Some(second), None].map(|m| material_hash(&doc, m));
+        assert_ne!(hashes[0], hashes[2]);
+        assert_ne!(hashes[1], hashes[2]);
+        assert_ne!(hashes[0], hashes[1]);
     }
 
     #[test]
@@ -1235,9 +1264,11 @@ mod tests {
                 ]
                 .into(),
             ),
+            saved_as: Some(Target::Release(skpwright::Release::R8)),
         };
         let back = SkpSource::from_blob(&s.to_blob()).expect("reads");
         assert_eq!(back.sketch_tags, s.sketch_tags);
+        assert_eq!(back.saved_as, s.saved_as);
         let unknown = SkpSource {
             sketch_tags: None,
             ..s.clone()

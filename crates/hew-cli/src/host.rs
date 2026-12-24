@@ -36,6 +36,34 @@ pub struct CliHost {
     /// read it whole: the document has no path of its own (a bare save's
     /// refusal says why) but keeps this file's name.
     in_part_from: Option<PathBuf>,
+    /// [`unrecorded_state`] of the working document as last opened, made or
+    /// saved; `None` until then, which stands for an empty document.
+    saved_unrecorded: Option<u64>,
+}
+
+/// A fingerprint of what a save writes but undo history does not hold
+/// (Scenes, hidden flags, tags, the palette, the section plane and the view
+/// style), so that `Document::at_saved_mark` alone cannot tell that it
+/// changed.
+fn unrecorded_state(doc: &Document) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    format!("{:?}", doc.scenes()).hash(&mut hasher);
+    let mut hidden: Vec<String> = doc
+        .user_hidden_nodes()
+        .iter()
+        .map(|node| format!("{node:?}"))
+        .collect();
+    hidden.sort();
+    hidden.hash(&mut hasher);
+    for tag in doc.tag_meta() {
+        tag.hash(&mut hasher);
+    }
+    for id in doc.material_ids() {
+        format!("{id:?} {:?}", doc.material(id)).hash(&mut hasher);
+    }
+    format!("{:?}", (doc.section_plane(), doc.view_style())).hash(&mut hasher);
+    hasher.finish()
 }
 
 impl CliHost {
@@ -90,6 +118,7 @@ impl Host for CliHost {
         self.working_format = DocFormat::Hew;
         self.skp_source = None;
         self.in_part_from = None;
+        self.saved_unrecorded = Some(unrecorded_state(doc));
         Ok(())
     }
 
@@ -118,6 +147,7 @@ impl Host for CliHost {
         // saves over it unless a save names it.
         self.working_path = (!in_part).then(|| PathBuf::from(path));
         self.in_part_from = in_part.then(|| PathBuf::from(path));
+        self.saved_unrecorded = Some(unrecorded_state(doc));
         Ok(())
     }
 
@@ -182,6 +212,7 @@ impl Host for CliHost {
         self.working_format = format;
         self.working_path = Some(target);
         self.in_part_from = None;
+        self.saved_unrecorded = Some(unrecorded_state(doc));
         // This host has a filesystem and used it, so there are no bytes to
         // hand back — the file IS the result.
         Ok(outcome)
@@ -274,7 +305,7 @@ impl Host for CliHost {
         };
         match path {
             Some(p) => {
-                std::fs::write(p, &bytes)
+                replace_file(Path::new(p), &bytes)
                     .map_err(|e| Refusal::api("save_failed", &format!("{p}: {e}")))?;
             }
             None => outcome.bytes = Some(bytes),
@@ -304,7 +335,7 @@ impl Host for CliHost {
     }
 
     fn write_snapshot(&mut self, path: &str, bytes: &[u8]) -> Result<(), Refusal> {
-        std::fs::write(path, bytes)
+        replace_file(Path::new(path), bytes)
             .map_err(|e| Refusal::api("save_failed", &format!("{path}: {e}")))
     }
 
@@ -392,11 +423,14 @@ impl Host for CliHost {
     /// (docs/agents/HEW_API.md §4.2).
     fn documents(&self, doc: &Document) -> Vec<serde_json::Value> {
         let path = self.working_path.as_deref();
+        let saved = self
+            .saved_unrecorded
+            .unwrap_or_else(|| unrecorded_state(&Document::new()));
         vec![serde_json::json!({
             "id": "doc_1",
             "title": self.document_name(),
             "path": path.and_then(Path::to_str),
-            "dirty": !doc.at_saved_mark(),
+            "dirty": !doc.at_saved_mark() || unrecorded_state(doc) != saved,
             "document_id": doc.document_id(),
         })]
     }
@@ -491,10 +525,12 @@ pub(crate) fn read_texture_file(path: &str) -> Result<Vec<u8>, Refusal> {
 /// regular file (a FIFO would block the open and a device never ends), and
 /// at most `cap` bytes however the file reports its size. `limit` finishes
 /// the too-large message: "{n} MiB is more than the {cap} MiB {limit}".
-fn read_input_file(path: &str, cap: u64, limit: &str) -> Result<Vec<u8>, Refusal> {
+fn read_input_file(path: impl AsRef<Path>, cap: u64, limit: &str) -> Result<Vec<u8>, Refusal> {
     use std::io::Read;
-    let failed =
-        |why: &dyn std::fmt::Display| Refusal::api("load_failed", &format!("{path}: {why}"));
+    let path = path.as_ref();
+    let failed = |why: &dyn std::fmt::Display| {
+        Refusal::api("load_failed", &format!("{}: {why}", path.display()))
+    };
     let meta = std::fs::metadata(path).map_err(|e| failed(&e))?;
     if !meta.is_file() {
         return Err(failed(&"not a regular file"));
@@ -551,8 +587,182 @@ fn skp_target(format: DocFormat) -> Result<skp_export::Target, Refusal> {
 }
 
 fn write_file(target: &Path, bytes: &[u8]) -> Result<(), Refusal> {
-    std::fs::write(target, bytes)
+    replace_file(target, bytes)
         .map_err(|e| Refusal::api("save_failed", &format!("{}: {e}", target.display())))
+}
+
+/// Writes a file the user names so that a failure part way leaves the old
+/// one whole: the bytes go to a temp file beside it, which is then renamed
+/// over it. A symlink is written through, and an existing file keeps its
+/// permissions and owner, and whatever else a file copy carries (on macOS,
+/// extended attributes and ACLs).
+///
+/// Where a rename cannot do that, the file is written in place as
+/// `std::fs::write` would: not a regular file, a directory that takes no new
+/// entries, an owner this user cannot give the replacement, a filesystem
+/// that does not support setting permissions or syncing, or a rename the
+/// system refuses.
+fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let in_place = || std::fs::write(path, bytes);
+
+    let old = match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => return in_place(),
+        Ok(meta) => {
+            // A rename would replace a read-only file, which a plain write
+            // refuses to do.
+            std::fs::OpenOptions::new().write(true).open(path)?;
+            Some(meta)
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let Some(target) = link_target(path) else {
+        return in_place();
+    };
+    // A link that names no real path (`/proc/self/fd/…`) is only reachable
+    // through itself.
+    if old.is_some() && std::fs::metadata(&target).is_err() {
+        return in_place();
+    }
+    let Some(name) = target.file_name() else {
+        return in_place();
+    };
+    // Cut so that the suffix still fits in one file name.
+    let stem: String = name.to_string_lossy().chars().take(32).collect();
+    let (temp, mut file) = loop {
+        let temp = target.with_file_name(format!(
+            "{stem}.{}.{}.tmp",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // The copy of an existing file is private until it has that file's
+        // own mode; a new file gets what any new file does.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(if old.is_some() { 0o600 } else { 0o666 });
+        }
+        match options.open(&temp) {
+            Ok(file) => break (temp, file),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                return in_place();
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    if old.is_some() {
+        // Start from a copy of the old file for the metadata a plain write
+        // would have kept. Best effort: its content is cut off again below.
+        // Windows will not copy over a file that is held open.
+        #[cfg(windows)]
+        drop(file);
+        let _ = std::fs::copy(&target, &temp);
+        #[cfg(windows)]
+        {
+            file = match std::fs::OpenOptions::new().write(true).open(&temp) {
+                Ok(file) => file,
+                Err(_) => {
+                    let _ = std::fs::remove_file(&temp);
+                    return in_place();
+                }
+            };
+        }
+    }
+    let written = file
+        .set_len(0)
+        .and_then(|()| file.write_all(bytes))
+        .and_then(|()| {
+            let finish = || -> std::io::Result<bool> {
+                let keeps_owner = match &old {
+                    Some(meta) => {
+                        let owned = keep_owner(&file, meta)?;
+                        file.set_permissions(meta.permissions())?;
+                        owned
+                    }
+                    None => true,
+                };
+                file.sync_all()?;
+                Ok(keeps_owner)
+            };
+            // Where these cannot be done at all, write in place instead.
+            match finish() {
+                Err(e) if is_unsupported(&e) => Ok(false),
+                other => other,
+            }
+        });
+    drop(file);
+    let renamed = match written {
+        Ok(true) => std::fs::rename(&temp, &target),
+        Ok(false) => Err(ErrorKind::PermissionDenied.into()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            return Err(e);
+        }
+    };
+    match renamed {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            // A full disk would truncate the old file and fail again.
+            if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) {
+                Err(e)
+            } else {
+                in_place()
+            }
+        }
+    }
+}
+
+/// Whether an error from setting permissions or syncing says the filesystem
+/// cannot do it, as opposed to a write that failed.
+fn is_unsupported(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    // macOS has an ENOTSUP of its own beside EOPNOTSUPP.
+    (cfg!(target_os = "macos") && e.raw_os_error() == Some(45))
+        || matches!(
+            e.kind(),
+            ErrorKind::Unsupported | ErrorKind::PermissionDenied | ErrorKind::InvalidInput
+        )
+}
+
+/// The path a write to `path` lands on, following symlinks, including one
+/// whose target does not exist yet. `None` for a chain too long to follow.
+fn link_target(path: &Path) -> Option<PathBuf> {
+    let mut at = path.to_path_buf();
+    for _ in 0..40 {
+        match std::fs::read_link(&at) {
+            Ok(to) => at = at.parent().unwrap_or(Path::new("")).join(to),
+            Err(_) => return Some(at),
+        }
+    }
+    None
+}
+
+/// Gives the replacement `file` the owner and group of the file it replaces;
+/// `false` when this user may not.
+#[cfg(unix)]
+fn keep_owner(file: &std::fs::File, old: &std::fs::Metadata) -> std::io::Result<bool> {
+    use std::os::unix::fs::{MetadataExt, fchown};
+    let new = file.metadata()?;
+    Ok((new.uid(), new.gid()) == (old.uid(), old.gid())
+        || fchown(file, Some(old.uid()), Some(old.gid())).is_ok())
+}
+
+#[cfg(not(unix))]
+fn keep_owner(_: &std::fs::File, _: &std::fs::Metadata) -> std::io::Result<bool> {
+    Ok(true)
 }
 
 /// Opens a `.skp` as a working document: imports it, makes opening not an
@@ -666,7 +876,11 @@ pub(crate) fn read_import_inputs(
         return Ok((bytes, images));
     }
     let file = Path::new(path);
-    let dir = file.parent().unwrap_or_else(|| Path::new("."));
+    // A bare file name has the empty parent, which `read_dir` cannot open.
+    let dir = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let stem = file
         .file_stem()
         .and_then(|s| s.to_str())
@@ -686,7 +900,9 @@ pub(crate) fn read_import_inputs(
             } else {
                 continue;
             };
-            let Ok(image) = std::fs::read(entry.path()) else {
+            // Never a FIFO or a device, which would block or never end.
+            let Ok(image) = read_input_file(entry.path(), MAX_IMPORT_BYTES, "a picture may be")
+            else {
                 continue;
             };
             let image = api::ImportImage {
@@ -866,11 +1082,130 @@ fn report_to_json(report: &kernel::ImportReport, warnings: &[String]) -> serde_j
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_save_goes_through_a_symlink_and_keeps_the_files_mode() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = scratch("replace-link");
+        std::fs::create_dir(dir.join("real")).unwrap();
+        let real = dir.join("real").join("a.skp");
+        std::fs::write(&real, b"old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let link = dir.join("a.skp");
+        symlink("real/a.skp", &link).unwrap();
+        replace_file(&link, b"new").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+
+        // A link to a file that is not there yet creates it, as a plain
+        // write does.
+        let dangling = dir.join("b.skp");
+        symlink("real/b.skp", &dangling).unwrap();
+        replace_file(&dangling, b"made").unwrap();
+        assert_eq!(
+            std::fs::read(dir.join("real").join("b.skp")).unwrap(),
+            b"made"
+        );
+        assert!(std::fs::symlink_metadata(&dangling).unwrap().is_symlink());
+        assert_eq!(std::fs::read_dir(dir.join("real")).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_writes_in_place_where_it_cannot_rename_and_respects_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("replace-fallback");
+        let locked = dir.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        let file = locked.join("a.hew");
+        std::fs::write(&file, b"old").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let saved = replace_file(&file, b"new");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        saved.unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+
+        let shut = dir.join("shut.hew");
+        std::fs::write(&shut, b"old").unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o400)).unwrap();
+        // Root may write anything, so there is nothing to refuse.
+        if std::fs::OpenOptions::new().write(true).open(&shut).is_err() {
+            assert!(replace_file(&shut, b"new").is_err());
+            assert_eq!(std::fs::read(&shut).unwrap(), b"old");
+        }
+        replace_file(Path::new("/dev/null"), b"gone").unwrap();
+    }
+
+    #[test]
+    fn only_an_unsupported_step_falls_back_to_writing_in_place() {
+        use std::io::{Error, ErrorKind};
+        for kind in [
+            ErrorKind::Unsupported,
+            ErrorKind::PermissionDenied,
+            ErrorKind::InvalidInput,
+        ] {
+            assert!(is_unsupported(&kind.into()), "{kind:?}");
+        }
+        for kind in [
+            ErrorKind::StorageFull,
+            ErrorKind::QuotaExceeded,
+            ErrorKind::Other,
+        ] {
+            assert!(!is_unsupported(&kind.into()), "{kind:?}");
+        }
+        // EOPNOTSUPP and EIO as the system reports them.
+        #[cfg(target_os = "linux")]
+        {
+            assert!(is_unsupported(&Error::from_raw_os_error(95)));
+            assert!(!is_unsupported(&Error::from_raw_os_error(5)));
+        }
+    }
+
+    #[test]
+    fn printing_to_a_path_replaces_the_file() {
+        let dir = scratch("snapshot-replace");
+        let (file, kept) = (dir.join("a.pdf"), dir.join("kept.pdf"));
+        std::fs::write(&file, b"old").unwrap();
+        std::fs::hard_link(&file, &kept).unwrap();
+        CliHost::new()
+            .write_snapshot(file.to_str().unwrap(), b"new")
+            .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"old");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("hew-cli-host-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_section_plane_and_view_style_are_unrecorded_state() {
+        let mut doc = Document::new();
+        let fresh = unrecorded_state(&doc);
+        doc.set_view_style(Some(kernel::ViewStyle {
+            background: [1, 2, 3],
+            sky: None,
+            ground: None,
+            axes: false,
+            section: Default::default(),
+            guides_color: None,
+            guides_hidden: None,
+        }));
+        let styled = unrecorded_state(&doc);
+        assert_ne!(styled, fresh);
+        doc.set_section_plane(kernel::SectionPlaneState {
+            origin: kernel::Point3::new(0.0, 0.0, 1.0),
+            normal: kernel::Vec3::new(0.0, 0.0, 1.0),
+            active: true,
+        })
+        .unwrap();
+        assert_ne!(unrecorded_state(&doc), styled);
     }
 
     #[test]

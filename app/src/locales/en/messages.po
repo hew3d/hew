@@ -3684,6 +3684,10 @@ msgstr "Couldn't create guide: {raw}"
 msgid "Couldn't create radial dimension: {reason}"
 msgstr "Couldn't create radial dimension: {reason}"
 
+#: src/panels/LibraryDialog.tsx
+msgid "Couldn't delete the item: {errorText}"
+msgstr "Couldn't delete the item: {errorText}"
+
 #: src/kernelErrorCopy/blend.ts
 msgid "Couldn't draw the preview picture. Try again."
 msgstr "Couldn't draw the preview picture. Try again."
@@ -5719,6 +5723,10 @@ msgstr "Guide point"
 #: src/panels/PrintDialog.tsx
 msgid "Guides"
 msgstr "Guides"
+
+#: src/print/usePrintController.ts
+msgid "Guides are not drawn in line art."
+msgstr "Guides are not drawn in line art."
 
 #: src/tools/FlipTool.ts
 msgid "Guides can't be flipped on their own. Select an object or a drawing with them."

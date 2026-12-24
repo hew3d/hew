@@ -310,7 +310,9 @@ fn web_url(host: &str, segs: &[&str]) -> Result<SourceRef, RefError> {
         Some((&HEW_JSON, rest)) => rest,
         _ => segs,
     };
-    match folder.iter().find(|s| !repo_seg_ok(s)) {
+    // A web folder has no typed form besides its address, so it takes the
+    // same names a repository folder does.
+    match folder.iter().find(|s| !repo_seg_ok(s) && !dir_seg_ok(s)) {
         Some(bad) => invalid(format!("{bad:?} is not usable in a web address")),
         None => Ok(web_ref_of(host, folder)),
     }
@@ -335,23 +337,48 @@ fn split_authority(body: &str) -> Result<(String, &str), RefError> {
     Ok((normalize_host(authority)?, path))
 }
 
-/// The segments of a path: a trailing slash is dropped; an empty, `.` or
-/// `..` segment anywhere is refused.
-fn path_segs(path: &str) -> Result<Vec<&str>, RefError> {
+/// One path segment as a browser's address bar copies it, with its percent
+/// escapes read back. An escape that is not two hex digits stays as written,
+/// and so does a segment whose bytes are not UTF-8; the `%` left in either is
+/// refused by the segment checks.
+fn percent_decode(seg: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        char::from(b).to_digit(16).map(|d| d as u8)
+    }
+    let mut out = Vec::with_capacity(seg.len());
+    let mut rest = seg.as_bytes();
+    while let Some((&first, tail)) = rest.split_first() {
+        if let (b'%', [hi, lo, after @ ..]) = (first, tail)
+            && let (Some(hi), Some(lo)) = (hex(*hi), hex(*lo))
+        {
+            out.push(hi * 16 + lo);
+            rest = after;
+            continue;
+        }
+        out.push(first);
+        rest = tail;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| seg.to_owned())
+}
+
+/// The decoded segments of a path: a trailing slash is dropped; an empty, `.`
+/// or `..` segment anywhere is refused. A decoded segment may hold `/` or
+/// `\`; every segment check refuses both.
+fn path_segs(path: &str) -> Result<Vec<String>, RefError> {
     let path = path.trim_end_matches('/');
-    let segs: Vec<&str> = if path.is_empty() {
+    let segs: Vec<String> = if path.is_empty() {
         Vec::new()
     } else {
-        path.split('/').collect()
+        path.split('/').map(percent_decode).collect()
     };
-    if segs.iter().any(|s| s.is_empty() || *s == "." || *s == "..") {
+    if segs.iter().any(|s| s.is_empty() || s == "." || s == "..") {
         return invalid("the address has an empty or dot segment");
     }
     Ok(segs)
 }
 
 /// Host and path segments of the text after `https://`.
-fn split_https(body: &str) -> Result<(String, Vec<&str>), RefError> {
+fn split_https(body: &str) -> Result<(String, Vec<String>), RefError> {
     let (host, path) = split_authority(body)?;
     Ok((host, path_segs(path)?))
 }
@@ -359,7 +386,11 @@ fn split_https(body: &str) -> Result<(String, Vec<&str>), RefError> {
 /// The text after `gitlab:https://` or `forgejo:https://`: the host, the
 /// repository segments, and the `//<dir>` and `@<ref>` of the explicit
 /// canonical form, split off the path only (never the host).
-type Explicit<'a> = (String, Vec<&'a str>, Option<&'a str>, Option<String>);
+type Explicit<'a> = (String, Vec<String>, Option<&'a str>, Option<String>);
+
+fn as_strs(segs: &[String]) -> Vec<&str> {
+    segs.iter().map(String::as_str).collect()
+}
 
 fn split_explicit(body: &str) -> Result<Explicit<'_>, RefError> {
     let (host, path) = split_authority(body)?;
@@ -371,6 +402,7 @@ fn split_explicit(body: &str) -> Result<Explicit<'_>, RefError> {
 /// (`web`, `forgejo`, `gitlab`) for an unknown one (6.2).
 fn parse_https(body: &str) -> Result<Vec<SourceRef>, RefError> {
     let (host, segs) = split_https(body)?;
+    let segs = as_strs(&segs);
     match host.as_str() {
         "github.com" => Ok(vec![github_url(&segs)?]),
         "gitlab.com" => Ok(vec![gitlab_url(&host, &segs)?]),
@@ -436,6 +468,7 @@ fn dir_of(dir: Option<&str>) -> Result<String, RefError> {
 fn gitlab_shorthand(rest: &str) -> Result<SourceRef, RefError> {
     if let Some(body) = strip_https(rest) {
         let (host, segs, dir, git_ref) = split_explicit(body)?;
+        let segs = as_strs(&segs);
         return if dir.is_none() && git_ref.is_none() {
             gitlab_url(&host, &segs)
         } else {
@@ -459,6 +492,7 @@ fn forgejo_shorthand(rest: &str, fixed_host: Option<&str>) -> Result<SourceRef, 
         && let Some(body) = strip_https(rest)
     {
         let (host, segs, dir, git_ref) = split_explicit(body)?;
+        let segs = as_strs(&segs);
         return match (dir, git_ref, segs.as_slice()) {
             (None, None, _) => forgejo_url(&host, &segs),
             (dir, git_ref, [owner, name]) => {
@@ -485,7 +519,7 @@ fn web_shorthand(rest: &str) -> Result<SourceRef, RefError> {
     match strip_https(rest) {
         Some(body) => {
             let (host, segs) = split_https(body)?;
-            web_url(&host, &segs)
+            web_url(&host, &as_strs(&segs))
         }
         None => invalid("a web source is an https address"),
     }
@@ -501,6 +535,8 @@ fn web_shorthand(rest: &str) -> Result<SourceRef, RefError> {
 /// bytes, and a repository, dir or ref that is empty or could climb out of its
 /// folder (`..`, a dot-leading segment, `\`, `:`, `%`, an empty segment, a
 /// name that is `..` once `.git` is dropped, a space at a dir segment's edge).
+/// The path of an `https` address is percent-decoded segment by segment
+/// before those checks, as a copied folder address carries escapes.
 /// Scheme words are case-insensitive (Q12). Refs hold no `/`, so a branch
 /// named `a/b` cannot be written.
 pub fn parse_source_ref(text: &str) -> Result<Vec<SourceRef>, RefError> {

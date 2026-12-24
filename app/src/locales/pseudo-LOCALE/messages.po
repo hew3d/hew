@@ -3676,6 +3676,10 @@ msgstr ""
 msgid "Couldn't create radial dimension: {reason}"
 msgstr ""
 
+#: src/panels/LibraryDialog.tsx
+msgid "Couldn't delete the item: {errorText}"
+msgstr ""
+
 #: src/kernelErrorCopy/blend.ts
 msgid "Couldn't draw the preview picture. Try again."
 msgstr ""
@@ -5708,6 +5712,10 @@ msgstr ""
 #: src/panels/MenuBar.tsx
 #: src/panels/PrintDialog.tsx
 msgid "Guides"
+msgstr ""
+
+#: src/print/usePrintController.ts
+msgid "Guides are not drawn in line art."
 msgstr ""
 
 #: src/tools/FlipTool.ts

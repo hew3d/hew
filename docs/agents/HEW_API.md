@@ -1201,8 +1201,9 @@ Semantics notes, normative:
   solid (it gets a new id and keeps the old one's name and tags), and a
   detached shape is a solid of its own. This applies to API drawing as to
   pointer drawing: `draw_line`, `draw_rect`, `draw_polygon`,
-  `draw_circle`, `draw_arc`, and the unit edits `move`, `rotate`, `scale`
-  and `copy` add two optional result fields — `faces_closed`, the
+  `draw_circle`, `draw_arc`, the unit edits `move`, `rotate`, `scale`
+  and `copy`, and the unit-key form of `offset` add two optional result
+  fields — `faces_closed`, the
   sketches that now hold a face the edit closed on another plane (a face
   a solid consumed in the same step is not listed), and `solid:
   {object_id, grew}`, the first solid the edit made. A rectangle and four
@@ -1848,7 +1849,9 @@ Semantics notes, normative:
   toward the viewer, background `(128, 128, 255)`. These are the
   conditioning images depth- and normal-aware image models take, so a
   render pipeline needs no external depth estimator. Under perspective,
-  geometry is cut at a near plane 1 cm in front of the eye — a long
+  geometry is cut at a near plane 1 cm in front of the eye (nearer only
+  when everything rendered is under 2 m across and the camera is close
+  to its target) — a long
   ceiling sheet that reaches behind a close camera is clipped to it, not
   dropped — in every pass; a render that draws nothing returns an
   all-background depth image over a zero range.

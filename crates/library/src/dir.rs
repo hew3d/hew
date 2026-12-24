@@ -23,7 +23,7 @@ pub struct LibraryDir {
 impl LibraryDir {
     /// Resolves the effective library folder, in order:
     ///
-    /// 1. `HEW_LIBRARY_DIR` env var, if set (documented override — tests
+    /// 1. `HEW_LIBRARY_DIR` env var, if set and not empty (documented override — tests
     ///    and CI use this to point at a scratch folder without touching a
     ///    real user's config).
     /// 2. `over`, if given (an explicit override the caller already has —
@@ -41,7 +41,10 @@ impl LibraryDir {
     /// doesn't exist yet); [`crate::write`] and [`crate::write_thumbnail`]
     /// create directories on first use.
     pub fn resolve(over: Option<PathBuf>) -> LibraryDir {
-        if let Some(dir) = std::env::var_os("HEW_LIBRARY_DIR").map(PathBuf::from) {
+        if let Some(dir) = std::env::var_os("HEW_LIBRARY_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+        {
             return LibraryDir { root: dir };
         }
         if let Some(dir) = over {

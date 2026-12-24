@@ -247,7 +247,16 @@ export class PickStage {
   }
 
   typeIntoCollected(key: string): void {
+    // Only the frame a commit goes through counts: the first pick's of each
+    // object (`buildSolidTarget`).
+    const blocked = this.c.placementBlock(
+      this.c.collected.filter((p, i, all) => all.findIndex((q) => q.object === p.object) === i),
+    )
     if (key === 'Enter') {
+      if (blocked !== null) {
+        this.c.showBlocked(typedReadout(this.c.retypeTyped), blocked)
+        return
+      }
       const token = this.c.size.parseTyped(this.c.retypeTyped)
       this.c.retypeTyped = ''
       this.c.measure('')
@@ -270,7 +279,7 @@ export class PickStage {
     }
     if (!isCurveInputKey(key)) return
     this.c.retypeTyped = editCurveBuffer(this.c.retypeTyped, key)
-    this.c.measure(this.c.retypeTyped === '' ? '' : typedReadout(this.c.retypeTyped))
+    this.c.measure(this.c.retypeTyped === '' ? '' : typedReadout(this.c.retypeTyped), blocked ?? undefined)
   }
 
   /** The smooth run an edge picked with propagation off is only part of. */

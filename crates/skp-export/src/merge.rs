@@ -44,6 +44,15 @@ use crate::{
 /// position in that list.
 pub(crate) type Site = (usize, usize);
 
+/// A placement inside a component definition ([`Reuse::in_defs`]).
+pub(crate) struct InDefinition {
+    placed: PlacedInstance,
+    /// Its pose in the component definition's frame (row-major 4×4, meters).
+    pose: [f64; 16],
+    /// The component definition's list.
+    base: usize,
+}
+
 /// What the merge knows about the source file.
 pub(crate) struct Reuse {
     /// The hatch pattern of each hatched placement of the file, by the
@@ -84,6 +93,9 @@ pub(crate) struct Reuse {
     /// from the root through groups, by the pids of the group placements
     /// on the way to it and its own, outermost first.
     pub(crate) poses: BTreeMap<Vec<u32>, [f64; 16]>,
+    /// Every placement inside a component definition, in its own list or
+    /// down the groups placed once there, by where it sits.
+    pub(crate) in_defs: BTreeMap<Site, InDefinition>,
     /// Map indexes of the group definitions other copies share: placed more
     /// than once, or placed inside a definition that is.
     pub(crate) copied_defs: BTreeSet<u32>,
@@ -847,6 +859,7 @@ fn save_limited(
     // Each placement a pid of its own, while the model is the file as the
     // source's sites were recorded against: before anything reads it.
     let base = base.map(|(mut m, mut s)| {
+        crate::pids::lower_high_pids(&mut m, &mut s);
         unshare_placement_pids(&mut m, &mut s);
         (m, s)
     });
@@ -854,7 +867,7 @@ fn save_limited(
     // leaves as it was (below).
     let earlier = base
         .as_ref()
-        .map(|(_, s)| (s.nodes.clone(), s.defs.clone()));
+        .map(|(_, s)| (s.nodes.clone(), s.defs.clone(), s.annotations.clone()));
     let fresh = base.is_none();
     let mut a = match base {
         Some((model, src)) => Author::on_source(&doc, model, src),
@@ -963,9 +976,10 @@ fn save_limited(
         }),
         // The file's records left in place still stand for the annotations
         // read from them.
-        annotations: source
-            .map(|s| {
-                s.annotations
+        annotations: earlier
+            .as_ref()
+            .map(|(_, _, annotations)| {
+                annotations
                     .iter()
                     .filter(|(sid, _)| {
                         crate::source::annotation_of(&doc, **sid)
@@ -997,6 +1011,7 @@ fn save_limited(
         root_drawing: true,
         // The tags the drawing was written under: the next save's record.
         sketch_tags: Some(crate::source::free_sketch_tags(&doc)),
+        saved_as: None,
         bytes: bytes.clone(),
     };
     // What the earlier source knew and this save left as it was: a
@@ -1005,7 +1020,7 @@ fn save_limited(
     // it recorded nothing about them; without the earlier record the next
     // save could not tell an untouched nested definition from a new one
     // and would write it again under another name.
-    if let Some((old_nodes, old_defs)) = earlier.as_ref() {
+    if let Some((old_nodes, old_defs, _)) = earlier.as_ref() {
         let in_file: BTreeSet<u32> = authored
             .model
             .geometry
@@ -1040,9 +1055,32 @@ fn save_limited(
             }
         }
     }
-    // Where each node now is in the file written: the document tree is
-    // what was written, its groups under the pids recorded.
-    crate::source::record_paths(&doc, &mut source.nodes);
+    // A release before 5 stores no dictionary to mark an annotation as the
+    // document's, and the next save would leave its record beside the one it
+    // writes. It is recorded under the hash no annotation has, so that save
+    // writes it anew in the record's place.
+    if let Target::Release(r) = target
+        && r < skpwright::Release::R5
+    {
+        for (&id, &origin) in &authored.written_annotations {
+            if let Some(sid) = doc.sid_of(&EntityRef::Annotation(id)) {
+                let read = crate::source::AnnotationSource { origin, hash: 0 };
+                source.annotations.insert(sid, read);
+            }
+        }
+    }
+    // A release before 2017 stores no persistent ids, so the file does not
+    // hold the ones recorded above: the next save finds the entities under
+    // those the file is read back with.
+    // Where each node now is in the file written is recorded with them: the
+    // document tree is what was written, its groups under those pids.
+    match target {
+        Target::Release(r) if r < skpwright::Release::R2017 => {
+            let earlier = source_in.filter(|_| !fresh);
+            source = crate::pids::rebound(source, &doc, target, &authored.model, &bytes, earlier);
+        }
+        _ => crate::source::record_paths(&doc, &mut source.nodes),
+    }
     Ok(Saved {
         export: Export {
             bytes,
@@ -1383,6 +1421,22 @@ fn transform13_of(w: &[f64; 16]) -> [f64; 13] {
     transform13(&kernel::Transform::from_affine(&rows))
 }
 
+/// The `.skp` transform `t` moved by the row-major pose `w` (meters).
+fn posed13(w: &[f64; 16], t: &[f64; 13]) -> [f64; 13] {
+    transform13_of(&mat_mul(w, &mat_of(t)))
+}
+
+/// `p` moved by the row-major pose `w` (meters).
+fn posed_point(w: &[f64; 16], p: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| {
+        w[r * 4] * p[0] + w[r * 4 + 1] * p[1] + w[r * 4 + 2] * p[2] + w[r * 4 + 3]
+    })
+}
+
+/// What a save says when what Hew does not read in a group may no longer lie
+/// where the group does.
+const LEFT_BEHIND_NOTE: &str = "content Hew does not show in a moved or edited group (lines, empty groups, images without a picture) stays where it was";
+
 const IDENTITY: [f64; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
@@ -1489,6 +1543,34 @@ impl<'d> Author<'d> {
             .filter(|&(_, ri)| copied_runs.contains(ri))
             .map(|(&map, _)| map as u32)
             .collect();
+        // The pose, in its component definition's frame, of every placement
+        // the groups inside that definition lead to. A list placed once is
+        // reached one way, and the copied ones, whose pose is not one, are
+        // left out.
+        let mut in_defs: BTreeMap<Site, InDefinition> = BTreeMap::new();
+        let mut stack: Vec<(usize, [f64; 16], usize)> = model
+            .definitions
+            .iter()
+            .filter(|d| d.kind == skpwright::DefinitionKind::Component)
+            .filter_map(|d| run_of.get(&d.map_index?).copied())
+            .map(|ri| (ri, IDENTITY, ri))
+            .collect();
+        while let Some((ri, frame, base)) = stack.pop() {
+            if !visited.insert(ri) {
+                continue;
+            }
+            for (pi, p) in model.geometry[ri].placed.iter().enumerate() {
+                let pose = mat_mul(&frame, &mat_of(&p.transform));
+                let placed = p.clone();
+                in_defs.insert((ri, pi), InDefinition { placed, pose, base });
+                if p.is_group
+                    && let Some(&child) = run_of.get(&(p.defref as usize))
+                    && !copied_runs.contains(&child)
+                {
+                    stack.push((child, pose, base));
+                }
+            }
+        }
         let copied: BTreeSet<u32> = copied_runs
             .iter()
             .flat_map(|&ri| {
@@ -1674,14 +1756,22 @@ impl<'d> Author<'d> {
             .flat_map(|r| r.images.iter().map(|im| (im.pid, im.clone())))
             .collect();
         let next_pid = max_pid(&model).saturating_add(1);
-        let next_def = model
+        // New definitions are numbered past the file's, or, when it numbers
+        // one near the top of the range, with the numbers it leaves free.
+        let mut taken_defs: BTreeSet<u32> = model
             .definitions
             .iter()
             .filter_map(|d| d.map_index)
-            .chain(model.definition_links.iter().map(|l| l.0 as usize))
-            .max()
-            .unwrap_or(0) as u32
-            + 1;
+            .map(|m| m as u32)
+            .chain(model.definition_links.iter().map(|l| l.0))
+            .collect();
+        let next_def = match taken_defs.last().copied().unwrap_or(0) {
+            top if top <= crate::pids::CEILING => {
+                taken_defs.clear();
+                top + 1
+            }
+            _ => 1,
+        };
 
         // The placements the document never read in stay the file's: as
         // an earlier save handed them on, or (first after an open) every
@@ -1759,6 +1849,7 @@ impl<'d> Author<'d> {
         a.model = model;
         a.next_pid = next_pid;
         a.next_def = next_def;
+        a.taken_defs = taken_defs;
         a.reuse = Some(Reuse {
             hatch_by_pid,
             unread,
@@ -1772,6 +1863,7 @@ impl<'d> Author<'d> {
             poses_at,
             used_sites: BTreeSet::new(),
             poses,
+            in_defs,
             copied_defs,
             copied,
             images,
@@ -2457,15 +2549,30 @@ impl<'d> Author<'d> {
     /// placements is rewritten in that group's own definition (keeping its
     /// record: name, GUID, dictionaries the document has no say over)
     /// rather than as a new definition beside it. Returns the map index.
-    pub(crate) fn group_in_place(&mut self, id: kernel::GroupId) -> Option<u32> {
+    ///
+    /// The group is written at the identity in the frame its members are in:
+    /// the world, or (`frame`) its component's. A component made in Hew
+    /// starts with the world's frame, so a group taken into one keeps its
+    /// world pose; one the file has in a component has its pose there.
+    pub(crate) fn group_in_place(&mut self, id: kernel::GroupId, frame: Frame) -> Option<u32> {
         let Origin::Group { pid } = self.source_of(NodeId::Group(id))?.origin else {
             return None;
         };
-        let world = self.file_world(NodeId::Group(id), pid);
         let site = self.site_of(NodeId::Group(id))?;
         let r = self.reuse.as_ref()?;
-        let placed = r.placements_at.get(&site)?;
-        let defref = placed.defref;
+        let (defref, world) = match (r.placements_at.get(&site), frame) {
+            (Some(p), _) => (p.defref, self.file_world(NodeId::Group(id), pid)),
+            // (While its component is rewritten in place too: otherwise the
+            // file's component stays, and the group in it.)
+            (None, Frame::Definition) => {
+                let p = r.in_defs.get(&site)?;
+                if !r.replace_runs.values().any(|&ri| ri == p.base) {
+                    return None;
+                }
+                (p.placed.defref, Some(p.pose))
+            }
+            (None, Frame::World) => return None,
+        };
         let di = self.model.definitions.iter().position(|d| {
             d.map_index == Some(defref as usize) && d.kind == skpwright::DefinitionKind::Group
         })?;
@@ -2486,11 +2593,11 @@ impl<'d> Author<'d> {
             .geometry
             .iter()
             .position(|g| g.def_index == Some(map as usize))?;
-        let carried = carry_unread(&self.model, ri, &r.unread);
-        // The group is written at the identity with its members in the
-        // world: a placement that was posed elsewhere (or whose pose is not
-        // known) leaves the records kept in its definition in the old
-        // frame, so they are not kept.
+        let mut carried = carry_unread(&self.model, ri, &r.unread);
+        // A placement that was posed elsewhere (or whose pose is not known)
+        // leaves the sections, guide points and annotations kept in its
+        // definition in the old frame, so they are not kept: the document
+        // has its own of them.
         let moved = world.is_none_or(|world| {
             world
                 .iter()
@@ -2501,6 +2608,30 @@ impl<'d> Author<'d> {
         // they go where the placement put them, or (its pose not known)
         // stay out rather than land elsewhere.
         let hidden = world.map(|w| HiddenEdges::of(&self.model, ri).posed(&w));
+        // So does the rest of what the document never read in: the
+        // placements, polylines and images the definition keeps. (An image
+        // it did read is written from the document, `image_into`.) With no
+        // pose known they stay as the definition has them, and the notes
+        // say so: nothing else holds them.
+        if moved && let Some(w) = world {
+            for (p, _) in &mut carried {
+                p.transform = posed13(&w, &p.transform);
+            }
+            let run = &mut self.model.geometry[ri];
+            for q in run.polylines.iter_mut().flat_map(|l| &mut l.points_m) {
+                *q = posed_point(&w, *q);
+            }
+            for im in &mut run.images {
+                im.transform = posed13(&w, &im.transform);
+            }
+        }
+        let run = &self.model.geometry[ri];
+        let holds_unread = !carried.is_empty()
+            || !run.polylines.is_empty()
+            || run.images.iter().any(|im| !self.image_read_in(im.pid));
+        if holds_unread && (world.is_none() || self.moved_since_read(id)) {
+            self.note(LEFT_BEHIND_NOTE);
+        }
         self.names_forget(di);
         let r = self.reuse.as_mut()?;
         r.claimed_defs.insert(di);
@@ -2521,6 +2652,100 @@ impl<'d> Author<'d> {
             self.names_remember(di);
         }
         Some(map)
+    }
+
+    /// Whether the document read in the file's placed image `pid`.
+    fn image_read_in(&self, pid: u32) -> bool {
+        self.reuse.as_ref().is_some_and(|r| {
+            r.source
+                .nodes
+                .values()
+                .any(|n| n.origin == Origin::Image { pid })
+        })
+    }
+
+    /// Whether group `id` looks moved as a whole since its file was read:
+    /// nothing read in with it is still where the file has it. (Hew keeps no
+    /// pose for a group, only where its members are now.)
+    fn moved_since_read(&self, id: kernel::GroupId) -> bool {
+        let mut moved = false;
+        let mut stack = self.doc.group_members(id).unwrap_or_default();
+        while let Some(node) = stack.pop() {
+            if let NodeId::Group(g) = node {
+                stack.extend(self.doc.group_members(g).unwrap_or_default());
+                continue;
+            }
+            let Some(src) = self.source_of(node) else {
+                continue;
+            };
+            let stays = match node {
+                NodeId::Object(o) => self.doc.object(o).is_none_or(|ob| {
+                    crate::geometry_hash(self.doc, ob) == src.geometry
+                        || self.fills_the_same_box(ob, node, src.origin)
+                }),
+                NodeId::Instance(i) => {
+                    let Some(pid) = origin_pid(src.origin) else {
+                        continue;
+                    };
+                    let file = self.file_pose(node, pid);
+                    let (Some(file), Some(now)) = (file, self.doc.instance_pose(i)) else {
+                        continue;
+                    };
+                    let now = now.to_affine();
+                    file.iter().zip(&now).all(|(a, b)| (a - b).abs() < 1e-6)
+                }
+                NodeId::Group(_) => continue,
+            };
+            if stays {
+                return false;
+            }
+            moved = true;
+        }
+        moved
+    }
+
+    /// The file's pose of the placement `pid` that `node` was read from: in
+    /// the world, or in the frame of the component definition it is in.
+    fn file_pose(&self, node: NodeId, pid: u32) -> Option<[f64; 16]> {
+        self.file_world(node, pid).or_else(|| {
+            let site = self.site_of(node)?;
+            Some(self.reuse.as_ref()?.in_defs.get(&site)?.pose)
+        })
+    }
+
+    /// Whether `ob`, read from a group's geometry and changed since (it may
+    /// be repainted only), still fills the box the file's geometry does.
+    fn fills_the_same_box(&self, ob: &kernel::Object, node: NodeId, origin: Origin) -> bool {
+        let Origin::GroupGeometry { pid } = origin else {
+            return false;
+        };
+        let run = || {
+            let site = self.site_of(node)?;
+            let r = self.reuse.as_ref()?;
+            let placed = r
+                .placements_at
+                .get(&site)
+                .or_else(|| Some(&r.in_defs.get(&site)?.placed))?;
+            let map = Some(placed.defref as usize);
+            self.model.geometry.iter().find(|g| g.def_index == map)
+        };
+        let (Some(w), Some(run)) = (self.file_pose(node, pid), run()) else {
+            return false;
+        };
+        let bounds = |pts: &mut dyn Iterator<Item = [f64; 3]>| {
+            pts.fold([[f64::MAX; 3], [f64::MIN; 3]], |[lo, hi], p| {
+                [
+                    std::array::from_fn(|k| lo[k].min(p[k])),
+                    std::array::from_fn(|k| hi[k].max(p[k])),
+                ]
+            })
+        };
+        let file = bounds(&mut run.mesh.vertices.iter().map(|&p| posed_point(&w, p)));
+        let now = bounds(&mut ob.vertices().iter().map(|(_, v)| {
+            let p = v.position;
+            [p.x, p.y, p.z]
+        }));
+        (0..2).all(|e| (0..3).all(|k| (file[e][k] - now[e][k]).abs() < 1e-6))
     }
 
     /// A rewritten run's old dictionaries go with it, and the definition's
@@ -3003,11 +3228,11 @@ impl<'d> Author<'d> {
             })
             .unwrap_or_default();
         let tags: Vec<(Vec<String>, bool, Option<u64>)> = self
-            .doc
-            .tag_meta()
-            .map(|(p, hidden)| {
-                let sid = self.doc.sid_of(&EntityRef::Tag(p.to_vec()));
-                (p.to_vec(), hidden, sid)
+            .tags
+            .iter()
+            .map(|(p, &hidden)| {
+                let sid = self.doc.sid_of(&EntityRef::Tag(p.clone()));
+                (p.clone(), hidden, sid)
             })
             .collect();
         let mut taken: BTreeSet<String> =
@@ -3051,8 +3276,20 @@ impl<'d> Author<'d> {
         }
         // Tags with a layer first, so a renamed layer has given its old
         // name up before a new tag spelled that way takes a layer.
+        // Where the new ones do not all fit, those something is on come
+        // before the unused, as in a fresh save.
         let mut order: Vec<_> = tags.into_iter().zip(found).collect();
-        order.sort_by_key(|(_, found)| found.is_none());
+        let new = order.iter().filter(|(_, found)| found.is_none()).count();
+        let top = self.model.layer_links.iter().map(|l| l.0).max();
+        let over = usize::from(top.unwrap_or(0)) + new >= self.slot_limit;
+        let carried = if over {
+            crate::carried_tags(self.doc)
+        } else {
+            BTreeSet::new()
+        };
+        order.sort_by_key(|((path, _, _), found)| {
+            (found.is_none(), over && !carried.contains(path.as_slice()))
+        });
         let (mut used, mut left_out) = (0usize, 0usize);
         for ((path, hidden, _), found) in order {
             if path.is_empty() {
@@ -3526,7 +3763,7 @@ impl<'d> Author<'d> {
             .any(|s| self.doc.sketch_owner_group(s).is_none());
         if drawing_written {
             for o in objs {
-                if let Some(p) = self.object_group(o, Frame::World) {
+                if let Some(p) = self.object_group(o) {
                     root.placed.push(p);
                 }
             }

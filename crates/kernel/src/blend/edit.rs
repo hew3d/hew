@@ -1727,6 +1727,16 @@ impl Object {
         self.lift_blends_for_push_with(face, distance, &BTreeSet::new())
     }
 
+    /// The solid without the blends that a push of `face` by `distance`
+    /// is judged on, and the face there: what [`Object::push_pull_with_blends`]
+    /// and [`Object::push_through_with_blends`] push first. `None` when no
+    /// blend comes off.
+    pub(crate) fn sharp_for_push(&self, face: FaceId, distance: f64) -> Option<(Object, FaceId)> {
+        self.lift_blends_for_push(face, distance)
+            .ok()
+            .map(|(sharp, target, _, _)| (sharp, target))
+    }
+
     /// [`Object::lift_blends_for_push`], taking off the blends in `also`
     /// too (after the ones the push meets, in the same way): blends a carry
     /// without them left not intact, which must go back fresh as well.

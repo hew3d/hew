@@ -155,15 +155,18 @@ fn run_script_embedded(
                 responses,
             };
         };
-        if let Err(refusal) = host.save_document(&doc, Some(out_str), None, None, false) {
-            eprintln!(
-                "{}",
-                serde_json::to_string(&refusal_data(&refusal)).unwrap()
-            );
-            return RunOutcome {
-                exit_code: 1,
-                responses,
-            };
+        match host.save_document(&doc, Some(out_str), None, None, false) {
+            Ok(outcome) => note_save_losses(&outcome),
+            Err(refusal) => {
+                eprintln!(
+                    "{}",
+                    serde_json::to_string(&refusal_data(&refusal)).unwrap()
+                );
+                return RunOutcome {
+                    exit_code: 1,
+                    responses,
+                };
+            }
         }
     }
 
@@ -435,6 +438,10 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         method: method.to_string(),
         params: Some(params),
     };
+    // Hiding and showing are view state to the registry
+    // (`mutates_document = false`), yet the file holds the hidden flags.
+    let hidden_before = doc.user_hidden_nodes();
+
     // A dry run changed nothing, so nothing is saved after it either.
     let (response, read_only) = match conn.dispatch(&registry, &mut doc, &mut host, request) {
         DispatchOutcome::Reply(response) => (response, read_only),
@@ -462,7 +469,16 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
     print(format_args!("{value}\n"));
     note_pdf_warnings(&value);
 
-    if !read_only && let Err(refusal) = host.save_document(&doc, None, None, None, false) {
+    // A dry run leaves the flags as they were, so it still saves nothing.
+    let hidden_after = doc.user_hidden_nodes();
+    let read_only = read_only
+        && hidden_after.len() == hidden_before.len()
+        && hidden_after.iter().all(|n| hidden_before.contains(n));
+    let saved = (!read_only).then(|| host.save_document(&doc, None, None, None, false));
+    if let Some(Ok(outcome)) = &saved {
+        note_save_losses(outcome);
+    }
+    if let Some(Err(refusal)) = saved {
         // This command has no save path to pass, so the host's remedy for
         // a file read in part does not apply: say what does.
         let refusal = if refusal.name == "path_required" && host.opened_in_part() {
@@ -674,9 +690,22 @@ pub fn dispatch_live(
     }
 }
 
-/// The one-shot commands' stderr line for a `hew.print.pdf` reply that
+/// Says on stderr what a SketchUp file written without a `hew.doc.save`
+/// reply could not hold: the reply's `simplified` and `writer_notes`.
+fn note_save_losses(outcome: &api::SaveOutcome) {
+    if outcome.simplified.is_empty() && outcome.writer_notes.is_empty() {
+        return;
+    }
+    let lost = serde_json::json!({
+        "simplified": outcome.simplified,
+        "writer_notes": outcome.writer_notes,
+    });
+    eprintln!("{lost}");
+}
+
+/// The one-shot commands' stderr lines for a `hew.print.pdf` reply that
 /// carries `warnings` (docs/design/pdf-fonts.md decision 25), so a person at
-/// a terminal learns that some text is drawn as boxes. One line per reply,
+/// a terminal learns what the PDF does not say. One line per warning,
 /// whatever the number of strings; nothing for a reply without warnings.
 /// The reply on stdout is untouched.
 fn note_pdf_warnings(reply: &serde_json::Value) {
@@ -687,21 +716,37 @@ fn note_pdf_warnings(reply: &serde_json::Value) {
     else {
         return;
     };
-    let strings: Vec<&str> = warnings
-        .iter()
-        .filter(|w| w.get("code").and_then(|c| c.as_str()) == Some("pdf_text_not_drawn"))
-        .filter_map(|w| w.get("strings").and_then(|s| s.as_array()))
-        .flatten()
-        .filter_map(|s| s.as_str())
-        .collect();
-    if strings.is_empty() {
-        return;
+    for warning in warnings {
+        let code = warning.get("code").and_then(|c| c.as_str());
+        let strings: Vec<&str> = warning
+            .get("strings")
+            .and_then(|s| s.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str())
+            .collect();
+        if strings.is_empty() {
+            continue;
+        }
+        match code {
+            Some("pdf_text_not_drawn") => {
+                let quoted: Vec<String> = strings.iter().map(|s| format!("{s:?}")).collect();
+                eprintln!(
+                    "hew-cli: pdf_text_not_drawn: the PDF has no font for {}, so it shows empty boxes",
+                    quoted.join(", ")
+                );
+            }
+            Some("pdf_annotations_not_drawn") => eprintln!(
+                "hew-cli: pdf_annotations_not_drawn: the PDF leaves out {}",
+                strings.join(", ")
+            ),
+            Some("pdf_dpi_reduced") => eprintln!(
+                "hew-cli: pdf_dpi_reduced: the sheet is large, so the shaded pages are drawn at {}",
+                strings.join(", ")
+            ),
+            _ => {}
+        }
     }
-    let quoted: Vec<String> = strings.iter().map(|s| format!("{s:?}")).collect();
-    eprintln!(
-        "hew-cli: pdf_text_not_drawn: the PDF has no font for {}, so it shows empty boxes",
-        quoted.join(", ")
-    );
 }
 
 /// Splits a live `hew.doc.save`/`hew.doc.export` envelope into the params
@@ -878,9 +923,11 @@ pub(crate) fn write_failure_reply(
 /// Writes what a live reply carried (its document or mesh bytes, a snapshot's
 /// images, a line drawing's SVG) to `path` and returns the result a
 /// filesystem host would have answered: `{ "saved": path }` for a save or
-/// export, and for a render the same members headless gives, with the file
-/// paths in place of the inline base64 (`path`, `id_buffer_path`,
-/// `depth_path`, `normals_path`).
+/// export, with the `format` it wrote and what that format could not hold
+/// (`simplified`, `writer_notes`) when the reply names them, and for a
+/// render the same members headless gives, with the file paths in place of
+/// the inline base64 (`path`, `id_buffer_path`, `depth_path`,
+/// `normals_path`).
 pub(crate) fn finish_client_write(
     response: &serde_json::Value,
     path: &str,
@@ -952,7 +999,15 @@ pub(crate) fn finish_client_write(
         }));
     }
     write_live_bytes(response, path)?;
-    Ok(serde_json::json!({ "saved": path }))
+    // What the reply says about the file (its format and what that could
+    // not hold) is the caller's to know.
+    let mut out = serde_json::json!({ "saved": path });
+    for key in ["format", "simplified", "writer_notes"] {
+        if let Some(v) = result.get(key) {
+            out[key] = v.clone();
+        }
+    }
+    Ok(out)
 }
 
 /// The `save_failed` refusal text every client-side write failure answers.
@@ -965,10 +1020,10 @@ fn save_failed(path: &str, why: &str) -> String {
     .to_string()
 }
 
-/// `std::fs::write` answering the `save_failed` refusal text
+/// [`crate::replace::write`] answering the `save_failed` refusal text
 /// [`write_live_bytes`] does, so every client-side write fails alike.
 fn write_file(path: &str, bytes: &[u8]) -> Result<(), String> {
-    std::fs::write(path, bytes).map_err(|e| save_failed(path, &e.to_string()))
+    crate::replace::write(Path::new(path), bytes).map_err(|e| save_failed(path, &e.to_string()))
 }
 
 /// Writes the bytes a live `hew.doc.save` or `hew.doc.export` handed back

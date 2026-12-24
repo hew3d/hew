@@ -360,9 +360,16 @@ fn update(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     // captures (docs/agents/HEW_API.md's Scenes section) rather than defaulting
     // to ALL — `update` re-snapshots the current set, it does not widen
     // it the way `add`'s from-scratch default does.
+    // A camera or display given here is captured too: asking for it by
+    // value is not the silent widening the default guards against.
     let props = match p.properties {
         Some(pp) => pp.into_scene_props(),
-        None => ctx.doc.scene(sid)?.props(),
+        None => {
+            let mut props = ctx.doc.scene(sid)?.props();
+            props.camera |= p.camera.is_some();
+            props.display |= p.display.is_some();
+            props
+        }
     };
     let camera_state = resolve_capture_camera(ctx, p.camera, props.camera)?;
     let display_state = p.display.map(DisplayParams::into_kernel);

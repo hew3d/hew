@@ -450,8 +450,14 @@ fn tag_create(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let p: TagCreateParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     validate_tag_path(&p.path)?;
-    ctx.doc
-        .set_tag_hidden(p.path.clone(), p.hidden.unwrap_or(false));
+    // Creating a tag that already exists leaves its visibility alone
+    // unless `hidden` says otherwise.
+    let hidden = p.hidden.unwrap_or_else(|| {
+        ctx.doc
+            .tag_meta()
+            .any(|(tag, hidden)| hidden && *tag == p.path)
+    });
+    ctx.doc.set_tag_hidden(p.path.clone(), hidden);
     let resolver = ctx.resolver();
     let public = resolver
         .public_of(ctx.doc, &EntityRef::Tag(p.path))

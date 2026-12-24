@@ -510,7 +510,8 @@ export function useSourceActions(deps: ActionDeps): UseSourceActions {
         }
         const fresh = mine.filter((i) => i.kind === 'new')
         if (fresh.length > 0) {
-          const res = await binding.sources.addAll(source, { ids: fresh.map((i) => i.id) })
+          const tried = new Set<string>()
+          const res = await binding.sources.addAll(source, { ids: fresh.map((i) => i.id), onProgress: (p) => void (p.id !== undefined && tried.add(p.id)) })
           if (isOff(res)) for (const i of fresh) results[i.key] = { kind: 'failed', message: { text: sourcesOffText() } }
           else if (isFail(res)) {
             const m = messageOf(res, source)
@@ -518,10 +519,19 @@ export function useSourceActions(deps: ActionDeps): UseSourceActions {
           } else {
             const failed = new Map(res.summary.failures.map((f) => [f.id, f.code]))
             const notTried = new Set(res.summary.notTried)
+            // The run leaves out what is no longer there to add: find out why.
+            const left = fresh.filter((i) => !tried.has(i.id) && !notTried.has(i.id))
+            const now = left.length > 0 ? await binding.sources.itemStates(source) : null
             for (const i of fresh) {
               const code = failed.get(i.id)
               if (code !== undefined) results[i.key] = { kind: 'failed', message: messageOf({ ok: false, code }, source) }
-              else if (!notTried.has(i.id)) results[i.key] = { kind: 'added' }
+              else if (tried.has(i.id)) results[i.key] = { kind: 'added' }
+              else if (now !== null && !isFail(now) && left.includes(i)) {
+                const row = now.rows.find((r) => r.id === i.id)
+                // A skipped item gets no result: it can still be picked.
+                if (row === undefined) results[i.key] = { kind: 'failed', message: messageOf({ ok: false, code: 'item_not_found' }, source) }
+                else if (row.state !== 'not_in_library') results[i.key] = { kind: 'failed', message: messageOf({ ok: false, code: 'already_in_library' }, source) }
+              }
             }
           }
         }

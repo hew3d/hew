@@ -1845,7 +1845,7 @@ impl Scene {
         hidden
             .instances
             .extend(hidden_instances.iter().map(|&h| instance_id(h)));
-        let doc_items = softrender::document_items_hiding(&self.doc, &hidden);
+        let doc_items = softrender::document_geometry_hiding(&self.doc, &hidden);
         let items: Vec<hlr::Item> = doc_items
             .iter()
             .map(|it| hlr::Item {
@@ -2331,7 +2331,8 @@ fn parse_vec3(v: &serde_json::Value, what: &str) -> Result<kernel::Vec3, JsError
 #[wasm_bindgen]
 pub fn item_ghost_mesh(bytes: &[u8]) -> Result<GhostMeshJs, JsError> {
     let doc = Document::load(bytes).map_err(|e| JsError::new(&api_err(&e, &e).0))?;
-    let items = softrender::document_items(&doc);
+    let items =
+        softrender::document_geometry_hiding(&doc, &softrender::HiddenLeaves::of_document(&doc));
     let mut positions: Vec<f32> = Vec::new();
     let mut normals: Vec<f32> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
@@ -4596,7 +4597,15 @@ impl Scene {
         let calls = recording::pop_buffer();
         let ended = self.doc.end_compound(top.kernel_token);
         self.full_resync();
-        let outcome = ended.map_err(doc_err)?;
+        let outcome = match ended {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                // The refusal restored the document as at begin; the view
+                // mirrors go back with it.
+                self.restore_view_mirrors(top.selection_at_begin, top.isolation_at_begin);
+                return Err(doc_err(e));
+            }
+        };
         // Recorded whether or not an undo entry landed: a compound whose
         // children were only registry writes (a material, a tag) still
         // changed the document.
@@ -4643,16 +4652,28 @@ impl Scene {
         recording::pop_buffer();
         self.doc.abort_compound(top.kernel_token).map_err(doc_err)?;
         self.full_resync();
-        if self.ui_selection != top.selection_at_begin {
-            self.ui_selection = top.selection_at_begin;
+        self.restore_view_mirrors(top.selection_at_begin, top.isolation_at_begin);
+        Ok(())
+    }
+
+    /// Puts the selection and isolation mirrors back to what they were at a
+    /// compound's begin, and queues the view directives that show them again
+    /// for each that differed.
+    fn restore_view_mirrors(
+        &mut self,
+        selection: Vec<live::UiSelectionEntry>,
+        isolation: Option<Vec<live::UiIsolationEntry>>,
+    ) {
+        if self.ui_selection != selection {
+            self.ui_selection = selection;
             self.pending_view_directives
                 .push(live::ViewDirective::Selection {
                     entries: self.ui_selection.clone(),
                     mode: "replace".to_string(),
                 });
         }
-        if self.ui_isolation != top.isolation_at_begin {
-            self.ui_isolation = top.isolation_at_begin;
+        if self.ui_isolation != isolation {
+            self.ui_isolation = isolation;
             self.pending_view_directives.push(match &self.ui_isolation {
                 Some(entries) => live::ViewDirective::Isolate {
                     entries: entries.clone(),
@@ -4661,7 +4682,6 @@ impl Scene {
                 None => live::ViewDirective::ClearIsolation,
             });
         }
-        Ok(())
     }
 
     fn api_dispatch_tagged(
@@ -14725,7 +14745,8 @@ impl Scene {
     /// as a blob and not as a raw file); `""` when the blob does not parse.
     pub fn skp_source_container(blob: &[u8]) -> String {
         match skp_export::SkpSource::from_blob(blob) {
-            Some(source) => Scene::skp_container(&source.bytes),
+            // The version last saved to, which the bytes held need not be in.
+            Some(source) => skp_export::target_name(source.target()),
             None => String::new(),
         }
     }
@@ -17800,6 +17821,9 @@ impl Scene {
         self.inference.set_pick_scope(None);
         self.pick_scope_frame_sketches = false;
         self.open_draft = None;
+        // A history bracket's snapshot is the old document; aborting or
+        // committing it here would put that document back.
+        self.open_bracket = None;
         self.active_inference_instance = None;
         self.active_inference_sketches.clear();
         // Movable drawing axes (tool-parity design §4): the fresh

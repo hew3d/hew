@@ -6907,6 +6907,11 @@ export default function Viewport({
       // handling of the same pair.
       cancelTapeLoupe()
       deferredTapDrag = null
+      // Nor may any other gesture: what it holds names the outgoing
+      // document's ids.
+      endDragCommit()
+      abortDragMove()
+      _cancelAnnotationDrag()
       // Isolation targets name the outgoing document's ids — and so does the
       // hidden base it was layered on (the app re-seeds it right after a load).
       if (isolationCtl.state() !== null) {
@@ -6937,6 +6942,11 @@ export default function Viewport({
       const at = toolController.activeTool
       if ('onDocumentReset' in at) {
         (at as { onDocumentReset(): void }).onDocumentReset()
+      } else if (at instanceof LibraryPlaceTool) {
+        // A one-shot placement ends the way Escape ends it (cancelForBusy).
+        at.onKey(new KeyboardEvent('keydown', { key: 'Escape' }))
+      } else {
+        at.cancel()
       }
       // The reset silently rewound the tool to idle (and cleared any idle
       // plane lock) — the drawing-plane cue, if any was showing, no longer

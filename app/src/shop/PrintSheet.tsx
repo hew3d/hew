@@ -308,6 +308,14 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
       </div>
     )
 
+  const notes = job === null || status !== 'idle' ? [] : [...job.warnings, ...(c.vectorNote === null ? [] : [c.vectorNote])]
+  const notesBlock =
+    notes.length === 0 ? null : (
+      <div data-testid="print-sheet-warnings" style={{ fontSize: isLandscape ? '12px' : '13px', color: 'var(--shop-text-faint)', marginTop: isLandscape ? '4px' : '6px', fontFamily: FONT }}>
+        {notes.join(' · ')}
+      </div>
+    )
+
   const blockedBlock =
     c.blockedReason === null ? null : (
       <div data-testid="print-blocked" style={{ fontSize: isLandscape ? '12px' : '13px', color: 'var(--shop-text-faint)', marginTop: isLandscape ? '4px' : '6px', fontFamily: FONT }}>
@@ -380,6 +388,7 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
               {strip}
               {summaryBlock}
+              {notesBlock}
               {blockedBlock}
               <div style={{ flex: 1 }} />
               {buttons}
@@ -406,6 +415,7 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
             {controlsBody}
             {strip}
             {summaryBlock}
+            {notesBlock}
             {blockedBlock}
             {buttons}
           </div>

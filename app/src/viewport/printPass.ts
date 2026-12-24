@@ -738,8 +738,11 @@ async function renderPrintPagesNow(
   try {
     for (let i = 0; i < pages.length; i++) {
       const page = pages[i]
-      const W = Math.max(1, Math.min(page.widthPx, maxSide))
-      const H = Math.max(1, Math.min(page.heightPx, maxSide))
+      // A page past the GPU's limit shrinks by one factor on both axes, so
+      // the picture keeps its shape.
+      const fit = Math.min(1, maxSide / page.widthPx, maxSide / page.heightPx)
+      const W = Math.max(1, Math.round(page.widthPx * fit))
+      const H = Math.max(1, Math.round(page.heightPx * fit))
       if (gl.isContextLost()) throw new Error('WebGL context lost')
       if (rt === null || rt.width !== W || rt.height !== H) {
         if (rt !== null) rt.dispose()
@@ -755,7 +758,7 @@ async function renderPrintPagesNow(
       // Labels: hold their CSS-px size relative to a virtual viewport of
       // H/k px, so on paper they are k× taller in device px = the same
       // physical size as on a 96-dpi screen; rasterize at k for crispness.
-      sceneRenderer.updateAnnotationBillboards(cam, W / k, H / k, 'light', { dpr: Math.max(1, k) })
+      sceneRenderer.updateAnnotationBillboards(cam, W / (k * fit), H / (k * fit), 'light', { dpr: Math.max(1, k * fit) })
       // three's `LineSegments2.onBeforeRender` overwrites every fat line's
       // `resolution` uniform with `renderer.getViewport()` — the CANVAS
       // viewport, not the render target's size — so without this the fat

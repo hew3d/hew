@@ -3766,13 +3766,30 @@ fn library_reveal(name: String) -> Result<(), String> {
 /// hatch). Same name validation as every other `library_*` command; the
 /// path is never checked to exist — the caller (`open_in_new_window`'s
 /// eventual read) reports that failure.
+///
+/// `edit` is set only by Edit: the window saves back to this file, and once
+/// another Library folder is chosen it does so as an ordinary file write,
+/// so this one path is approved for writing too.
 #[tauri::command]
-fn library_item_path(app: tauri::AppHandle, name: String) -> Result<String, String> {
-    if !library::valid_item_name(&name) {
+fn library_item_path(
+    app: tauri::AppHandle,
+    name: String,
+    edit: Option<bool>,
+) -> Result<String, String> {
+    let dir = library::LibraryDir::resolve(None);
+    library_item_in(&app, dir.root(), &name, edit == Some(true))
+}
+
+fn library_item_in<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    root: &std::path::Path,
+    name: &str,
+    edit: bool,
+) -> Result<String, String> {
+    if !library::valid_item_name(name) {
         return Err(format!("library_item_path: invalid item name {name:?}"));
     }
-    let dir = library::LibraryDir::resolve(None);
-    let path = dir.root().join(&name);
+    let path = root.join(name);
     // The caller's next step is handing this path to the ORDINARY open
     // machinery (`open_in_new_window` → the new window's `read_file`),
     // which enforces the approved-paths registry the `library_*` commands
@@ -3780,7 +3797,9 @@ fn library_item_path(app: tauri::AppHandle, name: String) -> Result<String, Stri
     // item — approve it like any picked/OS-delivered open (`deliver_open`'s
     // rationale), or the fresh window refuses the read and strands as an
     // Untitled document (playtest round 2).
-    approve_file(&app, &path, false);
+    // Never write through a link: the approval would be for its target.
+    let linked = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+    approve_file(app, &path, edit && !linked);
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -7657,6 +7676,41 @@ mod tests {
         assert_eq!(value["name"], "Recovered");
         assert!(approved.write_files.is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), b"private");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_library_item_opened_for_edit_is_approved_for_writing() {
+        let dir = library_scratch_dir("item-grant");
+        for name in ["chair.hew", "table.hew"] {
+            std::fs::write(dir.join(name), b"item").unwrap();
+        }
+        let app = tauri::test::mock_builder()
+            .manage(Mutex::new(ApprovedPaths::default()))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let handle = app.handle();
+        let chair = std::fs::canonicalize(dir.join("chair.hew")).unwrap();
+        let written = || {
+            let state = handle.state::<Mutex<ApprovedPaths>>();
+            let approved = state.lock().unwrap();
+            approved.write_files.iter().cloned().collect::<Vec<_>>()
+        };
+
+        library_item_in(handle, &dir, "chair.hew", false).unwrap();
+        assert!(written().is_empty(), "Open as document only reads");
+        library_item_in(handle, &dir, "chair.hew", true).unwrap();
+        assert_eq!(written(), vec![chair], "Edit writes that item alone");
+        assert!(library_item_in(handle, &dir, "../secret.hew", true).is_err());
+        assert_eq!(written().len(), 1);
+        #[cfg(unix)]
+        {
+            let outside = dir.join("private.txt");
+            std::fs::write(&outside, b"private").unwrap();
+            std::os::unix::fs::symlink(&outside, dir.join("linked.hew")).unwrap();
+            library_item_in(handle, &dir, "linked.hew", true).unwrap();
+            assert_eq!(written().len(), 1, "a linked item's target is not approved");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

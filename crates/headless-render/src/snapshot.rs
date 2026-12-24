@@ -32,6 +32,17 @@ pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResul
     let eval = eval_scene(doc, params.scene)?;
     let (scene, hidden) = (eval.scene, eval.hidden);
     let sdoc: &Document = &eval.doc;
+    // Counted before anything is tessellated: a model past the id-buffer's
+    // reach is refused without first building every item.
+    let limit = usize::from(u16::MAX);
+    let too_many = match &params.selection {
+        Some(roots) => softrender::selection_items_exceed(sdoc, roots, &hidden, limit)
+            .map_err(|e| Refusal::from_document_error(&e))?,
+        None => softrender::document_items_exceed(sdoc, &hidden, limit),
+    };
+    if too_many {
+        return Err(too_many_objects(&softrender::RenderError::TooManyItems));
+    }
     let items = match &params.selection {
         Some(roots) => softrender::selection_items_hiding(sdoc, roots, &hidden)
             .map_err(|e| Refusal::from_document_error(&e))?,
@@ -60,10 +71,7 @@ pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResul
         params.background,
         section,
     )
-    .map_err(|e| {
-        Refusal::api("too_many_objects", &e.to_string())
-            .with_detail(serde_json::json!({ "max_items": u16::MAX }))
-    })?;
+    .map_err(|e| too_many_objects(&e))?;
     let png = softrender::png::encode(&rendered.rgba, rendered.width, rendered.height);
 
     let (id_buffer, id_palette) = if params.include_ids {
@@ -111,6 +119,11 @@ pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResul
         depth,
         normals_png,
     })
+}
+
+fn too_many_objects(e: &softrender::RenderError) -> Refusal {
+    Refusal::api("too_many_objects", &e.to_string())
+        .with_detail(serde_json::json!({ "max_items": u16::MAX }))
 }
 
 /// The camera resolution `docs/design/headless-snapshot.md` calls for,

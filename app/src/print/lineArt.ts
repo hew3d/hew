@@ -128,6 +128,11 @@ function labelWidthMm(text: string): number {
   return text.length * 0.55 * LABEL_MM
 }
 
+/** Half the width and height of a label's paper box. */
+export function labelHalfSizeMm(text: string): { w: number; h: number } {
+  return { w: labelWidthMm(text) / 2, h: LABEL_MM / 2 }
+}
+
 /**
  * Where a label is drawn, in view-plane model units. A pushed (radial) label
  * moves past its anchor along `push` until its upright paper box clears the

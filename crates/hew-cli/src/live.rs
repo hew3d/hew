@@ -178,13 +178,28 @@ fn current_uid() -> u32 {
     use std::sync::OnceLock;
     static UID: OnceLock<u32> = OnceLock::new();
     *UID.get_or_init(|| {
-        let probe = std::env::temp_dir().join(format!("hew-uid-probe-{}", std::process::id()));
-        let uid = std::fs::File::create(&probe)
-            .and_then(|_| std::fs::metadata(&probe))
-            .map(|m| m.uid())
-            .unwrap_or(0);
-        let _ = std::fs::remove_file(&probe);
-        uid
+        let mut name = format!("hew-uid-probe-{}", std::process::id());
+        for attempt in 0..8 {
+            let probe = std::env::temp_dir().join(&name);
+            // `create_new`: a file or link already at this guessable name
+            // is neither written through nor trusted for its owner.
+            match std::fs::File::create_new(&probe) {
+                Ok(file) => {
+                    let uid = file.metadata().map(|m| m.uid()).unwrap_or(0);
+                    let _ = std::fs::remove_file(&probe);
+                    return uid;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let nanos = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    name = format!("hew-uid-probe-{}-{attempt}-{nanos}", std::process::id());
+                }
+                Err(_) => break,
+            }
+        }
+        0
     })
 }
 
@@ -465,6 +480,48 @@ fn check_reply_id(request: &Request, response: &Response) -> Result<(), LiveErro
     Ok(())
 }
 
+/// The requests this connection stopped waiting for. Their replies may
+/// still arrive, so they are recognised by id and dropped, and no later
+/// request goes out under one of those ids (callers reuse ids).
+#[derive(Default)]
+struct Abandoned {
+    ids: Vec<RequestId>,
+    renamed: u64,
+}
+
+impl Abandoned {
+    /// The request to put on the wire for `request`: itself, or a copy
+    /// under a fresh id when its own is still owed a reply.
+    fn outgoing<'a>(&mut self, request: &'a Request) -> std::borrow::Cow<'a, Request> {
+        match &request.id {
+            Some(id) if self.ids.contains(id) => {
+                self.renamed += 1;
+                let mut renamed = request.clone();
+                renamed.id = Some(RequestId::Text(format!("hew-cli-retry-{}", self.renamed)));
+                std::borrow::Cow::Owned(renamed)
+            }
+            _ => std::borrow::Cow::Borrowed(request),
+        }
+    }
+
+    /// Whether `response` answers a request given up on; it is owed no more.
+    fn late(&mut self, response: &Response) -> bool {
+        let Some(i) = self
+            .ids
+            .iter()
+            .position(|id| Some(id) == response.id.as_ref())
+        else {
+            return false;
+        };
+        self.ids.remove(i);
+        true
+    }
+
+    fn give_up(&mut self, request: &Request) {
+        self.ids.extend(request.id.clone());
+    }
+}
+
 /// One frame read by `read_frame`, parsed.
 fn parse_frame(line: &str) -> Result<Value, LiveError> {
     serde_json::from_str(line.trim_end())
@@ -475,7 +532,7 @@ fn parse_frame(line: &str) -> Result<Value, LiveError> {
 mod transport {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
+    use std::os::unix::net::{UnixDatagram, UnixStream};
 
     pub struct RawConn {
         stream: UnixStream,
@@ -485,6 +542,7 @@ mod transport {
         /// The bytes of a line a timed-out read left unfinished: the next
         /// read continues it rather than starting mid-frame.
         partial: Vec<u8>,
+        abandoned: Abandoned,
     }
 
     impl RawConn {
@@ -502,6 +560,7 @@ mod transport {
                 reader: BufReader::new(reader_half),
                 events: Vec::new(),
                 partial: Vec::new(),
+                abandoned: Abandoned::default(),
             })
         }
 
@@ -514,6 +573,7 @@ mod transport {
                 reader: BufReader::new(reader_half),
                 events: Vec::new(),
                 partial: Vec::new(),
+                abandoned: Abandoned::default(),
             }
         }
 
@@ -577,7 +637,8 @@ mod transport {
             request: &Request,
             deadline: Instant,
         ) -> Result<Response, LiveError> {
-            let mut line = serde_json::to_string(request)
+            let outgoing = self.abandoned.outgoing(request);
+            let mut line = serde_json::to_string(outgoing.as_ref())
                 .map_err(|e| LiveError::Protocol(format!("encoding request: {e}")))?;
             line.push('\n');
             self.stream
@@ -588,15 +649,28 @@ mod transport {
             loop {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
+                    self.abandoned.give_up(&outgoing);
                     return Err(LiveError::Timeout(format!(
                         "waiting for a reply timed out after {REPLY_TIMEOUT:?}"
                     )));
                 }
-                let line = self.read_line(Some(remaining))?;
+                let line = match self.read_line(Some(remaining)) {
+                    Ok(line) => line,
+                    Err(e) => {
+                        if matches!(e, LiveError::Timeout(_)) {
+                            self.abandoned.give_up(&outgoing);
+                        }
+                        return Err(e);
+                    }
+                };
                 match classify_line(&line)? {
                     Err(event) => self.events.push(event),
-                    Ok(response) => {
-                        check_reply_id(request, &response)?;
+                    Ok(mut response) => {
+                        if self.abandoned.late(&response) {
+                            continue;
+                        }
+                        check_reply_id(&outgoing, &response)?;
+                        response.id.clone_from(&request.id);
                         return Ok(response);
                     }
                 }
@@ -668,6 +742,19 @@ mod transport {
         }
     }
 
+    /// Whether `socket` is a socket file nothing is bound to any more, as
+    /// after a crash. Asked with a datagram socket, which the app's stream
+    /// listener turns away (wrong type) without seeing a connection.
+    /// Anything that is not a socket, or any other failure, answers no.
+    pub fn is_gone(socket: &str) -> bool {
+        use std::io::ErrorKind::ConnectionRefused;
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::metadata(socket).is_ok_and(|m| m.file_type().is_socket())
+            && UnixDatagram::unbound()
+                .and_then(|probe| probe.connect(socket))
+                .is_err_and(|e| e.kind() == ConnectionRefused)
+    }
+
     /// A local Unix domain socket connect is normally instantaneous — no
     /// network handshake — but `std::os::unix::net::UnixStream` has no
     /// `connect_timeout`, so a background thread plus a bounded channel
@@ -697,9 +784,9 @@ mod transport {
     use std::ptr;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED,
-        ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED, FALSE, GENERIC_READ, GENERIC_WRITE,
-        GetLastError, HANDLE, INVALID_HANDLE_VALUE, TRUE, WAIT_OBJECT_0,
+        CloseHandle, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA,
+        ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED, FALSE, GENERIC_READ,
+        GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, TRUE, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile,
@@ -746,6 +833,7 @@ mod transport {
         leftover: Vec<u8>,
         /// Notifications read while waiting for a reply, oldest first.
         events: Vec<Value>,
+        abandoned: Abandoned,
     }
 
     // SAFETY: `HANDLE` is a raw pointer type only to the compiler; both
@@ -824,6 +912,7 @@ mod transport {
                         event,
                         leftover: Vec::new(),
                         events: Vec::new(),
+                        abandoned: Abandoned::default(),
                     });
                 }
                 let err = unsafe { GetLastError() };
@@ -905,17 +994,30 @@ mod transport {
             request: &Request,
             deadline: Instant,
         ) -> Result<Response, LiveError> {
-            let mut line = serde_json::to_string(request)
+            let outgoing = self.abandoned.outgoing(request);
+            let mut line = serde_json::to_string(outgoing.as_ref())
                 .map_err(|e| LiveError::Protocol(format!("encoding request: {e}")))?;
             line.push('\n');
             self.write_all(line.as_bytes())?;
 
             loop {
-                let line = self.read_line(Some(deadline))?;
+                let line = match self.read_line(Some(deadline)) {
+                    Ok(line) => line,
+                    Err(e) => {
+                        if matches!(e, LiveError::Timeout(_)) {
+                            self.abandoned.give_up(&outgoing);
+                        }
+                        return Err(e);
+                    }
+                };
                 match classify_line(&line)? {
                     Err(event) => self.events.push(event),
-                    Ok(response) => {
-                        check_reply_id(request, &response)?;
+                    Ok(mut response) => {
+                        if self.abandoned.late(&response) {
+                            continue;
+                        }
+                        check_reply_id(&outgoing, &response)?;
+                        response.id.clone_from(&request.id);
                         return Ok(response);
                     }
                 }
@@ -1072,7 +1174,17 @@ mod transport {
             event,
             leftover: Vec::new(),
             events: Vec::new(),
+            abandoned: Abandoned::default(),
         }
+    }
+
+    /// Whether no pipe of that name exists any more, as after a crash. A
+    /// busy pipe, or any other failure, answers no.
+    pub fn is_gone(socket: &str) -> bool {
+        let name = wide(socket);
+        // SAFETY: a NUL-terminated wide string that outlives the call.
+        let ok = unsafe { WaitNamedPipeW(name.as_ptr(), 1) };
+        ok == 0 && unsafe { GetLastError() } == ERROR_FILE_NOT_FOUND
     }
 }
 
@@ -1083,6 +1195,10 @@ mod transport {
     use super::*;
 
     pub struct RawConn;
+
+    pub fn is_gone(_socket: &str) -> bool {
+        false
+    }
 
     impl RawConn {
         pub fn connect(_instance: &Instance) -> Result<RawConn, LiveError> {
@@ -1537,11 +1653,13 @@ fn absolutize_open_path(request: &mut Request) {
     // A document REFERENCE can be a path too (`--document ./house.hew`):
     // make it absolute when it names a file here, so it resolves against
     // the app's open paths — an id or a title that merely looks relative
-    // (it names no file on disk) is left alone.
+    // (it names no file on disk) is left alone, a folder of the same name
+    // included.
     fn absolutize_reference(reference: &mut String) {
-        if !Path::new(reference.as_str()).is_absolute()
-            && Path::new(reference.as_str()).exists()
-            && let Ok(absolute) = std::path::absolute(reference.as_str())
+        let path = Path::new(reference.as_str());
+        if !path.is_absolute()
+            && path.is_file()
+            && let Ok(absolute) = std::path::absolute(path)
         {
             *reference = absolute.to_string_lossy().into_owned();
         }
@@ -1632,7 +1750,7 @@ pub fn build_hello_request(client_name: &str) -> Request {
 /// `mcp.rs` both call. `hello_request` is the frame that goes out first on
 /// the wire, token injected (§11.2).
 pub fn connect_live(opts: &LiveOptions, hello_request: Request) -> Result<LiveSession, LiveError> {
-    let found = discover();
+    let found = without_gone(discover());
     if found.is_empty() {
         if !opts.launch {
             return Err(LiveError::NoInstances);
@@ -1640,7 +1758,24 @@ pub fn connect_live(opts: &LiveOptions, hello_request: Request) -> Result<LiveSe
         return launch_and_wait(opts, hello_request);
     }
     let instance = select(found, opts.instance)?;
-    LiveSession::handshake(instance, hello_request)
+    let socket = instance.socket.clone();
+    match LiveSession::handshake(instance, hello_request.clone()) {
+        Err(_) if opts.launch && opts.instance.is_none() && transport::is_gone(&socket) => {
+            launch_and_wait(opts, hello_request)
+        }
+        outcome => outcome,
+    }
+}
+
+/// Drops the entries nothing listens behind when there is a choice to make:
+/// a crash leaves its discovery file, and its pid may since belong to
+/// another program. A lone entry is left to the connection itself. Deletes
+/// nothing.
+fn without_gone(mut instances: Vec<Instance>) -> Vec<Instance> {
+    if instances.len() > 1 {
+        instances.retain(|i| !transport::is_gone(&i.socket));
+    }
+    instances
 }
 
 /// `--launch`: spawns a desktop instance detached, then waits for it
@@ -1665,7 +1800,7 @@ fn await_launched(
     let start = Instant::now();
     let retry_until = start + appear;
     loop {
-        let found = discover();
+        let found = without_gone(discover());
         if !found.is_empty() {
             let instance = select(found, opts.instance)?;
             match LiveSession::handshake_by(instance, hello_request.clone(), Some((start, limit))) {

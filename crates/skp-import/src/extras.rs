@@ -104,6 +104,11 @@ impl Dicts {
             .collect()
     }
 
+    /// Whether definition `owner` is marked a linked set.
+    pub(crate) fn linked(&self, owner: Owner) -> bool {
+        self.hew_entry(owner, kernel::LINKED_ATTR_KEY) == Some(&Value::Bool(true))
+    }
+
     /// Every owner that has dictionaries other than Hew's own.
     pub(crate) fn owners(&self) -> impl Iterator<Item = OwnerKey> + '_ {
         self.by_owner
@@ -111,6 +116,18 @@ impl Dicts {
             .filter(|(_, ds)| ds.iter().any(|d| d.name != HEW))
             .map(|(k, _)| *k)
     }
+}
+
+/// Whether `name` is the one the writer gives a definition with none:
+/// `Component#N`, or `Component#N#M` where that was taken.
+pub(crate) fn is_stand_in_name(name: &str) -> bool {
+    name.strip_prefix("Component#").is_some_and(|rest| {
+        let mut parts = rest.split('#');
+        let number = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        parts.next().is_some_and(number)
+            && parts.next().is_none_or(number)
+            && parts.next().is_none()
+    })
 }
 
 /// An owner key back as the owner kinds the importer maps.

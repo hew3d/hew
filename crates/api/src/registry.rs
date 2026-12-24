@@ -3615,7 +3615,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.print.pdf").expect("declared above");
             cmd.implemented = true;
-            cmd.summary = "Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across as many pages as the drawing needs (up to 1000; beyond that print_too_many_pages) with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings.";
+            cmd.summary = "Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across as many pages as the drawing needs (up to 1000; beyond that print_too_many_pages) with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings. Dimensions and leader texts are not printed; warnings names them too.";
             cmd.params_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -3648,7 +3648,7 @@ impl Registry {
                     "pages": { "type": "integer" },
                     "cols": { "type": "integer" },
                     "rows": { "type": "integer" },
-                    "warnings": { "type": "array", "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them.", "items": { "type": "object", "properties": { "code": { "type": "string", "enum": ["pdf_text_not_drawn"] }, "strings": { "type": "array", "items": { "type": "string" } } }, "required": ["code", "strings"] } }
+                    "warnings": { "type": "array", "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used.", "items": { "type": "object", "properties": { "code": { "type": "string", "enum": ["pdf_text_not_drawn", "pdf_annotations_not_drawn", "pdf_dpi_reduced"] }, "strings": { "type": "array", "items": { "type": "string" } } }, "required": ["code", "strings"] } }
                 },
                 "required": ["pages", "cols", "rows"]
             });
@@ -6895,7 +6895,11 @@ impl Registry {
                     {
                         "type": "object",
                         "description": "the unit-key form (`plane` given): the plane units the offset made",
-                        "properties": { "units": touched_units_schema.clone() },
+                        "properties": {
+                            "units": touched_units_schema.clone(),
+                            "faces_closed": faces_closed_schema.clone(),
+                            "solid": solid_schema.clone()
+                        },
                         "required": ["units"]
                     }
                 ]

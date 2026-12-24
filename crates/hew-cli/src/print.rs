@@ -4,14 +4,15 @@
 //! `pdfwrite`. Follows the app's print pipeline for the pages it makes: the
 //! same layout numbers, the same furniture, the same stroke weights. It does
 //! not make every page the app can: pages a plugin adds in the Print dialog
-//! are left out, as is the dialog's "Drawing pages" choice.
+//! are left out, as is the dialog's "Drawing pages" choice. Dimensions and
+//! leader texts are not drawn either; a warning names them.
 
 use api::print_layout::{
     self as pl, Furniture, FurnitureContext, LayoutInput, Orientation, Paper, RectM,
 };
 use api::{PrintPdfParams, PrintPdfResult, PrintPdfWarning, Refusal};
 use headless_render::{basis, eval_scene, hlr_error, hlr_section, projected_extent, resolve_view};
-use kernel::{Document, Point3};
+use kernel::{Annotation, Document, Point3};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Print stroke weights (mm) — the app's `LINE_ART_WEIGHTS_MM`.
@@ -98,7 +99,11 @@ pub fn print_pdf(
     let eval = eval_scene(doc, params.scene)?;
     let (scene, hidden) = (eval.scene, eval.hidden);
     let sdoc: &Document = &eval.doc;
-    let items = softrender::document_items_hiding(sdoc, &hidden);
+    let mut items = softrender::document_geometry_hiding(sdoc, &hidden);
+    // Only a shaded page samples textures.
+    if !params.line_art {
+        softrender::attach_textures(sdoc, &mut items);
+    }
     if items.is_empty() {
         return Err(Refusal::api(
             "nothing_to_render",
@@ -354,7 +359,15 @@ pub fn print_pdf(
             items: items_pdf,
         });
     }
-    let (fonts, warnings) = plan_fonts(&title, &pages, &mut blobs);
+    let (fonts, mut warnings) = plan_fonts(&title, &pages, &mut blobs);
+    // Line art is vector, so only a shaded page is coarser for a lower dpi.
+    if !params.line_art && layout.dpi < PRINT_DPI {
+        warnings.push(PrintPdfWarning {
+            code: "pdf_dpi_reduced".to_string(),
+            strings: vec![format!("{} dpi", layout.dpi)],
+        });
+    }
+    warnings.extend(annotations_not_drawn(sdoc));
     let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
     let pdf = pdfwrite::build(
         &pdfwrite::PdfSpec {
@@ -371,6 +384,31 @@ pub fn print_pdf(
         cols: layout.cols,
         rows: layout.rows,
         warnings,
+    })
+}
+
+/// Dimensions and leader texts are not drawn here (the app's Save PDF draws
+/// them): when the document shows any, the warning that names them.
+fn annotations_not_drawn(doc: &Document) -> Option<PrintPdfWarning> {
+    let (mut dimensions, mut texts) = (0usize, Vec::new());
+    for id in doc.shown_annotation_ids() {
+        match doc.annotation(id) {
+            Some(Annotation::LinearDimension { .. } | Annotation::RadialDimension { .. }) => {
+                dimensions += 1;
+            }
+            Some(Annotation::LeaderText { text, .. }) => texts.push(text.clone()),
+            None => {}
+        }
+    }
+    let mut strings = Vec::new();
+    if dimensions > 0 {
+        let s = if dimensions == 1 { "" } else { "s" };
+        strings.push(format!("{dimensions} dimension{s}"));
+    }
+    strings.extend(texts.iter().map(|t| format!("leader text {t:?}")));
+    (!strings.is_empty()).then(|| PrintPdfWarning {
+        code: "pdf_annotations_not_drawn".to_string(),
+        strings,
     })
 }
 

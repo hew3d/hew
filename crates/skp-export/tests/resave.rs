@@ -468,6 +468,7 @@ fn a_file_without_provenance_is_written_whole() {
         root_drawing: false,
         materials: BTreeMap::new(),
         sketch_tags: None,
+        saved_as: None,
     };
     let saved = save(
         &doc,

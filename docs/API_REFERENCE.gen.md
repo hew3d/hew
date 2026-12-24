@@ -10073,7 +10073,7 @@ Ask every window running plugins to reload a plugin loaded from a developer fold
 - **Served:** host
 - **Permission:** model.read
 
-Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across as many pages as the drawing needs (up to 1000; beyond that print_too_many_pages) with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings.
+Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across as many pages as the drawing needs (up to 1000; beyond that print_too_many_pages) with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings. Dimensions and leader texts are not printed; warnings names them too.
 
 **Params schema:**
 
@@ -10223,12 +10223,14 @@ Print the document to a PDF the way Save PDF in File ▸ Print… does: standard
       "type": "integer"
     },
     "warnings": {
-      "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them.",
+      "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used.",
       "items": {
         "properties": {
           "code": {
             "enum": [
-              "pdf_text_not_drawn"
+              "pdf_text_not_drawn",
+              "pdf_annotations_not_drawn",
+              "pdf_dpi_reduced"
             ],
             "type": "string"
           },
@@ -14905,6 +14907,29 @@ Offset a region boundary within its sketch, or a face or plane region by its uni
     {
       "description": "the unit-key form (`plane` given): the plane units the offset made",
       "properties": {
+        "faces_closed": {
+          "description": "present when the edit closed a face on another plane (a loop on one plane is a face, whichever sketches hold its lines): the sketches that now hold such a face; a face a solid consumed in the same step is not listed",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "solid": {
+          "description": "present when the edit's faces enclosed a space and became a solid in the same undo step: the first such solid; `grew` when the shape closed against an existing solid and that solid grew (its new id is `object_id`, carrying the old one's name and tags)",
+          "properties": {
+            "grew": {
+              "type": "boolean"
+            },
+            "object_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "object_id",
+            "grew"
+          ],
+          "type": "object"
+        },
         "units": {
           "description": "the plane units the call touched: every drawing edge lying along what was drawn, then every region whose boundary carries it",
           "items": {

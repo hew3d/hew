@@ -127,7 +127,8 @@ export function makeTauriLibraryStore(): LibraryStore {
       const { invoke } = await import('@tauri-apps/api/core')
       try {
         const buf = await invoke<ArrayBuffer>('library_thumb_read', { key })
-        return new Uint8Array(buf)
+        // An empty file is a write or a sync cut short, not a picture.
+        return buf.byteLength === 0 ? null : new Uint8Array(buf)
       } catch (err) {
         if (isThumbNotFound(err)) return null
         throw err
@@ -144,10 +145,10 @@ export function makeTauriLibraryStore(): LibraryStore {
       await invoke('library_reveal', { name: fileName })
     },
 
-    async itemPath(fileName: string): Promise<string | null> {
+    async itemPath(fileName: string, opts?: { edit?: boolean }): Promise<string | null> {
       const { invoke } = await import('@tauri-apps/api/core')
       try {
-        return await invoke<string>('library_item_path', { name: fileName })
+        return await invoke<string>('library_item_path', { name: fileName, edit: opts?.edit === true })
       } catch {
         return null
       }

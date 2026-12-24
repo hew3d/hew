@@ -2378,8 +2378,11 @@ impl Converter {
             // light rig of edges — is a definition of its sketches; the
             // kernel keeps it as it keeps a group of lines alone.)
             // (Locked by its placements, `convert_node`.)
+            // A linked set has no name until the user gives it one; the
+            // writer's stand-in for it is not one.
+            let linked = def_owner.is_some_and(|o| self.hew.written_by_hew && self.dicts.linked(o));
             self.defs.push(DefRecipe {
-                name,
+                name: name.filter(|n| !(linked && extras::is_stand_in_name(n))),
                 children,
                 locked: false,
             });
@@ -2942,10 +2945,11 @@ impl Converter {
                 .collect();
             let healed: Vec<Point3> = ring.iter().map(|&i| positions[i]).collect();
             let turned = (newell(&healed).dot(newell(&source)) < 0.0) != mirrored;
-            let (front, back, side) = if turned {
-                (f.back_material, f.front_material, skpwright::Side::Back)
+            use skpwright::Side;
+            let (front, back, side, other) = if turned {
+                (f.back_material, f.front_material, Side::Back, Side::Front)
             } else {
-                (f.front_material, f.back_material, skpwright::Side::Front)
+                (f.front_material, f.back_material, Side::Front, Side::Back)
             };
             let slot = |s: Option<u16>| s.filter(|&s| s != 0);
             let (front, back) = (slot(front), slot(back));
@@ -2957,7 +2961,9 @@ impl Converter {
                 dense(back)
             });
             // Corner UVs whenever the face's front shows a texture: its own
-            // placement on that side, or SketchUp's identity placement.
+            // placement on that side, or SketchUp's identity placement. A
+            // face has one frame in Hew, for both its sides: with no texture
+            // in front, a textured back's placement is the face's.
             let tex_slot = front.unwrap_or(if eff_slot != 0 {
                 eff_slot
             } else {
@@ -2968,25 +2974,30 @@ impl Converter {
             // placement lends; a face of such a run without a position had
             // no frame, and draws by Hew's own default under each paint.
             let inherited_here = inherited_run && front.is_none();
-            let uvs = match local {
+            let size_of = |slot| self.mats.applied_size_in(slot).unwrap_or((1.0, 1.0));
+            let shown = if self.mats.is_textured(tex_slot) {
+                let size = if inherited_here {
+                    crate::NOMINAL_TILE_IN
+                } else {
+                    size_of(tex_slot)
+                };
+                Some((side, size))
+            } else {
+                back.filter(|&b| self.mats.is_textured(b))
+                    .map(|b| (other, size_of(b)))
+            };
+            let uvs = match (local, shown) {
                 _ if inherited_here && f.texture.is_none() => Vec::new(),
-                Some(local) if self.mats.is_textured(tex_slot) => {
-                    let size = if inherited_here {
-                        crate::NOMINAL_TILE_IN
-                    } else {
-                        self.mats.applied_size_in(tex_slot).unwrap_or((1.0, 1.0))
-                    };
-                    match f.uv_xform(side, size) {
-                        Some(x) => healed
-                            .iter()
-                            .map(|&p| {
-                                let q = local.apply_point(p);
-                                x.apply([q.x, q.y, q.z])
-                            })
-                            .collect(),
-                        None => Vec::new(),
-                    }
-                }
+                (Some(local), Some((side, size))) => match f.uv_xform(side, size) {
+                    Some(x) => healed
+                        .iter()
+                        .map(|&p| {
+                            let q = local.apply_point(p);
+                            x.apply([q.x, q.y, q.z])
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                },
                 _ => Vec::new(),
             };
             out.uvs.push(uvs);
@@ -3917,19 +3928,7 @@ impl Converter {
         for k in self.dicts.owners().collect::<Vec<_>>() {
             let (target, owner): (Vec<ImportAttrTarget>, Owner) = match extras::mapped(k) {
                 Mapped::Model => (vec![ImportAttrTarget::Document], Owner::Model),
-                Mapped::Definition(i) => {
-                    let map = self.model.definitions.get(i).and_then(|d| d.map_index);
-                    let variants: Vec<ImportAttrTarget> = self
-                        .model
-                        .geometry
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, r)| map.is_some() && r.def_index == map)
-                        .flat_map(|(ri, _)| self.run_variants.get(&ri).cloned().unwrap_or_default())
-                        .map(ImportAttrTarget::Def)
-                        .collect();
-                    (variants, Owner::Definition(i))
-                }
+                Mapped::Definition(i) => (self.def_targets(i), Owner::Definition(i)),
                 Mapped::Material(i) => {
                     let dense = self
                         .model
@@ -3986,7 +3985,35 @@ impl Converter {
                 out.push((t, dict.clone()));
             }
         }
+        // The one attribute of Hew's own dictionary the document holds as
+        // an attribute: a definition's mark as a linked set.
+        if self.hew.written_by_hew {
+            for i in 0..self.model.definitions.len() {
+                if self.dicts.linked(Owner::Definition(i)) {
+                    let mark = BTreeMap::from([(
+                        kernel::LINKED_ATTR_KEY.to_string(),
+                        kernel::AttrValue::Bool(true),
+                    )]);
+                    let dict = AttrDict::from([(kernel::HEW_ATTR_NS.to_string(), mark)]);
+                    out.extend(self.def_targets(i).into_iter().map(|t| (t, dict.clone())));
+                }
+            }
+        }
         out
+    }
+
+    /// The definitions the document gets for file definition `i`: each of
+    /// its material variants.
+    fn def_targets(&self, i: usize) -> Vec<ImportAttrTarget> {
+        let map = self.model.definitions.get(i).and_then(|d| d.map_index);
+        self.model
+            .geometry
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| map.is_some() && r.def_index == map)
+            .flat_map(|(ri, _)| self.run_variants.get(&ri).cloned().unwrap_or_default())
+            .map(ImportAttrTarget::Def)
+            .collect()
     }
 
     /// Tag paths for an entity on `slot`: the layer name as a single-segment

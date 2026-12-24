@@ -603,13 +603,28 @@ fn current_uid() -> u32 {
     use std::sync::OnceLock;
     static UID: OnceLock<u32> = OnceLock::new();
     *UID.get_or_init(|| {
-        let probe = std::env::temp_dir().join(format!("hew-uid-probe-{}", std::process::id()));
-        let uid = std::fs::File::create(&probe)
-            .and_then(|_| std::fs::metadata(&probe))
-            .map(|m| m.uid())
-            .unwrap_or(0);
-        let _ = std::fs::remove_file(&probe);
-        uid
+        let mut name = format!("hew-uid-probe-{}", std::process::id());
+        for attempt in 0..8 {
+            let probe = std::env::temp_dir().join(&name);
+            // `create_new`: a file or link already at this guessable name
+            // is neither written through nor trusted for its owner.
+            match std::fs::File::create_new(&probe) {
+                Ok(file) => {
+                    let uid = file.metadata().map(|m| m.uid()).unwrap_or(0);
+                    let _ = std::fs::remove_file(&probe);
+                    return uid;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let nanos = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    name = format!("hew-uid-probe-{}-{attempt}-{nanos}", std::process::id());
+                }
+                Err(_) => break,
+            }
+        }
+        0
     })
 }
 

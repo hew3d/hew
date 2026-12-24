@@ -30,21 +30,10 @@ pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     )
 }
 
-/// The view-plane basis `hlr::Frame` and the app's `viewPlaneBasis` use.
+/// The view-plane basis `(right, up)` a page is laid out in: the line
+/// drawing's own, so the two can never disagree.
 pub fn basis(dir: Vec3, up: Vec3) -> (Vec3, Vec3) {
-    let mut right = cross(dir, up);
-    if right.length() < 1e-9 {
-        // Same degenerate rule as hlr::Frame / the app's print pass.
-        let seed = if dir.x.abs() < 0.9 {
-            Vec3::new(1.0, 0.0, 0.0)
-        } else {
-            Vec3::new(0.0, 1.0, 0.0)
-        };
-        right = seed - dir * dot(seed, dir);
-    }
-    let right = right * (1.0 / right.length());
-    let upv = cross(right, dir);
-    (right, upv)
+    hlr::view_basis(dir, up)
 }
 
 pub fn resolve_view(

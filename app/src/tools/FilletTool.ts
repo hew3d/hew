@@ -95,9 +95,16 @@ export class FilletTool implements Tool {
   }
 
   /** Cursor-side words for what the preview now up removes or converts
-   *  (Tool.hoverHint): informational, never the blocked state. */
+   *  (Tool.hoverHint), or why the pick under or in hand cannot be blended. */
   hoverHint(): string | null {
-    return this.c.effectsHint()
+    // A placement the kernel will not blend through says so beside the
+    // cursor, before the click as after it.
+    const s = this.c.stage
+    const h = this.c.hover
+    const blocked = this.c.placementBlock(
+      s.kind === 'armed' ? s.targets : s.kind === 'edit' ? [s] : h.kind === 'edge' || h.kind === 'face' || h.kind === 'blend' ? [h] : [],
+    )
+    return blocked?.reason ?? this.c.effectsHint()
   }
 
   statusHint(): string {
@@ -115,6 +122,8 @@ export class FilletTool implements Tool {
       return `Drag the handle or type ${size}. Click the handle or press Enter to finish.`
     }
     if (s.kind === 'edit') {
+      const blocked = this.c.placementBlock([s])
+      if (blocked !== null) return blocked.reason
       if (s.grab) return 'Move to resize it, then let go. Or type a size.'
       return 'Drag the handle or type a size. Click to finish. Delete removes the fillet.'
     }
@@ -133,6 +142,8 @@ export class FilletTool implements Tool {
     // whether or not the last fillet is still retypeable.
     // Only a click or Delete checks whether a later edit changed it.
     if (this.c.hover.kind === 'blend') {
+      const blocked = this.c.placementBlock([this.c.hover])
+      if (blocked !== null) return blocked.reason
       return this.c.blendKnownChanged(this.c.hover.object, this.c.hover.blendId)
         ? BLEND_CHANGED_HINT
         : 'Click to resize this fillet. Delete to remove it.'

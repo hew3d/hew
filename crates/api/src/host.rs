@@ -270,8 +270,12 @@ pub struct PrintPdfResult {
 }
 
 /// One kind of trouble in a printed PDF, with the strings it concerns.
-/// `code` today is `pdf_text_not_drawn`: the strings have a character no
-/// embedded font draws, so the PDF shows empty boxes for them.
+/// `pdf_text_not_drawn`: the strings have a character no embedded font
+/// draws, so the PDF shows empty boxes for them.
+/// `pdf_annotations_not_drawn`: the strings name the dimensions and leader
+/// texts the PDF leaves out.
+/// `pdf_dpi_reduced`: the sheet is too large for the usual resolution, and
+/// the string is the dpi the shaded pages are drawn at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrintPdfWarning {
     pub code: String,

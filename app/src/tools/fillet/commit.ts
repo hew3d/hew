@@ -41,6 +41,11 @@ export class CommitStage {
   commitArmed(amount: Amount): void {
     const s = this.c.stage
     if (s.kind !== 'armed') return
+    // Blocked: nothing commits, and the preview keeps saying why.
+    if (this.c.placementBlock(s.targets) !== null) {
+      this.c.preview.drawArmedPreview(true)
+      return
+    }
     const finishedBefore = this.c.finishedAt
     this.c.finishedAt = this.c.screen
     const set = gripsAsSet(s)

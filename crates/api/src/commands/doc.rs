@@ -814,7 +814,7 @@ fn part_view_camera(
         StandardView::Left => ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
         StandardView::Right => ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
         StandardView::Top => ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
-        StandardView::Bottom => ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+        StandardView::Bottom => ([0.0, 0.0, -1.0], [0.0, -1.0, 0.0]),
     };
     let map = |v: [f64; 3]| frame.x * v[0] + frame.y * v[1] + frame.z * v[2];
     let e = frame.extents;

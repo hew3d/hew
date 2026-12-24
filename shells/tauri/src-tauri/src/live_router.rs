@@ -1762,17 +1762,31 @@ fn cmd_save(
     if let Some(c) = compat {
         op["compat"] = json!(c);
     }
-    if let Err(e) = run_op(app, &label, "save", op_args(op, &label, &mut carried)) {
-        if let Some(r) = generation_refusal(&e) {
-            return Err(r);
+    match run_op(app, &label, "save", op_args(op, &label, &mut carried)) {
+        Ok(reply) => Ok(save_result(&reply)),
+        Err(e) => {
+            if let Some(r) = generation_refusal(&e) {
+                return Err(r);
+            }
+            Err(Refused {
+                name: save_refusal_name(&e.refusal),
+                explanation: e.message,
+                detail: json!({ "document": entry }),
+            })
         }
-        return Err(Refused {
-            name: save_refusal_name(&e.refusal),
-            explanation: e.message,
-            detail: json!({ "document": entry }),
-        });
     }
-    Ok(json!({}))
+}
+
+/// `hew.doc.save`'s result from a window's op reply: what a SketchUp file
+/// could not hold and what its version left out, when the window sent them.
+fn save_result(reply: &Value) -> Value {
+    let mut out = json!({});
+    for key in ["simplified", "writer_notes"] {
+        if let Some(v) = reply.get(key) {
+            out[key] = v.clone();
+        }
+    }
+    out
 }
 
 /// `hew.doc.revert` in the desktop app: the window re-reads its own file
@@ -2401,6 +2415,15 @@ mod tests {
         assert_eq!(
             attach_load_notes(Ok(answered), Some(&kept)),
             json!({"groups_untangled": 2, "items_in_two_groups": 0})
+        );
+    }
+
+    #[test]
+    fn save_result_carries_what_the_window_said_the_file_could_not_hold() {
+        assert_eq!(save_result(&json!({"ok": true})), json!({}));
+        assert_eq!(
+            save_result(&json!({"ok": true, "simplified": ["a"], "writer_notes": []})),
+            json!({"simplified": ["a"], "writer_notes": []})
         );
     }
 

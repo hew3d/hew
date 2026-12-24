@@ -3612,6 +3612,10 @@ msgstr "Hilfslinie konnte nicht erstellt werden: {raw}"
 msgid "Couldn't create radial dimension: {reason}"
 msgstr "Radiusabmessung konnte nicht erstellt werden: {reason}"
 
+#: src/panels/LibraryDialog.tsx
+msgid "Couldn't delete the item: {errorText}"
+msgstr "Element konnte nicht gelöscht werden: {errorText}"
+
 #: src/kernelErrorCopy/blend.ts
 msgid "Couldn't draw the preview picture. Try again."
 msgstr "Das Vorschaubild konnte nicht gezeichnet werden. Versuchen Sie es erneut."
@@ -5635,6 +5639,10 @@ msgstr "Hilfspunkt"
 #: src/panels/PrintDialog.tsx
 msgid "Guides"
 msgstr "Hilfslinien"
+
+#: src/print/usePrintController.ts
+msgid "Guides are not drawn in line art."
+msgstr "Hilfslinien werden in der Strichzeichnung nicht gezeichnet."
 
 #: src/tools/FlipTool.ts
 msgid "Guides can't be flipped on their own. Select an object or a drawing with them."

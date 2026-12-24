@@ -20,6 +20,7 @@ pub mod texture;
 
 pub use texture::{Image, TextureSet};
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kernel::{Point3, Transform, Vec3};
@@ -106,7 +107,7 @@ impl Camera {
             StandardView::Left => (Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
             StandardView::Right => (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
             StandardView::Top => (Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 0.0)),
-            StandardView::Bottom => (Vec3::new(0.0, 0.0, -1.0), Vec3::new(0.0, 1.0, 0.0)),
+            StandardView::Bottom => (Vec3::new(0.0, 0.0, -1.0), Vec3::new(0.0, -1.0, 0.0)),
         };
         let dirn = dir.normalized().expect("standard view dirs are non-zero");
         Camera {
@@ -158,7 +159,10 @@ pub struct Rendered {
     pub height: u32,
     /// RGBA8, row-major, top row first.
     pub rgba: Vec<u8>,
-    /// Per-pixel index into `id_palette_sids`; 0 = background.
+    /// Per-pixel index into `id_palette_sids`; 0 = background. A pixel that
+    /// shows an edge line reports the edge's item, also where the line lies
+    /// over another item's face. Where two edge lines lie at exactly the
+    /// same depth, the later item's.
     pub ids: Vec<u16>,
     /// `id_palette_sids[index - 1]` is the stable id under that pixel.
     pub id_palette_sids: Vec<u64>,
@@ -258,8 +262,53 @@ const EDGE_DEPTH_BIAS: f32 = 2e-3;
 const BACK_DEPTH_BIAS: f32 = 1e-5;
 
 /// Perspective near plane, metres from the eye: geometry nearer than this is
-/// cut away (and a triangle straddling it is clipped to it).
+/// cut away (and a triangle straddling it is clipped to it). Content smaller
+/// than [`SMALL_CONTENT`] can have a nearer one (see [`near_plane`]), so a
+/// view fitted to a part a few millimetres across still shows it.
 const NEAR_PLANE: f64 = 0.01;
+/// Content with a bounding-box diagonal under this, in metres, is small.
+/// Larger content always clips at [`NEAR_PLANE`]: a vertex clipped much
+/// nearer than its distance from the view axis projects so far off the image
+/// that `f32` screen coordinates lose whole pixels.
+const SMALL_CONTENT: f64 = 2.0;
+/// Small content's near plane as a fraction of the eye-target distance. The
+/// fraction is `hlr::NEAR_REL`'s; hlr applies it at every size, with no
+/// [`NEAR_PLANE`] cap, so the two do not clip alike.
+const NEAR_REL: f64 = 1e-3;
+/// Small content's near plane is never under this fraction of its diagonal,
+/// however close the eye is to its target.
+const NEAR_SIZE_REL: f64 = 5e-4;
+
+/// The near plane for a view of `items`.
+fn near_plane(camera: &Camera, items: &[RenderItem]) -> f64 {
+    let by_distance = (camera.target - camera.eye).length() * NEAR_REL;
+    if by_distance >= NEAR_PLANE {
+        return NEAR_PLANE;
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for item in items {
+        let mesh = item.mesh;
+        for c in
+            (mesh.positions.as_chunks::<3>().0.iter()).chain(mesh.edge_positions.as_chunks::<3>().0)
+        {
+            let p = item
+                .pose
+                .apply_point(Point3::new(c[0] as f64, c[1] as f64, c[2] as f64));
+            for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+                lo[k] = lo[k].min(v);
+                hi[k] = hi[k].max(v);
+            }
+        }
+    }
+    let size = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).length();
+    // Nothing drawn, or a single point, has no size to scale by.
+    if size > 0.0 && size < SMALL_CONTENT {
+        by_distance.max(size * NEAR_SIZE_REL).min(NEAR_PLANE)
+    } else {
+        NEAR_PLANE
+    }
+}
 
 /// A vertex lies ON the section plane when its distance from it is within
 /// this fraction of the scene's largest absolute coordinate. Copied from
@@ -279,6 +328,35 @@ struct Frame {
     /// A point within this distance of the section plane counts as on it
     /// (kept); see [`SECTION_TOL_REL`].
     section_tol: f64,
+    /// Perspective near plane, camera-space z (see [`NEAR_PLANE`]).
+    near: f64,
+}
+
+/// `(right, up)` of a view along the unit vector `f`: the rule of
+/// `hlr::view_basis` (softrender does not depend on hlr). An `up` that names
+/// no direction across the view takes world +X as "right" (else +Y when the
+/// view runs along X), orthogonalized against `f`.
+fn view_basis(f: Vec3, up: Vec3) -> (Vec3, Vec3) {
+    let longest = up.x.abs().max(up.y.abs()).max(up.z.abs());
+    let up = if longest > 0.0 && longest.is_finite() {
+        Vec3::new(up.x / longest, up.y / longest, up.z / longest)
+    } else {
+        up
+    };
+    let cross = f.cross(up);
+    let across = (cross.length() >= 1e-9)
+        .then(|| cross.normalized().ok())
+        .flatten();
+    let r = across.unwrap_or_else(|| {
+        let seed = if f.x.abs() < 0.9 {
+            Vec3::new(1.0, 0.0, 0.0)
+        } else {
+            Vec3::new(0.0, 1.0, 0.0)
+        };
+        let right = seed - f * seed.dot(f);
+        right * (1.0 / right.length())
+    });
+    (r, r.cross(f))
 }
 
 impl Frame {
@@ -286,12 +364,7 @@ impl Frame {
         let f = (camera.target - camera.eye)
             .normalized()
             .unwrap_or(Vec3::new(0.0, -1.0, 0.0));
-        let up0 = camera.up;
-        let r = f
-            .cross(up0)
-            .normalized()
-            .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-        let u = r.cross(f);
+        let (r, u) = view_basis(f, camera.up);
         let e = camera.eye.to_vec();
         // Camera space: x right, y up, z forward (into the scene).
         let view = [
@@ -321,6 +394,7 @@ impl Frame {
             focal,
             section: None,
             section_tol: 0.0,
+            near: NEAR_PLANE,
         }
     }
 
@@ -432,7 +506,7 @@ impl Frame {
     fn screen(&self, c: [f64; 3]) -> (f32, f32, f32) {
         let (sx, sy) = match self.proj {
             Projection::Perspective { .. } => {
-                let z = c[2].max(NEAR_PLANE);
+                let z = c[2].max(self.near);
                 (c[0] / z * self.focal, c[1] / z * self.focal)
             }
             Projection::Parallel { .. } => (c[0] * self.focal, c[1] * self.focal),
@@ -445,26 +519,25 @@ impl Frame {
     }
 
     /// The part of a camera-space triangle in front of the near plane, as
-    /// 0, 1 or 2 triangles (Sutherland–Hodgman against `z >= NEAR_PLANE`,
+    /// 0, 1 or 2 triangles (Sutherland–Hodgman against `z >= self.near`,
     /// then a fan). A triangle with a vertex behind the eye — a long
     /// ceiling sheet in a close view — is CUT at the plane, not dropped:
     /// dropping it made whatever lay behind it show through. Parallel
     /// projection has no behind-the-eye, so nothing is clipped there.
     fn clip_triangle(&self, tri: [[f64; 5]; 3]) -> Vec<[[f64; 5]; 3]> {
-        if matches!(self.proj, Projection::Parallel { .. })
-            || tri.iter().all(|v| v[2] >= NEAR_PLANE)
+        if matches!(self.proj, Projection::Parallel { .. }) || tri.iter().all(|v| v[2] >= self.near)
         {
             return vec![tri];
         }
         let mut poly: Vec<[f64; 5]> = Vec::with_capacity(4);
         for i in 0..3 {
             let (cur, next) = (tri[i], tri[(i + 1) % 3]);
-            let (cur_in, next_in) = (cur[2] >= NEAR_PLANE, next[2] >= NEAR_PLANE);
+            let (cur_in, next_in) = (cur[2] >= self.near, next[2] >= self.near);
             if cur_in {
                 poly.push(cur);
             }
             if cur_in != next_in {
-                poly.push(lerp_to_plane(cur, next));
+                poly.push(lerp_to_plane(cur, next, self.near));
             }
         }
         match poly.len() {
@@ -479,25 +552,25 @@ impl Frame {
         if matches!(self.proj, Projection::Parallel { .. }) {
             return Some((a, b));
         }
-        match (a[2] >= NEAR_PLANE, b[2] >= NEAR_PLANE) {
+        match (a[2] >= self.near, b[2] >= self.near) {
             (true, true) => Some((a, b)),
-            (true, false) => Some((a, lerp_to_plane(a, b))),
-            (false, true) => Some((lerp_to_plane(a, b), b)),
+            (true, false) => Some((a, lerp_to_plane(a, b, self.near))),
+            (false, true) => Some((lerp_to_plane(a, b, self.near), b)),
             (false, false) => None,
         }
     }
 }
 
-/// Where the segment `a → b` crosses `z = NEAR_PLANE`.
+/// Where the segment `a → b` crosses `z = near`.
 /// Every extra component (the UV a clipped triangle carries) is
 /// interpolated along with the position.
-fn lerp_to_plane<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
-    let t = (NEAR_PLANE - a[2]) / (b[2] - a[2]);
+fn lerp_to_plane<const N: usize>(a: [f64; N], b: [f64; N], near: f64) -> [f64; N] {
+    let t = (near - a[2]) / (b[2] - a[2]);
     let mut out = a;
     for i in 0..N {
         out[i] = a[i] + (b[i] - a[i]) * t;
     }
-    out[2] = NEAR_PLANE;
+    out[2] = near;
     out
 }
 
@@ -572,7 +645,8 @@ pub fn render_section(
     } else {
         0.0
     };
-    let frame = Frame::new(camera, width, height).with_section(section, scene_scale);
+    let mut frame = Frame::new(camera, width, height).with_section(section, scene_scale);
+    frame.near = near_plane(camera, items);
 
     for item in items {
         palette.push(item.sid);
@@ -742,7 +816,7 @@ pub fn render_section(
                 .clip_segment(c0, c1)
                 .and_then(|(a, b)| frame.clip_segment_section(a, b));
             if let Some((c0, c1)) = cut {
-                draw_line(
+                draw_edge(
                     frame.screen(c0),
                     frame.screen(c1),
                     perspective,
@@ -750,6 +824,8 @@ pub fn render_section(
                     height,
                     &mut rgba,
                     &mut depth,
+                    &mut ids,
+                    id_index,
                 );
             }
         }
@@ -910,6 +986,8 @@ fn visible_span(
     (t0 <= t1).then_some((t0, t1))
 }
 
+/// [`draw_edge`] over a picture with no id-buffer.
+#[cfg(test)]
 fn draw_line(
     a: (f32, f32, f32),
     b: (f32, f32, f32),
@@ -918,6 +996,22 @@ fn draw_line(
     height: u32,
     rgba: &mut [u8],
     depth: &mut [f32],
+) {
+    let mut ids = vec![1; depth.len()];
+    draw_edge(a, b, perspective, width, height, rgba, depth, &mut ids, 1);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_edge(
+    a: (f32, f32, f32),
+    b: (f32, f32, f32),
+    perspective: bool,
+    width: u32,
+    height: u32,
+    rgba: &mut [u8],
+    depth: &mut [f32],
+    ids: &mut [u16],
+    id_index: u16,
 ) {
     let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.0) as usize;
     // Visit only the steps whose point can land on the image. A segment
@@ -955,6 +1049,10 @@ fn draw_line(
         if z <= depth[idx] {
             depth[idx] = z;
             rgba[idx * 4..idx * 4 + 4].copy_from_slice(&EDGE_COLOR);
+            // The line is what shows here, so the pixel is its item's. A
+            // face nearer than the line fails the depth test above, or
+            // overwrites both when it is drawn later.
+            ids[idx] = id_index;
         }
     }
 }
@@ -1059,23 +1157,93 @@ pub fn document_items(doc: &kernel::Document) -> Vec<DocumentItem> {
 /// not applied on top (build it with [`HiddenLeaves::of_document`] for the
 /// live view).
 pub fn document_items_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> Vec<DocumentItem> {
-    let mut items: Vec<DocumentItem> = Vec::new();
+    let mut items = document_geometry_hiding(doc, hidden);
+    attach_textures(doc, &mut items);
+    items
+}
+
+/// [`document_items_hiding`] without decoding any texture, for callers that
+/// never sample one (line drawings, ghost meshes).
+pub fn document_geometry_hiding(
+    doc: &kernel::Document,
+    hidden: &HiddenLeaves,
+) -> Vec<DocumentItem> {
+    let mut items = Vec::new();
+    document_placements(doc, hidden, &mut |p| items.extend(p.item(doc)));
+    items
+}
+
+/// Whether [`document_items_hiding`] would give more than `limit` items,
+/// found without building them.
+pub fn document_items_exceed(doc: &kernel::Document, hidden: &HiddenLeaves, limit: usize) -> bool {
+    let mut count = 0usize;
+    document_placements(doc, hidden, &mut |_| count += 1);
+    if count <= limit {
+        return false;
+    }
+    // An object that fails to tessellate gives no item: count again, trying
+    // each object once.
+    let mut draws = BTreeMap::new();
+    let mut drawn = 0usize;
+    document_placements(doc, hidden, &mut |p| {
+        drawn += usize::from(p.draws(doc, &mut draws));
+    });
+    drawn > limit
+}
+
+/// One leaf placement a render draws, before it is tessellated.
+struct Placement {
+    object: kernel::ObjectId,
+    pose: Transform,
+    sid: u64,
+    /// The material the placements pass down; `None` for a world object.
+    inherited: Option<kernel::FaceMaterial>,
+}
+
+impl Placement {
+    fn mesh(&self, doc: &kernel::Document) -> Option<tessellate::RenderMesh> {
+        let obj = doc.object(self.object)?;
+        match self.inherited {
+            Some(inherited) => tessellate::render_mesh_with(doc, self.object, obj, inherited).ok(),
+            None => tessellate::render_mesh(doc, self.object, obj).ok(),
+        }
+    }
+
+    /// The placement's item, or `None` when it fails to tessellate.
+    fn item(&self, doc: &kernel::Document) -> Option<DocumentItem> {
+        Some(DocumentItem {
+            mesh: self.mesh(doc)?,
+            pose: self.pose,
+            sid: self.sid,
+            textures: Arc::default(),
+        })
+    }
+
+    /// Whether [`Placement::item`] gives one, remembered per object.
+    fn draws(&self, doc: &kernel::Document, memo: &mut BTreeMap<kernel::ObjectId, bool>) -> bool {
+        *memo
+            .entry(self.object)
+            .or_insert_with(|| self.mesh(doc).is_some())
+    }
+}
+
+fn document_placements(
+    doc: &kernel::Document,
+    hidden: &HiddenLeaves,
+    visit: &mut dyn FnMut(Placement),
+) {
     for id in doc.visible_object_ids() {
         if hidden.objects.contains(&id) {
             continue;
         }
-        let Some(obj) = doc.object(id) else { continue };
-        let Ok(mesh) = tessellate::render_mesh(doc, id, obj) else {
-            continue;
-        };
         let Some(sid) = doc.sid_of(&kernel::EntityRef::Object(id)) else {
             continue;
         };
-        items.push(DocumentItem {
-            mesh,
+        visit(Placement {
+            object: id,
             pose: Transform::IDENTITY,
             sid,
-            textures: Arc::default(),
+            inherited: None,
         });
     }
     for instance in doc.instance_ids() {
@@ -1108,27 +1276,20 @@ pub fn document_items_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> V
             if !shown || hidden.objects.contains(&member) {
                 continue;
             }
-            let Some(obj) = doc.object(member) else {
-                continue;
-            };
-            let Ok(mesh) = tessellate::render_mesh_with(doc, member, obj, inherited) else {
-                continue;
-            };
-            items.push(DocumentItem {
-                mesh,
+            visit(Placement {
+                object: member,
                 pose: local.then(&pose),
                 sid,
-                textures: Arc::default(),
+                inherited: Some(inherited),
             });
         }
     }
-    attach_textures(doc, &mut items);
-    items
 }
 
 /// Decode each textured material `items` actually draw, once, and share
-/// the set across every item.
-fn attach_textures(doc: &kernel::Document, items: &mut [DocumentItem]) {
+/// the set across every item. For a renderer that samples them, over items
+/// built by [`document_geometry_hiding`].
+pub fn attach_textures(doc: &kernel::Document, items: &mut [DocumentItem]) {
     let used = items
         .iter()
         .flat_map(|it| it.mesh.groups.iter().filter_map(|g| g.material));
@@ -1160,7 +1321,55 @@ pub fn selection_items_hiding(
     roots: &[kernel::RenderRoot],
     hidden: &HiddenLeaves,
 ) -> Result<Vec<DocumentItem>, kernel::DocumentError> {
+    let mut items = selection_geometry_hiding(doc, roots, hidden)?;
+    attach_textures(doc, &mut items);
+    Ok(items)
+}
+
+/// [`selection_items_hiding`] without decoding any texture.
+///
+/// # Errors
+/// As [`selection_items_hiding`].
+pub fn selection_geometry_hiding(
+    doc: &kernel::Document,
+    roots: &[kernel::RenderRoot],
+    hidden: &HiddenLeaves,
+) -> Result<Vec<DocumentItem>, kernel::DocumentError> {
     let mut items = Vec::new();
+    selection_placements(doc, roots, hidden, &mut |p| items.extend(p.item(doc)))?;
+    Ok(items)
+}
+
+/// Whether [`selection_items_hiding`] would give more than `limit` items,
+/// found without building them.
+///
+/// # Errors
+/// As [`selection_items_hiding`].
+pub fn selection_items_exceed(
+    doc: &kernel::Document,
+    roots: &[kernel::RenderRoot],
+    hidden: &HiddenLeaves,
+    limit: usize,
+) -> Result<bool, kernel::DocumentError> {
+    let mut count = 0usize;
+    selection_placements(doc, roots, hidden, &mut |_| count += 1)?;
+    if count <= limit {
+        return Ok(false);
+    }
+    let mut draws = BTreeMap::new();
+    let mut drawn = 0usize;
+    selection_placements(doc, roots, hidden, &mut |p| {
+        drawn += usize::from(p.draws(doc, &mut draws));
+    })?;
+    Ok(drawn > limit)
+}
+
+fn selection_placements(
+    doc: &kernel::Document,
+    roots: &[kernel::RenderRoot],
+    hidden: &HiddenLeaves,
+    visit: &mut dyn FnMut(Placement),
+) -> Result<(), kernel::DocumentError> {
     let mut seen = std::collections::BTreeSet::new();
     for root in roots {
         let marker = match root {
@@ -1179,7 +1388,7 @@ pub fn selection_items_hiding(
                 node_or_ancestor_hidden(doc, kernel::NodeId::Object(object))
                     || path
                         .iter()
-                        .any(|&i| doc.node_user_hidden(kernel::NodeId::Instance(i)))
+                        .any(|&i| node_or_ancestor_hidden(doc, kernel::NodeId::Instance(i)))
             } else {
                 hidden.objects.contains(&object)
                     || path.first().is_some_and(|i| hidden.instances.contains(i))
@@ -1195,23 +1404,15 @@ pub fn selection_items_hiding(
             let Some(sid) = doc.sid_of(&owner) else {
                 continue;
             };
-            let Some(obj) = doc.object(object) else {
-                continue;
-            };
-            let inherited = doc.inherited_material(&path);
-            let Ok(mesh) = tessellate::render_mesh_with(doc, object, obj, inherited) else {
-                continue;
-            };
-            items.push(DocumentItem {
-                mesh,
+            visit(Placement {
+                object,
                 pose,
                 sid,
-                textures: Arc::default(),
+                inherited: Some(doc.inherited_material(&path)),
             });
         }
     }
-    attach_textures(doc, &mut items);
-    Ok(items)
+    Ok(())
 }
 
 /// The world-space bounds of `items`' vertices, or `None` when empty.
@@ -1296,6 +1497,9 @@ pub fn document_bbox_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> (P
 /// background-only image passed off as one) or when the scene exceeds the
 /// renderer's item budget.
 pub fn render_document_thumbnail(doc: &kernel::Document, size: u32) -> Option<Vec<u8>> {
+    if document_items_exceed(doc, &HiddenLeaves::of_document(doc), usize::from(u16::MAX)) {
+        return None;
+    }
     let items = document_items(doc);
     if items.is_empty() {
         return None;

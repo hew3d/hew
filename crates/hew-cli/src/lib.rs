@@ -19,6 +19,7 @@ pub mod mcp;
 #[cfg(hew_preview)]
 pub mod plugin;
 pub mod print;
+mod replace;
 pub mod run;
 pub mod stdout;
 

@@ -112,6 +112,13 @@ export class EditStageOps {
       this.refreshEditMarkers()
       return
     }
+    const blocked = this.c.placementBlock([s])
+    if (blocked !== null) {
+      this.c.preview.clearPreviewDrawing()
+      this.refreshEditMarkers()
+      this.c.showBlocked(s.typed === '' ? formatLength(size) : typedReadout(s.typed), blocked)
+      return
+    }
     const k = 1 / s.frame.scale
     const key = editLimitKey()
     const limit = s.limit !== null && s.limit.key === key ? s.limit : null
@@ -198,6 +205,10 @@ export class EditStageOps {
    *  current size (`8s` on a band: eight facets, nothing else changed). The
    *  note stays up through the commit so the status bar says what happened. */
   refacetEdited(s: EditStage): void {
+    if (this.c.placementBlock([s]) !== null) {
+      this.drawEditPreview()
+      return
+    }
     const json = editProfileJson(s, s.size0, 1)
     if (json === null) {
       this.drawEditPreview()
@@ -232,6 +243,10 @@ export class EditStageOps {
     if (asked === null || isUnchanged(s)) {
       // Nothing changed: the edit closes and the blend stays as it was.
       this.c.commit.clearAfterCommit()
+      return
+    }
+    if (this.c.placementBlock([s]) !== null) {
+      this.drawEditPreview()
       return
     }
     if (!(asked > MIN_FILLET_SIZE)) {
@@ -314,6 +329,11 @@ export class EditStageOps {
   }
 
   removeBlend(object: bigint, frame: Frame, blendId: number): void {
+    const blocked = this.c.placementBlock([{ object, frame }])
+    if (blocked !== null) {
+      this.c.showBlocked('', blocked)
+      return
+    }
     let effects = effectsOf(undefined, undefined, null)
     try {
       const done =
@@ -372,6 +392,11 @@ export class EditStageOps {
   /** Alt on a blend being edited: resize to the other kind at the same size. */
   switchEditedKind(s: EditStage): void {
     const size = editSize(s) ?? s.size0
+    const blocked = this.c.placementBlock([s])
+    if (blocked !== null) {
+      this.c.showBlocked(formatLength(size), blocked)
+      return
+    }
     const toChamfer = s.kindOfBlend !== 'chamfer'
     let effects = effectsOf(undefined, undefined, null)
     // World meters, as the resize takes them through an instance too.

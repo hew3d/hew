@@ -87,6 +87,10 @@ export interface LiveOpOutcome {
    * current file (`Scene.load_notes_json()`), for `hew.doc.open`'s
    * `load_notes`. */
   loadNotes?: { groups_untangled: number; items_in_two_groups: number }
+  /** `save` to a SketchUp file: what the file could not hold exactly, and
+   * what the chosen version left out, for `hew.doc.save`'s result. */
+  simplified?: string[]
+  writer_notes?: string[]
   afterReply?: () => Promise<void>
 }
 

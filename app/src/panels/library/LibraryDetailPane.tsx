@@ -338,14 +338,16 @@ export function LibraryDetailPane({
           <CubeGlyph />
         )}
         {canView3D && view3DButton()}
-        <button
-          type="button"
-          className="hwlib__detail-rerender"
-          onClick={onReRenderThumbnail}
-          aria-label={t`Re-render thumbnail`}
-        >
-          <RerenderGlyph /> <Trans>Re-render</Trans>
-        </button>
+        {!isMaterial && (
+          <button
+            type="button"
+            className="hwlib__detail-rerender"
+            onClick={onReRenderThumbnail}
+            aria-label={t`Re-render thumbnail`}
+          >
+            <RerenderGlyph /> <Trans>Re-render</Trans>
+          </button>
+        )}
       </div>
 
       <textarea

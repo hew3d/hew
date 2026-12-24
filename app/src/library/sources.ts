@@ -1123,13 +1123,17 @@ export function createSources(deps: SourcesDeps): Sources {
     // which takes the source lock. Re-read the entry now and change only the
     // fields a check owns; a source removed meanwhile stays removed.
     if (!got.ok) {
-      await updateEntry(entry.source, (cur) => ({ ...cur, lastCheck: { at, ok: false, code: got.code, ...(got.code === 'http_status' && got.status !== undefined ? { status: got.status } : {}) } }))
+      try {
+        await updateEntry(entry.source, (cur) => ({ ...cur, lastCheck: { at, ok: false, code: got.code, ...(got.code === 'http_status' && got.status !== undefined ? { status: got.status } : {}) } }))
+      } catch {
+        // The fetch failure is the one to report; only its record is lost.
+      }
       return got
     }
     // The index copy, the entry and the sweep are one job on the write path:
     // a removal lands wholly before it (nothing is written) or wholly after
     // it (and deletes what it wrote).
-    const next = await exclusive(async (): Promise<SourceEntry | undefined> => {
+    const job = exclusive(async (): Promise<SourceEntry | undefined> => {
       if ((await getEntry(entry.source)) === undefined) return undefined
       const before = await loadIndex(entry.source)
       await writeCache(await keyFor('idx', entry.source), got.bytes)
@@ -1144,6 +1148,12 @@ export function createSources(deps: SourcesDeps): Sources {
       await sweep(before !== null ? await thumbKeysOf(entry.source, before.index) : new Set())
       return updated
     })
+    let next: SourceEntry | undefined
+    try {
+      next = await job
+    } catch {
+      return fail('write_failed')
+    }
     if (next === undefined) return fail('unknown_source')
     return { ok: true, entry: next, index: got.index, ...(got.commit !== undefined ? { commit: got.commit } : {}) }
   }
@@ -1370,7 +1380,8 @@ export function createSources(deps: SourcesDeps): Sources {
 
   // ---------------------------------------------------------- taking items
 
-  async function takeItem(ctx: Ctx, id: string, lib: LibIndex): Promise<AddItemOk | Failure> {
+  /** `approved` is the person's yes to replacing what they have. */
+  async function takeItem(ctx: Ctx, id: string, lib: LibIndex, approved = false): Promise<AddItemOk | Failure> {
     let item = ctx.index.items.find((i) => i.id === id)
     if (item === undefined) return fail('item_not_found')
     const local = lib.byId.get(id)
@@ -1423,9 +1434,33 @@ export function createSources(deps: SourcesDeps): Sources {
       fetchedAt: nowIso(),
       edited: false,
     }
+    // The download took time, and another file with this id (a duplicate or a
+    // sync conflict copy) may be the one written over. Judge, as they are now,
+    // every file this is about to write over or remove.
+    let current = local?.meta
+    if (local !== undefined) {
+      const editing = await store.editingNames()
+      for (const rec of new Set([local, ...(atPath !== undefined ? [atPath] : [])])) {
+        if (editing.includes(rec.file)) return fail('open_for_editing')
+        let now = rec.meta
+        try {
+          now = await items.readMeta(await store.read(rec.file))
+        } catch {
+          // Gone or unreadable since the scan: the scan's record stands.
+        }
+        if (rec === local) current = now
+        const note = now.remote
+        const mine = note !== undefined && note.source === ctx.entry.source
+        // A yes covers the edits that were there when it was given.
+        const editedUnasked = mine && note.edited === true && !(approved && rec.meta.remote?.edited === true)
+        // A second file that is not this source's copy is the person's own.
+        const ownOther = rec !== local && !mine && !approved
+        if (editedUnasked || ownOther) return fail('needs_confirm', { confirm: 'replace_changes' })
+      }
+    }
     // The user's own filing is kept for an existing item; a first add files
     // under the source's name.
-    const collection = local !== undefined ? local.meta.collection : meta.collection ? `${ctx.entry.name}/${meta.collection}` : ctx.entry.name
+    const collection = current !== undefined ? current.collection : meta.collection ? `${ctx.entry.name}/${meta.collection}` : ctx.entry.name
     let stamped: Uint8Array
     try {
       stamped = await items.stamp(bytes, { remote: note, collection })
@@ -1487,7 +1522,7 @@ export function createSources(deps: SourcesDeps): Sources {
       if ((await store.editingNames()).includes(local.file)) return fail('open_for_editing')
       if (opts.replace !== true) return fail('needs_confirm', { confirm: 'replace_item' })
     }
-    return takeItem(ctx, id, lib)
+    return takeItem(ctx, id, lib, opts.replace === true)
   }
 
   async function updateItem(source: string, id: string, opts: UpdateOptions = {}): Promise<AddItemResult> {
@@ -1506,12 +1541,16 @@ export function createSources(deps: SourcesDeps): Sources {
     if (item === undefined) return fail('not_updatable', { state: 'gone' })
     if (note.sha256 === item.sha256) return fail('not_updatable', { state: 'in_step' })
     if (opts.decision === 'keep') {
-      await updateEntry(ctx.entry.source, (e) => ({ ...e, kept: { ...e.kept, [id]: item.sha256 } }))
+      try {
+        await updateEntry(ctx.entry.source, (e) => ({ ...e, kept: { ...e.kept, [id]: item.sha256 } }))
+      } catch {
+        return fail('write_failed')
+      }
       return { ok: true, kept: true, file: local.file, id, replaced: false, sha256: item.sha256 }
     }
     if ((await store.editingNames()).includes(local.file)) return fail('open_for_editing')
     if (note.edited && opts.decision !== 'replace') return fail('needs_confirm', { confirm: 'replace_changes' })
-    return takeItem(ctx, id, lib)
+    return takeItem(ctx, id, lib, opts.decision === 'replace')
   }
 
   // ----------------------------------------------------------------- runs
@@ -1541,7 +1580,13 @@ export function createSources(deps: SourcesDeps): Sources {
         const free = Math.max(0, space.quota - space.usage)
         if (needed > free) return fail('not_enough_space', { needed, free })
       }
-      if (follow) await updateEntry(entry.source, (e) => ({ ...e, followed: true }))
+      if (follow) {
+        try {
+          await updateEntry(entry.source, (e) => ({ ...e, followed: true }))
+        } catch {
+          return fail('write_failed')
+        }
+      }
 
       const summary: RunSummary = { added: 0, failed: 0, retry: [], failures: [], notTried: [], cancelled: false, stopped: null, profilesSkipped }
       let networkRun = 0
@@ -1595,7 +1640,9 @@ export function createSources(deps: SourcesDeps): Sources {
           continue
         }
         const result: AddItemResult = row.file !== null && editing.has(row.file) ? fail('open_for_editing') : await takeItem(ctx, row.id, lib)
-        rows.push({ id: row.id, result })
+        // Edits found only at write time are reviewed like the others.
+        if (isFailure(result) && result.code === 'needs_confirm') needsReview.push(row.id)
+        else rows.push({ id: row.id, result })
       }
       return { ok: true, rows, needsReview }
     })
@@ -1612,7 +1659,8 @@ export function createSources(deps: SourcesDeps): Sources {
     if (!item.thumbnail) return { ok: true, bytes: null }
     const key = await keyFor('thumb', `${ctx.entry.source}\n${item.thumbnail}`)
     const cached = await readCache(key)
-    if (cached !== null) return { ok: true, bytes: cached }
+    // An empty cache file is a write or a sync cut short: fetch it again.
+    if (cached !== null && cached.length > 0) return { ok: true, bytes: cached }
     const urls = wasm.sourceUrls(ctx.ref, [item.thumbnail], ctx.entry.commit ?? undefined)
     if ('error' in urls) return fail('ref_invalid')
     const got = await fetchRaw(urls.files[0], MAX_THUMB)

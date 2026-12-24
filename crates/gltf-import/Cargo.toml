@@ -11,7 +11,8 @@ mesh-heal.workspace = true
 # heavy `image` pixel decoder). gltf-import is I/O-free and WASM-bound, so it
 # parses in memory (`Gltf::from_slice`), reads vertex data via `utils`, and keeps
 # texture bytes *encoded* (never decoded) — see ARCHITECTURE.md WASM-size note.
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+# `extras` carries the texture tile size Hew's own GLB export records.
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
 
 [dev-dependencies]
 proptest.workspace = true

@@ -3550,6 +3550,10 @@ msgstr "Не удалось создать направляющую: {raw}"
 msgid "Couldn't create radial dimension: {reason}"
 msgstr "Не удалось создать радиальный размер: {reason}"
 
+#: src/panels/LibraryDialog.tsx
+msgid "Couldn't delete the item: {errorText}"
+msgstr "Не удалось удалить элемент: {errorText}"
+
 #: src/kernelErrorCopy/blend.ts
 msgid "Couldn't draw the preview picture. Try again."
 msgstr "Не удалось нарисовать предпросмотр. Повторите попытку."
@@ -5533,6 +5537,10 @@ msgstr "Направляющая точка"
 #: src/panels/PrintDialog.tsx
 msgid "Guides"
 msgstr "Направляющие"
+
+#: src/print/usePrintController.ts
+msgid "Guides are not drawn in line art."
+msgstr "Направляющие не наносятся на контурный рисунок."
 
 #: src/tools/FlipTool.ts
 msgid "Guides can't be flipped on their own. Select an object or a drawing with them."

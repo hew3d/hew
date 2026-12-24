@@ -113,7 +113,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 folder.display()
             ));
         };
-        return check(&folder, &existing);
+        return check(&folder, &existing, &header_for(&opts, Some(&existing))?);
     }
     let header = header_for(&opts, existing.as_ref())?;
     write_index(&folder, header, existing.as_ref())
@@ -416,11 +416,13 @@ fn write_index(
     }
     for (rel, png) in &thumbnails {
         let path = folder.join(rel);
-        std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::replace::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    remove_stray_thumbnails(&thumb_dir, &thumbnails);
     let path = folder.join(INDEX_FILE);
-    std::fs::write(&path, json).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::replace::write(&path, json.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // Last, because the index just replaced still named them.
+    remove_stray_thumbnails(&thumb_dir, &thumbnails);
     for w in warnings {
         eprintln!("{w}");
     }
@@ -472,11 +474,24 @@ fn remove_stray_thumbnails(dir: &Path, kept: &[(String, Vec<u8>)]) {
     }
 }
 
-/// `--check`: compares the folder with the index, writes nothing.
-fn check(folder: &Path, index: &SourceIndex) -> Result<(), String> {
+/// `--check`: compares the folder, and any header value given on the command
+/// line (`header`), with the index; writes nothing.
+fn check(folder: &Path, index: &SourceIndex, header: &IndexHeader) -> Result<(), String> {
     let mut warnings = Vec::new();
     let items = read_items(folder, &mut warnings)?;
     let mut problems = Vec::new();
+    for (flag, differs) in [
+        ("--name", header.name != index.name),
+        ("--description", header.description != index.description),
+        ("--author", header.author != index.author),
+        ("--homepage", header.homepage != index.homepage),
+        ("--license", header.license != index.license),
+        ("--license-url", header.license_url != index.license_url),
+    ] {
+        if differs {
+            problems.push(format!("changed: {flag} differs from {INDEX_FILE}"));
+        }
+    }
     let on_disk: BTreeSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
     for entry in &index.items {
         if !on_disk.contains(entry.path.as_str()) {

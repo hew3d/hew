@@ -46,7 +46,7 @@ export interface LibraryStore {
    * real path (the web store, or any failure resolving it) — the Library ▸
    * Open as Document flow's non-pristine-window case needs a real path to
    * hand `open_in_new_window` (see `App.tsx`'s `onOpenAsDocument`). */
-  itemPath(fileName: string): Promise<string | null>
+  itemPath(fileName: string, opts?: { edit?: boolean }): Promise<string | null>
   /** Desktop: the library-relative name of `path` when it is an item inside
    * the Library folder, else null (the web store never has one). */
   nameForPath(path: string): Promise<string | null>
@@ -159,7 +159,7 @@ function makeWebFacade(): LibraryStore {
     readThumbnail: (k) => load().then((b) => b.readThumbnail(k)),
     writeThumbnail: (k, png) => load().then((b) => b.writeThumbnail(k, png)),
     reveal: (f) => load().then((b) => b.reveal(f)),
-    itemPath: (f) => load().then((b) => b.itemPath(f)),
+    itemPath: (f, o) => load().then((b) => b.itemPath(f, o)),
     nameForPath: (p) => load().then((b) => b.nameForPath(p)),
     capabilities: () => ({
       canReveal: false,
@@ -229,7 +229,7 @@ export function libraryStore(): LibraryStore {
     readThumbnail: (k) => load().then((b) => b.readThumbnail(k)),
     writeThumbnail: (k, png) => load().then((b) => b.writeThumbnail(k, png)),
     reveal: (f) => load().then((b) => b.reveal(f)),
-    itemPath: (f) => load().then((b) => b.itemPath(f)),
+    itemPath: (f, o) => load().then((b) => b.itemPath(f, o)),
     nameForPath: (p) => load().then((b) => b.nameForPath(p)),
     readSources: () => load().then((b) => b.readSources()),
     writeSources: (s, e) => load().then((b) => b.writeSources(s, e)),

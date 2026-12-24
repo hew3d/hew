@@ -63,6 +63,7 @@ struct Ctx<'a> {
     unbacked: &'a Unbacked,
     /// glTF material index → dense (deduped) kernel material index.
     mat_remap: &'a [u32],
+    v_origin: VOrigin,
     mesh_to_def: &'a HashMap<usize, usize>,
     /// glTF mesh index → how many node references the scene holds to it.
     refcount: &'a HashMap<usize, usize>,
@@ -77,6 +78,7 @@ pub fn build_scene(
 ) -> Result<(ImportScene, Vec<String>, Vec<String>), GltfError> {
     let mat_table = material::build(gltf, buffers);
     let world_tf = mesh_heal::y_up_to_z_up();
+    let v_origin = VOrigin::of(gltf);
     let mut warnings = SplitWarnings::default();
     let unbacked = Unbacked::for_file(buffers);
 
@@ -97,7 +99,7 @@ pub fn build_scene(
         if refcount.get(&mesh.index()).copied().unwrap_or(0) < 2 {
             continue;
         }
-        let raw = extract_raw_mesh(&mesh, buffers, &unbacked, &mat_table.remap);
+        let raw = extract_raw_mesh(&mesh, buffers, &unbacked, &mat_table.remap, v_origin);
         warnings.note_raw_losses(mesh.index(), &mesh_name(&mesh), &raw);
         // Definition geometry stays mesh-local (IDENTITY bake); the per-instance
         // pose carries the node world transform + Y-up→Z-up. A non-manifold
@@ -121,6 +123,7 @@ pub fn build_scene(
         buffers,
         unbacked: &unbacked,
         mat_remap: &mat_table.remap,
+        v_origin,
         mesh_to_def: &mesh_to_def,
         refcount: &refcount,
         world_tf,
@@ -303,7 +306,13 @@ impl Ctx<'_> {
                     material: None,
                 })
             } else {
-                let raw = extract_raw_mesh(&mesh, self.buffers, self.unbacked, self.mat_remap);
+                let raw = extract_raw_mesh(
+                    &mesh,
+                    self.buffers,
+                    self.unbacked,
+                    self.mat_remap,
+                    self.v_origin,
+                );
                 warnings.note_raw_losses(mesh.index(), &mesh_name(&mesh), &raw);
                 let name = node_name(node).unwrap_or_else(|| mesh_name(&mesh));
                 let mut recipes = build_recipes(
@@ -830,6 +839,44 @@ fn gltf_weld_tol(positions: &[Point3], faces: &[Vec<usize>], bake: &Transform) -
         .max(1e-7)
 }
 
+/// Which edge of the image a file's texture `v` is measured from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VOrigin {
+    /// Down from the top edge, as glTF 2.0 §3.8.3 has it.
+    Top,
+    /// Up from the bottom edge, which is Hew's own convention.
+    Bottom,
+}
+
+impl VOrigin {
+    /// `Bottom` only for a file from a Hew release that wrote its own `v`
+    /// unconverted. Those releases gave `asset.generator` as exactly
+    /// `Hew <version>`; the writer that follows glTF always adds a note after
+    /// the version (`GLB_UV_NOTE` in `crates/mesh-export`). The mark is in the
+    /// generator, not in `extras`, so a tool that drops extras cannot make a
+    /// current file look like an old one.
+    fn of(gltf: &Gltf) -> Self {
+        let generator = gltf.document.as_json().asset.generator.as_deref();
+        match generator.and_then(|g| g.strip_prefix("Hew ")) {
+            Some(version)
+                if version.starts_with(|c: char| c.is_ascii_digit())
+                    && !version.contains(char::is_whitespace) =>
+            {
+                Self::Bottom
+            }
+            _ => Self::Top,
+        }
+    }
+
+    /// A file's `v` in Hew's convention.
+    fn to_hew(self, v: f64) -> f64 {
+        match self {
+            Self::Top => 1.0 - v,
+            Self::Bottom => v,
+        }
+    }
+}
+
 /// Merge every surface primitive (triangles, strips and fans) of a glTF mesh
 /// into one raw position/face list.
 fn extract_raw_mesh(
@@ -837,6 +884,7 @@ fn extract_raw_mesh(
     buffers: &[Option<Vec<u8>>],
     unbacked: &Unbacked,
     mat_remap: &[u32],
+    v_origin: VOrigin,
 ) -> RawMesh {
     let mut rm = RawMesh::default();
     for prim in mesh.primitives() {
@@ -898,7 +946,7 @@ fn extract_raw_mesh(
                 }
                 _ => reader.read_tex_coords(0).map(|tc| {
                     tc.into_f32()
-                        .map(|[u, v]| [u as f64, v as f64])
+                        .map(|[u, v]| [u as f64, v_origin.to_hew(v as f64)])
                         .collect::<Vec<_>>()
                 }),
             };

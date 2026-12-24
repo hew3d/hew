@@ -23,10 +23,15 @@ impl Category {
     }
 }
 
+/// True for `C:…`, which Windows joins as a path on another drive.
+fn has_drive_prefix(segment: &str) -> bool {
+    matches!(segment.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic())
+}
+
 /// Rejects a name that could escape the library folder (path separators
-/// beyond one, `..`) or that isn't a Hew document. A valid name is 1 or 2
-/// `/`-separated segments: each segment non-empty, with no `\`, no `..`, no
-/// `:`, and no leading `.`; the last segment must end `.hew`; a two-segment
+/// beyond one, a `..` segment) or that isn't a Hew document. A valid name is 1 or 2
+/// `/`-separated segments: each segment non-empty, with no `\`, no drive
+/// prefix (no `:` at all on Windows), and no leading `.`; the last segment must end `.hew`; a two-segment
 /// name's first segment must be exactly one of [`CATEGORY_DIRS`]. Identical
 /// to `valid_library_item_name`, formerly in
 /// `shells/tauri/src-tauri/src/main.rs` (deleted in the same change that
@@ -40,8 +45,10 @@ pub fn valid_item_name(name: &str) -> bool {
     for segment in &segments {
         if segment.is_empty()
             || segment.contains('\\')
-            || segment.contains("..")
-            || segment.contains(':')
+            || has_drive_prefix(segment)
+            // Windows also reads any other `:` as a stream name.
+            || (cfg!(windows) && segment.contains(':'))
+            // Covers `.` and `..`, the only segments that climb.
             || segment.starts_with('.')
         {
             return false;
@@ -79,13 +86,22 @@ pub fn valid_source_cache_key(key: &str) -> bool {
         && !matches!(bytes[0], b'-' | b'_')
 }
 
+/// Longest slug in a file name. A file name holds 255 bytes, and the suffix,
+/// `.hew` and the writer's temp extension need the rest.
+const MAX_SLUG_BYTES: usize = 200;
+
 /// Slugify `name`, append a 6-hex-char suffix from `id`, and prefix with
 /// `category`'s subfolder. Pure — no I/O, no randomness of its own (the
 /// suffix comes entirely from the caller's `id`), so the same `(name, id,
 /// category)` triple always names the same file. Identical to
 /// `itemFileName` in `app/src/library/fileNaming.ts`.
 pub fn item_file_name(name: &str, id: &str, category: Category) -> String {
-    let slug = slugify(name);
+    let mut slug = slugify(name);
+    // The slug is ASCII, so this cuts between characters.
+    slug.truncate(MAX_SLUG_BYTES);
+    while slug.ends_with('-') {
+        slug.pop();
+    }
     let base = if slug.is_empty() { "item" } else { &slug };
     let hex: String = id
         .chars()
@@ -193,6 +209,15 @@ mod tests {
         assert!(!valid_thumb_key("DEADBEEF"));
         assert!(!valid_thumb_key("not-hex!!"));
         assert!(!valid_thumb_key(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn a_long_name_is_cut_to_fit_a_file_name() {
+        let long = format!("{} b", "a".repeat(199));
+        assert_eq!(
+            item_file_name(&long, "0f3a9c00", Category::Component),
+            format!("Components/{}-0f3a9c.hew", "a".repeat(199)),
+        );
     }
 
     #[test]

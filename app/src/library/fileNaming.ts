@@ -25,6 +25,11 @@ const CATEGORY_DIR: Record<LibraryCategory, string> = {
 }
 /* oxlint-enable lingui/no-unlocalized-strings */
 
+/** Longest slug in a file name. A file name holds 255 bytes, and the suffix,
+ * `.hew` and the writer's temp extension need the rest (the Rust
+ * `MAX_SLUG_BYTES`). */
+const MAX_SLUG_BYTES = 200
+
 /** Slugify `name`, append a 6-hex-char suffix from `id`, and prefix with
  * `category`'s subfolder. Pure — no I/O, no randomness of its own (the
  * suffix comes entirely from the caller's id), so the same (name, id,
@@ -35,6 +40,9 @@ export function itemFileName(name: string, id: string, category: LibraryCategory
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
+    // The slug is ASCII, so characters are bytes.
+    .slice(0, MAX_SLUG_BYTES)
+    .replace(/-+$/, '')
   const base = slug !== '' ? slug : 'item'
   const hex = id.replace(/[^a-f0-9]/gi, '').toLowerCase()
   const suffix = (hex.length >= 6 ? hex.slice(0, 6) : hex.padEnd(6, '0')) || '000000'

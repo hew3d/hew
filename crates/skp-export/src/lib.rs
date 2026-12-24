@@ -42,6 +42,7 @@ mod dicts;
 mod folders;
 mod merge;
 mod pbr;
+mod pids;
 mod source;
 mod texture;
 
@@ -60,6 +61,7 @@ use kernel::{
     InstanceId, MaterialId, NodeId, Object, ObjectId, Point3, SectionPlaneState, SketchId,
     Transform, trig,
 };
+use skp_import::AnnotationOrigin;
 use skpwright::{
     Definition, DefinitionKind, Dictionary, GeometryRun, GuidePoint, Instance, Layer, Material,
     Mesh, MeshEdge, MeshFace, Model, Owner, PlacedInstance, SceneProperties, SectionPlane, Value,
@@ -548,6 +550,8 @@ pub struct Authored {
     pub loose_written: usize,
     /// Annotations left to the file's own records.
     pub kept_annotations: BTreeSet<kernel::AnnotationId>,
+    /// Where each annotation written from the document sits in the file.
+    pub written_annotations: BTreeMap<kernel::AnnotationId, AnnotationOrigin>,
     /// Tag stable id -> the written layer's name ([`SkpSource::layers`]).
     pub tag_layers: BTreeMap<u64, String>,
     /// Each scene's stable id, in the written file's scene order.
@@ -575,7 +579,7 @@ pub(crate) fn author_with(mut a: Author) -> Authored {
     if a.reuse.is_none()
         && a.tag_filter.is_none()
         && !a.probe
-        && doc.tag_meta().filter(|(p, _)| !p.is_empty()).count() >= a.slot_limit
+        && a.tags.keys().filter(|p| !p.is_empty()).count() >= a.slot_limit
     {
         let probe = Author {
             probe: true,
@@ -657,7 +661,7 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
         a.scenes(&sections);
         a.view();
     }
-    a.annotations();
+    a.annotations(&mut root);
     let root_map = None;
     a.push_run(root, root_map);
     if reuse {
@@ -714,7 +718,7 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
     // A version without folders gets no folder tree, the source file's
     // included (`release_source_folders`), so this is the one report.
     if !a.folders {
-        if doc.tag_meta().any(|(p, _)| p.len() > 1) {
+        if a.tags.keys().any(|p| p.len() > 1) {
             a.note("layer folders: nested tags are written as flat layers named by their path");
         } else if src_folders_released {
             // Nothing is nested, so only folders holding no tag are lost.
@@ -735,14 +739,65 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
         def_maps: a.def_maps,
         loose_written: a.loose_written,
         kept_annotations: a.kept_annotations,
+        written_annotations: a.written_annotations,
         unread: a.reuse.map(|r| r.unread).unwrap_or_default(),
     };
     (authored, hits)
 }
 
+/// Every tag the document has, with its hidden flag: the registered ones,
+/// and the ones only an entity carries (the registry does not list a tag
+/// typed onto something, see [`Document::tag_meta`]; such a tag shows).
+fn document_tags(doc: &Document) -> BTreeMap<Vec<String>, bool> {
+    let mut tags: BTreeMap<Vec<String>, bool> =
+        doc.tag_meta().map(|(p, h)| (p.to_vec(), h)).collect();
+    for path in carried_tags(doc) {
+        tags.entry(path.to_vec()).or_insert(false);
+    }
+    tags
+}
+
+/// The tags something in the document is on, what is inside component
+/// definitions included.
+fn carried_tags(doc: &Document) -> BTreeSet<&[String]> {
+    // (A definition's Objects are live ones; its groups, placements and
+    // drawing are listed by the definition alone.)
+    let mut in_defs: Vec<NodeId> = Vec::new();
+    let mut def_sketches: Vec<SketchId> = Vec::new();
+    for c in doc.component_ids() {
+        let mut stack = doc.def_member_nodes(c).unwrap_or_default();
+        while let Some(n) = stack.pop() {
+            if let NodeId::Group(g) = n {
+                stack.extend(doc.group_members(g).unwrap_or_default());
+            }
+            in_defs.push(n);
+        }
+        def_sketches.extend(doc.def_member_sketches(c).unwrap_or_default());
+    }
+    let objects = doc.live_object_ids().into_iter().map(NodeId::Object);
+    let groups = doc.group_ids().into_iter().map(NodeId::Group);
+    let placed = doc.instance_ids().into_iter().map(NodeId::Instance);
+    let sketches = doc.sketch_ids().into_iter().chain(def_sketches);
+    objects
+        .chain(groups)
+        .chain(placed)
+        .chain(in_defs)
+        .map(|n| doc.node_tags(n))
+        .chain(sketches.map(|s| doc.sketch_tags(s)))
+        .chain(doc.guide_ids().into_iter().map(|g| doc.guide_tags(g)))
+        .chain(
+            doc.annotation_ids()
+                .into_iter()
+                .map(|a| doc.annotation_tags(a)),
+        )
+        .flatten()
+        .map(Vec::as_slice)
+        .collect()
+}
+
 /// Whether node coordinates are world (a world tree node) or a
-/// definition's local frame. Only used to word notes today; the geometry
-/// itself is already in the right frame either way.
+/// definition's local frame. The document's geometry is already in the right
+/// frame either way; what a save back keeps of the file's is brought into it.
 #[derive(Clone, Copy)]
 enum Frame {
     World,
@@ -760,6 +815,8 @@ enum PlacementRef {
 
 struct Author<'d> {
     doc: &'d Document,
+    /// Every tag of the document with its hidden flag ([`document_tags`]).
+    tags: BTreeMap<Vec<String>, bool>,
     /// The document's groups' own sketches, looked up once.
     group_sketches: GroupSketches,
     /// The pids holding a name record in `model.instances`, read from it
@@ -774,6 +831,9 @@ struct Author<'d> {
     next_pid: u32,
     /// The next definition map index (the key placements name).
     next_def: u32,
+    /// Definition map indexes `next_def` steps over: the file's, when it
+    /// leaves none past its highest.
+    taken_defs: BTreeSet<u32>,
     /// Hew material -> `.skp` face material slot (slot k+1 = materials[k]).
     mat_slot: BTreeMap<MaterialId, u16>,
     /// Tag path -> `.skp` layer slot (slot 0 = the default layer).
@@ -797,10 +857,6 @@ struct Author<'d> {
     model_hew: HewDict,
     /// Reuse mode: writing into the source file's own model.
     reuse: Option<merge::Reuse>,
-    /// The world Object group being written, while its arcs are recorded.
-    arc_run: Option<u32>,
-    /// Arcs of world Objects: where a radius dimension can hang.
-    arc_sites: Vec<ArcSite>,
     /// Where each node written sits in the file (by stable id).
     origins: BTreeMap<u64, Origin>,
     /// Each component definition's file definition: name and paint.
@@ -811,6 +867,8 @@ struct Author<'d> {
     /// Annotations a save back leaves to the file's own record (unchanged
     /// since it was read from it), not written again.
     kept_annotations: BTreeSet<kernel::AnnotationId>,
+    /// The others, by the record written for each.
+    written_annotations: BTreeMap<kernel::AnnotationId, AnnotationOrigin>,
     /// The attribute dictionaries of a dropped file record, carried onto
     /// the annotation the document writes in its place.
     carried_annotation_dicts: BTreeMap<kernel::AnnotationId, Vec<skpwright::Dictionary>>,
@@ -853,6 +911,7 @@ impl<'d> Author<'d> {
     fn new(doc: &'d Document) -> Self {
         Author {
             doc,
+            tags: document_tags(doc),
             group_sketches: GroupSketches::of(doc),
             named_pids: None,
             def_names: std::cell::RefCell::new(None),
@@ -861,6 +920,7 @@ impl<'d> Author<'d> {
             model: Model::default(),
             next_pid: 1,
             next_def: 1,
+            taken_defs: BTreeSet::new(),
             mat_slot: BTreeMap::new(),
             layer_slot: BTreeMap::new(),
             def_of: BTreeMap::new(),
@@ -877,13 +937,12 @@ impl<'d> Author<'d> {
             def_dicts: Vec::new(),
             model_hew: HewDict::default(),
             reuse: None,
-            arc_run: None,
-            arc_sites: Vec::new(),
             origins: BTreeMap::new(),
             def_sources: BTreeMap::new(),
             def_maps: BTreeMap::new(),
             loose_written: 0,
             kept_annotations: BTreeSet::new(),
+            written_annotations: BTreeMap::new(),
             carried_annotation_dicts: BTreeMap::new(),
             loose_kept: false,
             folders: false,
@@ -1402,11 +1461,7 @@ impl<'d> Author<'d> {
             rgba: [255, 255, 255, 255],
         });
         self.model.layer_links.push((0, 0));
-        let tags: Vec<(Vec<String>, bool)> = self
-            .doc
-            .tag_meta()
-            .map(|(p, hidden)| (p.to_vec(), hidden))
-            .collect();
+        let tags = self.tags.clone();
         let mut taken: BTreeSet<String> = ["Layer0".to_string()].into();
         let mut tag_paths = Vec::new();
         let (mut used, mut left_out) = (0usize, 0usize);
@@ -1491,7 +1546,7 @@ impl<'d> Author<'d> {
             return;
         }
         match node {
-            NodeId::Object(id) => self.place_object(run, id, frame),
+            NodeId::Object(id) => self.place_object(run, id),
             NodeId::Group(id) => {
                 if let Some(p) = self.merge_group(id, frame) {
                     run.placed.push(p);
@@ -1505,8 +1560,8 @@ impl<'d> Author<'d> {
     // recurses once per group level: their placements would each take a
     // slot in every level's frame.
     #[inline(never)]
-    fn place_object(&mut self, run: &mut RunBuf, id: ObjectId, frame: Frame) {
-        if let Some(p) = self.object_group(id, frame) {
+    fn place_object(&mut self, run: &mut RunBuf, id: ObjectId) {
+        if let Some(p) = self.object_group(id) {
             run.placed.push(p);
         }
     }
@@ -1520,6 +1575,9 @@ impl<'d> Author<'d> {
 
     /// A new definition: pushes it with its link and returns its map index.
     fn definition(&mut self, name: String, kind: DefinitionKind) -> u32 {
+        while self.taken_defs.contains(&self.next_def) {
+            self.next_def += 1;
+        }
         let map = self.next_def;
         self.next_def += 1;
         self.model.definitions.push(Definition {
@@ -1528,9 +1586,10 @@ impl<'d> Author<'d> {
             map_index: Some(map as usize),
             ..Default::default()
         });
-        self.model
-            .definition_links
-            .push((map, self.model.definitions.len() - 1));
+        // (In order of the numbers, which the writer searches.)
+        let links = &mut self.model.definition_links;
+        let at = links.partition_point(|l| l.0 < map);
+        links.insert(at, (map, self.model.definitions.len() - 1));
         self.names_remember(self.model.definitions.len() - 1);
         map
     }
@@ -1672,7 +1731,7 @@ impl<'d> Author<'d> {
     /// One Object as a group of its own (identity placement), its faces
     /// and edges the group definition's geometry.
     #[inline(never)]
-    fn object_group(&mut self, id: ObjectId, frame: Frame) -> Option<PlacedInstance> {
+    fn object_group(&mut self, id: ObjectId) -> Option<PlacedInstance> {
         let obj = self.doc.object(id)?;
         if obj.faces().is_empty() {
             return None;
@@ -1684,11 +1743,7 @@ impl<'d> Author<'d> {
             imported: self.doc.object_is_imported(id),
             ..RunBuf::default()
         };
-        // A world Object's group sits at the identity: its arcs are where a
-        // world radius dimension can hang.
-        self.arc_run = matches!(frame, Frame::World).then_some(map);
         self.object_into(&mut run, obj);
-        self.arc_run = None;
         self.loose_state_into_group(&mut run, id);
         self.push_run(run, Some(map));
         let material = self.mat(obj.default_material()).unwrap_or(0);
@@ -1710,7 +1765,7 @@ impl<'d> Author<'d> {
     /// still fit the stack of a test thread or a Windows main thread.
     fn merge_group(&mut self, id: GroupId, frame: Frame) -> Option<PlacedInstance> {
         let members = self.doc.group_members(id)?;
-        let map = self.group_definition(id);
+        let map = self.group_definition(id, frame);
         // On the heap: the buffer is large, and one lives in every level of
         // the recursion.
         let mut run = Box::new(RunBuf::default());
@@ -1723,13 +1778,13 @@ impl<'d> Author<'d> {
     /// The definition a merge group is written into: its own, when the
     /// file already has the group, else a new one.
     #[inline(never)]
-    fn group_definition(&mut self, id: GroupId) -> u32 {
+    fn group_definition(&mut self, id: GroupId, frame: Frame) -> u32 {
         let name = self.doc.group_name(id).map(str::to_string);
         // A group the file already has is rewritten in its own definition.
         match self
             .reuse
             .is_some()
-            .then(|| self.group_in_place(id))
+            .then(|| self.group_in_place(id, frame))
             .flatten()
         {
             Some(map) => map,
@@ -1935,6 +1990,72 @@ impl<'d> Author<'d> {
 
     // ── Geometry ───────────────────────────────────────────────────────────
 
+    /// Every arc the file holds in world coordinates, where a radius
+    /// dimension can hang: those of `root`, and of each group at the
+    /// identity in it, at any depth, whose definition is placed once (a
+    /// reader takes a dimension from no other). The groups are read from
+    /// the model, so one a save back leaves as the file has it counts too.
+    fn arc_sites(&self, root: &RunBuf) -> Vec<ArcSite> {
+        let model = &self.model;
+        let at_root = self.reuse.as_ref().map(|r| r.root);
+        let map_of: BTreeMap<u32, usize> = model
+            .definition_links
+            .iter()
+            .filter_map(|&(defref, di)| Some((defref, model.definitions.get(di)?.map_index?)))
+            .collect();
+        let mut list_of: BTreeMap<usize, usize> = BTreeMap::new();
+        for (ri, r) in model.geometry.iter().enumerate() {
+            if let Some(map) = r.def_index
+                && Some(ri) != at_root
+            {
+                list_of.entry(map).or_insert(ri);
+            }
+        }
+        // How often each definition is placed in what the root reaches.
+        let mut times: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut todo = vec![&root.placed[..]];
+        while let Some(placed) = todo.pop() {
+            for map in placed.iter().filter_map(|p| map_of.get(&p.defref)) {
+                let n = times.entry(*map).or_insert(0);
+                *n += 1;
+                if let (1, Some(&ri)) = (*n, list_of.get(map)) {
+                    todo.push(&model.geometry[ri].placed);
+                }
+            }
+        }
+        let identity = transform13(&Transform::IDENTITY);
+        let mut sites = Vec::new();
+        let mut todo = vec![(None, &root.mesh, &root.curves[..], &root.placed[..])];
+        while let Some((list, mesh, curves, placed)) = todo.pop() {
+            let mut seen: BTreeSet<u32> = BTreeSet::new();
+            for (edge, e) in mesh.edges.iter().enumerate() {
+                if let Some(ci) = e.curve
+                    && seen.insert(ci)
+                    && let Some(arc) = curves.get(ci as usize).and_then(|c| c.arc.clone())
+                {
+                    sites.push(ArcSite { arc, list, edge });
+                }
+            }
+            for p in placed {
+                let here = p
+                    .transform
+                    .iter()
+                    .zip(&identity)
+                    .all(|(x, y)| (x - y).abs() < 1e-9);
+                if p.is_group
+                    && here
+                    && let Some(map) = map_of.get(&p.defref)
+                    && times.get(map) == Some(&1)
+                    && let Some(&ri) = list_of.get(map)
+                {
+                    let r = &model.geometry[ri];
+                    todo.push((Some(ri), &r.mesh, &r.curves, &r.placed));
+                }
+            }
+        }
+        sites
+    }
+
     fn object_into(&mut self, run: &mut RunBuf, obj: &Object) {
         self.object_into_with_base(run, obj, None);
     }
@@ -2038,29 +2159,7 @@ impl<'d> Author<'d> {
             if chains.iter().map(|c| c.members.len()).sum::<usize>() < members.len() {
                 self.note("an arc that could not be rebuilt is saved as plain edges");
             }
-            let welded = run.weld(chains);
-            if let Some(map) = self.arc_run {
-                for ci in welded {
-                    let Some(arc) = run.curves[ci].arc.clone() else {
-                        continue;
-                    };
-                    let Some(e) = run
-                        .mesh
-                        .edges
-                        .iter()
-                        .position(|e| e.curve == Some(ci as u32))
-                    else {
-                        continue;
-                    };
-                    let pid = self.pid();
-                    run.mesh.edges[e].pid = pid;
-                    self.arc_sites.push(ArcSite {
-                        arc,
-                        edge_pid: pid,
-                        map,
-                    });
-                }
-            }
+            run.weld(chains);
         }
         for (_, f) in obj.faces().iter() {
             let ring = |run: &mut RunBuf,
@@ -2119,7 +2218,7 @@ impl<'d> Author<'d> {
                 }
                 _ => None,
             };
-            let texture = effective
+            let placed = effective
                 .and_then(|id| Some((id, self.doc.materials().get(id)?.texture.as_ref()?)))
                 .and_then(|(id, tex)| {
                     let frame = f
@@ -2130,11 +2229,14 @@ impl<'d> Author<'d> {
                         .map(|h| verts[he[h].origin].position)
                         .collect();
                     let size = (inches(tex.world_size[0]), inches(tex.world_size[1]));
-                    let placement = face_texture(&frame, n, &corners, size)?;
+                    let mut placement = face_texture(&frame, n, &corners, size)?;
+                    placement.flags[0] = side_flag(&placement.front);
                     material = self.mat(Some(id));
                     Some(placement)
-                })
-                .or(inherited);
+                });
+            // The inherited frame stays unflagged: SketchUp positions such a
+            // texture itself.
+            let texture = placed.or(inherited);
             run.face(outer, holes, [n.x, n.y, n.z], material);
             if texture.is_some() {
                 run.mesh.faces.last_mut().expect("just pushed").texture = texture.map(Box::new);
@@ -2145,9 +2247,51 @@ impl<'d> Author<'d> {
             // material (and its placement) on the back too — SketchUp draws
             // an unpainted back in its back-face color.
             if let Some(back) = f.back_material {
+                // Its texture lies where Hew draws it: by the face's frame,
+                // in the back's own tile size.
+                let doc = self.doc;
+                let nominal = f
+                    .uv_frame
+                    .and_then(|u| face_texture(&u, n, &corners_of(), skp_import::NOMINAL_TILE_IN));
+                let placement = doc
+                    .materials()
+                    .get(back)
+                    .and_then(|m| m.texture.as_ref())
+                    .and_then(|tex| {
+                        let frame = f
+                            .uv_frame
+                            .unwrap_or_else(|| planar_frame(n, tex.world_size));
+                        let size = (inches(tex.world_size[0]), inches(tex.world_size[1]));
+                        face_texture(&frame, n, &corners_of(), size)
+                    });
                 let back = self.mat(Some(back));
                 if let Some(face) = run.mesh.faces.last_mut() {
                     face.back_material = back;
+                    match (face.texture.as_mut(), placement) {
+                        (Some(t), Some(p)) => {
+                            t.back = p.front;
+                            t.flags[1] = side_flag(&t.back);
+                        }
+                        // A plain front has no position. One with no paint
+                        // of its own holds the face's frame as such a face
+                        // does (`inherited`); with no frame it gets none
+                        // here, which a reader would take for the front's.
+                        (None, Some(p)) => {
+                            let front = match face.front_material {
+                                Some(_) => Some(p.back),
+                                None => nominal.map(|t| t.front),
+                            };
+                            face.texture = front.map(|front| {
+                                Box::new(skpwright::FaceTexture {
+                                    front,
+                                    back: p.front,
+                                    flags: [0, side_flag(&p.front)],
+                                    ..p
+                                })
+                            });
+                        }
+                        (_, None) => {}
+                    }
                 }
             } else if obj.watertight() == kernel::WatertightState::Open
                 && let Some(face) = run.mesh.faces.last_mut()
@@ -2155,6 +2299,7 @@ impl<'d> Author<'d> {
                 face.back_material = face.front_material;
                 if let Some(t) = face.texture.as_mut() {
                     t.back = t.front;
+                    t.flags[1] = t.flags[0];
                 }
             }
             if let Some(kernel::SurfaceRef::Cylinder {
@@ -2540,8 +2685,20 @@ impl<'d> Author<'d> {
     /// written as points: a SketchUp dimension attached to an entity names
     /// it by persistent id, which a written Object's vertices do not carry.
     /// A radius or diameter dimension hangs on an edge of the arc it
-    /// measures, inside that Object's group.
-    fn annotations(&mut self) {
+    /// measures, in the list that arc is in.
+    fn annotations(&mut self, root: &mut RunBuf) {
+        let measures_arc = |id: &kernel::AnnotationId| {
+            !self.kept_annotations.contains(id)
+                && matches!(
+                    self.doc.annotation(*id),
+                    Some(kernel::Annotation::RadialDimension { .. })
+                )
+        };
+        let arc_sites = if self.doc.annotation_ids().iter().any(measures_arc) {
+            self.arc_sites(root)
+        } else {
+            Vec::new()
+        };
         let m = |p: Point3| [p.x, p.y, p.z];
         // A point in space is anchor kind 1, as SketchUp writes one; kind
         // 0 is no anchor at all, which SketchUp reads as the origin.
@@ -2603,8 +2760,10 @@ impl<'d> Author<'d> {
                         layer,
                         ..Default::default()
                     });
-                    let i = self.model.dimensions.len() - 1;
-                    self.annotation_dict(Owner::Dimension(i), hew, id);
+                    let index = self.model.dimensions.len() - 1;
+                    self.written_annotations
+                        .insert(id, AnnotationOrigin::Dimension { index, pid });
+                    self.annotation_dict(Owner::Dimension(index), hew, id);
                 }
                 kernel::Annotation::LeaderText {
                     anchor,
@@ -2625,8 +2784,10 @@ impl<'d> Author<'d> {
                         layer,
                         ..Default::default()
                     });
-                    let i = self.model.texts.len() - 1;
-                    self.annotation_dict(Owner::Text(i), hew, id);
+                    let index = self.model.texts.len() - 1;
+                    self.written_annotations
+                        .insert(id, AnnotationOrigin::Text { index, pid });
+                    self.annotation_dict(Owner::Text(index), hew, id);
                 }
                 kernel::Annotation::RadialDimension {
                     anchor,
@@ -2636,8 +2797,7 @@ impl<'d> Author<'d> {
                     text_override,
                 } => {
                     let n = curve.plane.normal();
-                    let on_circle: Vec<&ArcSite> = self
-                        .arc_sites
+                    let on_circle: Vec<&ArcSite> = arc_sites
                         .iter()
                         .filter(|s| {
                             let c = Point3::new(
@@ -2656,16 +2816,9 @@ impl<'d> Author<'d> {
                         })
                         .collect();
                     let arcs: Vec<&skpwright::Arc> = on_circle.iter().map(|s| &s.arc).collect();
-                    let site = radial_arc(&arcs, anchor.point)
-                        .map(|i| on_circle[i])
-                        .map(|s| ArcSite {
-                            arc: s.arc.clone(),
-                            edge_pid: s.edge_pid,
-                            map: s.map,
-                        });
-                    let Some(site) = site else {
+                    let Some(site) = radial_arc(&arcs, anchor.point).map(|i| on_circle[i]) else {
                         self.note(
-                            "radius dimensions of circles that are not drawn are kept for Hew only",
+                            "radius dimensions with no circle of their own in the file are kept for Hew only",
                         );
                         unwritten.push(hew.into_value());
                         continue;
@@ -2695,13 +2848,27 @@ impl<'d> Author<'d> {
                     let angle = trig::atan2(d.dot(ya), d.dot(xa));
                     let out = leader_dir.dot(d) >= 0.0;
                     let off = inches(curve.radius * 0.25) * if out { -1.0 } else { 1.0 };
-                    let (map, edge) = (site.map, site.edge_pid);
+                    // The edge it names gets a persistent id when it has
+                    // none; no other edge of an arc needs one.
+                    let fresh = self.pid();
+                    let (def_index, mesh) = match site.list {
+                        None => (None, &mut root.mesh),
+                        Some(ri) => {
+                            let r = &mut self.model.geometry[ri];
+                            (r.def_index, &mut r.mesh)
+                        }
+                    };
+                    let edge = &mut mesh.edges[site.edge].pid;
+                    if *edge == 0 {
+                        *edge = fresh;
+                    }
+                    let edge = *edge;
                     let pid = self.pid();
                     self.model
                         .radial_dimensions
                         .push(skpwright::RadialDimension {
                             pid,
-                            def_index: Some(map as usize),
+                            def_index,
                             edge: Some(edge),
                             diameter: kind == kernel::RadialKind::Diameter,
                             leader: [angle, off],
@@ -2709,8 +2876,10 @@ impl<'d> Author<'d> {
                             layer,
                             ..Default::default()
                         });
-                    let i = self.model.radial_dimensions.len() - 1;
-                    self.annotation_dict(Owner::RadialDimension(i), hew, id);
+                    let index = self.model.radial_dimensions.len() - 1;
+                    self.written_annotations
+                        .insert(id, AnnotationOrigin::RadialDimension { index, pid });
+                    self.annotation_dict(Owner::RadialDimension(index), hew, id);
                 }
             }
         }
@@ -2803,13 +2972,13 @@ fn crs_of(g: &kernel::GeoReference, unknown: Vec<(u16, Vec<u8>)>) -> skpwright::
     }
 }
 
-/// An arc of a world Object, where a radius dimension can hang: its
-/// geometry, the persistent id given to one of its edges, and the group
-/// definition holding it.
+/// An arc in world coordinates, where a radius dimension can hang: its
+/// geometry, the list holding it (`None` for the model's own, else its
+/// place in the model's geometry) and one of its edges there.
 struct ArcSite {
     arc: skpwright::Arc,
-    edge_pid: u32,
-    map: u32,
+    list: Option<usize>,
+    edge: usize,
 }
 
 /// Which of a circle's welded arcs a radius dimension hangs on: the one
@@ -3137,6 +3306,24 @@ fn face_texture(
         back_pins: Vec::new(),
         flags: [0, 0],
     })
+}
+
+/// The flag of a placed texture side (`FaceTexture::flags`): SketchUp
+/// obeys a side's matrix only when its flag is 1, and draws a side at 0 in
+/// its default position, the identity. A side Hew placed is flagged unless
+/// its matrix is that identity, which a side SketchUp has not positioned
+/// holds with its flag clear. Both readings of an identity draw alike.
+fn side_flag(k: &[f64; 9]) -> u32 {
+    const ID: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    // Rounding in the fit leaves an identity a hair off: taken as one within
+    // a millionth of an inch in the offsets, a billionth in the axes.
+    let tol = [1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-6, 1e-6, 1e-9];
+    let identity = k[8] != 0.0
+        && k.iter()
+            .zip(ID)
+            .zip(tol)
+            .all(|((a, b), t)| (a / k[8] - b).abs() <= t);
+    u32::from(!identity)
 }
 
 /// The affine map (as `face_texture`'s `K⁻¹`) taking each face-local

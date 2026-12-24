@@ -39,11 +39,46 @@ export async function writeFileIn(
   base: string,
   bytes: Uint8Array,
 ): Promise<void> {
+  // Only a file known to be absent counts as created here; any other
+  // answer keeps it from being removed.
+  const created = await dir.getFileHandle(base).then(
+    () => false,
+    (err: unknown) => String(err).includes('NotFoundError'),
+  )
   const handle = await dir.getFileHandle(base, { create: true })
-  const writable = await handle.createWritable()
-  // Copy into a fresh ArrayBuffer-backed view: `bytes` may be a view into a
-  // larger (or SharedArrayBuffer-backed, on some wasm paths) buffer, which
-  // FileSystemWritableFileStream.write would either over-write or reject.
-  await writable.write(new Uint8Array(bytes).buffer as ArrayBuffer)
-  await writable.close()
+  let writable: FileSystemWritableFileStream | null = null
+  try {
+    writable = await handle.createWritable()
+    // Copy into a fresh ArrayBuffer-backed view: `bytes` may be a view into a
+    // larger (or SharedArrayBuffer-backed, on some wasm paths) buffer, which
+    // FileSystemWritableFileStream.write would either over-write or reject.
+    await writable.write(new Uint8Array(bytes).buffer as ArrayBuffer)
+    await writable.close()
+  } catch (err) {
+    await removeIfEmpty(dir, base, handle, writable, created)
+    throw err
+  }
+}
+
+/** After a failed write: an empty file this write created holds nothing but
+ * the name it reserved, and would be listed as an unreadable item. A file
+ * that was already there, or has contents, is left alone (a failed write
+ * never changes them). */
+async function removeIfEmpty(
+  dir: FileSystemDirectoryHandle,
+  base: string,
+  handle: FileSystemFileHandle,
+  writable: FileSystemWritableFileStream | null,
+  created: boolean,
+): Promise<void> {
+  try {
+    await writable?.abort()
+  } catch {
+    /* already closed or errored */
+  }
+  try {
+    if (created && (await handle.getFile()).size === 0) await dir.removeEntry(base)
+  } catch {
+    /* the write's own error is the one to report */
+  }
 }

@@ -174,6 +174,34 @@ pub fn px_to_mm(px: u32, dpi: u32) -> f64 {
     px as f64 / dpi as f64 * MM_PER_INCH
 }
 
+/// Ceiling on one page image, in pixels, and the longest side one may have:
+/// the app's `MAX_PAGE_PIXELS` and `clampDpi`'s default side.
+pub const MAX_PAGE_PIXELS: u64 = 24_000_000;
+pub const MAX_PAGE_SIDE_PX: u32 = 16_384;
+/// The dpi the app's `clampDpi` stops at.
+pub const MIN_DPI: u32 = 150;
+
+/// The dpi for a sheet: the requested one, stepped down until an image the
+/// size of the sheet fits [`MAX_PAGE_PIXELS`] and [`MAX_PAGE_SIDE_PX`]. The
+/// steps are the app's down to [`MIN_DPI`]; a sheet too large even there
+/// goes on down, so it prints.
+pub fn clamp_dpi(requested: u32, paper: &Paper) -> u32 {
+    let fits = |dpi: u32| {
+        let (w, h) = (mm_to_px(paper.w, dpi), mm_to_px(paper.h, dpi));
+        u64::from(w) * u64::from(h) <= MAX_PAGE_PIXELS
+            && w <= MAX_PAGE_SIDE_PX
+            && h <= MAX_PAGE_SIDE_PX
+    };
+    let mut dpi = requested;
+    while dpi > MIN_DPI && !fits(dpi) {
+        dpi = dpi.saturating_sub(50).max(MIN_DPI);
+    }
+    while dpi > 1 && !fits(dpi) {
+        dpi -= 1;
+    }
+    dpi
+}
+
 pub fn row_letter(row: usize) -> String {
     let mut s = String::new();
     let mut n = row as i64;
@@ -416,7 +444,7 @@ fn layout_for(input: &LayoutInput, landscape: bool) -> Result<Layout, LayoutErro
         input.title_block_mm,
         0.0,
     );
-    let dpi = input.dpi;
+    let dpi = clamp_dpi(input.dpi, &input.paper);
     if !input.scaled {
         let d = page.drawing;
         let aspect = if input.viewport_aspect > 0.0 {

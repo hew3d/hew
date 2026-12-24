@@ -770,9 +770,11 @@ pub(super) fn offset_region_by_key(
         ctx.doc.cancel_draft();
         return Err(sketch_err(e));
     }
-    finish_draft(ctx)?;
+    let closed = finish_draft(ctx)?;
     let after = units_of(ctx, &dc)?;
-    Ok(json!({ "units": new_entries(ctx, &before, &after) }))
+    let mut out = json!({ "units": new_entries(ctx, &before, &after) });
+    closed.annotate(ctx, &mut out);
+    Ok(out)
 }
 
 // ------------------------------------------------------ face-target drawing

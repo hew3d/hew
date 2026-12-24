@@ -107,9 +107,9 @@ impl Author<'_> {
     fn is_folder(&self, path: &[String]) -> bool {
         self.src_folder_paths.iter().any(|p| p == path)
             || self
-                .doc
-                .tag_meta()
-                .any(|(p, _)| p.len() > path.len() && p.starts_with(path))
+                .tags
+                .keys()
+                .any(|p| p.len() > path.len() && p.starts_with(path))
     }
 
     /// A tag that is a folder and got a layer only because every tag does
@@ -198,9 +198,9 @@ impl Author<'_> {
                 // `tag_visible`); an empty one keeps its layer, or it would
                 // be lost.
                 let parent = self
-                    .doc
-                    .tag_meta()
-                    .any(|(q, _)| q.len() > p.len() && q.starts_with(p));
+                    .tags
+                    .keys()
+                    .any(|q| q.len() > p.len() && q.starts_with(p));
                 if parent && !own && self.new_tag_layers.contains(p) && !used.contains(&slot) {
                     // Pruned with the other unclaimed layers.
                     self.layer_slot.remove(p);
@@ -243,12 +243,12 @@ impl Author<'_> {
                 folders.insert(p[..n].to_vec());
             }
         }
-        for (p, _) in self.doc.tag_meta() {
+        for p in self.tags.keys() {
             let has_layer = self.layer_slot.contains_key(p);
             let nested = self
-                .doc
-                .tag_meta()
-                .any(|(q, _)| q.len() > p.len() && q.starts_with(p));
+                .tags
+                .keys()
+                .any(|q| q.len() > p.len() && q.starts_with(p));
             let was_folder = self.src_folder_paths.iter().any(|f| f == p);
             // A folder of the file stays even when a layer of the same
             // name stands on its tag path (the two are one tag in Hew).

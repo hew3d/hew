@@ -93,6 +93,15 @@ export class PreviewStage {
     const round = this.startRound()
     const amount = currentAmount(s)
     this.c.clampedHeadline = null
+    const blocked = this.c.placementBlock(s.targets)
+    if (blocked !== null) {
+      this.clearPreviewDrawing()
+      this.drawHighlightOnly(s)
+      const asked = amount === null ? null : resolve(s.targets[0], amount, s.profile)
+      const headline = asked === null || 'error' in asked ? null : asked.headline
+      this.c.showBlocked(s.typed !== '' ? typedReadout(s.typed) : headline === null ? '' : formatLength(headline), blocked)
+      return
+    }
     if (amount === null) {
       this.clearPreviewDrawing()
       this.c.measure(s.typed === '' ? '' : typedReadout(s.typed))

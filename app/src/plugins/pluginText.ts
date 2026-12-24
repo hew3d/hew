@@ -25,6 +25,8 @@ const CONTROL = /[\u0000-\u001F\u007F-\u009F]/
  *  `crates/plugin-host`. */
 const INVISIBLE =
   /[\u00AD\u034F\u0600-\u0605\u061C\u06DD\u070F\u08E2\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/u
+/** A surrogate that is not half of a pair. */
+const LONE_SURROGATE = /\p{Surrogate}/u
 /** Combining marks; a run of more than two is cut to two. */
 const COMBINING = /[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/
 const MAX_COMBINING_RUN = 2
@@ -45,7 +47,8 @@ export function cleanText(text: string, max: number): string {
       marks = 0
       continue
     }
-    if (CONTROL.test(c) || INVISIBLE.test(c)) continue
+    // Half of a surrogate pair is not text: the PDF writer refuses it.
+    if (CONTROL.test(c) || INVISIBLE.test(c) || LONE_SURROGATE.test(c)) continue
     if (COMBINING.test(c)) {
       if (marks >= MAX_COMBINING_RUN) continue
       marks++

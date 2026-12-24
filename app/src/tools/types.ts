@@ -36,7 +36,7 @@ export type EditContext =
  *  any in-progress gesture, mirroring the old `setActiveContext`'s
  *  re-assertion guard) or a no-op re-push of the same context. */
 /** Why a typed value is shown in the error color (lost-actions D32, D33). */
-export type BlockedEntryCode = 'RetypeEnded' | 'TypedZeroDistance' | 'TypedValueUnused'
+export type BlockedEntryCode = 'RetypeEnded' | 'TypedZeroDistance' | 'TypedValueUnused' | 'NonUniformInstance'
 export type BlockedEntry = { code: BlockedEntryCode; reason: string }
 
 /** The one measurement callback every tool reports through (D32). `frozen`

@@ -50,11 +50,17 @@ export function SourceUpdateReview({ review, onUpdateSelected, onDecide, onClose
   const { t } = useLingui()
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const done = (item: ReviewItem): boolean => review.results[item.key] !== undefined && review.results[item.key].kind !== 'needs_review'
-  const isChecked = (item: ReviewItem): boolean => !item.edited && !done(item) && (overrides[item.key] ?? true)
+  // Whether the row waits on its own two buttons: changed here when listed,
+  // or found so only when the newer version was about to be written.
+  const asks = (item: ReviewItem): boolean => {
+    const result = review.results[item.key]
+    return result === undefined ? item.edited : result.kind === 'needs_review' && (item.edited || item.kind === 'newer')
+  }
+  const isChecked = (item: ReviewItem): boolean => !asks(item) && !done(item) && (overrides[item.key] ?? true)
   const checked = review.items.filter(isChecked)
   // Nothing is left to choose when every row is finished or waits on its own
   // two buttons: only Done remains, and it is the default.
-  const canUpdate = review.items.some((i) => !i.edited && !done(i))
+  const canUpdate = review.items.some((i) => !asks(i) && !done(i))
 
   // A layout effect, so the key is let go in the same step that takes this
   // off the page; a passive one can leave a closed pop-up still taking it.
@@ -84,7 +90,7 @@ export function SourceUpdateReview({ review, onUpdateSelected, onDecide, onClose
             review.items.map((item) => {
               const result = review.results[item.key]
               const name = item.name
-              const edited = item.edited && (result === undefined || result.kind === 'needs_review')
+              const edited = asks(item)
               const rename = item.kind === 'newer' && item.localName !== null && item.localName !== item.name
               const sourceName = item.sourceName
               const localName = item.localName ?? ''

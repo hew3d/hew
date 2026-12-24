@@ -180,6 +180,10 @@ export class SizeStage {
   }
 
   enterOnArmed(s: ArmedStage): void {
+    if (this.c.placementBlock(s.targets) !== null) {
+      this.c.preview.drawArmedPreview(true)
+      return
+    }
     if (s.grab !== null && s.grab.kind !== 'radius' && s.gripTyped === '') {
       // Enter with a grip held and nothing typed puts it down where it is.
       this.putGripDown(s)

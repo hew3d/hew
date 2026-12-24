@@ -58,6 +58,8 @@ export interface LibraryMenuProps {
   onOpenAsDocument: () => void
   onAddToCollection: () => void
   onRename: () => void
+  /** False for a material, which has no picture to render. */
+  canRerender?: boolean
   onRerenderThumbnail: () => void
   onRemoveSourceInfo: () => void
   onReveal: () => void
@@ -83,6 +85,7 @@ export function LibraryMenu({
   onOpenAsDocument,
   onAddToCollection,
   onRename,
+  canRerender = true,
   onRerenderThumbnail,
   onRemoveSourceInfo,
   onReveal,
@@ -161,7 +164,7 @@ export function LibraryMenu({
             {item(t`Add to collection`, onAddToCollection)}
             {item(t`Rename`, onRename)}
             <div className="hwlib__menu-divider" />
-            {item(t`Re-render thumbnail`, onRerenderThumbnail)}
+            {canRerender && item(t`Re-render thumbnail`, onRerenderThumbnail)}
             {hasSourceInfo && item(t`Remove Source Info`, onRemoveSourceInfo)}
             {fromSource !== undefined && (
               <>

@@ -66,28 +66,52 @@ pub(crate) fn library_method(method: &str, params: &Value) -> Option<String> {
     single_command_method(method, params).filter(|m| m.starts_with("hew.library."))
 }
 
-/// Runs a params transform over a bare command's params, or over the
-/// single wrapped command's params inside a one-command
-/// `hew.doc.transact` envelope — whichever shape `method`/`params` is.
-fn map_command_params(
+/// Every command in `method`/`params` naming `wanted`, as its index and
+/// params: the bare command (index 0), or each such command of a
+/// `hew.doc.transact` envelope, however many it holds.
+fn commands_named<'a>(
     method: &str,
-    params: Value,
-    f: impl FnOnce(Value) -> Result<Value, Box<Response>>,
-) -> Result<Value, Box<Response>> {
-    if method != "hew.doc.transact" {
-        return f(params);
+    params: &'a Value,
+    wanted: &str,
+) -> Vec<(usize, Option<&'a Value>)> {
+    if method == wanted {
+        return vec![(0, Some(params))];
     }
-    let mut params = params;
-    let Some(inner) = params
-        .get_mut("commands")
-        .and_then(|c| c.as_array_mut())
-        .and_then(|c| c.get_mut(0))
-        .and_then(|c| c.get_mut("params"))
-    else {
+    if method != "hew.doc.transact" {
+        return Vec::new();
+    }
+    params
+        .get("commands")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, c)| c.get("method").and_then(Value::as_str) == Some(wanted))
+        .map(|(i, c)| (i, c.get("params")))
+        .collect()
+}
+
+/// Runs a params transform over every command [`commands_named`] finds.
+fn map_commands_named(
+    method: &str,
+    mut params: Value,
+    wanted: &str,
+    mut f: impl FnMut(usize, Value) -> Result<Value, Box<Response>>,
+) -> Result<Value, Box<Response>> {
+    if method == wanted {
+        return f(0, params);
+    }
+    if method != "hew.doc.transact" {
         return Ok(params);
-    };
-    let taken = inner.take();
-    *inner = f(taken)?;
+    }
+    let commands = params.get_mut("commands").and_then(Value::as_array_mut);
+    for (i, command) in commands.into_iter().flatten().enumerate() {
+        if command.get("method").and_then(Value::as_str) == Some(wanted)
+            && let Some(inner) = command.get_mut("params")
+        {
+            *inner = f(i, inner.take())?;
+        }
+    }
     Ok(params)
 }
 
@@ -105,6 +129,13 @@ pub(crate) fn is_local_only(method: &str, params: &Value) -> bool {
 pub(crate) fn dispatch_local(method: &str, params: &Value) -> Response {
     let inner_method =
         library_method(method, params).expect("caller already checked is_local_only");
+    if method == "hew.doc.transact"
+        && params
+            .get("dry_run")
+            .is_some_and(|d| d != &Value::Bool(false))
+    {
+        return rehearse_local(params);
+    }
     let inner_params = if method == "hew.doc.transact" {
         params
             .pointer("/commands/0/params")
@@ -159,36 +190,69 @@ pub(crate) fn dispatch_local(method: &str, params: &Value) -> Response {
     }
 }
 
-fn refusal_response(refusal: Refusal, method: &str) -> Response {
+/// A local-only envelope that carries `dry_run`: answered by the embedded
+/// dispatcher itself, so it says what headless says and changes nothing.
+/// `expect_generation` names the app's document, which this side does not
+/// hold, so it is not checked against the empty one here.
+fn rehearse_local(params: &Value) -> Response {
+    let mut params = params.clone();
+    if let Some(envelope) = params.as_object_mut() {
+        envelope.remove("expect_generation");
+    }
+    let registry = api::Registry::protocol_1();
+    let mut conn = api::Connection::new(api::Grant::core(), "hew-cli:live-library");
+    let mut doc = kernel::Document::new();
+    let mut host = CliHost::new();
+    let mut run = |method: &str, params: Value| {
+        let request = api::Request {
+            jsonrpc: "2.0".to_string(),
+            id: Some(RequestId::Text("live-library".to_string())),
+            method: method.to_string(),
+            params: Some(params),
+            document: None,
+        };
+        conn.dispatch(&registry, &mut doc, &mut host, request)
+    };
+    run("hew.meta.hello", serde_json::json!({ "protocol": 1 }));
+    run("hew.doc.new", serde_json::json!({}));
+    match run("hew.doc.transact", params) {
+        api::DispatchOutcome::Reply(r) | api::DispatchOutcome::DryRun(r) => r,
+        api::DispatchOutcome::Dropped | api::DispatchOutcome::Forward(_) => Response::err(
+            Some(RequestId::Text("live-library".to_string())),
+            codes::INTERNAL_FAULT,
+            "the dry run was not answered",
+        ),
+    }
+}
+
+fn refusal_response(refusal: Refusal, index: usize, method: &str) -> Response {
     Response::err_with(
         Some(RequestId::Text("live-library".to_string())),
         codes::REFUSED,
         "refused",
-        refusal.into_data(0, method),
+        refusal.into_data(index, method),
     )
 }
 
-fn unknown_item_response(item: &str, method: &str) -> Response {
+fn unknown_item_response(item: &str, index: usize, method: &str) -> Response {
     refusal_response(
         Refusal::api(
             "unknown_library_item",
             &format!("'{item}' does not name an item in the library (by id or path)."),
         )
         .with_detail(serde_json::json!({ "item": item })),
+        index,
         method,
     )
 }
 
 /// Pre-resolves `hew.library.insert`'s `item` into `bytes_base64` +
-/// `content_hash` (bare or transact-wrapped — see [`map_command_params`]),
+/// `content_hash` (bare, or every such command of a transaction),
 /// so the remote never has to read anything through its own
 /// (filesystem-less) host. Params that already carry `bytes_base64`, or a
 /// method that isn't `hew.library.insert`, pass through unchanged.
 pub(crate) fn resolve_insert_item(method: &str, params: Value) -> Result<Value, Box<Response>> {
-    if library_method(method, &params).as_deref() != Some("hew.library.insert") {
-        return Ok(params);
-    }
-    map_command_params(method, params, |inner| {
+    map_commands_named(method, params, "hew.library.insert", |index, inner| {
         let Some(obj) = inner.as_object() else {
             return Ok(inner);
         };
@@ -203,17 +267,21 @@ pub(crate) fn resolve_insert_item(method: &str, params: Value) -> Result<Value, 
         let host = CliHost::new();
         let listing = host
             .library_list()
-            .map_err(|r| Box::new(refusal_response(r, "hew.library.insert")))?;
+            .map_err(|r| Box::new(refusal_response(r, index, "hew.library.insert")))?;
         let Some(entry) = listing
             .items
             .iter()
             .find(|e| e.path == item || e.id.as_deref() == Some(item.as_str()))
         else {
-            return Err(Box::new(unknown_item_response(&item, "hew.library.insert")));
+            return Err(Box::new(unknown_item_response(
+                &item,
+                index,
+                "hew.library.insert",
+            )));
         };
         let read = host
             .library_read(&entry.path)
-            .map_err(|r| Box::new(refusal_response(r, "hew.library.insert")))?;
+            .map_err(|r| Box::new(refusal_response(r, index, "hew.library.insert")))?;
         let mut inner = inner;
         let obj = inner.as_object_mut().expect("checked above");
         obj.remove("item");
@@ -226,17 +294,14 @@ pub(crate) fn resolve_insert_item(method: &str, params: Value) -> Result<Value, 
     })
 }
 
-/// Forces `return_bytes: true` on a `hew.library.save` envelope (bare or
-/// transact-wrapped): the remote's `hew.library.save` handler already
+/// Forces `return_bytes: true` on every `hew.library.save` of an envelope
+/// (bare or transact-wrapped): the remote's `hew.library.save` handler already
 /// hands bytes back on request (`crates/api/src/commands/library.rs`),
 /// which is exactly the shape [`finish_save`] needs — no NEW behavior on
 /// the remote, just always asking for what it already offers. A method
 /// that isn't `hew.library.save` passes through unchanged.
 pub(crate) fn force_return_bytes(method: &str, params: Value) -> Value {
-    if library_method(method, &params).as_deref() != Some("hew.library.save") {
-        return params;
-    }
-    map_command_params(method, params, |inner| {
+    map_commands_named(method, params, "hew.library.save", |_, inner| {
         let mut inner = inner;
         if let Some(obj) = inner.as_object_mut() {
             obj.insert("return_bytes".to_string(), Value::Bool(true));
@@ -246,78 +311,108 @@ pub(crate) fn force_return_bytes(method: &str, params: Value) -> Value {
     .unwrap_or_else(|_| unreachable!("force_return_bytes's closure never errors"))
 }
 
-/// Whether `method`/`params` is a `hew.library.save` that names no
+/// Whether `method`/`params` holds a `hew.library.save` that names no
 /// `source_doc` — the one case where a live client can fill in what the
 /// remote host cannot know (the file the attached document came from).
 pub(crate) fn lacks_source_doc(method: &str, params: &Value) -> bool {
-    if library_method(method, params).as_deref() != Some("hew.library.save") {
-        return false;
-    }
-    let inner = if method == "hew.doc.transact" {
-        params.pointer("/commands/0/params")
-    } else {
-        Some(params)
-    };
-    inner.is_none_or(|p| p.get("source_doc").is_none())
+    commands_named(method, params, "hew.library.save")
+        .iter()
+        .any(|(_, p)| p.is_none_or(|p| p.get("source_doc").is_none()))
 }
 
-/// Sets `source_doc` on a `hew.library.save` (bare or one-command
-/// transaction), leaving everything else untouched.
+/// Sets `source_doc` on every `hew.library.save` (bare or in a
+/// transaction) that names none, leaving everything else untouched.
 pub(crate) fn with_source_doc(method: &str, params: Value, source_doc: &str) -> Value {
-    map_command_params(method, params, |mut inner| {
+    map_commands_named(method, params, "hew.library.save", |_, mut inner| {
         if let Some(obj) = inner.as_object_mut() {
-            obj.insert(
-                "source_doc".to_string(),
-                Value::String(source_doc.to_string()),
-            );
+            obj.entry("source_doc")
+                .or_insert_with(|| Value::String(source_doc.to_string()));
         }
         Ok(inner)
     })
     .unwrap_or_else(|_| unreachable!("with_source_doc's closure never errors"))
 }
 
-/// After a successful remote `hew.library.save` reply (bytes forced via
-/// [`force_return_bytes`]), writes the item to THIS side's library folder
-/// and returns the rewritten result (`{path, id}`, `bytes_base64` kept
-/// only when `client_wanted_bytes` was true) — the user's library lives
-/// wherever `hew-cli` itself resolves it, not necessarily the same
-/// machine/profile the remote app's own (irrelevant, since it has no
-/// filesystem) library folder would have named. `response` is the WHOLE
-/// JSON-RPC response value; `None` (not a `save` reply, or an error reply)
-/// means "nothing to do here, forward as-is".
+/// After a successful remote reply to an envelope holding `hew.library.save`
+/// (bytes forced via [`force_return_bytes`]), writes each item to THIS
+/// side's library folder and returns the rewritten result — the user's
+/// library lives wherever `hew-cli` itself resolves it, not necessarily the
+/// same machine/profile the remote app's own (irrelevant, since it has no
+/// filesystem) library folder would have named. A lone save (bare or
+/// one-command) answers `{path, id}`; a longer transaction, or a dry run,
+/// keeps the whole result with each save's entry rewritten. A dry run
+/// writes nothing. `bytes_base64` is kept only when the caller asked for
+/// it. `response` is the WHOLE JSON-RPC response value; `None` (no `save`,
+/// or an error reply) means "nothing to do here, forward as-is".
 pub(crate) fn finish_save(
     method: &str,
     original_params: &Value,
     response: &Value,
 ) -> Option<Result<Value, String>> {
-    if library_method(method, original_params).as_deref() != Some("hew.library.save") {
+    let saves = commands_named(method, original_params, "hew.library.save");
+    if saves.is_empty() || response.get("error").is_some() {
         return None;
     }
-    if response.get("error").is_some() {
-        return None;
-    }
-    let client_wanted_bytes = {
-        let inner = if method == "hew.doc.transact" {
-            original_params.pointer("/commands/0/params")
-        } else {
-            Some(original_params)
-        };
-        inner
+    let dry_run =
+        method == "hew.doc.transact" && original_params.get("dry_run") == Some(&Value::Bool(true));
+    let lone = single_command_method(method, original_params).is_some() && !dry_run;
+    let mut whole = response.get("result").cloned().unwrap_or(Value::Null);
+    // Every reply is checked for its bytes before anything is written.
+    let mut items = Vec::new();
+    for (index, params) in saves {
+        let keep_bytes = params
             .and_then(|p| p.get("return_bytes"))
             .and_then(Value::as_bool)
-            .unwrap_or(false)
-    };
-    let b64 = response
-        .pointer("/result/results/0/bytes_base64")
-        .or_else(|| response.pointer("/result/bytes_base64"))
-        .and_then(Value::as_str);
-    let Some(b64) = b64 else {
-        return Some(Err("the remote returned no item bytes to write".to_string()));
-    };
-    Some(write_saved_item(b64, client_wanted_bytes))
+            .unwrap_or(false);
+        let at = if method == "hew.doc.transact" {
+            format!("/results/{index}")
+        } else {
+            String::new()
+        };
+        let Some(b64) = whole
+            .pointer(&at)
+            .and_then(|e| e.get("bytes_base64")?.as_str())
+        else {
+            return Some(Err("the remote returned no item bytes to write".to_string()));
+        };
+        items.push((at, keep_bytes, b64.to_string()));
+    }
+    let mut written: Vec<String> = Vec::new();
+    for (at, keep_bytes, b64) in items {
+        let (path, id) = match write_saved_item(&b64, !dry_run) {
+            Ok(saved) => saved,
+            Err(e) if written.is_empty() => return Some(Err(e)),
+            Err(e) => {
+                return Some(Err(format!(
+                    "{e} (already written: {})",
+                    written.join(", ")
+                )));
+            }
+        };
+        if !dry_run {
+            written.push(path.clone());
+        }
+        if lone {
+            let mut result = serde_json::json!({ "path": path, "id": id });
+            if keep_bytes {
+                result["bytes_base64"] = Value::String(b64);
+            }
+            return Some(Ok(result));
+        }
+        if let Some(obj) = whole.pointer_mut(&at).and_then(Value::as_object_mut) {
+            obj.insert("path".to_string(), Value::String(path));
+            obj.insert("id".to_string(), Value::String(id));
+            if !keep_bytes {
+                obj.remove("bytes_base64");
+            }
+        }
+    }
+    Some(Ok(whole))
 }
 
-fn write_saved_item(b64: &str, keep_bytes: bool) -> Result<Value, String> {
+/// Writes one returned item (unless `write` is false) and answers the
+/// library path and id it has.
+fn write_saved_item(b64: &str, write: bool) -> Result<(String, String), String> {
     let bytes = crate::run::decode_base64(b64)
         .ok_or_else(|| "the saved item's bytes were malformed".to_string())?;
     let summary = kernel::read_item_summary(&bytes).map_err(|e| format!("{e:?}"))?;
@@ -332,17 +427,12 @@ fn write_saved_item(b64: &str, keep_bytes: bool) -> Result<Value, String> {
     let id = meta
         .id
         .ok_or_else(|| "the saved item carries no hew.library id".to_string())?;
-    let dir = library::LibraryDir::resolve(None);
     let path = library::item_file_name(&name, &id, category);
-    library::write(&dir, &path, &bytes).map_err(|e| format!("{path}: {e}"))?;
-    let mut result = serde_json::json!({ "path": path, "id": id });
-    if keep_bytes {
-        result
-            .as_object_mut()
-            .expect("built as an object above")
-            .insert("bytes_base64".to_string(), Value::String(b64.to_string()));
+    if write {
+        let dir = library::LibraryDir::resolve(None);
+        library::write(&dir, &path, &bytes).map_err(|e| format!("{path}: {e}"))?;
     }
-    Ok(result)
+    Ok((path, id))
 }
 
 /// RFC 4648 §4 standard-alphabet base64, WITH padding — the encoder half

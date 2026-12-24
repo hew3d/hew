@@ -79,6 +79,28 @@ describe('removeFailed is said, not swallowed', () => {
   })
 })
 
+describe('a newer item found changed only while updating', () => {
+  it('offers Keep mine and Replace, and is left out of Update selected', () => {
+    const onDecide = vi.fn()
+    render(
+      <SourceUpdateReview
+        review={{
+          items: [{ key: 'k', source: 's', sourceName: 'S', id: 'i1', name: 'Part', localName: 'Part', kind: 'newer', edited: false }],
+          results: { k: { kind: 'needs_review' } },
+          busy: false,
+        }}
+        onUpdateSelected={() => {}}
+        onDecide={onDecide}
+        onClose={() => {}}
+      />,
+    )
+    expect(screen.queryByTestId('source-review-update-selected')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Keep mine' })).toBeInTheDocument()
+    screen.getByRole('button', { name: 'Replace your changes' }).click()
+    expect(onDecide).toHaveBeenCalledWith('k', 'replace')
+  })
+})
+
 describe('Add on an item open for editing says so, like Update', () => {
   it.each([
     ['without replace', undefined],

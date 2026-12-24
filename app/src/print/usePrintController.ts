@@ -13,7 +13,7 @@ import { plural, t } from '@lingui/core/macro'
 import type { ViewportApi } from '../viewport/Viewport'
 import type { RenderMode } from '../viewport/SceneRenderer'
 import type { Scene as WasmScene } from '../wasm/loader'
-import { lineArtSvgForTile, projectAnnotationOverlay, requestLineDrawing, type AnnotationOverlay, type LineDrawingData } from './lineArt'
+import { lineArtSvgForTile, projectAnnotationOverlay, requestLineDrawing, type AnnotationOverlay, type LineArtResult, type LineDrawingData } from './lineArt'
 import { buildPrintPdf } from './pdf'
 import { blankTile, cutListPageFurniture, cutListRows, cutListRowsPerPage } from './cutList'
 import { titleBlockItems } from './furniture'
@@ -115,7 +115,7 @@ export interface PrintController {
   pageCount: number | undefined
   /** Whole-job vector Line art (else raster). */
   vectorPages: boolean
-  /** Why a Line-art job fell back to raster, if it did. */
+  /** Why a Line-art job fell back to raster, or what a vector one leaves out. */
   vectorNote: string | null
   /** The footer summary for the idle state ("6 pages (3 × 2) · Letter portrait · 1:1 (1 cm = 1 cm) · print at 100 %"). */
   summary: string
@@ -525,7 +525,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     if (scene === null) return []
     return job.plans.map((plan): VectorSeg | null => {
       const first = plan.pages[0]?.request.camera
-      if (first === undefined || first.kind !== 'ortho' || plan.empty) return null
+      if (first === undefined || first.kind !== 'ortho') return null
       const sc = plan.scene
       const liveSection = api.getSectionState()
       const sectionState = sc !== null && sc.section !== undefined ? sc.section : liveSection
@@ -536,7 +536,9 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       if (modeForcesBitmap(api)) {
         return { svgs: [], drawing: null, annotations: null, fallbackNote: t`Line art printed as a bitmap — X-ray and Wireframe print as shown on screen.` }
       }
-      const res = requestLineDrawing({
+      // A Scene with nothing to show is a blank page, not a reason to print
+      // every other page as a bitmap.
+      const res: LineArtResult = plan.empty ? { kind: 'ok', drawing: { coords: new Float64Array(0), kinds: new Uint8Array(0), sids: new BigUint64Array(0), bounds: null } } : requestLineDrawing({
         scene,
         camera: first,
         section: sectionState !== null && sectionState.active ? { origin: sectionState.origin, normal: sectionState.normal } : null,
@@ -557,7 +559,9 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   }, [job, api, opts.mode, opts.style, opts.hiddenDashed, opts.includeDimensions, revision, drawingOn])
   /** True when every segment rendered vector (else the whole job is raster). */
   const vectorPages = vectors.length > 0 && vectors.every((v) => v !== null && v.drawing !== null)
-  const vectorNote = vectors.find((v) => v !== null && v.fallbackNote !== null)?.fallbackNote ?? null
+  // The line drawing has no guides in it: say so rather than drop them unsaid,
+  // unless the document is known to have none.
+  const vectorNote = vectors.find((v) => v !== null && v.fallbackNote !== null)?.fallbackNote ?? (vectorPages && opts.includeGuides && (getScene()?.guide_ids?.().length ?? 1) > 0 ? t`Guides are not drawn in line art.` : null)
   /** SVG for global page index `i` (vector jobs). */
   const vectorSvgAt = useCallback(
     (i: number): string | null => {

@@ -19808,8 +19808,10 @@ impl Document {
     /// `Ok(())` for any other pocket, a pull that does not reach through, a
     /// committing through push, an unknown or hidden object, a distance
     /// that is not finite or under [`tol::POINT_MERGE`] in size (the push
-    /// answers `DistanceTooSmall`), or a face whose push the blend routing
-    /// takes, but for the wall offset above. The real push still applies its
+    /// answers `DistanceTooSmall`), or a blend facet (its push resizes the
+    /// blend). A face beside a blend, or whose push reaches one, is judged
+    /// on the solid without those blends, as the push itself is, and only
+    /// the refusals named above are answered. The real push still applies its
     /// own gates (locks, frozen shapes, sessions).
     ///
     /// [`PushPullError::TouchingHolesThrough`]: crate::ops::PushPullError::TouchingHolesThrough
@@ -19872,7 +19874,38 @@ impl Document {
             }
         }
         if !plain {
-            return Ok(());
+            // A facet's push resizes its blend. Any other face is pushed on
+            // the solid without the blends, and a refusal there is the
+            // push's answer (`push_pull_near_blend`): the same two cases as
+            // below are judged on a copy of that solid.
+            if facet
+                || !self
+                    .push_check_memo
+                    .sharp_meets_wall_line(object, obj, face, distance)
+            {
+                return Ok(());
+            }
+            let Some((mut sharp, target)) = obj.sharp_for_push(face, distance) else {
+                return Ok(());
+            };
+            if !sharp.push_pull_overshoots(target, distance) {
+                return match sharp.push_pull(target, distance) {
+                    Err(PushPullError::NonManifoldResult) => Err(PushPullError::NonManifoldResult),
+                    _ => Ok(()),
+                };
+            }
+            // The carry pushes in place first, and through only when that
+            // refuses.
+            let mut tidy = BooleanTidy::default();
+            return match sharp.push_through_with_cause(target, distance, &mut tidy) {
+                Err((
+                    PushPullError::NonManifoldResult,
+                    Some(crate::ops::BooleanError::DegenerateContact),
+                )) if sharp.push_pull(target, distance).is_err() => {
+                    Err(PushPullError::TouchingHolesThrough)
+                }
+                _ => Ok(()),
+            };
         }
         if !self.push_check_memo.overshoots(object, obj, face, distance) {
             // A blind push sweeps the face in place. Where an existing wall

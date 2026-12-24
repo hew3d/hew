@@ -1230,10 +1230,10 @@ pub fn build_catalog_with(
 /// may be reused).
 #[cfg(hew_preview)]
 fn write_plugin_output(out: &Path, output: &plugins::Output) -> std::io::Result<()> {
-    std::fs::write(out.join("plugin-list.json"), &output.list)?;
+    crate::replace::write(&out.join("plugin-list.json"), &output.list)?;
     let held = out.join("held.json");
     match &output.held {
-        Some(bytes) => std::fs::write(held, bytes),
+        Some(bytes) => crate::replace::write(&held, bytes),
         None => match std::fs::remove_file(held) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -1248,7 +1248,11 @@ fn write_output(
 ) -> std::io::Result<()> {
     let dir = out.join("sources");
     std::fs::create_dir_all(&dir)?;
-    // A snapshot nobody lists any more goes away.
+    for (rel, bytes) in snapshots {
+        crate::replace::write(&out.join(rel), bytes)?;
+    }
+    crate::replace::write(&out.join("catalog.json"), catalog)?;
+    // A snapshot nobody lists any more goes away, once no catalog names it.
     for entry in std::fs::read_dir(&dir)? {
         let path = entry?.path();
         let rel = path
@@ -1262,10 +1266,7 @@ fn write_output(
             std::fs::remove_file(&path)?;
         }
     }
-    for (rel, bytes) in snapshots {
-        std::fs::write(out.join(rel), bytes)?;
-    }
-    std::fs::write(out.join("catalog.json"), catalog)
+    Ok(())
 }
 
 /// The previous directory `catalog build` uses: the `--previous` value when

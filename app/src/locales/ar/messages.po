@@ -3617,6 +3617,10 @@ msgstr "تعذّر إنشاء الخط الإرشادي: {raw}"
 msgid "Couldn't create radial dimension: {reason}"
 msgstr "تعذّر إنشاء البُعد الشعاعي: {reason}"
 
+#: src/panels/LibraryDialog.tsx
+msgid "Couldn't delete the item: {errorText}"
+msgstr "تعذر حذف العنصر: {errorText}"
+
 #: src/kernelErrorCopy/blend.ts
 msgid "Couldn't draw the preview picture. Try again."
 msgstr "تعذّر رسم صورة المعاينة. حاول مرة أخرى."
@@ -5648,6 +5652,10 @@ msgstr "نقطة إرشادية"
 #: src/panels/PrintDialog.tsx
 msgid "Guides"
 msgstr "خطوط إرشادية"
+
+#: src/print/usePrintController.ts
+msgid "Guides are not drawn in line art."
+msgstr "لا تُرسم الخطوط الإرشادية في الرسم الخطي."
 
 #: src/tools/FlipTool.ts
 msgid "Guides can't be flipped on their own. Select an object or a drawing with them."

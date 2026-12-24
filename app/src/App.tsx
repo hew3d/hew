@@ -648,6 +648,15 @@ interface SkpWrite {
   writer_notes: string[]
 }
 
+type SkpLosses = Pick<SkpWrite, 'simplified' | 'writer_notes'>
+
+/** The part of a live `save` reply that says what a SketchUp file could not
+ *  hold: both lists when either has something in it, neither otherwise. */
+function lossNotes(out: Partial<SkpLosses> | undefined): Partial<SkpLosses> {
+  const { simplified, writer_notes } = out ?? {}
+  return (simplified?.length ?? 0) === 0 && (writer_notes?.length ?? 0) === 0 ? {} : { simplified, writer_notes }
+}
+
 /** "Undo Push/Pull" / "Redo Move" — the Edit menu's Lane C labels (docs/
  * design/v1.1-cycle.md), derived from the top undo/redo entry each render.
  * Falls back to the bare verb when there is nothing to undo/redo. */
@@ -742,6 +751,15 @@ function InferenceOverlays({ store, detailFor }: {
       <InferenceTooltip info={info} detail={detail} />
     </>
   )
+}
+
+/** The Library folder chosen now; null when it cannot be told. */
+const libraryFolder = async (): Promise<string | null> => {
+  try {
+    return (await libraryStore().folderInfo()).path
+  } catch {
+    return null
+  }
 }
 
 export default function App() {
@@ -1007,6 +1025,8 @@ export default function App() {
   docGenerationRef.current = docGeneration
   /** Currently selected material id for the Paint tool. */
   const [currentMaterialId, setCurrentMaterialId] = useState<bigint>(MATERIAL_SENTINEL)
+  const currentMaterialIdRef = useRef(currentMaterialId)
+  currentMaterialIdRef.current = currentMaterialId
   // Picking a material makes it current AND activates the Paint tool, so the
   // next click paints with it (Ctrl/Cmd-click fills the whole object). This is
   // the whole-object path that the removed "Fill selected object" button used
@@ -1518,7 +1538,8 @@ export default function App() {
   // instead of an ordinary file save. `ref` is the document's own file ref;
   // a binding whose ref is no longer the current one (New, an import, Save
   // As) is stale and ignored. Mirrored in state for the window title.
-  type LibraryEditBinding = { fileName: string; id: string; name: string; ref: FileRef }
+  // `dir` is the Library folder the item's file was opened from (desktop).
+  type LibraryEditBinding = { fileName: string; id: string; name: string; ref: FileRef; dir?: string | null }
   const libraryEditRef = useRef<LibraryEditBinding | null>(null)
   // `bindLibraryItemForPath`, defined below the open paths that call it.
   const bindLibraryItemRef = useRef<(path: string, bytes: Uint8Array, ref: FileRef, announce: boolean) => Promise<void>>(async () => {})
@@ -3976,6 +3997,8 @@ export default function App() {
     loadSeqRef.current += 1
     imagePlacementTokenRef.current += 1
     setLibraryEdit(null)
+    // Material keys name different materials in the loaded document.
+    setCurrentMaterialId(MATERIAL_SENTINEL)
     // Scene.load reuses the WASM Scene handle. A pending Save of the prior
     // document must not bind its old file to this newly loaded document.
     documentGenerationRef.current += 1
@@ -4945,9 +4968,14 @@ export default function App() {
     while (documentWritesPendingRef.current > 0) await documentWriteTailRef.current
   }, [])
 
+  /** The file the last landed save bound, set ahead of the render that
+   *  brings it into `docSession`. */
+  const committedSaveRef = useRef<{ ref: FileRef } | null>(null)
+
   /** The session half of a write that landed on the document it came from. */
   const commitSave = useCallback((ref: FileRef, atSavedMark: boolean): void => {
     const now = Date.now()
+    committedSaveRef.current = { ref }
     setDocSession((prev) => {
       const saved = afterSave(ref, now, atSavedMark, prev)
       return atSavedMark ? saved : markNonUndoableDirty(saved, NON_UNDOABLE_REASON.changedDuringSave, now)
@@ -4981,7 +5009,7 @@ export default function App() {
    * file's own (the API's `units`); absent, a save back keeps the file's
    * units and a new file takes the app's. */
   const saveToRef = useCallback(
-    async (ref: FileRef | null, units?: string): Promise<boolean> => {
+    async (ref: FileRef | null, units?: string, lost?: Partial<SkpLosses>): Promise<boolean> => {
       // A `.skp` open is still building the document: nothing is written.
       if (skpOpenStepsRef.current) return false
       const scene = sceneRef.current
@@ -4989,16 +5017,33 @@ export default function App() {
       if (ref === null) return saveAsDocumentRef.current()
       // A window editing a Library item writes the item through the Library.
       let libEdit = libraryEditRef.current !== null && libraryEditRef.current.ref === ref && ref === docSessionRef.current.currentRef ? libraryEditRef.current : null
+      // The item's file is gone and another folder is chosen now: the folder
+      // listing below cannot tell that the item was deleted.
+      let movedAndGone = false
+      let savedDir: string | null | undefined
       if (libEdit !== null && isTauri && typeof ref.handle === 'string') {
         // The Library folder may have moved since this window opened.
         const generation = docGenerationRef.current
         const now = await libraryStore().nameForPath(ref.handle)
+        const dir = await libraryFolder()
+        if (now === null && dir !== libEdit.dir) {
+          try {
+            const { invoke } = await import('@tauri-apps/api/core')
+            await invoke<ArrayBuffer>('read_file', { path: ref.handle })
+          } catch {
+            movedAndGone = true
+            savedDir = dir
+          }
+        }
         if (docGenerationRef.current !== generation || sceneRef.current !== scene) {
           lastSaveErrorRef.current = DOC_CHANGED_BEFORE_SAVE
           handleToast(t`Save was canceled because the document changed. Try saving again.`)
           return false
         }
-        if (now !== null && now !== libEdit.fileName) {
+        // A file that is not in the folder chosen now is saved where it was
+        // opened from. No file at all: the item was deleted, which the check
+        // below asks about.
+        if (now !== null ? now !== libEdit.fileName : dir !== libEdit.dir && !movedAndGone) {
           setLibraryEdit(null)
           libEdit = null
         }
@@ -5008,10 +5053,29 @@ export default function App() {
         const generation = docGenerationRef.current
         const editName = libEdit.name
         let gone: boolean
+        let names: string[] = []
         try {
-          gone = !(await libraryStore().list()).some((f) => f.fileName === libEdit!.fileName)
+          names = (await libraryStore().list()).map((f) => f.fileName)
+          gone = movedAndGone || !names.includes(libEdit.fileName)
         } catch {
-          gone = false
+          gone = movedAndGone
+        }
+        if (movedAndGone) {
+          // The same item in the new folder (the folder was moved) is not gone.
+          const key = libEdit.fileName.toLowerCase()
+          const there = names.find((n) => n.toLowerCase() === key)
+          if (there !== undefined) {
+            try {
+              const bytes = await libraryStore().read(there)
+              const found = buildLibraryItem({ fileName: there, size: bytes.length, mtimeMs: 0 }, await readItemSummary(bytes), '')
+              if (found.meta.id === libEdit.id) {
+                gone = false
+                libEdit = { ...libEdit, fileName: there, dir: savedDir }
+              }
+            } catch {
+              /* unreadable: treated as another item */
+            }
+          }
         }
         if (docGenerationRef.current !== generation || sceneRef.current !== scene) {
           lastSaveErrorRef.current = DOC_CHANGED_BEFORE_SAVE
@@ -5029,6 +5093,14 @@ export default function App() {
             lastSaveErrorRef.current = DOC_CHANGED_BEFORE_SAVE
             handleToast(t`Save was canceled because the document changed. Try saving again.`)
             return false
+          }
+          if (movedAndGone) {
+            // Another item of that name in the new folder is not overwritten.
+            const stem = libEdit.fileName.replace(/\.hew$/, '')
+            const taken = new Set(names.map((n) => n.toLowerCase()))
+            let fileName = libEdit.fileName
+            for (let n = 2; taken.has(fileName.toLowerCase()); n++) fileName = `${stem}-${n}.hew`
+            libEdit = { ...libEdit, fileName, dir: savedDir }
           }
         }
       }
@@ -5070,6 +5142,8 @@ export default function App() {
           bytes = out.bytes
           simplified = out.simplified
           writerNotes = out.writer_notes
+          // The live API reports them to its client, on every save.
+          if (lost !== undefined) Object.assign(lost, { simplified, writer_notes: writerNotes })
         } else if (libEdit !== null) {
           // Closes open sessions, merges the item's `hew.library` keys and
           // restamps its prints, so other documents see it as newer. A plain
@@ -5103,7 +5177,12 @@ export default function App() {
           if (stripping !== null) bytes = await stripping
           if (libEdit !== null) {
             await libraryStore().write(libEdit.fileName, bytes)
-            return ref
+            if (!movedAndGone) return ref
+            // Written into another folder: that file is this window's now.
+            const path = await libraryStore().itemPath(libEdit.fileName, { edit: true })
+            const written = path === null ? ref : { ...ref, name: libEdit.fileName.split('/').pop()!, handle: path }
+            if (libraryEditRef.current?.ref === ref) setLibraryEdit({ ...libEdit, ref: written })
+            return written
           }
           return fileHostRef.current.save(bytes, ref)
         })
@@ -5310,8 +5389,10 @@ export default function App() {
       const scene = sceneRef.current
       const seq = loadSeqRef.current
       let libraryName: string | null
+      let dir: string | null
       try {
         libraryName = await libraryStore().nameForPath(path)
+        dir = await libraryFolder()
       } catch {
         return
       }
@@ -5321,7 +5402,7 @@ export default function App() {
         const item = buildLibraryItem({ fileName: libraryName, size: bytes.length, mtimeMs: 0 }, summary, '')
         // A file with no `hew.library` id is an ordinary document.
         if (item.meta.id !== undefined && loadSeqRef.current === seq) {
-          setLibraryEdit({ fileName: libraryName, id: item.meta.id, name: item.displayName, ref })
+          setLibraryEdit({ fileName: libraryName, id: item.meta.id, name: item.displayName, ref, dir })
           if (announce) {
             const itemName = item.displayName
             handleToast(t`Editing "${itemName}" from the Library. Saving updates the Library.`)
@@ -5557,6 +5638,9 @@ export default function App() {
     if (pulseIfHeld()) return { ok: false, message: t`Revert canceled: the document changed while the file was being read.`, shown: true }
     let landed: boolean
     const editing = libraryEditRef.current
+    // The same file again: the paint material in hand stays, if it is in it.
+    const paintId = currentMaterialIdRef.current
+    const paintName = paintId === MATERIAL_SENTINEL ? undefined : scene.material_info(paintId)?.name()
     if (isSkpFormat(ref.format)) {
       if (skpOpenStepsRef.current) {
         return { ok: false, message: t`Another file is still opening; try again in a moment.` }
@@ -5575,6 +5659,7 @@ export default function App() {
       }
     }
     if (!landed) return { ok: false, message: t`The saved file could not be loaded.`, shown: true }
+    if (paintName !== undefined && scene.material_info(paintId)?.name() === paintName) setCurrentMaterialId(paintId)
     // The unsaved work this replaced is gone: so is its crash snapshot.
     void clearRecoverySnapshot()
     if (isTauri && typeof ref.handle === 'string') {
@@ -7221,7 +7306,7 @@ export default function App() {
       if (isTauri) {
         setShowLibrary(false)
         void (async () => {
-          const path = await libraryStore().itemPath(item.file.fileName)
+          const path = await libraryStore().itemPath(item.file.fileName, { edit: true })
           if (path === null) {
             const itemName = item.displayName
             handleToast(t`Couldn't open "${itemName}" for editing: its file is no longer in the Library.`)
@@ -7779,6 +7864,19 @@ export default function App() {
       // anything else for the operations that write, replace or close the
       // document, and refuse as the dispatcher does.
       const expected = args.expect_generation
+      // The document's file, read again after any wait below: this closure's
+      // own `docSession` predates it.
+      let boundRef = docSession.currentRef
+      if (op === 'save' && args.copy === true && documentWritesPendingRef.current > 0) {
+        // `save_skp` stages the next SketchUp source in one slot, so a copy
+        // taken while a save is still writing would replace what that save
+        // is about to commit. Wait here, ahead of the checks below.
+        const committed = committedSaveRef.current
+        await documentWritesSettled()
+        boundRef = committedSaveRef.current !== null && committedSaveRef.current !== committed
+          ? committedSaveRef.current.ref
+          : docSessionRef.current.currentRef
+      }
       if ((op === 'save' || op === 'revert' || op === 'close') && typeof expected === 'number' && Number.isInteger(expected)) {
         const actual = sceneRef.current?.history_generation()
         if (actual !== undefined && BigInt(expected) !== actual) {
@@ -7806,7 +7904,7 @@ export default function App() {
         // A path saves in the format its extension (or `format`) says; none
         // re-saves the document's own file in its own format.
         const path = typeof args.path === 'string' ? args.path : null
-        const current = docSession.currentRef
+        const current = boundRef
         const units = typeof args.units === 'string' ? args.units : undefined
         let ref: FileRef | null = current
         if (path !== null || args.format !== undefined) {
@@ -7853,12 +7951,13 @@ export default function App() {
             // A copy carries the document's id (minted here if this is the
             // first write; `save_skp` mints its own).
             if (!isSkpFormat(ref.format)) scene.ensure_document_id()
-            const bytes = isSkpFormat(ref.format)
-              ? (scene.save_skp(skpTarget(ref.format), units ?? getLengthUnit(), units !== undefined) as SkpWrite).bytes
-              : new Uint8Array(scene.save())
+            const out = isSkpFormat(ref.format)
+              ? (scene.save_skp(skpTarget(ref.format), units ?? getLengthUnit(), units !== undefined) as SkpWrite)
+              : null
+            const bytes = out !== null ? out.bytes : new Uint8Array(scene.save())
             void reportDocumentId()
             await fileHostRef.current.save(bytes, ref)
-            return { ok: true }
+            return { ok: true, ...lossNotes(out ?? undefined) }
           } catch (err) {
             return {
               ok: false,
@@ -7868,9 +7967,10 @@ export default function App() {
           }
         }
         lastSaveErrorRef.current = 'the document could not be saved'
-        const saved = await saveToRef(ref, units)
+        const lost: Partial<SkpLosses> = {}
+        const saved = await saveToRef(ref, units, lost)
         return saved
-          ? { ok: true }
+          ? { ok: true, ...lossNotes(lost) }
           : { ok: false, refusal: 'save_failed', message: lastSaveErrorRef.current }
       }
       if (op === 'load_notes') return { ok: true, loadNotes: loadNotesReply() }
