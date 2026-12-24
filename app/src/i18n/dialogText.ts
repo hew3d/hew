@@ -66,6 +66,7 @@ export const DIALOG_TEXT: Record<string, MessageDescriptor> = {
   'summary.later': msg`May ask for later:`,
   'summary.plugin_says': msg`The plugin says:\n{reason}`,
   'summary.goes_back': msg`Goes back from v{from} to v{to}.`,
+  'summary.goes_forward': msg`Updates from v{from} to v{to}.`,
   'summary.will_be_able': msg`It will be able to:`,
   'summary.also_able': msg`It will also be able to:`,
   'summary.removes': msg`Removes the plugin, its earlier version, and everything it saved.`,

@@ -2548,6 +2548,14 @@ msgstr "Нельзя откатить: требуется {names}."
 msgid "Cannot roll back: needs a newer Hew."
 msgstr "Нельзя откатить: требуется более новая версия Hew."
 
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: command name \"{name}\" is taken."
+msgstr "Нельзя обновить: имя команды «{name}» уже занято."
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: its newer version and another plugin need each other."
+msgstr "Нельзя обновить: новой версии этого плагина и другому плагину нужны друг друга."
+
 #: src/panels/ScenesPanel.tsx
 msgid "Captured Properties"
 msgstr "Сохранённые свойства"
@@ -8611,6 +8619,10 @@ msgstr "Ничего не изменится. Вернитесь, чтобы с�
 #: src/plugins/confirmSheets.tsx
 msgid "Nothing. It asks for no permissions."
 msgstr "Ничего. Разрешения не запрашиваются."
+
+#: src/plugins/confirmSheets.tsx
+msgid "Nothing. It has no permissions."
+msgstr "Ничего. У плагина нет разрешений."
 
 #: src/settings/EditingPane.tsx
 msgid "Notices"
@@ -14769,6 +14781,7 @@ msgstr "Вверх"
 
 #: src/i18n/dialogText.ts
 #: src/i18n/nativeMenu.ts
+#: src/plugins/confirmSheets.tsx
 #: src/plugins/ConsentSheet.tsx
 msgid "Update"
 msgstr "Обновить"
@@ -14852,9 +14865,18 @@ msgstr "Обновить выбранное"
 msgid "Update this plugin?"
 msgstr "Обновить этот плагин?"
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Update to {version}"
 msgstr "Обновить до {version}"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}?"
+msgstr "Обновить до {version}?"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}? It will be able to:"
+msgstr "Обновить до {version}? Плагин сможет:"
 
 #: src/viewport/gpuCapability.ts
 msgid "Update your graphics drivers first — that fixes most cases. Then check that hardware acceleration is turned on in Firefox's Performance settings, and that webgl.disabled hasn't been switched on in about:config."
@@ -14872,6 +14894,10 @@ msgstr "В библиотеке обновлён «{name}»"
 #: src/settings/FluentSettingsPage.tsx
 msgid "Updates"
 msgstr "Обновления"
+
+#: src/i18n/dialogText.ts
+msgid "Updates from v{from} to v{to}."
+msgstr "Обновление с версии v{from} до v{to}."
 
 #: src/settings/AdvancedPane.tsx
 msgid "Updates:"
@@ -14961,6 +14987,7 @@ msgstr "Версия"
 #~ msgid "Version {0} needs {names}."
 #~ msgstr ""
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {newer} needs a newer Hew."
 msgstr "Версии {newer} требуется более новая версия Hew."
@@ -14973,6 +15000,7 @@ msgstr "Версия {pluginVersion}"
 msgid "Version {version} is on the Hew plugin list."
 msgstr "Версия {version} есть в списке плагинов Hew."
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {version} needs {names}."
 msgstr "Версии {version} требуется: {names}."

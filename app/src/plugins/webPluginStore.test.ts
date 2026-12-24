@@ -259,6 +259,49 @@ describe('updates, rollback', () => {
   })
 })
 
+describe('the enabled state across a swap with the kept copy', () => {
+  const ID = 'com.example.one'
+  const enabled = async (store: WebPluginStore): Promise<boolean> => {
+    const row = (await store.list())[0]
+    if (row?.kind !== 'installed') throw new Error('expected an installed row')
+    return row.installed.enabled
+  }
+  /** 1.0.0 installed, 2.0.0 kept above it, the kept record saved `keptOn`. */
+  const behind = async (keptOn: boolean) => {
+    const { store } = setup()
+    await install(store, { version: '1.0.0' })
+    await install(store, { version: '2.0.0' })
+    await store.setEnabled(ID, keptOn)
+    expect((await store.rollback(ID)).version).toBe('1.0.0')
+    return store
+  }
+
+  it.each([
+    ['a switched-off plugin stays off', false, true],
+    ['a switched-on plugin stays on', true, false],
+  ])('"Update to": %s', async (_what, on, keptOn) => {
+    const store = await behind(keptOn)
+    await store.setEnabled(ID, on)
+    const record = await store.rollback(ID)
+    expect(record).toMatchObject({ version: '2.0.0', enabled: on })
+    expect(await enabled(store)).toBe(on)
+  })
+
+  it.each([
+    ['one kept switched off comes back off', false, true],
+    ['one kept switched on comes back on', true, false],
+  ])('Roll back: %s', async (_what, keptOn, on) => {
+    const { store } = setup()
+    await install(store, { version: '1.0.0' })
+    await store.setEnabled(ID, keptOn)
+    await install(store, { version: '2.0.0' })
+    await store.setEnabled(ID, on)
+    const record = await store.rollback(ID)
+    expect(record).toMatchObject({ version: '1.0.0', enabled: keptOn })
+    expect(await enabled(store)).toBe(keptOn)
+  })
+})
+
 describe('Roll back only names an earlier version', () => {
   /** The version the installed row offers to roll back to. */
   const offered = async (store: WebPluginStore): Promise<string | null | undefined> => {
@@ -286,6 +329,84 @@ describe('Roll back only names an earlier version', () => {
     await install(store, { version: '0.1.2' })
     await install(store, { version: '0.1.2' })
     expect(await offered(store)).toBeNull()
+  })
+})
+
+describe('the row names a kept version that is newer', () => {
+  const DEP = 'com.example.dep'
+  const commands = (...ids: string[]) => ({ contributes: { commands: ids.map((id) => ({ id, class: 'read_only', summary: 's' })) } })
+
+  type Kept = { previous_version: string | null; kept_newer_version?: string | null; rollback_block?: unknown }
+  const rowOf = async (store: WebPluginStore, id = 'com.example.one') =>
+    (await store.list()).find((l) => l.kind === 'installed' && l.installed.id === id) as unknown as Kept
+  const fields = async (store: WebPluginStore) => {
+    const row = await rowOf(store)
+    return [row.previous_version, row.kept_newer_version]
+  }
+
+  it('after rolling back, and not after going forward again', async () => {
+    const { store } = setup()
+    for (const version of ['0.1.1', '0.1.2']) await install(store, { version })
+    expect(await fields(store)).toEqual(['0.1.1', null])
+    await store.rollback('com.example.one')
+    expect(await fields(store)).toEqual([null, '0.1.2'])
+    await store.rollback('com.example.one')
+    expect(await fields(store)).toEqual(['0.1.1', null])
+  })
+
+  it('after an older package is installed over a newer one', async () => {
+    const { store } = setup()
+    await install(store, { version: '0.1.2' })
+    await install(store, { version: '0.1.1' })
+    expect(await fields(store)).toEqual([null, '0.1.2'])
+  })
+
+  it.each([
+    ['the same version again', '0.1.2', '0.1.2'],
+    ['a change of build metadata only', '1.0.0+one', '1.0.0+two'],
+  ])('neither field after %s', async (_what, first, second) => {
+    const { store } = setup()
+    await install(store, { version: first })
+    await install(store, { version: second })
+    expect(await fields(store)).toEqual([null, null])
+  })
+
+  it('a release kept behind its pre-release is newer', async () => {
+    const { store } = setup()
+    await install(store, { version: '1.0.0' })
+    await install(store, { version: '1.0.0-rc.1' })
+    expect(await fields(store)).toEqual([null, '1.0.0'])
+  })
+
+  it('neither field when the kept copy cannot be read', async () => {
+    const { root, store } = setup()
+    await install(store, { version: '0.1.2' })
+    await install(store, { version: '0.1.1' })
+    expect((await rowOf(store)).kept_newer_version).toBe('0.1.2')
+    root.dirs.get('plugins')!.dirs.get('com.example.one')!.dirs.get('previous')!.files.delete('installed.json')
+    expect(await fields(store)).toEqual([null, null])
+    expect((await rowOf(store)).rollback_block ?? null).toBeNull()
+  })
+
+  it('says which plugin the newer version needs', async () => {
+    const { store } = setup()
+    await install(store, { id: DEP })
+    await install(store, { id: 'com.acme' })
+    await install(store, { id: 'com.acme', version: '2.0.0', requires: [{ id: DEP, range: '^1' }] })
+    await store.rollback('com.acme')
+    await store.uninstall(DEP)
+    const row = await rowOf(store, 'com.acme')
+    expect(row.kept_newer_version).toBe('2.0.0')
+    expect(row.rollback_block).toEqual({ reason: 'needs_plugin', names: [DEP] })
+  })
+
+  it('says which command name the newer version would take', async () => {
+    const { store } = setup()
+    await install(store, { id: 'com.acme' })
+    await install(store, { id: 'com.acme', version: '2.0.0', ...commands('tool.run') })
+    await store.rollback('com.acme')
+    await install(store, { id: 'com.acme.tool', ...commands('run') })
+    expect((await rowOf(store, 'com.acme')).rollback_block).toEqual({ reason: 'command_name_taken', name: 'com.acme.tool.run' })
   })
 })
 

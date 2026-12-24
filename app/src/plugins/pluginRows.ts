@@ -20,6 +20,7 @@ import { isLocaleTag, MAX_CATALOG_BYTES, type LocalesDecl, type Messages } from 
 import { blockOf, type Installed, type Listed, type PendingView, type PluginInstaller, type PluginManifest } from './types'
 import { useHeldPending } from './useHeldPending'
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
+import { compareVersions } from '../io/followPolicy'
 
 /** The desktop shell's refusals for a "no" in its own confirmation. */
 export const DECLINED: ReadonlySet<string> = new Set(['rollback_declined', 'enable_declined', 'uninstall_declined', 'developer_mode_declined'])
@@ -93,7 +94,8 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
   const [sheetError, setSheetError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [turningOn, setTurningOn] = useState<{ id: string; name: string; lines: string[]; showsWindows: boolean; shown: string } | null>(null)
-  const [rollingBack, setRollingBack] = useState<{ id: string; version: string; lines: string[]; showsWindows: boolean; shown: string } | null>(null)
+  // `update` when the kept version is above the installed one.
+  const [rollingBack, setRollingBack] = useState<{ id: string; version: string; update: boolean; lines: string[]; showsWindows: boolean; shown: string } | null>(null)
   const [icons, setIcons] = useState<Record<string, string>>({})
   const iconsRef = useRef<Record<string, string>>({})
 
@@ -405,7 +407,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
       SWITCH_RACES,
     )
 
-  // On the web the pane asks first and lists what the earlier version can do;
+  // On the web the pane asks first and lists what the kept version can do;
   // on the desktop the shell asks in its own dialog.
   const openRollback = async (current: Installed): Promise<void> => {
     const id = current.id
@@ -419,7 +421,10 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
     setRollingBack({
       id,
       version: prev.installed.version,
-      lines: withoutNetwork(prev.manifest.permissions).map((p) => permissionText(p)),
+      update: compareVersions(prev.installed.version, current.version) > 0,
+      // What the version coming back was granted, as the desktop dialog lists
+      // it (`rollback_summary_in`), not what its manifest asks for.
+      lines: [...prev.installed.grant, ...prev.installed.optional_granted].map((p) => permissionText(p)),
       showsWindows: declaresWindow(prev.manifest),
       shown: rollbackFingerprint(current, prev.installed),
     })
@@ -427,7 +432,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
 
   const askRollback = (current: Installed): Promise<void> => run(() => openRollback(current), current.id, ROLLBACK_RACES)
 
-  /** The web's yes to "Go back to …?". */
+  /** The web's yes to "Go back to …?" or "Update to …?". */
   const rollBack = (id: string, shown: string): Promise<void> =>
     run(
       () =>
@@ -435,7 +440,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
           async () => void (await inst.rollback(id, shown)),
           async () => {
             const now = await installedNow(id)
-            if (now !== undefined && now.previous_version !== null) await openRollback(now.installed)
+            if (now !== undefined && (now.previous_version ?? now.kept_newer_version ?? null) !== null) await openRollback(now.installed)
           },
         ),
       id,

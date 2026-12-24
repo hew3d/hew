@@ -9,6 +9,7 @@ import { ExternalLink } from '../panels/library/ExternalLink'
 import { msg, t } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { Trans, useLingui } from '@lingui/react/macro'
+import { intlLocale } from '../i18n/format'
 import { CHECK_SOURCES_HELP, CHECK_SOURCES_LABEL, setCheckSources, useCheckSources } from '../settings/checkSources'
 import { GenericGlyph } from './GenericGlyph'
 import { goneLine, rowLine, type PluginList } from './indexList'
@@ -24,7 +25,7 @@ const noteStyle: CSSProperties = { fontSize: '11px', lineHeight: 1.5, color: 'va
 const listStyle: CSSProperties = { margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }
 const lineStyle: CSSProperties = { marginTop: '4px', color: 'var(--text-primary, #eee)', overflowWrap: 'anywhere' }
 
-export const timeText = (at: number): string => new Date(at).toLocaleString()
+export const timeText = (at: number): string => new Date(at).toLocaleString(intlLocale())
 
 /** The words of a refresh button, from `refreshLabel`'s name for them. */
 export function refreshText(label: 'Retry' | 'Check now' | 'Refresh'): string {

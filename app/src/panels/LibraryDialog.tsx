@@ -40,6 +40,7 @@ import {
   type LibraryScope,
 } from '../library/libraryModel'
 import { behaviorEnabled, loaderEnabled, previewBuild } from '../preview'
+import { usePluginsSwitch } from '../preview/usePluginsSwitch'
 import { pluginsSide, UpdateDot, useUpdateCount } from '../preview/loaderRoots'
 import { bundledProfiles, profileShapeOfBytes, profileThumbnailPng } from '../library/profiles'
 import type { LibraryCategory, LibraryFileEntry, LibraryItem, LibraryItemSummary } from '../library/types'
@@ -446,6 +447,7 @@ export function LibraryDialog({
 
   // The two sides of the window. Plugins exists only while its Preview
   // feature is on; its root draws everything below the switch and the search.
+  usePluginsSwitch() // redraws when the switch changes
   const pluginsRoot = previewBuild && loaderEnabled('plugins') ? pluginsSide : null
   const pluginUpdates = useUpdateCount()
   const [side, setSide] = useState<LibrarySide>('library')
@@ -455,6 +457,13 @@ export function LibraryDialog({
   const [footerSlot, setFooterSlot] = useState<HTMLElement | null>(null)
   const appliedSideSeqRef = useRef<number | null>(null)
   const showPlugins = pluginsRoot !== null && side === 'plugins'
+  // Switched off while on Plugins: that side is gone, and nothing it held
+  // still holds the dialog.
+  useEffect(() => {
+    if (pluginsRoot !== null) return
+    setSide('library')
+    setPluginsLocked(false)
+  }, [pluginsRoot])
 
   // Bytes are cached per file name (needed for every action callback); manage
   // mutations re-read the current bytes from the store instead (see

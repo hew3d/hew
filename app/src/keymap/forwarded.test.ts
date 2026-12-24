@@ -59,11 +59,12 @@ const DEFAULT_CLASSES: Record<string, ForwardClass> = {
   'save-as': 'never',
   'print': 'never',
   'close': 'never',
-  'edit-cut': 'never',
+  // The model's with nothing in the reporting frame focused (R55).
+  'edit-cut': 'unfocused',
   'edit-copy': 'never',
   'edit-paste': 'never',
   'edit-paste-in-place': 'never',
-  'edit-delete': 'never',
+  'edit-delete': 'unfocused',
   'edit-select-all': 'never',
   'edit-select-none': 'never',
   'edit-group': 'never',
@@ -128,8 +129,8 @@ describe('the table of what a forwarded key may run', () => {
     }
   })
 
-  it('never lets through saving, deleting, cutting, files, printing or export', () => {
-    for (const id of ['save', 'save-as', 'revert-to-saved', 'new', 'open', 'close', 'import', 'import-image', 'export', 'print', 'open-on-phone', 'edit-delete', 'edit-delete-guides', 'edit-cut', 'purge-unused', 'make-solid', 'bake-smooth', 'save-to-library', 'toggle-axes', 'toggle-section-active', 'toggle-fly', 'report-bug']) {
+  it('never lets through saving, files, printing or export', () => {
+    for (const id of ['save', 'save-as', 'revert-to-saved', 'new', 'open', 'close', 'import', 'import-image', 'export', 'print', 'open-on-phone', 'edit-delete-guides', 'purge-unused', 'make-solid', 'bake-smooth', 'save-to-library', 'toggle-axes', 'toggle-section-active', 'toggle-fly', 'report-bug']) {
       expect(forwardClassOf(id), id).toBe('never')
     }
   })
@@ -151,6 +152,7 @@ describe('the table of what a forwarded key may run', () => {
     for (const id of labels) {
       const cls = forwardClassOf(id)
       if (history.has(id)) expect(cls, id).toBe('history')
+      else if (id === 'edit-delete' || id === 'edit-cut') expect(cls, id).toBe('unfocused')
       else if (!allowed.has(id)) expect(cls, id).toBe('never')
     }
   })
@@ -279,6 +281,19 @@ describe('dispatchForwardedKey', () => {
     ]
     for (const press of refused) expect(dispatchForwardedKey(press, WRITER), JSON.stringify(press)).toBeNull()
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('deletes and cuts only when the frame says nothing in it has the focus', () => {
+    const { run } = mount()
+    const presses = [key({ key: 'Delete' }), key({ key: 'Backspace' }), key({ key: 'x', ctrl: true })]
+    for (const press of presses) {
+      expect(dispatchForwardedKey(press, { allowHistory: true, nothingFocused: false }), press.key).toBeNull()
+    }
+    expect(run).not.toHaveBeenCalled()
+    // No grant is needed: the key is the person's own.
+    for (const press of presses) dispatchForwardedKey(press, { allowHistory: false, nothingFocused: true })
+    expect(run.mock.calls).toEqual([['edit-delete'], ['edit-delete'], ['edit-cut']])
+    expect(dispatchForwardedKey(key({ key: 's', ctrl: true }), { allowHistory: true, nothingFocused: true })).toBeNull()
   })
 
   describe('a rebound key obeys the table by its command, not its chord', () => {

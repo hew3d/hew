@@ -1134,3 +1134,43 @@ fn a_developer_folder_reads_without_the_windows_prefix() {
         consent_summary(&c)
     );
 }
+
+#[test]
+fn a_kept_version_above_the_installed_one_is_worded_as_an_update() {
+    let current = installed("com.example.fixture", "1.0.0", &["model.read"]);
+    let mut kept = installed("com.example.fixture", "2.0.0", &["model.read"]);
+    kept.optional_granted = vec![p("clipboard")];
+    let m = manifest(json!({ "version": "2.0.0", "name": "Cut List" }));
+    assert_eq!(
+        plugin_host::rollback_summary(&current, &kept, &m),
+        "Cut List\nID: com.example.fixture\nUpdates from v1.0.0 to v2.0.0.\n\nIt will be able to:\n\
+         • Read the model: every object, component, material, tag, and attribute\n\
+         • Read and write the clipboard\n"
+    );
+}
+
+#[test]
+fn the_direction_is_by_version_precedence() {
+    let m = manifest(json!({}));
+    let text = |from: &str, to: &str| {
+        plugin_host::rollback_summary(
+            &installed("com.example.fixture", from, &[]),
+            &installed("com.example.fixture", to, &[]),
+            &m,
+        )
+    };
+    // 1.10 is above 1.9, and a release is above its pre-release.
+    assert!(text("1.9.0", "1.10.0").contains("Updates from v1.9.0 to v1.10.0."));
+    assert!(text("1.0.0-rc.1", "1.0.0").contains("Updates from v1.0.0-rc.1 to v1.0.0."));
+    assert!(text("1.0.0", "1.0.0-rc.1").contains("Goes back from v1.0.0 to v1.0.0-rc.1."));
+    // Equal precedence keeps the roll back wording.
+    assert!(text("1.0.0", "1.0.0").contains("Goes back from v1.0.0 to v1.0.0."));
+}
+
+#[test]
+fn the_update_line_is_a_dialog_key() {
+    assert_eq!(
+        plugin_host::english_template("summary.goes_forward"),
+        Some("Updates from v{from} to v{to}.")
+    );
+}

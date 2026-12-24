@@ -1539,14 +1539,25 @@ pub fn list_rows(
                 Listed::Installed {
                     installed,
                     previous_version,
+                    kept_newer_version,
                     ..
                 } => Some(row_blocks(
                     state,
                     &installed.id,
-                    previous_version.is_some(),
+                    previous_version.is_some() || kept_newer_version.is_some(),
                     cached.as_ref(),
                 )?),
                 Listed::Unreadable { .. } => None,
+            };
+            // With developer mode off nothing leads to folder code, so a
+            // newer kept folder record is not offered.
+            let hide_kept = match &row {
+                Listed::Installed {
+                    installed,
+                    kept_newer_version: Some(_),
+                    ..
+                } if dev != DevMode::On => kept_is_folder(state, &installed.id)?,
+                _ => false,
             };
             let folder = match &row {
                 Listed::Installed {
@@ -1584,6 +1595,9 @@ pub fn list_rows(
                     object.insert("review_block".to_string(), serde_json::json!(block));
                 }
                 super::plugin_data::aggregate(state, row_id, &|_| true).insert_into(object);
+                if hide_kept {
+                    object.insert("kept_newer_version".to_string(), serde_json::Value::Null);
+                }
                 if let Some((enable, rollback)) = &blocks {
                     object.insert("enable_block".to_string(), serde_json::json!(enable));
                     object.insert("rollback_block".to_string(), serde_json::json!(rollback));
@@ -1646,17 +1660,25 @@ fn review_block(
     )))
 }
 
-/// What would be refused of an installed row's switch and Roll back. A block
-/// by the plugin list comes first, as in [`rollback`].
+/// Whether the kept copy of `id` is a developer folder's record.
+fn kept_is_folder(state: &PluginState, id: &str) -> Result<bool, ShellError> {
+    let dir = state.dir()?;
+    let _store = state.store_lock();
+    Ok(store::previous(dir, id)
+        .is_ok_and(|(kept, _)| matches!(kept.source, InstallSource::Dir { .. })))
+}
+
+/// What would be refused of an installed row's switch and of swapping in its
+/// kept version. A block by the plugin list comes first, as in [`rollback`].
 fn row_blocks(
     state: &PluginState,
     id: &str,
-    has_previous: bool,
+    has_kept: bool,
     cached: Option<&plugin_host::index::PluginList>,
 ) -> Result<(Option<store::EnableBlock>, Option<store::RollbackBlock>), ShellError> {
     let dir = state.dir()?;
     let _store = state.store_lock();
-    let rollback = has_previous
+    let rollback = has_kept
         .then(|| {
             let (previous, _) = store::previous(dir, id).ok()?;
             let listed = !matches!(previous.source, InstallSource::Dir { .. })
@@ -3082,11 +3104,13 @@ pub fn rollback(
         if asking.is_none() {
             asking = Some(ask(state, label, ui)?);
         }
-        let yes = ui.confirm(
-            &words.get("title.rollback"),
-            &body,
-            &words.get("accept.rollback"),
-        );
+        // Worded by the direction of the swap, which the records say.
+        let (title, accept) = if previous.version.cmp_precedence(&current.version).is_gt() {
+            ("title.update", "accept.update")
+        } else {
+            ("title.rollback", "accept.rollback")
+        };
+        let yes = ui.confirm(&words.get(title), &body, &words.get(accept));
         {
             let _store = state.store_lock();
             if rollback_facts(dir, id).ok().as_ref() != Some(&shown) {
@@ -8338,6 +8362,154 @@ mod tests {
             rollback_reason(&state),
             serde_json::json!({ "reason": "command_name_taken", "name": "com.example.a.tool.run" })
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // "Update to X" from the kept copy.
+    // -----------------------------------------------------------------------
+
+    /// `com.example.a` at 1.0.0 with 2.0.0 kept, `extra` merged into the
+    /// kept one.
+    fn newer_kept(state: &PluginState, root: &Path, extra: serde_json::Value) {
+        let id = "com.example.a";
+        install_text(
+            state,
+            root,
+            "a1.hewplugin",
+            &manifest(id, "1.0.0", &[], &[]),
+        );
+        let mut second: serde_json::Value =
+            serde_json::from_str(&manifest(id, "2.0.0", &["model.read"], &[])).unwrap();
+        for (k, v) in extra.as_object().unwrap() {
+            second[k] = v.clone();
+        }
+        install_text(state, root, "a2.hewplugin", &second.to_string());
+        rollback("main", state, id, &Stub::answering(true)).expect("rolls back");
+    }
+
+    fn kept_newer(state: &PluginState) -> serde_json::Value {
+        row(state, "com.example.a")["kept_newer_version"].clone()
+    }
+
+    #[test]
+    fn the_dialog_for_a_newer_kept_copy_asks_to_update() {
+        let (temp, state) = setup("update-words");
+        newer_kept(&state, &temp.0, serde_json::json!({}));
+        assert_eq!(kept_newer(&state), "2.0.0");
+        let ui = Stub::answering(false);
+        assert_eq!(
+            rollback("main", &state, "com.example.a", &ui).unwrap_err(),
+            "rollback_declined: The plugin was left as it is."
+        );
+        {
+            let asked = ui.asked.borrow();
+            let (title, body, accept) = &asked[0];
+            assert_eq!(title, "Update this plugin?");
+            assert_eq!(accept, "Update");
+            assert!(body.contains("Updates from v1.0.0 to v2.0.0."), "{body}");
+            assert!(!body.contains("Goes back"), "{body}");
+            assert!(body.contains("ID: com.example.a"), "{body}");
+            assert!(!body.contains(plugin_host::FOLDER_KEPT_LINE), "{body}");
+            assert!(!body.contains("Developer folder:"), "{body}");
+        }
+        let back = rollback("main", &state, "com.example.a", &Stub::answering(true)).unwrap();
+        assert_eq!(back.version.to_string(), "2.0.0");
+        assert!(kept_newer(&state).is_null());
+        assert_eq!(row(&state, "com.example.a")["previous_version"], "1.0.0");
+    }
+
+    #[test]
+    fn a_row_says_which_plugin_the_kept_newer_version_needs() {
+        let (temp, state) = setup("kept-plugin");
+        let dep = "com.example.dep";
+        install_text(
+            &state,
+            &temp.0,
+            "dep.hewplugin",
+            &manifest(dep, "1.0.0", &[], &[]),
+        );
+        newer_kept(
+            &state,
+            &temp.0,
+            serde_json::json!({ "requires": [{ "id": dep, "range": "^1" }] }),
+        );
+        uninstall("main", &state, dep, &Stub::answering(true)).unwrap();
+        assert_eq!(kept_newer(&state), "2.0.0");
+        assert_eq!(
+            rollback_reason(&state),
+            serde_json::json!({ "reason": "needs_plugin", "names": [dep] })
+        );
+    }
+
+    /// A folder install of `com.example.a` at `version`.
+    fn install_folder(state: &PluginState, root: &Path, version: &str) {
+        install(state, root, "com.example.a", version, &[], &[]);
+    }
+
+    fn package_at(state: &PluginState, root: &Path, version: &str) {
+        install_text(
+            state,
+            root,
+            &format!("p{version}.hewplugin"),
+            &manifest("com.example.a", version, &[], &[]),
+        );
+    }
+
+    #[test]
+    fn leaving_a_folder_install_for_a_newer_package_says_the_folder_is_kept() {
+        for dev in [true, false] {
+            let (temp, state) = setup("folder-to-package");
+            package_at(&state, &temp.0, "2.0.0");
+            install_folder(&state, &temp.0, "1.0.0");
+            set_dev_mode("main", &state, dev, &Stub::answering(true)).unwrap();
+            assert_eq!(kept_newer(&state), "2.0.0", "developer mode {dev}");
+            let ui = Stub::answering(false);
+            rollback("main", &state, "com.example.a", &ui).unwrap_err();
+            let asked = ui.asked.borrow();
+            let (title, body, _) = &asked[0];
+            assert_eq!(title, "Update this plugin?");
+            let line = format!(
+                "Updates from v1.0.0 to v2.0.0.\n{}",
+                plugin_host::FOLDER_KEPT_LINE
+            );
+            assert!(body.contains(&line), "{body}");
+            assert!(!body.contains("Developer folder:"), "{body}");
+        }
+    }
+
+    #[test]
+    fn returning_to_a_newer_folder_says_it_runs_from_a_folder() {
+        let (temp, state) = setup("package-to-folder");
+        install_folder(&state, &temp.0, "2.0.0");
+        package_at(&state, &temp.0, "1.0.0");
+        assert_eq!(kept_newer(&state), "2.0.0");
+        let ui = Stub::answering(false);
+        rollback("main", &state, "com.example.a", &ui).unwrap_err();
+        let asked = ui.asked.borrow();
+        let (title, body, _) = &asked[0];
+        assert_eq!(title, "Update this plugin?");
+        assert!(body.contains("Developer folder:\n"), "{body}");
+        assert!(body.contains("com.example.a-2.0.0"), "{body}");
+        assert!(body.contains(plugin_host::FOLDER_LINE), "{body}");
+        assert!(!body.contains(plugin_host::FOLDER_KEPT_LINE), "{body}");
+    }
+
+    #[test]
+    fn with_developer_mode_off_a_kept_folder_is_not_offered() {
+        let (temp, state) = setup("kept-folder-off");
+        install_folder(&state, &temp.0, "2.0.0");
+        package_at(&state, &temp.0, "1.0.0");
+        let off_and_on = Stub::answering(true);
+        assert_eq!(kept_newer(&state), "2.0.0");
+        set_dev_mode("main", &state, false, &off_and_on).unwrap();
+        let shown = row(&state, "com.example.a");
+        assert!(shown
+            .as_object()
+            .unwrap()
+            .contains_key("kept_newer_version"));
+        assert!(shown["kept_newer_version"].is_null());
+        set_dev_mode("main", &state, true, &off_and_on).unwrap();
+        assert_eq!(kept_newer(&state), "2.0.0");
     }
 
     // -----------------------------------------------------------------------

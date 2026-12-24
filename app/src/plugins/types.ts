@@ -249,9 +249,14 @@ export type Listed =
       installed: Installed
       manifest: PluginManifest
       previous_version: string | null
+      /** The kept version, when it is above the installed one: what "Update
+       *  to" brings back where the plugin list offers nothing. At most one of
+       *  this and `previous_version` is set. */
+      kept_newer_version?: string | null
       /** Why the switch cannot turn this turned-off plugin on, or null. */
       enable_block?: EnableBlock | null
-      /** Why Roll back would fail, or null. */
+      /** Why Roll back, or "Update to" from the kept copy, would fail, or
+       *  null. */
       rollback_block?: RollbackBlock | null
       /** Desktop, a folder plugin waiting for review: `null` when its change
        *  can be accepted. */

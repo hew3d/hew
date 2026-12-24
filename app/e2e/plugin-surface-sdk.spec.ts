@@ -299,3 +299,64 @@ test('field rules 3 to 6 with real keys: one input an edit, one change a commit,
   expect(await seen()).toEqual([])
   await waitForState(page, pkg.id, 'activated')
 })
+
+// Copy and cut reach the boot script on the frame's window. Playwright's
+// `evaluate` in the frame leaves it under a user gesture, so a cut the boot
+// script accepts empties the field. The boot script cuts only from a field
+// that has the keyboard, and Hew takes it back from a page that moved it in
+// with `focus()`, so the field is clicked, and each step checks that it still
+// had the keyboard: an unchanged value proves nothing without it.
+test("takes the Edit menu's copy and cut from the parent's trusted message alone, and its page never hears them", async ({ page }) => {
+  const { frame } = await openSdkWindow(page, 'edit-message')
+  await frame.evaluate(() => {
+    const field = document.createElement('input')
+    field.id = 'edited'
+    document.body.appendChild(field)
+    const w = window as unknown as { heard: unknown[] }
+    w.heard = []
+    window.addEventListener('message', (ev) => w.heard.push(ev.data), true)
+  })
+  await frame.locator('#edited').click()
+  const hasKeyboard = (): Promise<boolean> => frame.evaluate(() => document.hasFocus() && document.activeElement?.id === 'edited')
+  await expect.poll(hasKeyboard).toBe(true)
+  const reset = (): Promise<void> =>
+    frame.evaluate(() => {
+      const field = document.querySelector<HTMLInputElement>('#edited')!
+      field.value = 'abc'
+      field.select()
+    })
+  const value = (): Promise<string> => frame.evaluate(() => document.querySelector<HTMLInputElement>('#edited')!.value)
+  // A message queued behind the one under test: once it is heard, that one has been too.
+  const settled = async (): Promise<void> => {
+    await frame.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          window.addEventListener('message', (ev) => ev.data === 'settled' && done())
+          window.postMessage('settled', '*')
+        }),
+    )
+  }
+  const cut = { t: 'edit', command: 'cut' }
+
+  // The page's own message: its source is the frame itself.
+  await reset()
+  await frame.evaluate((m) => window.postMessage(m, '*'), cut)
+  await settled()
+  expect(await value()).toBe('abc')
+  expect(await hasKeyboard()).toBe(true)
+
+  // One the page dispatches naming the parent as its source is not trusted.
+  await reset()
+  await frame.evaluate((m) => window.dispatchEvent(new MessageEvent('message', { data: m, source: window.parent })), cut)
+  expect(await value()).toBe('abc')
+  expect(await hasKeyboard()).toBe(true)
+
+  await reset()
+  await frame.evaluate(() => ((window as unknown as { heard: unknown[] }).heard.length = 0))
+  const element = await frame.frameElement()
+  await element.evaluate((el, m) => (el as HTMLIFrameElement).contentWindow!.postMessage(m, '*'), cut)
+  await expect.poll(value).toBe('')
+  expect(await hasKeyboard()).toBe(true)
+  await settled()
+  expect(await frame.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual(['settled'])
+})

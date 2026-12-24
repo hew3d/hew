@@ -21,6 +21,7 @@
 
 import { Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { paneAllowed, previewBuild } from '../preview'
+import { usePluginsSwitch } from '../preview/usePluginsSwitch'
 import { PluginsSettings } from '../preview/loaderRoots'
 import { PREVIEW_SETTINGS } from '../preview/copy'
 import { PreviewPane } from '../preview/PreviewPane'
@@ -459,6 +460,7 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
   onManagePlugins?: () => void
 }) {
   const { t, i18n } = useLingui()
+  usePluginsSwitch() // redraws when the switch changes: the Plugins section
   const pageRef = useRef<HTMLDivElement>(null)
   const [format, setFormat] = useState<LengthFormat>(() => getLengthUnit())
   const [theme, setTheme] = useState<ThemeSetting>(() => getThemeSetting())

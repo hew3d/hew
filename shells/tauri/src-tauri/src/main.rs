@@ -4833,7 +4833,8 @@ fn main() {
             // makes Cmd+C/X/A work in a rename field at all: a WebKit text
             // field has no editing key equivalents of its own on macOS and
             // relies on the Edit menu for them. A gated (disabled) item has
-            // no key equivalent, hence ungated on macOS. Paste is the same
+            // no key equivalent, hence ungated on macOS (Cut has the one
+            // exception noted below it). Paste is the same
             // kind of item: a fire that lands in a text field reads the OS
             // clipboard through the clipboard-manager plugin and inserts the
             // text, so every Edit item is an ordinary one (no native paste
@@ -4849,6 +4850,10 @@ fn main() {
                 lbl!("edit-cut"),
                 "CmdOrCtrl+X",
             )?;
+            // Cut has a handle on macOS too: the app greys it while a plugin
+            // window's control has the keyboard, and pushes it enabled at
+            // every other time.
+            gated.insert("edit-cut".to_string(), edit_cut.clone());
             let edit_copy = edit_item(
                 handle,
                 &mut gated,
@@ -6539,6 +6544,20 @@ fn main() {
                     #[cfg(hew_preview)]
                     preview_only::plugin_menus::window_focused(app, window.label());
                     refresh_window_list(app);
+                }
+                // An auxiliary window's text fields get Cmd+X only from Edit >
+                // Cut, which a document window may have greyed for a plugin
+                // window's control and then closed without another push.
+                // `try_lock`: this thread must never wait for the handles.
+                #[cfg(target_os = "macos")]
+                tauri::WindowEvent::Focused(true) => {
+                    if let Some(state) = app.try_state::<Mutex<MenuHandles>>() {
+                        if let Ok(handles) = state.try_lock() {
+                            if let Some(cut) = handles.items.get("edit-cut") {
+                                let _ = cut.set_enabled(true);
+                            }
+                        }
+                    }
                 }
                 // A flight's hidden, frozen cursor must not outlive the
                 // window's focus (src/fly_cursor.rs).

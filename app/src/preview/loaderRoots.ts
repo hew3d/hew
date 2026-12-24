@@ -139,6 +139,11 @@ export interface PluginHostStart {
   /** Given what a native Edit menu command must ask first when the host
    *  starts, and null when it stops. */
   onSurfaceEdit?(edit: SurfaceEdit | null): void
+  /** Told each time it changes whether a plugin window's text field has the
+   *  keyboard. */
+  onSurfaceFieldFocus?(focused: boolean): void
+  /** The same for one of its other controls (R55). */
+  onSurfaceControlFocus?(focused: boolean): void
 }
 
 /** Loads the push of plugin contributions to the native macOS menu; its

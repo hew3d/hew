@@ -276,6 +276,7 @@ import { UpdateReadyBar } from './updater/UpdateReadyBar'
 import { getFollowHost, totalUnread } from './io/followHost'
 import { startWebLaunchCheck } from './io/webFollowHost'
 import { actionAllowed, behaviorEnabled, loaderEnabled, previewBuild } from './preview'
+import { usePluginsSwitch } from './preview/usePluginsSwitch'
 import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, UpdateDot, useUpdateCount, type ExtraPagesStore, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState, pluginsSide } from './preview/loaderRoots'
 import { extraItemFrom, extraMenuFrom } from './panels/extraItems'
 import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from './settings/theme'
@@ -3096,6 +3097,13 @@ export default function App() {
   // `surfaceEditRef` holds what a native Edit menu command asks the running
   // host first; null while none runs.
   const surfaceEditRef = useRef<SurfaceEdit | null>(null)
+  // The switch as it is now: turning it off stops the host, on starts one.
+  const pluginsOn = usePluginsSwitch()
+  // Whether a plugin window's text field has the keyboard: Undo and Redo are
+  // then the field's, in the native menu.
+  const [pluginFieldFocused, setPluginFieldFocused] = useState(false)
+  // Whether one of its other controls has: Delete and Cut are then disabled.
+  const [pluginControlFocused, setPluginControlFocused] = useState(false)
   useEffect(() => {
     const deps = liveBridgeDepsRef.current
     if (state?.scene === undefined || deps === null || loadPluginHost === null || !loaderEnabled('plugins')) return
@@ -3109,6 +3117,8 @@ export default function App() {
           toast: (message, look) => handleToastRef.current(message, undefined, { plugin: look ?? { isError: false } }),
           onPluginWindows: setPluginWindows,
           onSurfaceEdit: (edit) => { surfaceEditRef.current = edit },
+          onSurfaceFieldFocus: setPluginFieldFocused,
+          onSurfaceControlFocus: setPluginControlFocused,
           // Asked here, when the host starts, not once at import.
           onPluginUi: behaviorEnabled('plugin-contributions') ? takePluginUi : undefined,
           onPluginPrint: behaviorEnabled('plugin-contributions') ? setPluginPrint : undefined,
@@ -3119,8 +3129,11 @@ export default function App() {
     return () => {
       cancelled = true
       stop?.()
+      // A host that stops no longer says where the keyboard went.
+      setPluginFieldFocused(false)
+      setPluginControlFocused(false)
     }
-  }, [state?.scene])
+  }, [state?.scene, pluginsOn])
 
   // The bus reads the selection and the active tool from the Scene
   // (docs/agents/HEW_API.md §7, "Selection and view state"). `setSelection`
@@ -9060,7 +9073,7 @@ export default function App() {
       return getCurrentWebviewWindow().listen('plugin-package-opened', () => showPackageNoticeRef.current())
     }).then((fn) => { if (cancelled) fn(); else unlisten = fn }).catch(() => { /* ignore if not in Tauri */ })
     return () => { cancelled = true; unlisten?.() }
-  }, [])
+  }, [pluginsOn])
 
   // ---------------------------------------------------------------- open-window list (Tauri only)
   // Feeds the in-app MenuBar's Window-menu tail (Windows/Linux — macOS's
@@ -9620,10 +9633,26 @@ export default function App() {
     enabled['submenu:open-recent'] = !pluginBusy
     // "Undo Push/Pull" / "Redo Move" (docs/design/v1.1-cycle.md).
     const text: Record<string, string> = { 'edit-undo': undoLabel, 'edit-redo': redoLabel }
+    // A plugin window's text field has its own history, which the model's
+    // state says nothing about and a run holding the document does not
+    // block: both items on, under their plain names.
+    if (pluginFieldFocused) {
+      const plain = undoRedoMenuLabels(null)
+      enabled['edit-undo'] = enabled['edit-redo'] = true
+      text['edit-undo'] = plain.undo
+      text['edit-redo'] = plain.redo
+    }
+    // On macOS a disabled Cut has no Cmd+X, which a text field of any window
+    // needs. So Cut is left on whatever the model has selected, nothing
+    // included; it is off only while a plugin control has the focus (below).
+    if (isMac) enabled['edit-cut'] = true
+    // A plugin window's control keeps Delete and Cut from the model.
+    if (pluginControlFocused) enabled['edit-delete'] = enabled['edit-cut'] = false
     loadMenuBridge()
       .then(({ invoke }) => invoke('sync_menu_state', { checked, enabled, text }))
       .catch(() => { /* shell without the command (older build) — ignore */ })
   }, [
+    pluginsOn,
     activeTool,
     deformMode,
     showAxes,
@@ -9661,6 +9690,8 @@ export default function App() {
     pluginBusy,
     undoLabel,
     redoLabel,
+    pluginFieldFocused,
+    pluginControlFocused,
     sceneTransitionsOn,
     scenes.activeSid,
     scenes.entries.length,

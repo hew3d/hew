@@ -13,6 +13,10 @@
  * the app loads, because every surface it filters (rail, menus, palette,
  * keymap, dock, tool table) is built from it at that point; rebuilding all of
  * them live would be a second code path for the same filter.
+ *
+ * Plugins is the exception and applies at once in every open window (see
+ * `./index.ts`): it gates code that starts and stops as a whole, and the
+ * message that asks for it names only Settings.
  */
 
 import { makeSetting, type ViewSetting } from '../settings/view'

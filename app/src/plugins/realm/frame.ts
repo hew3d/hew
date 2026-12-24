@@ -161,6 +161,26 @@ function handshake(frame: HTMLIFrameElement, nonce: string, handshakeMs: number,
   })
 }
 
+/**
+ * Sends the Edit menu's copy and cut over the frame's window in place of
+ * `port`. WebKit allows them only under a user gesture, which the menu's
+ * event has, `window.postMessage` carries into the frame and a `MessagePort`
+ * message does not. The send is synchronous: a later task has lost it. The
+ * boot script takes these from its parent only.
+ */
+function carryGesture(frame: HTMLIFrameElement, port: MessagePort): void {
+  const overPort = port.postMessage.bind(port) as (message: unknown, transfer?: Transferable[]) => void
+  port.postMessage = (message: unknown, transfer?: Transferable[] | StructuredSerializeOptions): void => {
+    const m = message as { t?: unknown; command?: unknown } | null
+    if (m?.t === 'edit' && (m.command === 'copy' || m.command === 'cut')) {
+      // The frame's origin is opaque, so no narrower target can be named.
+      frame.contentWindow?.postMessage({ t: 'edit', command: m.command }, '*')
+      return
+    }
+    overPort(message, transfer as Transferable[] | undefined)
+  }
+}
+
 export interface SurfaceFrame {
   frame: HTMLIFrameElement
   /** To and from the boot script: the frame's one port to the host. */
@@ -729,13 +749,22 @@ export function createSurfaceFrame(mount: HTMLElement, opts: SurfaceFrameOptions
   })
   // R48: a press on the inert window, with Hew's field or dialog holding the
   // keyboard, lands here. It moves the focus out of Hew's field and into the
-  // window, and is not delivered to the page; the next press is.
+  // window, and is not delivered to the page; the next press is. The boot
+  // script is told where it was, after the word that the window is open, and
+  // gives the text field there the keyboard.
   shield.addEventListener('mousedown', (ev) => {
     if (removed || !eventTrust.trusted(ev) || ev.button !== 0) return
     ev.preventDefault()
     const held = document.activeElement
     if (held instanceof HTMLElement && held !== document.body && !(held instanceof HTMLIFrameElement)) held.blur()
     frame.focus()
+    if (hostPort === null || toldOpen !== true) return
+    const at = frame.getBoundingClientRect()
+    try {
+      hostPort.postMessage({ t: 'press_at', x: ev.clientX - at.left, y: ev.clientY - at.top })
+    } catch {
+      /* the frame has gone */
+    }
   })
   inputGate.add(gate)
   gate.update()
@@ -861,6 +890,7 @@ export function createSurfaceFrame(mount: HTMLElement, opts: SurfaceFrameOptions
     }
   }
   return handshake(frame, nonce, opts.handshakeMs, remove).then((port) => {
+    carryGesture(frame, port)
     hostPort = port
     tell(!frame.hasAttribute('inert'))
     return surfaceFrame(port)

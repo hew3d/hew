@@ -448,7 +448,15 @@ export interface HostEnv {
    *  keymap (`dispatchForwardedKey`), with whether Undo, Redo and the
    *  Scene writes may run: the plugin's grant holds `model.write`, read at
    *  this key. Absent where there is no keymap: such keys are dropped. */
-  forwardKey?(key: ForwardedKey, options: { allowHistory: boolean }): void
+  forwardKey?(key: ForwardedKey, options: { allowHistory: boolean; nothingFocused?: boolean }): void
+  /** Told each time it changes whether a text field of a plugin window has
+   *  the keyboard: the frame has the focus and its page reports an editable
+   *  element. False again however that ends, the window's removal too. */
+  onSurfaceFieldFocus?(focused: boolean): void
+  /** The same, for a control of a plugin window that is not a text field (a
+   *  button, a list, a checkbox): the native menu's Delete and Cut are
+   *  disabled while one has the keyboard (R55). */
+  onSurfaceControlFocus?(focused: boolean): void
   toast(message: string, options?: ToastOptions): void | ToastShown
   /** Web Locks across this origin's windows; absent: the browser's own, if
    *  it has them. */
@@ -1118,6 +1126,8 @@ interface LiveSurface {
   stopped: boolean
   /** Its last report of focus. */
   editable: boolean
+  /** A control of its page has the focus, a checkbox or a `select` too. */
+  control: boolean
   /** When its last pointer press was reported (R40). */
   lastPointer: number
   /** The check of a focus that came in with no reason yet (R40). */
@@ -3892,6 +3902,8 @@ export function createPluginHost(
     } catch {
       /* already gone */
     }
+    // A window that goes away sends no focus report of its own.
+    noteFieldFocus()
   }
 
   async function openWindow(id: string, window: string, params?: unknown): Promise<void> {
@@ -4041,6 +4053,7 @@ export function createPluginHost(
       closed: false,
       stopped: false,
       editable: false,
+      control: false,
       lastPointer: -Infinity,
       focusCheck: null,
       inertWarnedAt: -Infinity,
@@ -4053,7 +4066,13 @@ export function createPluginHost(
     entry.surface = s
     channel.port.onmessage = (ev) => guarded(p, gen, () => onSurface(p, gen, entry, s, ev))
     channel.port.onmessageerror = () => guarded(p, gen, () => violation(p, gen, `the window ${entry.id} sent a message that could not be read`))
-    channel.onFocusEnter?.((why) => guardedHost(() => focusEntered(p, entry, s, why)))
+    channel.onFocusEnter?.((why) =>
+      guardedHost(() => {
+        focusEntered(p, entry, s, why)
+        // The page may not report again what it reported last.
+        noteFieldFocus()
+      }),
+    )
     // One step: the background hears of the page before the page can say
     // anything to it.
     const direct = new MessageChannel()
@@ -4133,6 +4152,8 @@ export function createPluginHost(
         return
       case 'focus':
         s.editable = m.editable
+        s.control = m.control === true
+        noteFieldFocus()
         return
       case 'files':
         return serveFiles(p, gen, s, s.realm, m, who, (reply, transfer) => {
@@ -4186,7 +4207,9 @@ export function createPluginHost(
       repeat: m.repeat,
       isComposing: m.isComposing,
     }
-    guardedHost(() => env.forwardKey?.(key, { allowHistory }))
+    // R55: with nothing in the window focused, Delete and Cut are the model's.
+    const nothingFocused = !viewer && !s.editable && !s.control
+    guardedHost(() => env.forwardKey?.(key, { allowHistory, nothingFocused }))
   }
 
   /**
@@ -4236,15 +4259,36 @@ export function createPluginHost(
     }, FOCUS_GRACE_MS)
   }
 
-  /** The window that has the focus, with its list entry; null when none. */
+  /** The window that has the focus, with its list entry; null when none. A
+   *  stopped plugin's page is dead under Hew's notice: its frame can keep the
+   *  focus, and what it reported last no longer counts. */
   function focusedSurface(): { entry: OpenWindow; s: LiveSurface } | null {
     for (const list of windows.values()) {
       for (const entry of list.values()) {
         const s = entry.surface
-        if (s !== null && !s.closed && s.channel.focused()) return { entry, s }
+        if (s !== null && !s.closed && !s.stopped && s.channel.focused()) return { entry, s }
       }
     }
     return null
+  }
+
+  /** Tells `onSurfaceFieldFocus` and `onSurfaceControlFocus` when their
+   *  answers have changed. Only the window that has the focus counts,
+   *  whatever another's page reports. */
+  let fieldFocused = false
+  let controlFocused = false
+  function noteFieldFocus(): void {
+    const found = disposed ? null : focusedSurface()
+    const field = found?.s.editable === true
+    const control = found?.s.control === true
+    if (field !== fieldFocused) {
+      fieldFocused = field
+      guardedHost(() => env.onSurfaceFieldFocus?.(field))
+    }
+    if (control !== controlFocused) {
+      controlFocused = control
+      guardedHost(() => env.onSurfaceControlFocus?.(control))
+    }
   }
 
   function surfaceEdit(command: string, readClipboard: () => Promise<string | null>): boolean {
@@ -4256,7 +4300,21 @@ export function createPluginHost(
     const found = focusedSurface()
     if (found === null) return false
     const { entry, s } = found
-    if (!s.editable) return edit !== 'undo' && edit !== 'redo'
+    // R55: Delete and Cut are the model's when nothing in the window has the
+    // focus, and nobody's while one of its controls does.
+    if (edit === 'delete' || edit === 'cut') {
+      if (s.control) return true
+      if (!s.editable) return false
+    }
+    if (!s.editable) {
+      // Copy changes nothing: the window gets it, so the model's selection is
+      // not copied in its place (R54).
+      if (edit === 'copy') {
+        postSurface(s, { t: 'edit', command: edit })
+        return true
+      }
+      return edit !== 'undo' && edit !== 'redo'
+    }
     if (edit !== 'paste') {
       postSurface(s, { t: 'edit', command: edit })
       return true
@@ -4270,7 +4328,7 @@ export function createPluginHost(
       }
       if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > MAX_EDIT_PASTE_BYTES) return
       // Only to the field that still has the focus.
-      if (s.closed || entry.surface !== s || !s.editable || !s.channel.focused()) return
+      if (s.closed || s.stopped || entry.surface !== s || !s.editable || !s.channel.focused()) return
       postSurface(s, { t: 'edit', command: 'paste', text })
     })()
     return true
@@ -4354,6 +4412,7 @@ export function createPluginHost(
       s.channel.port.onmessageerror = null
       postSurface(s, { t: 'stopped' })
     }
+    noteFieldFocus()
   }
 
   /** Removes plugin `id`'s frames with no message to anyone; with

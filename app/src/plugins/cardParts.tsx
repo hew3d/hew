@@ -95,6 +95,40 @@ export function ManifestPermissions({ manifest }: { manifest: PluginManifest }) 
   )
 }
 
+/** The kept copy's button, shown where the list offers none. */
+function UpdateTo({ version }: { version: string }) {
+  return t`Update to ${version}`
+}
+
+/** What is said beside the kept copy's button when it would fail for a reason
+ *  other than the list's block. Null when the list's own line already says
+ *  that of the same version. */
+function keptReason(
+  block: Exclude<RollbackBlock, { reason: 'blocked' }>,
+  version: string,
+  offer: CardState['offer'],
+  nameOf: (id: string) => string,
+): string | null {
+  switch (block.reason) {
+    case 'needs_hew': {
+      if (offer?.kind === 'current' && offer.newer === version) return null
+      const newer = version
+      return t`Version ${newer} needs a newer Hew.`
+    }
+    case 'needs_plugin': {
+      if (offer?.kind === 'needsPlugin' && offer.version === version) return null
+      const names = block.names.map(nameOf).join(', ')
+      return t`Version ${version} needs ${names}.`
+    }
+    case 'command_name_taken': {
+      const name = cleanText(block.name, 256)
+      return t`Cannot update: command name "${name}" is taken.`
+    }
+    case 'dependency_cycle':
+      return t`Cannot update: its newer version and another plugin need each other.`
+  }
+}
+
 /** What is said beside a Roll back that would fail for a reason other than
  *  the list's block. */
 function rollbackReason(block: Exclude<RollbackBlock, { reason: 'blocked' }>, nameOf: (id: string) => string): string {
@@ -114,25 +148,42 @@ function rollbackReason(block: Exclude<RollbackBlock, { reason: 'blocked' }>, na
   }
 }
 
-/** The card's way forward and back: the offer's button and Roll back, with
- *  the question Roll back asks. `children` sit between the two buttons. */
+/** The card's way forward and back: the offer's button, or else the newer
+ *  kept copy's, and Roll back, with the question the swap asks. `children`
+ *  sit between the two buttons. */
 export function CardChanges({ rows, row, state, children }: { rows: Rows; row: InstalledListed; state: CardState; children?: ReactNode }) {
   const { rollingBack, setRollingBack, working, running, rollBack, stageListed, askRollback, nameOf } = rows
   const id = row.installed.id
   const block = row.rollback_block ?? null
   const previousBlocked = state.entry?.previousBlocked === true || block?.reason === 'blocked'
-  // `blocked` is said by the list's own line above.
-  const reason = block === null || block.reason === 'blocked' || previousBlocked ? null : rollbackReason(block, nameOf)
-  const noRollback = previousBlocked || reason !== null || running
   const { action } = state
+  // The list's button wins: the kept copy is offered only where there is none.
+  const newer = action === null ? (row.kept_newer_version ?? null) : null
+  const version = row.previous_version ?? newer
+  // `blocked` is said by the list's own line above.
+  const stopped = block === null || block.reason === 'blocked' || previousBlocked ? null : block
+  const noSwap = previousBlocked || stopped !== null || running
+  const reason =
+    stopped === null || version === null
+      ? null
+      : newer !== null
+        ? keptReason(stopped, newer, state.offer, nameOf)
+        : rollbackReason(stopped, nameOf)
   const gone = rows.list.isGone(id, state.offer)
   const held = working || gone
+  // Not every browser focuses a pressed button (Safari), and the question
+  // gives the focus back to what had it.
+  const ask = (button: HTMLButtonElement) => {
+    button.focus()
+    void askRollback(row.installed)
+  }
   return (
     <>
       {rollingBack !== null && rollingBack.id === id && (
         <RollbackConfirm
           id={rollingBack.id}
           version={rollingBack.version}
+          update={rollingBack.update}
           lines={rollingBack.lines}
           showsWindows={rollingBack.showsWindows}
           onKeep={() => setRollingBack(null)}
@@ -143,10 +194,8 @@ export function CardChanges({ rows, row, state, children }: { rows: Rows; row: I
           }}
         />
       )}
-      {previousBlocked && row.previous_version !== null && (
-        <div style={{ ...noteStyle, marginTop: '4px' }}>{rollbackBlockedLine(row.previous_version)}</div>
-      )}
-      {reason !== null && row.previous_version !== null && <div style={{ ...noteStyle, marginTop: '4px', overflowWrap: 'anywhere' }}>{reason}</div>}
+      {previousBlocked && version !== null && <div style={{ ...noteStyle, marginTop: '4px' }}>{rollbackBlockedLine(version)}</div>}
+      {reason !== null && <div style={{ ...noteStyle, marginTop: '4px', overflowWrap: 'anywhere' }}>{reason}</div>}
       {gone && <div style={{ marginTop: '4px', color: 'var(--text-primary, #eee)' }}>{goneLine()}</div>}
       <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
         {action !== null && (
@@ -154,9 +203,20 @@ export function CardChanges({ rows, row, state, children }: { rows: Rows; row: I
             {action.label}
           </button>
         )}
+        {newer !== null && (
+          <button
+            type="button"
+            data-kept-update={id}
+            disabled={noSwap || held}
+            style={buttonStyle(noSwap || held, !(noSwap || held))}
+            onClick={(e) => ask(e.currentTarget)}
+          >
+            <UpdateTo version={newer} />
+          </button>
+        )}
         {children}
         {row.previous_version !== null && (
-          <button type="button" data-rollback={id} disabled={noRollback} style={buttonStyle(noRollback)} onClick={() => void askRollback(row.installed)}>
+          <button type="button" data-rollback={id} disabled={noSwap} style={buttonStyle(noSwap)} onClick={(e) => ask(e.currentTarget)}>
             <RollBackTo version={row.previous_version} />
           </button>
         )}

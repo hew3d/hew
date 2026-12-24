@@ -52,7 +52,11 @@
 
 import { guardDom } from './domGuard'
 import type { FocusGate } from './focusGate'
+import { leftCaret } from './leftCaret'
+import { copyChordKey, cutChordKey, editCommand, forwardedWrites } from './pageEdits'
 import { pressCount } from './pressCount'
+import { CONTROL_ATTRIBUTES, focusStates } from './control'
+import { pressFocus, textTaker } from './pressFocus'
 import { defineKit } from './kit'
 import { HewRefusal } from './refusal'
 import { createSurfaceRuntime, type SurfaceRuntime } from './surfaceRuntime'
@@ -83,6 +87,8 @@ const KEY_CHARS = 32
 /** Keys never forwarded: modifiers alone, and the keys a page moves and
  *  confirms with. */
 const KEPT_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
+/** Kept too while a control that moves with them has the focus. */
+const PAGING_KEYS = ['PageUp', 'PageDown', 'Home', 'End']
 const RTL = ['ar', 'fa', 'he', 'ur']
 /** What a page may ask of a shadow root: `clonable` is left out. */
 const SHADOW_OPTIONS = ['mode', 'delegatesFocus', 'slotAssignment', 'serializable', 'customElementRegistry', 'referenceTarget']
@@ -135,7 +141,11 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   const startPort = method(MessagePort.prototype, 'start')
   const listen = method(EventTarget.prototype, 'addEventListener')
   const unlisten = method(EventTarget.prototype, 'removeEventListener')
+  const defaultPrevented = getter(Event.prototype, 'defaultPrevented')
+  const cancelBubble = getter(Event.prototype, 'cancelBubble')
+  const define = O.defineProperty
   const preventDefault = method(Event.prototype, 'preventDefault')
+  const stopImmediate = method(Event.prototype, 'stopImmediatePropagation')
   const composedPath = method(Event.prototype, 'composedPath')
   const messageData = getter(MessageEvent.prototype, 'data')
   const messagePorts = getter(MessageEvent.prototype, 'ports')
@@ -167,6 +177,7 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   const setAttribute = method(Element.prototype, 'setAttribute')
   const scrollIntoView = method(Element.prototype, 'scrollIntoView')
   const shadowRoot = getter(Element.prototype, 'shadowRoot')
+  const inputType = getter(HTMLInputElement.prototype, 'type')
   const isContentEditable = getter(HTMLElement.prototype, 'isContentEditable')
   const createElement = method(Document.prototype, 'createElement')
   const getElementById = method(Document.prototype, 'getElementById')
@@ -216,6 +227,7 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   let haveUnits = false
   let haveTheme = false
   let lastFocus = false
+  let lastControl = false
   /** From `surface_start` (R12): command chords go through a native menu,
    *  and which modifier is the command key. */
   let nativeMenuChords = false
@@ -246,7 +258,7 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   }
 
   /** An `input`, `textarea` or `select`, or an element whose content is
-   *  editable. */
+   *  editable. A text field is less than that: `takesText`. */
   const editable = (node: unknown): boolean => {
     const el = element(node)
     if (el === null) return false
@@ -273,6 +285,38 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
       return false
     }
   }
+
+  /** Where every key but Escape is the page's: a text field (R56). */
+  const takesText = textTaker(W, editable)
+
+  const isSelect = (el: Element | null): boolean => el !== null && namespaceURI(el) === HTML_NS && localName(el) === 'select'
+
+  /** Whose Space stays in the page: a button, a `select`, or an `input` that
+   *  is no text field. */
+  const keepsSpace = (node: unknown): boolean => {
+    if (buttonLike(node)) return true
+    const el = element(node)
+    return el !== null && namespaceURI(el) === HTML_NS && (localName(el) === 'input' || localName(el) === 'select') && !takesText(el)
+  }
+
+  /** The same, but for a slider: it does nothing with Space, and WebKit types
+   *  that at a range kept in rich text. */
+  const answersSpace = (node: unknown): boolean => {
+    if (!keepsSpace(node)) return false
+    const el = node as Element
+    return !(namespaceURI(el) === HTML_NS && localName(el) === 'input' && inputType(el) === 'range')
+  }
+
+  /** What Page Up, Page Down, Home and End move: a `select`, a slider or a
+   *  radio button. */
+  const answersPaging = (el: Element | null): boolean => {
+    if (isSelect(el)) return true
+    if (el === null || namespaceURI(el) !== HTML_NS || localName(el) !== 'input') return false
+    const type = inputType(el)
+    return type === 'range' || type === 'radio'
+  }
+
+  const focusPressed = pressFocus(W, focusGate, editable, buttonLike)
 
   /** Every shadow root made through `attachShadow`, by its host: a closed
    *  one's `shadowRoot` reads as null, and the focus inside it is still the
@@ -302,10 +346,17 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
     return el
   }
 
-  const reportFocus = (value: boolean): void => {
-    if (value === lastFocus) return
+  const leftover = leftCaret(W, takesText, focused, answersSpace)
+
+  /** Whether the focused element is a text field, or a control, which keeps
+   *  Delete, Backspace and Cut from Hew (R55). */
+  const stateOf = focusStates(W, editable)
+
+  const reportFocus = (value: boolean, control: boolean): void => {
+    if (value === lastFocus && control === lastControl) return
     lastFocus = value
-    send({ t: 'focus', editable: value })
+    lastControl = control
+    send(control ? { t: 'focus', editable: value, control: true } : { t: 'focus', editable: value })
   }
 
   /**
@@ -318,15 +369,21 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
    */
   const refreshFocus = (): void => {
     let value = false
+    let control = false
     try {
-      value = hasFocus(D) === true && editable(focused())
+      if (hasFocus(D) === true) {
+        const state = stateOf(focused())
+        value = state.editable
+        control = state.control
+      }
     } catch {
       value = false
+      control = false
     }
-    reportFocus(value)
+    reportFocus(value, control)
   }
 
-  const watching: MutationObserverInit = { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable'] }
+  const watching: MutationObserverInit = { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable', ...CONTROL_ATTRIBUTES] }
   const watch = (node: Node): void => {
     try {
       observe(new Observer(refreshFocus), node, watching)
@@ -442,6 +499,39 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   }
 
   const capture = { capture: true }
+
+  // Delete, Backspace and Cut with no control focused are the model's, unless
+  // the page handles them: decided after the page's handlers have run, at the
+  // last listener of the event's way up (R55).
+  let pending: { ev: Event; run: () => void } | null = null
+  /** While such a key is down, or one that a control kept from Hew: nothing
+   *  in the page is edited by it, however far the page let it travel. */
+  let swallow = false
+  const decide = (ev: Event): void => {
+    const held = pending
+    if (held === null || held.ev !== ev) return
+    pending = null
+    if (cancelBubble(ev) !== true) held.run()
+  }
+  /** Hears the page prevent a key whose default is prevented already. */
+  const watchPrevent = (ev: Event): (() => boolean) => {
+    let called = false
+    try {
+      define(ev, 'preventDefault', { __proto__: null, value: () => { called = true } } as PropertyDescriptor)
+      define(ev, 'returnValue', { __proto__: null, get: () => false, set: (v: unknown) => { if (!v) called = true } } as PropertyDescriptor)
+    } catch {
+      /* not heard: the key goes to Hew */
+    }
+    return () => called
+  }
+  listen(W, 'beforeinput', (ev: Event) => {
+    if (swallow && ev.isTrusted) preventDefault(ev)
+  }, capture)
+  // A press and the focus leaving end it too: with Cmd held, macOS sends no
+  // `keyup` for the key itself.
+  for (const type of ['keyup', 'mousedown', 'blur']) listen(W, type, (ev: Event) => {
+    if (ev.isTrusted && (type !== 'blur' || firstOnPath(ev) === W)) swallow = false
+  }, capture)
   const watchRoot = (root: ShadowRoot): void => {
     guard.watch(root)
     listen(root, 'focusin', refreshFocus, capture)
@@ -497,6 +587,8 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   }, capture)
   listen(W, 'keydown', (ev: Event) => {
     if (!ev.isTrusted) return
+    pending = null
+    swallow = false
     const key = keyOf(ev) as string
     const code = codeOf(ev) as string
     const repeat = repeatOf(ev) === true
@@ -512,27 +604,49 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
     const target = firstOnPath(ev)
     // The field itself where the path stops at a closed shadow root's host.
     const inner = focused()
-    // 3. A text field's keys are its own, prevented by nobody here.
-    if (editable(target) || editable(inner)) return
-    // 4. Keys the page keeps: modifiers alone, Enter, Tab, the arrows and
-    //    the digits.
-    for (let i = 0; i < KEPT_KEYS.length; i++) if (KEPT_KEYS[i] === key) return
-    if (key.length === 1 && key >= '0' && key <= '9') return
-    if (strSlice(code, 0, 5) === 'Digit' || strSlice(code, 0, 6) === 'Numpad') return
-    // 5. Space presses a focused button.
-    if (key === ' ' && (buttonLike(target) || buttonLike(inner))) return
-    // 6. A command chord: the native menu's where there is one; else kept
-    //    from the browser and forwarded.
     const ctrl = ctrlOf(ev) === true
     const meta = metaOf(ev) === true
-    if (commandKey === 'meta' ? meta : ctrl) {
-      if (nativeMenuChords) return
-      preventDefault(ev)
+    const chord = commandKey === 'meta' ? meta : ctrl
+    // Delete, Backspace and Cut: the model's only with no control focused.
+    const removes = key === 'Delete' || key === 'Backspace' || (chord && cutChordKey(key, altOf(ev) === true, shiftOf(ev) === true))
+    // 3. A text field's keys are its own, prevented by nobody here. A
+    //    checkbox, a slider or a `select` is not one: it goes on below, as
+    //    a button does (R56).
+    if (takesText(target) || takesText(inner)) return
+    // A caret left in a field the person is not in must not take this key.
+    leftover.atKey(ev, commandKey)
+    // 4. Keys the page keeps: modifiers alone, Enter, Tab, the arrows and
+    //    the digits, and the paging keys at a control that moves with them.
+    for (let i = 0; i < KEPT_KEYS.length; i++) if (KEPT_KEYS[i] === key) return
+    for (let i = 0; i < PAGING_KEYS.length; i++) if (PAGING_KEYS[i] === key && answersPaging(inner)) return
+    if (key.length === 1 && key >= '0' && key <= '9') return
+    if (!removes && (strSlice(code, 0, 5) === 'Digit' || strSlice(code, 0, 6) === 'Numpad')) return
+    // 5. Space is the focused button's, checkbox's or `select`'s, and any
+    //    character without Ctrl or Meta picks an option of a `select`.
+    if (key === ' ' && (keepsSpace(target) || keepsSpace(inner))) return
+    if (key.length === 1 && !ctrl && !meta && isSelect(inner)) return
+    // 6. A command chord: the native menu's where there is one; else kept
+    //    from the browser and forwarded.
+    if (chord) {
+      if (nativeMenuChords) {
+        // Not prevented: the menu's Cut fires only if the page lets the key
+        // go. What the engine itself would edit with it is stopped (R53).
+        swallow = removes
+        return
+      }
+      // Copy of a range is the engine's: neither prevented nor forwarded (R54).
+      if (copyChordKey(key, altOf(ev) === true) && leftover.inRange()) return
+      if (!removes) preventDefault(ev)
     }
     // 7. To Hew, as the fields the person's key had; the host judges it.
     if (key.length < 1 || key.length > KEY_CHARS || code.length > KEY_CHARS) return
+    // A key Hew takes writes and deletes nothing in the page: WebKit can
+    // keep a caret in rich text while a button has the focus, inside a
+    // closed shadow root too, where nothing can see it. Space scrolls, so it
+    // loses its default only with such a caret in sight.
+    const writes = chord || forwardedWrites(key, { ctrl, meta, alt: altOf(ev) === true }, leftover.inUnfocusedField, commandKey)
     const keyCode = keyCodeOf(ev) as number
-    send({
+    const message = {
       t: 'key_forward',
       key,
       code,
@@ -543,7 +657,33 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
       shift: shiftOf(ev) === true,
       repeat,
       isComposing: composing,
-    })
+    }
+    if (!removes) {
+      // A chord's default went at step 6.
+      if (!chord && writes) preventDefault(ev)
+      send(message)
+      return
+    }
+    swallow = true
+    if (stateOf(inner).control) {
+      // A control has the focus: the key is the page's, and Hew does not act.
+      if (writes) preventDefault(ev)
+      return
+    }
+    // Prevented already only by the backstop above, for a range it keeps.
+    const held = defaultPrevented(ev) === true
+    const handled = held ? watchPrevent(ev) : () => defaultPrevented(ev) === true
+    pending = {
+      ev,
+      run: () => {
+        if (handled()) return
+        if (!held && writes) preventDefault(ev)
+        send(message)
+      },
+    }
+    // Added at each key, so it is after every listener the page has by now.
+    unlisten(W, 'keydown', decide)
+    listen(W, 'keydown', decide)
   }, capture)
   listen(W, 'focusin', refreshFocus, capture)
   listen(W, 'focusout', (ev: Event) => {
@@ -557,7 +697,7 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
     if (next === null) refreshFocus()
   }, capture)
   listen(W, 'blur', (ev: Event) => {
-    if (firstOnPath(ev) === W) reportFocus(false)
+    if (firstOnPath(ev) === W) reportFocus(false, false)
   }, capture)
   listen(W, 'focus', (ev: Event) => {
     if (firstOnPath(ev) === W) refreshFocus()
@@ -640,30 +780,33 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
     setAttribute(documentElement(D), 'data-hew-theme', theme)
   }
 
-  const EDIT_COMMANDS: Record<string, string> = {
-    cut: 'cut',
-    copy: 'copy',
-    select_all: 'selectAll',
-    delete: 'delete',
-    undo: 'undo',
-    redo: 'redo',
-  }
-
   /** A field of a host message that is its own: one it lacks is not read
    *  from `Object.prototype`, where the page may have put anything. */
   const field = (m: object, key: string): unknown => (hasOwn(m, key) === true ? (m as Record<string, unknown>)[key] : undefined)
 
-  const applyEdit = (m: { command?: unknown; text?: unknown }): void => {
-    if (!editable(focused())) return
-    const name = field(m, 'command')
-    if (name === 'paste') {
-      const text = field(m, 'text')
-      if (typeof text === 'string') execCommand(D, 'insertText', false, text)
-      return
-    }
-    const command = typeof name === 'string' && hasOwn(EDIT_COMMANDS, name) === true ? EDIT_COMMANDS[name] : undefined
-    if (command !== undefined) execCommand(D, command, false)
-  }
+  const runEdit = editCommand(
+    (command, value) => execCommand(D, command, false, value),
+    () => takesText(focused()),
+    leftover.inUnfocusedField,
+    leftover.inRange,
+  )
+  const applyEdit = (m: { command?: unknown; text?: unknown }): void => runEdit(field(m, 'command'), () => field(m, 'text'))
+
+  // The host's copy and cut come to the frame's window, not over the port:
+  // WebKit allows them only under a user gesture, which `window.postMessage`
+  // carries and a `MessagePort` message loses. Only the parent's own message
+  // counts: one the page posts or dispatches has another source or is not
+  // trusted. Registered in the capture phase before any page code, so the
+  // page never hears it.
+  listen(W, 'message', (ev: Event) => {
+    if (!ev.isTrusted || messageSource(ev) !== parent) return
+    const data = messageData(ev) as object | null
+    if (data === null || typeof data !== 'object' || field(data, 't') !== 'edit') return
+    const command = field(data, 'command')
+    if (command !== 'copy' && command !== 'cut') return
+    stopImmediate(ev)
+    applyEdit(data)
+  }, { capture: true })
 
   const onHost = (ev: MessageEvent): void => {
     const data = messageData(ev) as object | null
@@ -689,6 +832,8 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
       entries: field(data, 'entries'),
       missing: field(data, 'missing'),
       open: field(data, 'open'),
+      x: field(data, 'x'),
+      y: field(data, 'y'),
     }
     switch (m.t) {
       case 'ping':
@@ -697,6 +842,12 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
       case 'input':
         // R50: whether the person is using the window now.
         focusGate?.set(m.open === true)
+        // Hew has the keyboard: the caret leaves the window's field.
+        if (m.open !== true) leftover.atClose()
+        return
+      case 'press_at':
+        // Where the person's press on Hew's shield was.
+        focusPressed(m.x, m.y)
         return
       case 'surface_start': {
         if (started || !(m.html instanceof ArrayBuffer) || typeof m.path !== 'string') return

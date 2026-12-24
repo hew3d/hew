@@ -46,6 +46,7 @@
   "summary.later": "Kann später verlangen:",
   "summary.plugin_says": "Das Plugin sagt:\n{reason}",
   "summary.goes_back": "Kehrt von v{from} zu v{to} zurück.",
+  "summary.goes_forward": "Aktualisiert von v{from} auf v{to}.",
   "summary.will_be_able": "Es kann dann:",
   "summary.also_able": "Es kann dann außerdem:",
   "summary.removes": "Entfernt das Plugin, seine frühere Version und alles, was es gespeichert hat.",

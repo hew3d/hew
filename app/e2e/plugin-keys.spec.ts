@@ -98,7 +98,9 @@ test('S19: from a view-only plugin’s window, no key changes or saves the model
   await focusPage(opened)
   expect(await frameHasFocus(page, opened.pkg)).toBe(true)
   // One at a time: a redo that got through must not hide an undo that did.
-  for (const chord of ['Control+z', 'Control+Shift+Z', 'Control+y', 'Control+s', 'Control+Shift+S', 'Delete', 'Backspace', 'Control+x', 'Control+v', 'Control+n', 'Control+g']) {
+  // Delete, Backspace and Cut are the person's own from the bare page (R55):
+  // `plugin-menu-unfocused.spec.ts`.
+  for (const chord of ['Control+z', 'Control+Shift+Z', 'Control+y', 'Control+s', 'Control+Shift+S', 'Control+v', 'Control+n', 'Control+g']) {
     await page.keyboard.press(chord)
     await page.waitForTimeout(SETTLE_MS)
     expect(await objectCount(page), chord).toBe(objects)
@@ -114,17 +116,19 @@ test('S19: from a view-only plugin’s window, no key changes or saves the model
   await expectStillHeard(page, opened)
 })
 
-test('with model.write, Undo and Redo from the window act on the model, and Save and Delete still do not', async ({ page }) => {
+test('with model.write, Undo and Redo from the window act on the model, Delete does from the bare page, and Save does not', async ({ page }) => {
   const opened = await openKeys(page, 'keys-write', ['model.read', 'model.write'])
   const objects = await drawBox(page)
   await page.evaluate(() => window.__hew_test!.selectAll())
   await focusPage(opened)
-  await page.keyboard.press('Delete')
-  await page.keyboard.press('Control+x')
   await page.keyboard.press('Control+s')
   await page.waitForTimeout(SETTLE_MS)
   expect(await objectCount(page)).toBe(objects)
   await expect(modals(page)).toHaveCount(0)
+  await page.keyboard.press('Delete')
+  await expect.poll(() => objectCount(page)).toBe(objects - 1)
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => objectCount(page)).toBe(objects)
   await page.keyboard.press('Control+z')
   await expect.poll(() => objectCount(page)).toBe(objects - 1)
   await page.keyboard.press('Control+Shift+Z')
@@ -164,6 +168,7 @@ test('keys typed in a text field, a shadow root’s included, stay in the page',
   await focusPage(opened)
   await page.keyboard.press('l')
   await expectTool(page, 'Line')
+  const before = (await report(frame)).seen.length
   for (const id of ['field', 'area', 'editable', 'inner']) {
     await test.step(id, async () => {
       const field = frame.locator(`#${id}`)
@@ -185,10 +190,99 @@ test('keys typed in a text field, a shadow root’s included, stay in the page',
     await expectTool(page, 'Line')
   })
   const typed = (await report(frame)).seen
-  expect(typed.length).toBeGreaterThan(10)
-  expect(typed.filter((k) => k.prevented), 'nothing typed in a field is prevented').toEqual([])
+  expect(typed.slice(0, before), 'the key Hew took from the bare page').toContainEqual({ key: 'l', ctrl: false, prevented: true })
+  expect(typed.slice(before).length).toBeGreaterThan(10)
+  expect(typed.slice(before).filter((k) => k.prevented), 'nothing typed in a field is prevented').toEqual([])
   await expectStillHeard(page, opened)
 })
+
+/** The form controls that are not text fields (CB-RULINGS R56). */
+const KEYLESS: Record<string, string> = {
+  checkbox: '<input id="own" type="checkbox">',
+  radio: '<input id="own" type="radio" name="r"><input id="other" type="radio" name="r">',
+  range: '<input id="own" type="range" min="0" max="10" value="5">',
+  color: '<input id="own" type="color">',
+  file: '<input id="own" type="file">',
+  button: '<input id="own" type="button" value="own">',
+  select: '<select id="own"><option>alpha</option><option>beta</option><option>circle</option></select>',
+}
+
+for (const [name, html] of Object.entries(KEYLESS)) {
+  test(`with a ${name} focused, chords reach Hew and its own keys stay with it`, async ({ page }) => {
+    const opened = await openKeys(page, `keys-keyless-${name}`, ['model.read', 'model.write'])
+    const { frame } = opened
+    await focusPage(opened)
+    await page.keyboard.press('l')
+    await expectTool(page, 'Line')
+    const empty = await objectCount(page)
+    const objects = await drawBox(page)
+    await page.evaluate(() => window.__hew_test!.selectAll())
+    await frame.evaluate((markup) => {
+      const holder = document.createElement('div')
+      holder.innerHTML = markup
+      document.body.append(holder)
+      document.getElementById('own')!.focus()
+    }, html)
+    const own = frame.locator('#own')
+    const edit = (command: string): Promise<boolean> =>
+      page.evaluate((c) => (window.__hew_test as unknown as { plugins: Hooks }).plugins.surfaceEdit(c, null), command)
+    await page.waitForTimeout(SETTLE_MS)
+    const before = (await report(frame)).seen.length
+    await test.step('Delete, Backspace, Cut and the menu change nothing', async () => {
+      for (const key of ['Delete', 'Backspace', 'Control+x']) await page.keyboard.press(key)
+      for (const command of ['edit-delete', 'edit-cut']) expect(await edit(command), command).toBe(true)
+      await page.waitForTimeout(SETTLE_MS)
+      expect(await objectCount(page)).toBe(objects)
+    })
+    await test.step('its own keys', async () => {
+      await page.keyboard.press('5')
+      if (name === 'checkbox') {
+        await page.keyboard.press('Space')
+        await page.waitForTimeout(SETTLE_MS)
+        await expect(own).toBeChecked()
+      }
+      if (name === 'range') {
+        await page.keyboard.press('ArrowRight')
+        await expect(own).toHaveValue('6')
+      }
+      if (name === 'radio') {
+        await page.keyboard.press('ArrowRight')
+        await expect(frame.locator('#other')).toBeChecked()
+      }
+      if (name === 'select') {
+        await page.keyboard.press('ArrowDown')
+        await expect(own).toHaveValue('beta')
+      }
+      await page.waitForTimeout(SETTLE_MS)
+      await expectTool(page, 'Line')
+      const mine = (await report(frame)).seen.slice(before).filter((k) => ['5', ' ', 'ArrowRight', 'ArrowDown'].includes(k.key))
+      expect(mine.filter((k) => k.prevented)).toEqual([])
+    })
+    await test.step('chords', async () => {
+      // The menu's Undo is the model's: the control is no text field.
+      expect(await edit('undo')).toBe(false)
+      await page.keyboard.press('Control+z')
+      await expect.poll(() => objectCount(page)).toBe(empty)
+      await page.keyboard.press('Control+Shift+Z')
+      await expect.poll(() => objectCount(page)).toBe(objects)
+      await page.keyboard.press('Control+s')
+      await page.waitForTimeout(SETTLE_MS)
+      await expect(modals(page)).toHaveCount(0)
+      expect((await report(frame)).seen.filter((k) => k.ctrl && k.key === 's' && !k.prevented)).toEqual([])
+    })
+    await test.step('a letter', async () => {
+      await page.keyboard.press('c')
+      if (name === 'select') {
+        await expect(own).toHaveValue('circle')
+        await page.waitForTimeout(SETTLE_MS)
+        await expectTool(page, 'Line')
+      } else {
+        await expectTool(page, 'Circle')
+      }
+    })
+    await expectStillHeard(page, opened)
+  })
+}
 
 test('Enter, Tab, the arrows, the digits and a bare modifier stay in the page', async ({ page }) => {
   const opened = await openKeys(page, 'keys-kept', ['model.read'])
@@ -283,10 +377,12 @@ test('R11: a native Edit command given to a focused text field edits the field, 
   expect(await edit('undo')).toBe(true)
   await expect(field).toHaveValue('bye')
   expect(await objectCount(page)).toBe(objects)
-  // Out of the field, the same menu commands are dropped.
+  // Out of the field and off every control, Delete is the model's and Paste
+  // is dropped.
   await focusPage(opened)
   await page.waitForTimeout(SETTLE_MS)
-  expect(await edit('edit-delete')).toBe(true)
+  expect(await edit('edit-paste', 'no')).toBe(true)
+  expect(await edit('edit-delete')).toBe(false)
   expect(await edit('undo')).toBe(false)
   await page.waitForTimeout(SETTLE_MS)
   await expect(field).toHaveValue('bye')

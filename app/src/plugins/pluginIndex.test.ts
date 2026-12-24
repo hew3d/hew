@@ -26,6 +26,7 @@ import {
   putAt,
   sha256,
 } from './indexTestKit'
+import { installedRow } from './indexViewKit'
 import { PluginError } from './pluginError'
 import { DEFAULT_PLUGIN_LIST_URL, installedStates, makePluginIndex, pluginListUrlFor, readCachedList, type PluginIndex } from './pluginIndex'
 import { pluginFile, textAt, treeOf, type ManifestInput } from './testKit'
@@ -177,6 +178,13 @@ describe('the view', () => {
       { id: ID, source: 'index' },
     ])
     expect(env.fetcher.calls).toEqual([])
+  })
+})
+
+describe('the kept copy in the view input', () => {
+  it('is the previousVersion when it is the newer one', () => {
+    const row = installedRow('com.example.kept', 'Kept', { version: '1.0.0' }, { kept_newer_version: '2.0.0' })
+    expect(installedStates([row])).toMatchObject([{ id: 'com.example.kept', version: '1.0.0', previousVersion: '2.0.0' }])
   })
 })
 

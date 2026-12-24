@@ -87,7 +87,8 @@ export function CommandPalette({ open, onClose, onRun, extraEntries, gates, init
   const allEntries = useMemo(
     () => [...paletteEntries(), ...(extraEntries ?? [])],
     // `i18n.locale`: the entries carry resolved text, so rebuild on a language switch.
-    [extraEntries, i18n.locale],
+    // `open`: which commands are offered can change while the palette is shut.
+    [extraEntries, i18n.locale, open],
   )
   const ranked = useMemo(() => rankEntries(query, allEntries, recentIds), [query, allEntries, recentIds])
   // The rows as the user SEES them: ranked order, regrouped under the group

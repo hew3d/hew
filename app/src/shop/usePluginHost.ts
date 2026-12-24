@@ -1,5 +1,5 @@
 /**
- * Shop Mode's plugin host (a Preview feature), started only while the plugin
+ * Shop Mode's plugin host (a Preview feature), running only while the plugin
  * loader is enabled. Shop never names plugin code: the host is reached only
  * through `preview/loaderRoots.ts` (`loadPluginHost`, `null` in a production
  * build), so a production Shop bundle holds none of it, and this file has no
@@ -20,6 +20,7 @@ import { pumpEvents } from '../api/eventPump'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import * as LogStore from '../log/LogStore'
 import { loaderEnabled } from '../preview'
+import { usePluginsSwitch } from '../preview/usePluginsSwitch'
 import { loadPluginHost } from '../preview/loaderRoots'
 import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, WhenAppState } from '../preview/loaderRoots'
 import type { Scene } from '../wasm/loader'
@@ -65,6 +66,7 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
   const optsRef = useRef(opts)
   optsRef.current = opts
   const { scene } = opts
+  const pluginsOn = usePluginsSwitch()
 
   useEffect(() => {
     if (scene === null || loadPluginHost === null || !loaderEnabled('plugins')) return
@@ -93,9 +95,11 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
       cancelled = true
       window.removeEventListener('pagehide', onPageHide)
       running.current = false
+      // A host started after this one has been told of no document.
+      openName.current = null
       stop?.()
     }
-  }, [scene])
+  }, [scene, pluginsOn])
 
   const noteOpened = useCallback((liveScene: Scene, name: string, format?: string): void => {
     if (!running.current) return

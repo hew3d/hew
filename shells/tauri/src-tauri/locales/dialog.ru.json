@@ -46,6 +46,7 @@
   "summary.later": "Может запросить позже:",
   "summary.plugin_says": "Плагин сообщает:\n{reason}",
   "summary.goes_back": "Возврат с версии v{from} на v{to}.",
+  "summary.goes_forward": "Обновление с версии v{from} до v{to}.",
   "summary.will_be_able": "Он сможет:",
   "summary.also_able": "Он также сможет:",
   "summary.removes": "Будут удалены плагин, его прежняя версия и всё, что он сохранил.",

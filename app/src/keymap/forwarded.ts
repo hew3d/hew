@@ -12,8 +12,10 @@
  * - `history`: Undo and Redo, and the Scene commands that write into the
  *   document without an undo entry, as a mutating command on the bus does;
  *   only when the caller says history is allowed;
- * - `never`: everything the table does not name, Save, Delete, Cut, New,
- *   Open, Close, Print and Export among them.
+ * - `unfocused`: Delete and Cut; only when the caller says nothing in the
+ *   frame that reported the key had the focus;
+ * - `never`: everything the table does not name, Save, New, Open, Close,
+ *   Print and Export among them.
  *
  * No keyboard event is made or dispatched: the command runs through the
  * dispatcher's `run`, as a menu click does.
@@ -39,7 +41,7 @@ export interface ForwardedKey {
 }
 
 /** What a reported key may do with a command. */
-export type ForwardClass = 'always' | 'history' | 'never'
+export type ForwardClass = 'always' | 'history' | 'unfocused' | 'never'
 
 /* oxlint-disable lingui/no-unlocalized-strings -- command ids, never shown */
 /** Camera commands: each moves the camera and writes nothing into the
@@ -62,12 +64,16 @@ const NAVIGATION = [
  *  undo entry (applying a Scene writes hidden tags and nodes, the section
  *  plane and the view style). */
 const HISTORY = ['undo', 'redo', 'scenes-next', 'scenes-previous', 'scenes-add', 'scenes-update'] as const
+
+/** What removes the model's selection, on the person's own key (R55). */
+const UNFOCUSED = ['edit-delete', 'edit-cut'] as const
 /* oxlint-enable lingui/no-unlocalized-strings */
 
 const TABLE: ReadonlyMap<string, ForwardClass> = new Map<string, ForwardClass>([
   ...TOOL_ACTIONS.map((a): [string, ForwardClass] => [a.id, 'always']),
   ...NAVIGATION.map((id): [string, ForwardClass] => [id, 'always']),
   ...HISTORY.map((id): [string, ForwardClass] => [id, 'history']),
+  ...UNFOCUSED.map((id): [string, ForwardClass] => [id, 'unfocused']),
 ])
 
 /** What a reported key may do with command `id`: `never` for anything the
@@ -79,11 +85,12 @@ export function forwardClassOf(id: string): ForwardClass {
 /**
  * Runs the command a reported key stands for, if the mounted dispatcher
  * would run it for a real key and the table allows it; `allowHistory` is
- * whether `history` commands may run. Returns the command id it ran, or
+ * whether `history` commands may run, and `nothingFocused` whether
+ * `unfocused` ones may (not when absent). Returns the command id it ran, or
  * null when it ran nothing (no dispatcher is mounted, a guard stopped the
  * key, the key names no command, or the table refuses it).
  */
-export function dispatchForwardedKey(key: ForwardedKey, options: { allowHistory: boolean }): string | null {
+export function dispatchForwardedKey(key: ForwardedKey, options: { allowHistory: boolean; nothingFocused?: boolean }): string | null {
   const o = mountedDispatchOptions()
   if (o === null) return null
   const fields: KeydownFields = {
@@ -102,7 +109,7 @@ export function dispatchForwardedKey(key: ForwardedKey, options: { allowHistory:
   if (res.kind !== 'run') return null
   if (o.allow !== undefined && !o.allow(res.id)) return null
   const cls = forwardClassOf(res.id)
-  if (cls === 'never' || (cls === 'history' && !options.allowHistory)) return null
+  if (cls === 'never' || (cls === 'history' && !options.allowHistory) || (cls === 'unfocused' && options.nothingFocused !== true)) return null
   // A plugin command holds the document: say so rather than run it.
   if (busyBlocks(res.id, o.busyNow?.() ?? getBusy() !== null)) {
     pulseBusy()

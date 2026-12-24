@@ -1048,16 +1048,20 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       try {
         const { installed, manifest } = await readIn(folder, id)
         let previousVersion: string | null = null
+        let keptNewerVersion: string | null = null
         const prev = await subdir(folder, PREVIOUS, false)
         if (prev !== null) {
           try {
             const kept = (await readIn(prev, id)).installed.version
-            if (compareVersions(kept, installed.version) < 0) previousVersion = kept
+            const order = compareVersions(kept, installed.version)
+            if (order < 0) previousVersion = kept
+            if (order > 0) keptNewerVersion = kept
           } catch {
             previousVersion = null
+            keptNewerVersion = null
           }
         }
-        out.push({ kind: 'installed', installed, manifest, previous_version: previousVersion })
+        out.push({ kind: 'installed', installed, manifest, previous_version: previousVersion, kept_newer_version: keptNewerVersion })
       } catch (e) {
         if (!(e instanceof Unreadable)) throw e
         if (e.incomplete) incomplete.add(id)
@@ -1128,8 +1132,8 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
     if (error !== null) throw error
   }
 
-  /** Why Roll back to `before` would be refused: `rollback`'s checks, in its
-   *  order. */
+  /** Why swapping in the kept copy `before` would be refused: `rollback`'s
+   *  checks, in its order. */
   async function rollbackBlock(id: string, before: Row, rows: readonly Row[], list: CachedList | null): Promise<RollbackBlock | null> {
     const { installed, manifest } = before
     if (list !== null && !isDeveloperFolder(installed.source) && blockFor(list, id, installed.version) !== null) return { reason: 'blocked' }
@@ -1169,7 +1173,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         if (names.length > 0 || wrongVersion.length > 0) enable_block = { reason: 'needs_plugin', names, wrong_version: wrongVersion }
       }
       let rollback_block: RollbackBlock | null = null
-      if (l.previous_version !== null && plugins !== null) {
+      if ((l.previous_version ?? l.kept_newer_version ?? null) !== null && plugins !== null) {
         const current = await subdir(plugins, installed.id, false)
         const previous = current === null ? null : await subdir(current, PREVIOUS, false)
         if (previous !== null) rollback_block = await rollbackBlock(installed.id, await readIn(previous, installed.id), rows, cached)
@@ -1716,10 +1720,15 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
           // A block it carried when it was replaced does not come back with
           // it; the next apply of the list decides.
           const returning = JSON.parse(decoder.decode(await readFileIn(swap, INSTALLED_FILE))) as Installed
-          if (returning.blocked !== undefined) {
-            delete returning.blocked
-            await writeFileIn(swap, INSTALLED_FILE, recordBytes(returning))
+          let changed = returning.blocked !== undefined
+          delete returning.blocked
+          // Going up is an update, which leaves the plugin on or off as it
+          // is; going back restores what the earlier record says.
+          if (compareVersions(returning.version, cur.installed.version) > 0 && returning.enabled !== cur.installed.enabled) {
+            returning.enabled = cur.installed.enabled
+            changed = true
           }
+          if (changed) await writeFileIn(swap, INSTALLED_FILE, recordBytes(returning))
           await putStorage(swap, await readOptional(current, STORAGE_FILE))
           await copyTree(current, await mkdir(swap, PREVIOUS), { skip: PREVIOUS, last: INSTALLED_FILE })
           await swapIn(plugins, staging, id, swap, token)

@@ -105,6 +105,11 @@ export interface PluginHostOptions {
   /** Given the host's `surfaceEdit` when it starts, and null when it
    *  stops: what a native Edit menu command asks first. */
   onSurfaceEdit?(edit: SurfaceEdit | null): void
+  /** Told each time it changes whether a plugin window's text field has the
+   *  keyboard (`HostEnv.onSurfaceFieldFocus`). */
+  onSurfaceFieldFocus?(focused: boolean): void
+  /** The same for a control of one (`HostEnv.onSurfaceControlFocus`). */
+  onSurfaceControlFocus?(focused: boolean): void
 }
 
 /** What the test harness can do with the host. */
@@ -333,6 +338,8 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
     onThemeChange,
     isMac,
     forwardKey: (key, options) => void dispatchForwardedKey(key, options),
+    onSurfaceFieldFocus: (focused) => opts.onSurfaceFieldFocus?.(focused),
+    onSurfaceControlFocus: (focused) => opts.onSurfaceControlFocus?.(focused),
     toast: (message, options) => opts.toast(...hostToast(message, options)),
     report(id, state, reason) {
       noteHostState(id, state, reason)

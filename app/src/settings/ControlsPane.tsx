@@ -45,6 +45,7 @@ import {
   setRecordingChord,
 } from '../keymap/keymap'
 import { useKeymap } from '../keymap/useKeymap'
+import { usePluginsSwitch } from '../preview/usePluginsSwitch'
 
 const sectionHeaderStyle: CSSProperties = {
   fontFamily: 'var(--font-family-mono)',
@@ -134,11 +135,13 @@ export function ControlsPane() {
   const [query, setQuery] = useState('')
   const [capture, setCapture] = useState<Capture | null>(null)
 
+  // The Plugins command is listed only while its switch is on.
+  const pluginsOn = usePluginsSwitch()
   const entries = useMemo(
     () => [...paletteEntries(), ...extraEntries((d) => i18n._(d))],
     // `i18n.locale`: the entries carry resolved text.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [i18n.locale],
+    [i18n.locale, pluginsOn],
   )
   const labelOf = (id: string): string => entries.find((e) => e.id === id)?.label ?? id
   const shown = useMemo(

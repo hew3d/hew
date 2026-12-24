@@ -149,12 +149,14 @@ export function installedStates(rows: readonly Listed[]): unknown[] {
   return rows.map((row) => {
     if (row.kind !== 'installed') return { id: row.id, unreadable: true }
     const { source } = row.installed
+    // Either direction: `previousBlocked` is asked of the kept copy.
+    const kept = row.previous_version ?? row.kept_newer_version ?? null
     return {
       id: row.installed.id,
       version: row.installed.version,
       source: isDeveloperFolder(source) ? 'dir' : source.kind === 'index' ? 'index' : 'file',
       blocked: blockOf(row.installed) !== null,
-      ...(row.previous_version === null ? {} : { previousVersion: row.previous_version }),
+      ...(kept === null ? {} : { previousVersion: kept }),
     }
   })
 }

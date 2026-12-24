@@ -1720,6 +1720,206 @@
     return { failed, parsePage, scrub, watch };
   }
 
+  // src/pageEdits.ts
+  function commandChord(held, commandKey) {
+    return held.meta || held.ctrl && commandKey === "ctrl";
+  }
+  function forwardedWrites(key, held, inUnfocusedField, commandKey) {
+    if (commandChord(held, commandKey)) return false;
+    return key === " " ? inUnfocusedField() : key.length === 1 || key === "Backspace" || key === "Delete";
+  }
+  function copyChordKey(key, alt) {
+    return !alt && (key === "c" || key === "C");
+  }
+  function cutChordKey(key, alt, shift) {
+    return !alt && !shift && (key === "x" || key === "X");
+  }
+  function editCommand(exec, inField, inUnfocusedField, inRange) {
+    return (name, text) => {
+      if (name === "copy") {
+        if (inField() || inRange()) exec("copy");
+        return;
+      }
+      if (!inField() || inUnfocusedField()) return;
+      if (name === "paste") {
+        const value = text();
+        if (typeof value === "string") exec("insertText", value);
+      } else if (name === "cut") exec("cut");
+      else if (name === "select_all") exec("selectAll");
+      else if (name === "delete") exec("delete");
+      else if (name === "undo") exec("undo");
+      else if (name === "redo") exec("redo");
+    };
+  }
+
+  // src/leftCaret.ts
+  var UP = 512;
+  var DEPTH = 32;
+  function leftCaret(w, editable, focused, buttonLike, trusted = (ev) => ev.isTrusted === true) {
+    const FP = w.Function.prototype;
+    const uncurry = FP.bind.bind(FP.call);
+    const gopd = w.Object.getOwnPropertyDescriptor;
+    const getter = (proto, name) => {
+      const get = proto === void 0 ? void 0 : gopd(proto, name)?.get;
+      return get === void 0 ? null : uncurry(get);
+    };
+    const method = (proto, name) => {
+      const fn = proto[name];
+      return typeof fn === "function" ? uncurry(fn) : null;
+    };
+    const D = w.document;
+    const S = w.Selection.prototype;
+    const selectionOf = method(w.Document.prototype, "getSelection");
+    const removeAll = method(S, "removeAllRanges");
+    const composed = method(S, "getComposedRanges");
+    const rangeCount = getter(S, "rangeCount");
+    const anchorNode = getter(S, "anchorNode");
+    const anchorOffset = getter(S, "anchorOffset");
+    const isCollapsed = getter(S, "isCollapsed");
+    const type = getter(S, "type");
+    const startContainer = getter(w.AbstractRange?.prototype, "startContainer");
+    const startOffset = getter(w.AbstractRange?.prototype, "startOffset");
+    const endContainer = getter(w.AbstractRange?.prototype, "endContainer");
+    const endOffset = getter(w.AbstractRange?.prototype, "endOffset");
+    const nodeType = getter(w.Node.prototype, "nodeType");
+    const parentNode = getter(w.Node.prototype, "parentNode");
+    const childNodes = getter(w.Node.prototype, "childNodes");
+    const item = method(w.NodeList.prototype, "item");
+    const shadowRoot = getter(w.Element.prototype, "shadowRoot");
+    const hostOf = getter(w.ShadowRoot.prototype, "host");
+    const preventDefault = method(w.Event.prototype, "preventDefault");
+    const iterator = w.Symbol.iterator;
+    const listen = uncurry(w.addEventListener);
+    const composedPath = method(w.Event.prototype, "composedPath");
+    const keyOf = getter(w.KeyboardEvent.prototype, "key");
+    const ctrlOf = getter(w.KeyboardEvent.prototype, "ctrlKey");
+    const metaOf = getter(w.KeyboardEvent.prototype, "metaKey");
+    const bodyOf = getter(w.Document.prototype, "body");
+    const localName = getter(w.Element.prototype, "localName");
+    const namespaceURI = getter(w.Element.prototype, "namespaceURI");
+    const iterable = (from, length) => ({
+      __proto__: null,
+      [iterator]: () => {
+        let i = 0;
+        return { __proto__: null, next: () => i < length ? { __proto__: null, done: false, value: from[i++] } : { __proto__: null, done: true, value: void 0 } };
+      }
+    });
+    const formField = (node) => {
+      const name = localName(node);
+      return namespaceURI(node) === "http://www.w3.org/1999/xhtml" && (name === "input" || name === "textarea" || name === "select");
+    };
+    const child = (node, i) => item(childNodes(node), i);
+    const spans = (selection, caret) => {
+      try {
+        const ranges = composed(selection);
+        return startContainer(ranges[0]) !== endContainer(ranges[0]) || startOffset(ranges[0]) !== endOffset(ranges[0]);
+      } catch {
+        return !caret || editable(child(anchorNode(selection), anchorOffset(selection)));
+      }
+    };
+    const anchored = (selection, caret) => {
+      const anchor = anchorNode(selection);
+      if (isCollapsed(selection) !== true || !spans(selection, caret)) return anchor;
+      let at = child(anchor, anchorOffset(selection));
+      const roots = { __proto__: null };
+      for (let n = 0; at !== null && nodeType(at) === 1 && n < DEPTH; n++) {
+        const root = shadowRoot(at);
+        if (root === null || composed === null || startContainer === null || startOffset === null) break;
+        roots[n] = root;
+        let start;
+        let offset;
+        try {
+          const ranges = composed(selection, { __proto__: null, shadowRoots: iterable(roots, n + 1) });
+          if (ranges.length === 0) break;
+          start = startContainer(ranges[0]);
+          offset = startOffset(ranges[0]);
+        } catch {
+          break;
+        }
+        const next = nodeType(start) === 3 ? null : child(start, offset);
+        if (next === null || nodeType(next) !== 1 || shadowRoot(next) === null && !editable(next)) return start;
+        at = next;
+      }
+      return at ?? anchor;
+    };
+    const look = () => {
+      try {
+        const selection = selectionOf(D);
+        if (selection === null || rangeCount(selection) === 0 || anchorNode(selection) === null) return null;
+        const active = focused();
+        const caret = type === null ? isCollapsed(selection) === true : type(selection) === "Caret";
+        let at = "none";
+        let node = anchored(selection, caret);
+        for (let i = 0; node !== null && i < UP; i++) {
+          if (editable(node)) {
+            if (node === active) {
+              at = "focused";
+              break;
+            }
+            if (at === "none") at = formField(node) ? "form" : "rich";
+          }
+          const parent = parentNode(node);
+          node = parent !== null && nodeType(parent) === 11 ? hostOf(parent) : parent;
+        }
+        return { selection, caret, inField: editable(active), at };
+      } catch {
+        return null;
+      }
+    };
+    const remove = (selection) => {
+      try {
+        removeAll(selection);
+      } catch {
+      }
+    };
+    const unfocused = (found) => found !== null && (found.at === "form" || found.at === "rich");
+    const reaches = (ev) => {
+      const key = keyOf(ev);
+      if (key === "Tab") return false;
+      const active = focused();
+      if (active === null || active === bodyOf(D)) return true;
+      if (key === "Backspace" || key === "Delete") return true;
+      return key.length === 1 && !(key === " " && buttonLike(active));
+    };
+    let armed = false;
+    listen(w, "mousedown", (ev) => {
+      if (trusted(ev)) armed = false;
+    }, true);
+    listen(w, "focusin", (ev) => {
+      if (!armed || !trusted(ev)) return;
+      try {
+        const path = composedPath(ev);
+        if (editable(path.length > 0 ? path[0] : null) || editable(focused())) armed = false;
+      } catch {
+      }
+    }, true);
+    return {
+      atClose() {
+        armed = true;
+        const found = look();
+        if (found === null) return;
+        if (found.caret ? !found.inField || unfocused(found) : found.at === "form") remove(found.selection);
+      },
+      atKey(ev, commandKey) {
+        if (!armed) return;
+        const found = look();
+        if (found !== null && found.at === "rich" && !found.caret) {
+          if (!commandChord({ ctrl: ctrlOf(ev) === true, meta: metaOf(ev) === true }, commandKey) && reaches(ev)) preventDefault(ev);
+          return;
+        }
+        armed = false;
+        if (!unfocused(found)) return;
+        remove(found.selection);
+        preventDefault(ev);
+      },
+      inUnfocusedField: () => unfocused(look()),
+      inRange: () => {
+        const found = look();
+        return found !== null && !found.caret;
+      }
+    };
+  }
+
   // src/pressCount.ts
   var PRESS_MS = 1e3;
   function pressCount() {
@@ -1742,6 +1942,177 @@
         return !claimed;
       }
     };
+  }
+
+  // src/pressFocus.ts
+  var HTML_NS2 = "http://www.w3.org/1999/xhtml";
+  var KEYLESS_INPUTS = ["button", "checkbox", "radio", "range", "color", "file", "submit", "reset", "image", "hidden"];
+  var DEPTH2 = 32;
+  function textTaker(w, editable) {
+    const FP = w.Function.prototype;
+    const uncurry = FP.bind.bind(FP.call);
+    const gopd = w.Object.getOwnPropertyDescriptor;
+    const getter = (proto, name) => uncurry(gopd(proto, name)?.get);
+    const localName = getter(w.Element.prototype, "localName");
+    const namespaceURI = getter(w.Element.prototype, "namespaceURI");
+    const inputType = getter(w.HTMLInputElement.prototype, "type");
+    return (el) => {
+      if (!editable(el)) return false;
+      if (namespaceURI(el) !== HTML_NS2) return true;
+      const name = localName(el);
+      if (name === "select") return false;
+      if (name !== "input") return true;
+      const type = inputType(el);
+      for (let i = 0; i < KEYLESS_INPUTS.length; i++) if (KEYLESS_INPUTS[i] === type) return false;
+      return true;
+    };
+  }
+  function pressFocus(w, gate, editable, buttonLike) {
+    const FP = w.Function.prototype;
+    const uncurry = FP.bind.bind(FP.call);
+    const gopd = w.Object.getOwnPropertyDescriptor;
+    const getter = (proto, name) => uncurry(gopd(proto, name)?.get);
+    const D = w.document;
+    const hitDocument = uncurry(w.Document.prototype.elementFromPoint);
+    const hitRoot = uncurry(w.ShadowRoot.prototype.elementFromPoint);
+    const shadowRoot = getter(w.Element.prototype, "shadowRoot");
+    const hostOf = getter(w.ShadowRoot.prototype, "host");
+    const localName = getter(w.Element.prototype, "localName");
+    const namespaceURI = getter(w.Element.prototype, "namespaceURI");
+    const nodeType = getter(w.Node.prototype, "nodeType");
+    const parentNode = getter(w.Node.prototype, "parentNode");
+    const control = getter(w.HTMLLabelElement.prototype, "control");
+    const takesText = textTaker(w, editable);
+    const hasAttribute = uncurry(w.Element.prototype.hasAttribute);
+    const focus = uncurry(w.HTMLElement.prototype.focus);
+    const under = (x, y) => {
+      let el = hitDocument(D, x, y);
+      for (let i = 0; el !== null && i < DEPTH2; i++) {
+        const root = shadowRoot(el);
+        if (root === null) break;
+        const inner = hitRoot(root, x, y);
+        if (inner === null || inner === el) break;
+        el = inner;
+      }
+      return el;
+    };
+    const up = (node) => {
+      const parent = parentNode(node);
+      return parent !== null && nodeType(parent) === 11 ? hostOf(parent) : parent;
+    };
+    const formField = (el) => {
+      const name = localName(el);
+      return namespaceURI(el) === HTML_NS2 && (name === "input" || name === "textarea" || name === "select");
+    };
+    const acts = (el) => buttonLike(el) || formField(el) || namespaceURI(el) === HTML_NS2 && localName(el) === "a" && hasAttribute(el, "href") === true;
+    const fieldAt = (hit) => {
+      if (takesText(hit)) {
+        let el = hit;
+        while (!formField(el)) {
+          const parent = parentNode(el);
+          if (parent === null || !editable(parent) || formField(parent)) break;
+          el = parent;
+        }
+        return el;
+      }
+      for (let node = hit; node !== null; node = up(node)) {
+        if (nodeType(node) !== 1) continue;
+        if (localName(node) !== "label" || namespaceURI(node) !== HTML_NS2) {
+          if (acts(node)) return null;
+          continue;
+        }
+        const target = control(node);
+        if (target !== null && takesText(target)) return target;
+      }
+      return null;
+    };
+    return (x, y) => {
+      if (gate === null || !gate.open()) return;
+      if (typeof x !== "number" || typeof y !== "number") return;
+      try {
+        const hit = under(x, y);
+        const target = hit === null ? null : fieldAt(hit);
+        if (target !== null) focus(target, { __proto__: null, preventScroll: true });
+      } catch {
+      }
+    };
+  }
+
+  // src/control.ts
+  var HTML_NS3 = "http://www.w3.org/1999/xhtml";
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var XLINK_NS = "http://www.w3.org/1999/xlink";
+  var ROLES = [
+    "button",
+    "link",
+    "checkbox",
+    "radio",
+    "switch",
+    "slider",
+    "spinbutton",
+    "combobox",
+    "listbox",
+    "option",
+    "menu",
+    "menubar",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "tab",
+    "tablist",
+    "tree",
+    "treeitem",
+    "grid",
+    "gridcell",
+    "row"
+  ];
+  var CONTROL_ATTRIBUTES = ["role", "tabindex", "href", "type"];
+  function controls(w, editable) {
+    const FP = w.Function.prototype;
+    const uncurry = FP.bind.bind(FP.call);
+    const gopd = w.Object.getOwnPropertyDescriptor;
+    const getter = (proto, name) => uncurry(gopd(proto, name)?.get);
+    const D = w.document;
+    const bodyOf = getter(w.Document.prototype, "body");
+    const documentElement = getter(w.Document.prototype, "documentElement");
+    const localName = getter(w.Element.prototype, "localName");
+    const namespaceURI = getter(w.Element.prototype, "namespaceURI");
+    const getAttribute = uncurry(w.Element.prototype.getAttribute);
+    const getAttributeNS = uncurry(w.Element.prototype.getAttributeNS);
+    const strLower = uncurry(w.String.prototype.toLowerCase);
+    const strSlice = uncurry(w.String.prototype.slice);
+    const charCode = uncurry(w.String.prototype.charCodeAt);
+    const toInt = w.parseInt;
+    const takesText = textTaker(w, editable);
+    const space = (c) => c === 32 || c >= 9 && c <= 13 && c !== 11;
+    const firstRole = (role) => {
+      let from = 0;
+      while (from < role.length && space(charCode(role, from))) from++;
+      let to = from;
+      while (to < role.length && !space(charCode(role, to))) to++;
+      return strLower(strSlice(role, from, to));
+    };
+    return (el) => {
+      if (el === null || el === bodyOf(D) || el === documentElement(D) || takesText(el)) return false;
+      const name = localName(el);
+      const ns = namespaceURI(el);
+      if (name === "hew-button") return true;
+      if (ns === HTML_NS3 && (name === "button" || name === "summary" || name === "select" || name === "input")) return true;
+      if ((ns === HTML_NS3 && (name === "a" || name === "area") || ns === SVG_NS && name === "a") && getAttribute(el, "href") !== null) return true;
+      if (ns === SVG_NS && name === "a" && getAttributeNS(el, XLINK_NS, "href") !== null) return true;
+      const role = getAttribute(el, "role");
+      if (role !== null) {
+        const first = firstRole(role);
+        for (let i = 0; i < ROLES.length; i++) if (ROLES[i] === first) return true;
+      }
+      const order = getAttribute(el, "tabindex");
+      return order !== null && toInt(order, 10) >= 0;
+    };
+  }
+  function focusStates(w, editable) {
+    const takesText = textTaker(w, editable);
+    const isControl = controls(w, editable);
+    return (el) => ({ editable: takesText(el), control: isControl(el) });
   }
 
   // src/kit/index.ts
@@ -3913,6 +4284,7 @@ Please compile your catalog first.
   var PATH_CHARS = 1024;
   var KEY_CHARS = 32;
   var KEPT_KEYS = ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Enter", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+  var PAGING_KEYS = ["PageUp", "PageDown", "Home", "End"];
   var RTL = ["ar", "fa", "he", "ur"];
   var SHADOW_OPTIONS = ["mode", "delegatesFocus", "slotAssignment", "serializable", "customElementRegistry", "referenceTarget"];
   var IMAGE_TYPES = {
@@ -3927,9 +4299,9 @@ Please compile your catalog first.
     ttf: "font/ttf",
     otf: "font/otf"
   };
-  var HTML_NS2 = "http://www.w3.org/1999/xhtml";
-  var SVG_NS = "http://www.w3.org/2000/svg";
-  var XLINK_NS = "http://www.w3.org/1999/xlink";
+  var HTML_NS4 = "http://www.w3.org/1999/xhtml";
+  var SVG_NS2 = "http://www.w3.org/2000/svg";
+  var XLINK_NS2 = "http://www.w3.org/1999/xlink";
   function bootSurface(nonce, refused = null, focusGate = null) {
     const W = window;
     const D = document;
@@ -3953,7 +4325,11 @@ Please compile your catalog first.
     const startPort = method(MessagePort.prototype, "start");
     const listen = method(EventTarget.prototype, "addEventListener");
     const unlisten = method(EventTarget.prototype, "removeEventListener");
+    const defaultPrevented = getter(Event.prototype, "defaultPrevented");
+    const cancelBubble = getter(Event.prototype, "cancelBubble");
+    const define2 = O.defineProperty;
     const preventDefault = method(Event.prototype, "preventDefault");
+    const stopImmediate = method(Event.prototype, "stopImmediatePropagation");
     const composedPath = method(Event.prototype, "composedPath");
     const messageData = getter(MessageEvent.prototype, "data");
     const messagePorts = getter(MessageEvent.prototype, "ports");
@@ -3985,6 +4361,7 @@ Please compile your catalog first.
     const setAttribute = method(Element.prototype, "setAttribute");
     const scrollIntoView = method(Element.prototype, "scrollIntoView");
     const shadowRoot = getter(Element.prototype, "shadowRoot");
+    const inputType = getter(HTMLInputElement.prototype, "type");
     const isContentEditable = getter(HTMLElement.prototype, "isContentEditable");
     const createElement = method(Document.prototype, "createElement");
     const getElementById = method(Document.prototype, "getElementById");
@@ -4026,6 +4403,7 @@ Please compile your catalog first.
     let haveUnits = false;
     let haveTheme = false;
     let lastFocus = false;
+    let lastControl = false;
     let nativeMenuChords = false;
     let commandKey = "ctrl";
     const errors = Array.from({ length: ERRORS_PER_SECOND }, () => -Infinity);
@@ -4051,7 +4429,7 @@ Please compile your catalog first.
       if (el === null) return false;
       try {
         const name = localName(el);
-        if (namespaceURI(el) === HTML_NS2 && (name === "input" || name === "textarea" || name === "select")) return true;
+        if (namespaceURI(el) === HTML_NS4 && (name === "input" || name === "textarea" || name === "select")) return true;
         return isContentEditable(el) === true;
       } catch {
         return false;
@@ -4063,12 +4441,31 @@ Please compile your catalog first.
       try {
         const name = localName(el);
         if (name === "hew-button") return true;
-        if (namespaceURI(el) === HTML_NS2 && (name === "button" || name === "summary" || name === "a" && hasAttribute(el, "href") === true)) return true;
+        if (namespaceURI(el) === HTML_NS4 && (name === "button" || name === "summary" || name === "a" && hasAttribute(el, "href") === true)) return true;
         return getAttribute(el, "role") === "button";
       } catch {
         return false;
       }
     };
+    const takesText = textTaker(W, editable);
+    const isSelect = (el) => el !== null && namespaceURI(el) === HTML_NS4 && localName(el) === "select";
+    const keepsSpace = (node) => {
+      if (buttonLike(node)) return true;
+      const el = element(node);
+      return el !== null && namespaceURI(el) === HTML_NS4 && (localName(el) === "input" || localName(el) === "select") && !takesText(el);
+    };
+    const answersSpace = (node) => {
+      if (!keepsSpace(node)) return false;
+      const el = node;
+      return !(namespaceURI(el) === HTML_NS4 && localName(el) === "input" && inputType(el) === "range");
+    };
+    const answersPaging = (el) => {
+      if (isSelect(el)) return true;
+      if (el === null || namespaceURI(el) !== HTML_NS4 || localName(el) !== "input") return false;
+      const type = inputType(el);
+      return type === "range" || type === "radio";
+    };
+    const focusPressed = pressFocus(W, focusGate, editable, buttonLike);
     const roots = /* @__PURE__ */ new WeakMap();
     const rootOf = (el) => {
       try {
@@ -4089,21 +4486,30 @@ Please compile your catalog first.
       }
       return el;
     };
-    const reportFocus = (value) => {
-      if (value === lastFocus) return;
+    const leftover = leftCaret(W, takesText, focused, answersSpace);
+    const stateOf = focusStates(W, editable);
+    const reportFocus = (value, control) => {
+      if (value === lastFocus && control === lastControl) return;
       lastFocus = value;
-      send({ t: "focus", editable: value });
+      lastControl = control;
+      send(control ? { t: "focus", editable: value, control: true } : { t: "focus", editable: value });
     };
     const refreshFocus = () => {
       let value = false;
+      let control = false;
       try {
-        value = hasFocus(D) === true && editable(focused());
+        if (hasFocus(D) === true) {
+          const state = stateOf(focused());
+          value = state.editable;
+          control = state.control;
+        }
       } catch {
         value = false;
+        control = false;
       }
-      reportFocus(value);
+      reportFocus(value, control);
     };
-    const watching = { childList: true, subtree: true, attributes: true, attributeFilter: ["contenteditable"] };
+    const watching = { childList: true, subtree: true, attributes: true, attributeFilter: ["contenteditable", ...CONTROL_ATTRIBUTES] };
     const watch = (node) => {
       try {
         observe(new Observer(refreshFocus), node, watching);
@@ -4156,10 +4562,10 @@ Please compile your catalog first.
         try {
           const name = localName(el);
           const ns = namespaceURI(el);
-          if (ns === HTML_NS2 && (name === "a" || name === "area") && hasAttribute(el, "href") === true) return getAttribute(el, "href");
-          if (ns === SVG_NS && name === "a") {
+          if (ns === HTML_NS4 && (name === "a" || name === "area") && hasAttribute(el, "href") === true) return getAttribute(el, "href");
+          if (ns === SVG_NS2 && name === "a") {
             if (hasAttribute(el, "href") === true) return getAttribute(el, "href");
-            const x = getAttributeNS(el, XLINK_NS, "href");
+            const x = getAttributeNS(el, XLINK_NS2, "href");
             if (x !== null) return x;
           }
         } catch {
@@ -4196,6 +4602,33 @@ Please compile your catalog first.
       }
     };
     const capture = { capture: true };
+    let pending = null;
+    let swallow = false;
+    const decide = (ev) => {
+      const held = pending;
+      if (held === null || held.ev !== ev) return;
+      pending = null;
+      if (cancelBubble(ev) !== true) held.run();
+    };
+    const watchPrevent = (ev) => {
+      let called = false;
+      try {
+        define2(ev, "preventDefault", { __proto__: null, value: () => {
+          called = true;
+        } });
+        define2(ev, "returnValue", { __proto__: null, get: () => false, set: (v) => {
+          if (!v) called = true;
+        } });
+      } catch {
+      }
+      return () => called;
+    };
+    listen(W, "beforeinput", (ev) => {
+      if (swallow && ev.isTrusted) preventDefault(ev);
+    }, capture);
+    for (const type of ["keyup", "mousedown", "blur"]) listen(W, type, (ev) => {
+      if (ev.isTrusted && (type !== "blur" || firstOnPath(ev) === W)) swallow = false;
+    }, capture);
     const watchRoot = (root) => {
       guard.watch(root);
       listen(root, "focusin", refreshFocus, capture);
@@ -4243,6 +4676,8 @@ Please compile your catalog first.
     }, capture);
     listen(W, "keydown", (ev) => {
       if (!ev.isTrusted) return;
+      pending = null;
+      swallow = false;
       const key = keyOf(ev);
       const code = codeOf(ev);
       const repeat = repeatOf(ev) === true;
@@ -4255,20 +4690,30 @@ Please compile your catalog first.
       refreshFocus();
       const target = firstOnPath(ev);
       const inner = focused();
-      if (editable(target) || editable(inner)) return;
-      for (let i = 0; i < KEPT_KEYS.length; i++) if (KEPT_KEYS[i] === key) return;
-      if (key.length === 1 && key >= "0" && key <= "9") return;
-      if (strSlice(code, 0, 5) === "Digit" || strSlice(code, 0, 6) === "Numpad") return;
-      if (key === " " && (buttonLike(target) || buttonLike(inner))) return;
       const ctrl = ctrlOf(ev) === true;
       const meta = metaOf(ev) === true;
-      if (commandKey === "meta" ? meta : ctrl) {
-        if (nativeMenuChords) return;
-        preventDefault(ev);
+      const chord = commandKey === "meta" ? meta : ctrl;
+      const removes = key === "Delete" || key === "Backspace" || chord && cutChordKey(key, altOf(ev) === true, shiftOf(ev) === true);
+      if (takesText(target) || takesText(inner)) return;
+      leftover.atKey(ev, commandKey);
+      for (let i = 0; i < KEPT_KEYS.length; i++) if (KEPT_KEYS[i] === key) return;
+      for (let i = 0; i < PAGING_KEYS.length; i++) if (PAGING_KEYS[i] === key && answersPaging(inner)) return;
+      if (key.length === 1 && key >= "0" && key <= "9") return;
+      if (!removes && (strSlice(code, 0, 5) === "Digit" || strSlice(code, 0, 6) === "Numpad")) return;
+      if (key === " " && (keepsSpace(target) || keepsSpace(inner))) return;
+      if (key.length === 1 && !ctrl && !meta && isSelect(inner)) return;
+      if (chord) {
+        if (nativeMenuChords) {
+          swallow = removes;
+          return;
+        }
+        if (copyChordKey(key, altOf(ev) === true) && leftover.inRange()) return;
+        if (!removes) preventDefault(ev);
       }
       if (key.length < 1 || key.length > KEY_CHARS || code.length > KEY_CHARS) return;
+      const writes = chord || forwardedWrites(key, { ctrl, meta, alt: altOf(ev) === true }, leftover.inUnfocusedField, commandKey);
       const keyCode = keyCodeOf(ev);
-      send({
+      const message = {
         t: "key_forward",
         key,
         code,
@@ -4279,7 +4724,29 @@ Please compile your catalog first.
         shift: shiftOf(ev) === true,
         repeat,
         isComposing: composing
-      });
+      };
+      if (!removes) {
+        if (!chord && writes) preventDefault(ev);
+        send(message);
+        return;
+      }
+      swallow = true;
+      if (stateOf(inner).control) {
+        if (writes) preventDefault(ev);
+        return;
+      }
+      const held = defaultPrevented(ev) === true;
+      const handled = held ? watchPrevent(ev) : () => defaultPrevented(ev) === true;
+      pending = {
+        ev,
+        run: () => {
+          if (handled()) return;
+          if (!held && writes) preventDefault(ev);
+          send(message);
+        }
+      };
+      unlisten(W, "keydown", decide);
+      listen(W, "keydown", decide);
     }, capture);
     listen(W, "focusin", refreshFocus, capture);
     listen(W, "focusout", (ev) => {
@@ -4291,7 +4758,7 @@ Please compile your catalog first.
       if (next === null) refreshFocus();
     }, capture);
     listen(W, "blur", (ev) => {
-      if (firstOnPath(ev) === W) reportFocus(false);
+      if (firstOnPath(ev) === W) reportFocus(false, false);
     }, capture);
     listen(W, "focus", (ev) => {
       if (firstOnPath(ev) === W) refreshFocus();
@@ -4361,26 +4828,23 @@ Please compile your catalog first.
       setProperty(style, "color-scheme", theme);
       setAttribute(documentElement(D), "data-hew-theme", theme);
     };
-    const EDIT_COMMANDS = {
-      cut: "cut",
-      copy: "copy",
-      select_all: "selectAll",
-      delete: "delete",
-      undo: "undo",
-      redo: "redo"
-    };
     const field = (m, key) => hasOwn(m, key) === true ? m[key] : void 0;
-    const applyEdit = (m) => {
-      if (!editable(focused())) return;
-      const name = field(m, "command");
-      if (name === "paste") {
-        const text = field(m, "text");
-        if (typeof text === "string") execCommand(D, "insertText", false, text);
-        return;
-      }
-      const command = typeof name === "string" && hasOwn(EDIT_COMMANDS, name) === true ? EDIT_COMMANDS[name] : void 0;
-      if (command !== void 0) execCommand(D, command, false);
-    };
+    const runEdit = editCommand(
+      (command, value) => execCommand(D, command, false, value),
+      () => takesText(focused()),
+      leftover.inUnfocusedField,
+      leftover.inRange
+    );
+    const applyEdit = (m) => runEdit(field(m, "command"), () => field(m, "text"));
+    listen(W, "message", (ev) => {
+      if (!ev.isTrusted || messageSource(ev) !== parent) return;
+      const data = messageData(ev);
+      if (data === null || typeof data !== "object" || field(data, "t") !== "edit") return;
+      const command = field(data, "command");
+      if (command !== "copy" && command !== "cut") return;
+      stopImmediate(ev);
+      applyEdit(data);
+    }, { capture: true });
     const onHost = (ev) => {
       const data = messageData(ev);
       if (data === null || typeof data !== "object") return;
@@ -4403,7 +4867,9 @@ Please compile your catalog first.
         id: field(data, "id"),
         entries: field(data, "entries"),
         missing: field(data, "missing"),
-        open: field(data, "open")
+        open: field(data, "open"),
+        x: field(data, "x"),
+        y: field(data, "y")
       };
       switch (m.t) {
         case "ping":
@@ -4411,6 +4877,10 @@ Please compile your catalog first.
           return;
         case "input":
           focusGate?.set(m.open === true);
+          if (m.open !== true) leftover.atClose();
+          return;
+        case "press_at":
+          focusPressed(m.x, m.y);
           return;
         case "surface_start": {
           if (started || !(m.html instanceof ArrayBuffer) || typeof m.path !== "string") return;

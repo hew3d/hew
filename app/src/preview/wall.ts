@@ -46,8 +46,8 @@ export interface Wall {
 
 /** The stored switches: features turned off, and default-off features turned on. */
 export interface Switches {
-  readonly off: ReadonlySet<string>
-  readonly on: ReadonlySet<string>
+  readonly off: Pick<ReadonlySet<string>, 'has'>
+  readonly on: Pick<ReadonlySet<string>, 'has'>
 }
 
 export function createWall(

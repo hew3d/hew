@@ -732,3 +732,50 @@ fn every_systems_confirmation_takes_the_refusing_label() {
     assert_eq!(seen, 6, "three platform modules, two functions each");
     assert!(short.is_empty(), "no `refuse` parameter: {short:?}");
 }
+
+#[test]
+fn an_update_from_the_kept_copy_renders_from_templates() {
+    for locale in [EN, PSEUDO] {
+        let (temp, state) = setup();
+        let ui = Stub::new(locale);
+        let one = folder(&temp.0, "one", &manifest(ID, NAME, "1.0.0", &[]));
+        let two = folder(&temp.0, "two", &manifest(ID, NAME, "2.0.0", &[]));
+        install(&state, &one, &ui);
+        install(&state, &two, &ui);
+        rollback("main", &state, ID, &ui).unwrap();
+        rollback("main", &state, ID, &ui).unwrap();
+        let asked = ui.last();
+        if locale == EN {
+            assert_eq!(asked.title, "Update this plugin?");
+            assert_eq!(asked.accept, "Update");
+            assert!(
+                asked.body.contains("Updates from v1.0.0 to v2.0.0."),
+                "{}",
+                asked.body
+            );
+        } else {
+            assert_pseudo(&asked, &values(&temp.0, &[]));
+        }
+    }
+}
+
+#[test]
+fn every_dialog_table_has_the_update_line() {
+    for (locale, table) in [
+        ("en", include_str!("../../locales/dialog.en.json")),
+        ("de", include_str!("../../locales/dialog.de.json")),
+        ("ar", include_str!("../../locales/dialog.ar.json")),
+        ("ru", include_str!("../../locales/dialog.ru.json")),
+        (
+            "pseudo",
+            include_str!("../../locales/dialog.pseudo-LOCALE.json"),
+        ),
+    ] {
+        let table: HashMap<String, String> = serde_json::from_str(table).unwrap();
+        let line = table.get("summary.goes_forward");
+        assert!(
+            line.is_some_and(|l| l.contains("{from}") && l.contains("{to}")),
+            "{locale}"
+        );
+    }
+}

@@ -1019,3 +1019,15 @@ describe('native item to command map (lost actions D29)', () => {
     expect(Object.values(map()).filter((command) => !isClassified(command))).toEqual([])
   })
 })
+
+/**
+ * Cut is greyed while a plugin window's control has the keyboard, on macOS
+ * too, where the clipboard items are otherwise built outside the gated map:
+ * without a handle there, the pushed state reaches nothing.
+ */
+describe('Cut has a handle for sync_menu_state on every platform', () => {
+  it('is put in the gated map after `edit_item` builds it', () => {
+    const source = readFileSync(MAIN_RS, 'utf8')
+    expect(source).toMatch(/let edit_cut = edit_item\([^;]*;\s*(?:\/\/[^\n]*\n\s*)*gated\.insert\("edit-cut"\.to_string\(\), edit_cut\.clone\(\)\);/)
+  })
+})

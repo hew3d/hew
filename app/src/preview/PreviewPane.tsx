@@ -1,8 +1,8 @@
 /**
  * PreviewPane — Settings > Preview, in preview builds only: one row per
  * Preview feature (name, state line, switch). A switch applies the next time
- * Hew starts (see `switches.ts`). Exempt from localization: the registry's
- * names and state lines are English only.
+ * Hew starts, except Plugins (see `switches.ts`). Exempt from localization:
+ * the registry's names and state lines are English only.
  */
 
 import { featureEnabled, previewFeatures } from '.'
@@ -24,7 +24,7 @@ export function PreviewPane() {
       {features.map((f) => {
         const defaultOn = f.defaultOn !== false
         const on = switchReadsOn(stored, f.id, defaultOn)
-        // What this window loaded with, against what is stored now.
+        // What this window goes by, against what is stored now.
         const pending = on !== featureEnabled(f.id)
         return (
           <FeatureRow key={f.id} id={f.id} name={f.name} state={f.state} on={on} defaultOn={defaultOn} pending={pending} />

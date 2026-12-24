@@ -469,7 +469,7 @@ describe('a web question whose plugin changed is asked again (D21)', () => {
     await openDetails('Alpha')
     fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
     const first = await screen.findByRole('group', { name: 'Go back to 1.0.0?' })
-    const earlier = installedRecord(ONE, { version: '2.0.0' })
+    const earlier = installedRecord(ONE, { version: '2.0.0', grant: ['files'] })
     f.inst.rollback.mockImplementationOnce(async () => {
       f.becomes([next])
       f.inst.previous.mockResolvedValue({ installed: earlier, manifest: { id: ONE, name: 'Alpha', version: '2.0.0', permissions: ['clipboard'] } })
@@ -477,7 +477,8 @@ describe('a web question whose plugin changed is asked again (D21)', () => {
     })
     fireEvent.click(within(first).getByRole('button', { name: 'Roll back' }))
     const again = await screen.findByRole('group', { name: 'Go back to 2.0.0?' })
-    expect(again).toHaveTextContent('Read and write the clipboard')
+    expect(again).toHaveTextContent('Ask you to pick files, and save files you choose')
+    expect(again).not.toHaveTextContent('Read and write the clipboard')
     expectQuiet()
     fireEvent.click(within(again).getByRole('button', { name: 'Roll back' }))
     await waitFor(() => expect(f.inst.rollback).toHaveBeenCalledTimes(2))

@@ -2615,6 +2615,14 @@ msgstr ""
 msgid "Cannot roll back: needs a newer Hew."
 msgstr ""
 
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: command name \"{name}\" is taken."
+msgstr ""
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: its newer version and another plugin need each other."
+msgstr ""
+
 #: src/panels/ScenesPanel.tsx
 msgid "Captured Properties"
 msgstr ""
@@ -8817,6 +8825,10 @@ msgstr ""
 
 #: src/plugins/confirmSheets.tsx
 msgid "Nothing. It asks for no permissions."
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "Nothing. It has no permissions."
 msgstr ""
 
 #: src/settings/EditingPane.tsx
@@ -15177,6 +15189,7 @@ msgstr ""
 
 #: src/i18n/dialogText.ts
 #: src/i18n/nativeMenu.ts
+#: src/plugins/confirmSheets.tsx
 #: src/plugins/ConsentSheet.tsx
 msgid "Update"
 msgstr ""
@@ -15268,8 +15281,17 @@ msgstr ""
 msgid "Update this plugin?"
 msgstr ""
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Update to {version}"
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}?"
+msgstr ""
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}? It will be able to:"
 msgstr ""
 
 #: src/viewport/gpuCapability.ts
@@ -15287,6 +15309,10 @@ msgstr ""
 #: src/plugins/PluginsSidebar.tsx
 #: src/settings/FluentSettingsPage.tsx
 msgid "Updates"
+msgstr ""
+
+#: src/i18n/dialogText.ts
+msgid "Updates from v{from} to v{to}."
 msgstr ""
 
 #: src/settings/AdvancedPane.tsx
@@ -15377,6 +15403,7 @@ msgstr ""
 #~ msgid "Version {0} needs {names}."
 #~ msgstr ""
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {newer} needs a newer Hew."
 msgstr ""
@@ -15389,6 +15416,7 @@ msgstr ""
 msgid "Version {version} is on the Hew plugin list."
 msgstr ""
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {version} needs {names}."
 msgstr ""

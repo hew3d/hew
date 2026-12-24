@@ -80,6 +80,7 @@ import { isBetaBuild } from '../buildInfo'
 import { buildPartsSheetSections, totalPartCount } from './partsSheetModel'
 import { DocumentMenu } from './DocumentMenu'
 import { behaviorEnabled, loaderEnabled } from '../preview'
+import { usePluginsSwitch } from '../preview/usePluginsSwitch'
 import { shopPluginManager } from '../preview/loaderRoots'
 import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, WhenAppState } from '../preview/loaderRoots'
 import { ACTION_TOAST_MS } from '../toastActions'
@@ -935,7 +936,12 @@ export function ShopApp() {
   // the dock and the Parts sheet (or a plugin's list): portrait only hides
   // them, so the dock's wrapper keeps its layout; landscape drops its sheet.
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false)
+  usePluginsSwitch() // redraws when the switch changes
   const pluginManager = shopPluginManager !== null && loaderEnabled('plugins') ? shopPluginManager : null
+  // Switched off with the sheet up: the dock and Parts sheet come back.
+  useEffect(() => {
+    if (pluginManager === null) setPluginManagerOpen(false)
+  }, [pluginManager])
   const pluginUpdates = useShopUpdateCount()
   const pluginDot = pluginManager !== null && pluginUpdates > 0 ? pluginManager.UpdateDot : null
 

@@ -268,6 +268,11 @@ pub enum Listed {
         /// The earlier version to offer Roll back to: the one `previous/`
         /// holds, when its precedence is below the installed one.
         previous_version: Option<String>,
+        /// The version `previous/` holds, when its precedence is above the
+        /// installed one: what "Update to" brings back where the plugin list
+        /// offers nothing. At most one of this and `previous_version` is set;
+        /// neither for equal precedence or an unreadable `previous/`.
+        kept_newer_version: Option<String>,
     },
     /// A folder named like a plugin whose record or manifest cannot be
     /// read: a newer Hew's record, say. Shown so it can be uninstalled;
@@ -1154,14 +1159,26 @@ pub fn list(dir: &PluginDir) -> Vec<Listed> {
         .map(|id| {
             let folder = dir.root().join(&id);
             match read_installed(&folder, &id) {
-                Ok((installed, manifest)) => Listed::Installed {
-                    previous_version: read_installed(&folder.join(PREVIOUS), &id)
-                        .ok()
-                        .filter(|(p, _)| p.version.cmp_precedence(&installed.version).is_lt())
-                        .map(|(p, _)| p.version.to_string()),
-                    installed,
-                    manifest,
-                },
+                Ok((installed, manifest)) => {
+                    let (mut previous_version, mut kept_newer_version) = (None, None);
+                    if let Ok((kept, _)) = read_installed(&folder.join(PREVIOUS), &id) {
+                        match kept.version.cmp_precedence(&installed.version) {
+                            std::cmp::Ordering::Less => {
+                                previous_version = Some(kept.version.to_string())
+                            }
+                            std::cmp::Ordering::Greater => {
+                                kept_newer_version = Some(kept.version.to_string())
+                            }
+                            std::cmp::Ordering::Equal => {}
+                        }
+                    }
+                    Listed::Installed {
+                        previous_version,
+                        kept_newer_version,
+                        installed,
+                        manifest,
+                    }
+                }
                 Err(e) => Listed::Unreadable {
                     reason: match e {
                         InstallError::InstalledUnreadable { reason, .. } => reason,
@@ -2222,14 +2239,21 @@ fn rollback_with(
     rename: Rename<'_>,
 ) -> Result<Installed, InstallError> {
     let current = dir.plugin(id)?;
-    installed(dir, id)?;
+    let (now, _) = installed(dir, id)?;
     check_rollback(dir, id, running)?;
     let previous = current.join(PREVIOUS);
     // The saved data stays the plugin's: the version coming back gets the
     // current copy, not the one it had when it was replaced.
     carry_storage(&current, &previous)?;
     let mut returning = read_record(&previous, id)?;
-    if returning.extra.remove(BLOCKED).is_some() {
+    let mut changed = returning.extra.remove(BLOCKED).is_some();
+    // Going up is an update, which leaves the plugin on or off as it is;
+    // going back restores what the earlier record says.
+    if returning.version.cmp_precedence(&now.version).is_gt() && returning.enabled != now.enabled {
+        returning.enabled = now.enabled;
+        changed = true;
+    }
+    if changed {
         write_atomic(&previous.join(INSTALLED_FILE), &returning.to_json())?;
     }
     let staging = dir.staging();

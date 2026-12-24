@@ -197,6 +197,45 @@ describe('createSurfaceFrame', () => {
     expect(mount.querySelector('iframe')).toBeNull()
   })
 
+  // WebKit allows `execCommand` copy and cut only under a user gesture. The
+  // native Edit menu's event arrives with one, `window.postMessage` carries it
+  // into the frame, and a `MessagePort` message does not.
+  for (const command of ['copy', 'cut']) {
+    it(`sends the Edit menu's ${command} through the frame's window, at once`, async () => {
+      const { made, frame } = make()
+      const post = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {})
+      answer(frame)
+      const surface = await made
+      post.mockClear()
+      surface.port.postMessage({ t: 'edit', command })
+      // Checked without awaiting: a later task has lost the gesture.
+      expect(post.mock.calls.map((call) => call[0])).toEqual([expect.objectContaining({ command })])
+      surface.remove()
+    })
+  }
+
+  it("sends the Edit menu's other commands over the port, not the frame's window", async () => {
+    const { made, frame } = make()
+    let far: MessagePort | undefined
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(((_: unknown, __: unknown, transfer?: Transferable[]) => {
+      far = transfer?.[0] as MessagePort | undefined
+    }) as Window['postMessage'])
+    answer(frame)
+    const surface = await made
+    post.mockClear()
+    const got: unknown[] = []
+    far!.onmessage = (ev) => got.push(ev.data)
+    const sent = [
+      { t: 'edit', command: 'select_all' },
+      { t: 'edit', command: 'paste', text: 'x' },
+      { t: 'edit', command: 'undo' },
+    ]
+    for (const message of sent) surface.port.postMessage(message)
+    await vi.waitFor(() => expect(got.filter((m) => (m as { t: string }).t === 'edit')).toEqual(sent))
+    expect(post).not.toHaveBeenCalled()
+    surface.remove()
+  })
+
   it('rejects handshake_timeout and removes the frame when it never says ready', async () => {
     vi.useFakeTimers()
     const { mount, made } = make({ handshakeMs: 5_000 })
@@ -488,6 +527,31 @@ describe('createSurfaceFrame', () => {
       expect(w.inert()).toBe(false)
       window.dispatchEvent(new FocusEvent('blur'))
       expect(w.entries).toEqual(['host'])
+    })
+
+    it('a real press on the shield says where it was, after the word that the window is open', async () => {
+      const w = await ready()
+      w.field.focus()
+      vi.spyOn(w.frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 300, 200))
+      await delivered()
+      w.told.length = 0
+      w.shield.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 130, clientY: 90 }))
+      await delivered()
+      expect(w.told).toEqual([
+        { t: 'input', open: true },
+        { t: 'press_at', x: 30, y: 40 },
+      ])
+    })
+
+    it('a press the page or a script made says nothing', async () => {
+      const w = await ready()
+      w.field.focus()
+      await delivered()
+      w.told.length = 0
+      vi.mocked(eventTrust.trusted).mockReturnValue(false)
+      w.shield.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+      await delivered()
+      expect(w.told).toEqual([])
     })
 
     it('a real press outside takes the focus out of the window', async () => {

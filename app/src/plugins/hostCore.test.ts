@@ -7769,7 +7769,7 @@ describe('the plugin host, surfaces', () => {
       ['redo', 'redo'],
     ] as const
     const PASTES = ['edit-paste', 'edit-paste-in-place']
-    const DROPPED = ['edit-cut', 'edit-copy', 'edit-paste', 'edit-paste-in-place', 'edit-select-all', 'edit-delete']
+    const DROPPED = ['edit-paste', 'edit-paste-in-place', 'edit-select-all']
 
     const clipboard = (text: string | null = 'copied') => vi.fn(async () => text)
 
@@ -7842,6 +7842,7 @@ describe('the plugin host, surfaces', () => {
       ['the focus left the window', async (s: FakeSurface) => void (s.focused = false)],
       ['the focus left the text field', async (s: FakeSurface) => void s.send({ t: 'focus', editable: false })],
       ['the window closed', async () => void h.host.closeWindow(ID, 'main', 'user')],
+      ['the plugin stopped', async () => void h.realms[0].send({ t: 'error', message: 'boom' })],
     ] as const) {
       it(`hands over no clipboard text if ${name} while it was read`, async () => {
         const s = await inWindow(true)
@@ -7859,16 +7860,104 @@ describe('the plugin host, surfaces', () => {
       ['outside a text field', false],
       ['before the window reported any focus', null],
     ] as const) {
-      it(`${name}, Cut, Copy, Paste, Select All and Delete are dropped; Undo and Redo act as always`, async () => {
+      it(`${name}, Paste and Select All are dropped; Copy goes to the window; Cut, Delete, Undo and Redo act on the model`, async () => {
         const s = await inWindow(editable)
         const read = clipboard()
         for (const id of DROPPED) expect(h.host.surfaceEdit(id, read), id).toBe(true)
-        for (const id of ['undo', 'redo']) expect(h.host.surfaceEdit(id, read), id).toBe(false)
+        expect(h.host.surfaceEdit('edit-copy', read), 'edit-copy').toBe(true)
+        for (const id of ['edit-cut', 'edit-delete', 'undo', 'redo']) expect(h.host.surfaceEdit(id, read), id).toBe(false)
         await settle()
-        expect(posted(s, 'edit')).toEqual([])
+        expect(posted(s, 'edit')).toEqual([{ t: 'edit', command: 'copy' }])
         expect(read).not.toHaveBeenCalled()
       })
     }
+
+    for (const [name, editable] of [
+      ['a button', false],
+      ['a checkbox', true],
+    ] as const) {
+      it(`with ${name} focused, Cut and Delete are taken and go nowhere`, async () => {
+        const onSurfaceControlFocus = vi.fn()
+        await begin({ effects: { onSurfaceControlFocus } })
+        const s = await openReady()
+        s.send({ t: 'focus', editable, control: true })
+        await settle()
+        for (const id of ['edit-cut', 'edit-delete']) expect(h.host.surfaceEdit(id, clipboard()), id).toBe(true)
+        await settle()
+        expect(posted(s, 'edit')).toEqual([])
+        s.send({ t: 'focus', editable: false })
+        await settle()
+        expect(h.host.surfaceEdit('edit-delete', clipboard())).toBe(false)
+        expect(onSurfaceControlFocus.mock.calls).toEqual([[true], [false]])
+      })
+    }
+
+    for (const [name, report] of [
+      ['a text field', { t: 'focus', editable: true }],
+      ['a control', { t: 'focus', editable: false, control: true }],
+      ['nothing', { t: 'focus', editable: false }],
+    ] as const) {
+      it(`a stopped plugin's window that still has the focus, on ${name}, takes no command from the model`, async () => {
+        const onSurfaceControlFocus = vi.fn()
+        await begin({ effects: { onSurfaceControlFocus } })
+        const s = await openReady()
+        s.send(report)
+        await settle()
+        h.realms[0].send({ t: 'error', message: 'boom' })
+        await settle()
+        expect(h.host.states()[ID]).toBe('crashed')
+        expect(s.removed).toBe(false)
+        expect(s.focused).toBe(true)
+        const read = clipboard()
+        for (const id of [...FIELD_COMMANDS.map(([id]) => id), ...PASTES, 'edit-select-none']) expect(h.host.surfaceEdit(id, read), id).toBe(false)
+        await settle()
+        expect(posted(s, 'edit')).toEqual([])
+        expect(read).not.toHaveBeenCalled()
+        expect(onSurfaceControlFocus.mock.calls.at(-1)?.[0] ?? false).toBe(false)
+      })
+    }
+
+    it('says when a text field of a window takes the keyboard and when it gives it up', async () => {
+      const onSurfaceFieldFocus = vi.fn()
+      await begin({ effects: { onSurfaceFieldFocus } })
+      const s = await openReady()
+      const said = (): unknown[] => onSurfaceFieldFocus.mock.calls.map((call) => call[0])
+      s.send({ t: 'focus', editable: false })
+      await settle()
+      expect(said()).toEqual([])
+      s.send({ t: 'focus', editable: true })
+      await settle()
+      expect(said()).toEqual([true])
+      s.send({ t: 'focus', editable: false })
+      await settle()
+      expect(said()).toEqual([true, false])
+      s.send({ t: 'focus', editable: true })
+      await settle()
+      // A window that goes away sends no report of its own.
+      h.host.closeWindow(ID, 'main', 'user')
+      await settle()
+      expect(said()).toEqual([true, false, true, false])
+    })
+
+    it('counts no field of a window without the focus, and none of a stopped plugin', async () => {
+      const onSurfaceFieldFocus = vi.fn()
+      await begin({ effects: { onSurfaceFieldFocus } })
+      const s = await openReady()
+      const said = (): unknown[] => onSurfaceFieldFocus.mock.calls.map((call) => call[0])
+      s.focused = false
+      s.send({ t: 'focus', editable: true })
+      await settle()
+      expect(said()).toEqual([])
+      // The focus arrives at a page that does not report again.
+      s.focused = true
+      s.focusIn('tab')
+      await settle()
+      expect(said()).toEqual([true])
+      // A message no boot script sends stops the plugin.
+      s.send({ t: 'nonsense' })
+      await settle()
+      expect(said()).toEqual([true, false])
+    })
 
     it('goes by the latest focus report of the window that has the focus', async () => {
       await begin()

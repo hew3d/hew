@@ -1649,8 +1649,34 @@ keyboard from such a click or Tab. For a page, that means:
 - **While the person is typing in Hew, the window waits.** With the
   keyboard in one of Hew's own text fields or dialogs, a plugin window
   takes no input at all. The person's next press on the window gives it the
-  keyboard, and that one press does not reach the page; the press after it
-  does. Nothing else costs a second click.
+  keyboard, and that one press does not reach the page: no `mousedown`, no
+  `click`. The press after it does.
+- **That press still puts the keyboard in a text field under it.** Hew
+  focuses the field and the page gets the `focus` event and nothing else,
+  so one click and then typing works. A text field here is a `textarea`,
+  an editable region (the whole region is focused, not the element inside
+  it), or an `input` that takes text. A press on the text of a field's
+  `label` counts as a press on the field, unless it lands on a button, a
+  link or another control inside the label. Checkboxes, radio buttons,
+  sliders, color and file inputs, buttons and `select` are not focused:
+  they act on the press after. So does a custom widget that focuses a
+  field from its own handler, since no handler runs. An `input` or
+  `textarea` gets its caret back where it was (measured on Chromium and
+  WebKitGTK); for an editable region nothing is promised. A click places
+  the caret as usual once the window has the keyboard.
+- **When Hew takes the keyboard, the caret leaves the window.** A caret
+  left in a field would take the next key as well as Hew, which WebKit
+  does. So when a window stops being in use, Hew removes the caret and
+  any selection in an `input` or `textarea` that is not focused; those
+  fields keep their own copy. A range selected in an editable region is
+  kept, because nothing could restore it. A range selected over ordinary
+  text is never touched. After the person comes back with a press that
+  focuses no field, keys go to Hew and edit nothing in the window until
+  they click in a field. While a kept range waits like that, Tab still
+  moves through the window's controls and a focused control gets its own
+  keys; only keys that would write or delete are held off the range. On
+  macOS that includes the Ctrl keys, which edit text there (Ctrl+D, Ctrl+H,
+  Ctrl+K); they still reach Hew.
 - **A page that takes the keyboard anyway is stopped.** If a page gets the
   focus by some other route while the person is typing in Hew, Hew puts the
   focus back at once and writes a line to the plugin's log. The third time
@@ -1661,6 +1687,56 @@ keyboard from such a click or Tab. For a page, that means:
 With the keyboard in the viewport and not in a text field, a page that
 gets the focus by another route without the person's click has it put back
 within about 150 ms, with the same log line.
+
+**A key Hew takes writes nothing in the page.** With no text field of the
+window focused, a single character that Hew takes as its own reaches the
+page as `keydown` with `defaultPrevented` already true, and no `keypress`
+or `beforeinput` follows. The modifier does not matter: Shift and Alt
+characters are covered, and on macOS so are the Ctrl keys, which are text
+bindings there. Command chords were already prevented outside the macOS
+app, where the native menu has them. Space is prevented only when a
+selection sits in a field that is not focused, so it still scrolls a page.
+Enter, Tab, the arrows and the digits stay the page's and are not
+prevented.
+
+Backspace, Delete and Cut are decided later, so that a page can keep
+them (see "Keyboard"). With nothing focused they reach the page's
+handlers with `defaultPrevented` false. Hew takes the key only if no
+handler prevented or stopped it, and then prevents its default itself;
+either way the key edits nothing in the page. The exception is a range
+kept in an editable region: until the person clicks in the page, these
+keys arrive already prevented like the others, and a page keeps one by
+calling `preventDefault()` on it again.
+
+For authors: listen for `keydown`, not `keypress`. Do not skip a key
+because `defaultPrevented` is set if the window has its own use for it.
+Handle Delete on the document, not only on a focused row or button, and
+call `preventDefault()` when the page acts on it: on macOS a click does
+not focus a button or a checkbox, so there the key arrives with nothing
+focused and Hew takes it unless the page says otherwise.
+
+Measured, and the limits that remain:
+
+- From the press to the field having the keyboard took 2 to 11 ms
+  (median 3) over 30 presses on the Linux desktop, and 7 to 48 ms
+  (median 12) in a run on a busier machine. A key pressed in that same
+  instant goes to Hew. macOS, Windows and the browsers are not measured.
+- A closed shadow root is not entered. In WebKit, a selected range (not
+  a caret) in an `input` or `textarea` inside one can still take the
+  first key after Hew hands the keyboard back, if the page keeps that
+  key; so can a Space typed with a caret in an editable region inside
+  one. An engine without `Selection.getComposedRanges` has the first
+  limit for open roots too.
+- In WebKit, with a button focused and a caret still in an editable
+  region, a digit or an arrow edits or moves in that region. The engine
+  does that in any page, and Hew leaves it alone.
+- While a range is kept in an editable region, a page that keeps
+  Backspace, Delete or Cut by returning `false` from `window.onkeydown`
+  is not heard; it must call `preventDefault()`.
+- If the person has rebound Delete or Cut to another key, Hew takes that
+  key without waiting for the page's handlers. A focused control still
+  keeps it.
+
 When a sheet Hew showed for the window closes, the focus goes back into
 the window it came from.
 
@@ -1670,7 +1746,7 @@ make one in a plugin window (see "What a page's document may not hold").
 
 A press that arrives with no pointer position before it, which only a test
 driver makes, lands on Hew's shield and opens the window; the next press
-reaches the page. A window that opens, moves, resizes or comes to the front
+reaches the page. A text field under that press gets the keyboard, as above. A window that opens, moves, resizes or comes to the front
 under a pointer that is resting is hovered without a move, so the first press
 on it reaches the page.
 
@@ -1766,24 +1842,55 @@ do.
 |---|---|
 | Tool keys and navigation: the standard views, View Home, Zoom Extents, orbit | reach Hew |
 | Undo, Redo, next and previous Scene | reach Hew only when the plugin holds `model.write` |
-| Save, Delete, Cut, New, Open, Close, Print, Export, show or hide axes, fly mode | never reach Hew |
+| Delete, Backspace, Cut | reach Hew when nothing in the window has the focus and the page does not handle the key; no permission is needed |
+| Save, New, Open, Close, Print, Export, show or hide axes, fly mode | never reach Hew |
 | Escape | returns keyboard focus to the viewport |
 | Enter, Tab, arrows, digits | stay in the page |
-| Space on a button, a link or a `<summary>` | stays in the page |
+| Page Up, Page Down, Home, End on a slider, a radio button or a `<select>` | stay in the page |
+| Space on a button, a link, a `<summary>`, a checkbox, a radio button or another `input` that is not a text field | stays in the page |
+| A letter or other single character on a `<select>` | stays in the page, where it picks an option |
+
+Delete, Backspace and Cut act on the model's selection after the person
+clicks an empty part of a window, because that is what they are looking
+at. With one of the page's controls focused they stay in the page, and
+Hew does not act. A control here is a `button`, a link, a `summary`, a
+`select`, an `input` that is not a text field, a `hew-button`, an
+element with a widget `role` (`button`, `link`, `checkbox`, `radio`,
+`switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`,
+`menu`, `menubar`, a `menuitem` role, `tab`, `tablist`, `tree`,
+`treeitem`, `grid`, `gridcell`, `row`), or an element with a `tabindex`
+of 0 or more. A panel that takes the focus through `tabindex="-1"` is
+not a control, so a click on it does not hold the keys back. A page that
+handles one of these keys itself, anywhere in its document, keeps it by
+calling `preventDefault()` or `stopPropagation()` on the `keydown`: Hew
+decides after the page's handlers have run. Text selected in the window
+does not change this: Copy takes that text, and Delete and Cut never
+edit a region that is not focused.
 
 A command is classed by what it does, not by its key, so a key the person
 rebound follows the same table. Digits stay in the page because a digit
 that reached Hew would start typing a measurement; the tool keys `1` to `6`
 therefore do not work from a plugin window. A chord with Ctrl (Cmd on a
 Mac) that is not passed on is still stopped, so Ctrl+S in a plugin window
-never opens the browser's own Save. At most 30 keys a second are passed on.
+never opens the browser's own Save. The one exception is Copy: with text
+selected in the window, Ctrl+C copies it and is neither stopped nor passed
+on. At most 30 keys a second are passed on.
 The usual guards apply: nothing is passed on while an input method is
 composing, while a Hew dialog has the keyboard, or while a tool is taking a
 typed measurement.
 
-With focus in a text field (an `input`, `textarea`, `select`, an editable
-element, or a UI kit field) every key but Escape stays in the page, and
-nothing reaches Hew. Copy, paste, select-all and undo are the field's own.
+With focus in a text field (a `textarea`, an editable element, a UI kit
+field, or an `input` that takes text) every key but Escape stays in the
+page, and nothing reaches Hew. Copy, paste, select-all and undo are the
+field's own.
+
+A checkbox, a radio button, a slider, a color or file input and a
+`<select>` are not text fields. With one of them focused the table above
+applies as it does for a button: tool keys, Undo, Redo and the other
+passed-on chords reach Hew, and Enter, Tab, the arrows and the digits
+stay with the control. A slider, a radio button and a `<select>` also keep
+Page Up, Page Down, Home and End, and a `<select>` single characters. Delete,
+Backspace and Cut stay with any of them, as with every control.
 
 The page is never told which keys Hew binds, and Hew never sends it a key.
 Key events a page makes itself are ignored.
@@ -1794,7 +1901,12 @@ the table above:
 
 - With focus outside a text field, Cmd+Z, Cmd+Shift+Z and Cmd+S act on the
   model whatever the plugin's permissions, because they are the person's
-  own menu commands. Cut, Copy, Paste, Select All and Delete do nothing.
+  own menu commands. Copy copies whatever text is selected in the window,
+  a range kept in an editable region included, and does nothing when
+  nothing is selected; it never copies from the model. Delete and Cut
+  act on the model's selection when nothing in the window has the focus;
+  with one of the page's controls focused the two menu items are grayed.
+  Paste and Select All do nothing.
 - With focus in a text field of the window, Cut, Copy, Paste, Select All,
   Delete, Undo and Redo are passed to the field and leave the model alone.
   This routing is built but has not been run on a Mac yet; a command WebKit
@@ -3582,12 +3694,23 @@ record keeps `enabled`, `data_version`, unknown fields, and the optional
 grants the new manifest still declares, and the sheet shows what is new
 since the accepted grant. "Roll back to <version>" appears when the
 version in `previous/` is earlier than the installed one (semver
-precedence), and swaps the two. After a rollback, or after an older or the
-same version is installed over a plugin, what `previous/` holds is not
-earlier, so no button is shown; only one earlier version is kept. The way
-back to the newer version is Update, when the plugin list offers it, or
-installing the file or folder again. Roll back is disabled, with "The Hew plugin list blocked version
-<v>.", while the list blocks the previous version. The version coming
+precedence), and swaps the two. Only one other version is kept, so
+after a rollback, or after an older version is installed over a plugin,
+what `previous/` holds is newer and there is no Roll back. The row then
+carries `kept_newer_version`, and the card shows "Update to <version>"
+for the kept copy unless the plugin list already gives the card an
+Update or Install button, which wins. Pressing it asks first, worded as
+an update ("Update this plugin?" on the desktop), with everything that
+version will be able to do, and makes the same swap by the same call as
+Roll back; the desktop shell words its dialog by comparing the two
+records, never from what the page says. The same version installed again
+fills neither field. A folder row over a newer kept package has the
+button, and its dialog says the folder is left as it is. A package row
+over a newer kept folder record has it only while developer mode is on,
+and its dialog names the folder. The plugin list's update mark and
+update notice do not count a kept copy. Both buttons are disabled, with
+"The Hew plugin list blocked version <v>.", while the list blocks the
+version in `previous/`. The version coming
 back follows the install rules, checked
 against what is installed now before anything moves (on the desktop
 before the person is asked): its `hew` range (`hew_version_unsupported`),

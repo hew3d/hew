@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import * as LogStore from '../log/LogStore'
 import { requiresPreview } from '../test/requiresPreview'
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
+import { activateLocale } from '../i18n/activate'
 import { getCheckSources, setCheckSources } from '../settings/checkSources'
 import { ConsentSheet } from './ConsentSheet'
 import { installedRecord, installedRow, indexView, listedPlugin, MINUTE, offer } from './indexViewKit'
@@ -105,13 +108,17 @@ function fake(initial: { rows?: Listed[]; view?: IndexView; tier?: 'desktop' | '
 }
 
 /** Mounts the side and opens the plugin list view. */
+const HEW_PLUGIN_LIST = msg`Hew plugin list`
+
 function show(inst: PluginInstaller) {
   const r = mountSide({ installer: inst })
-  fireEvent.click(sideRow('Hew plugin list'))
+  // Looked up through the catalog, so the row is found under any active language.
+  fireEvent.click(sideRow(i18n._(HEW_PLUGIN_LIST)))
   return r
 }
 
-const section = async () => within(center()).findByRole('region', { name: 'Get plugins' })
+const GET_PLUGINS = msg`Get plugins`
+const section = async () => within(center()).findByRole('region', { name: i18n._(GET_PLUGINS) })
 
 async function listedRow(id: string): Promise<HTMLElement> {
   const region = await section()
@@ -443,6 +450,31 @@ describe('selection and the detail pane (D24, listed)', () => {
     fireEvent.click(within(await selectListed(ALPHA)).getByRole('button', { name: 'Install' }))
     await waitFor(() => expect(inst.stageIndex).toHaveBeenCalledWith(ALPHA, '1.2.0'))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+})
+
+describe('the footer and the notice read times in the app language (T2)', () => {
+  beforeEach(async () => {
+    await activateLocale('de')
+  })
+  afterEach(async () => {
+    await activateLocale('en')
+  })
+
+  it('the footer\'s Last checked time is German, not the machine\'s locale', async () => {
+    const fetchedAt = Date.now() - 2 * MINUTE
+    const { inst } = fake({ view: indexView({ fetchedAt, plugins: [alpha()] }) })
+    show(inst)
+    await listedRow(ALPHA)
+    expect(footer()).toHaveTextContent(new Date(fetchedAt).toLocaleString('de'))
+  })
+
+  it('the stale notice names the list\'s time in German', async () => {
+    const fetchedAt = Date.now() - 11 * MINUTE
+    const { inst } = fake({ view: indexView({ fetchedAt, stale: true, plugins: [alpha()] }) })
+    show(inst)
+    await listedRow(ALPHA)
+    expect(await screen.findByRole('status')).toHaveTextContent(new Date(fetchedAt).toLocaleString('de'))
   })
 })
 

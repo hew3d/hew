@@ -56,7 +56,8 @@ describe('Settings > Preview (preview builds)', () => {
     fireEvent.click(sw)
     expect(sw.checked).toBe(true)
     expect(localStorage.getItem('hew.settings.preview')).toBe(JSON.stringify({ off: [], on: [gated!.id] }))
-    expect(screen.getByText(PREVIEW_SETTINGS.pending(true), { exact: false })).toBeInTheDocument()
+    // This one applies at once, so there is nothing to say about a restart.
+    expect(screen.queryByText(PREVIEW_SETTINGS.pending(true), { exact: false })).toBeNull()
     fireEvent.click(sw)
     expect(previewSwitches?.get()).toEqual({ off: [], on: [] })
     expect(localStorage.getItem('hew.settings.preview')).toBe(JSON.stringify({ off: [] }))

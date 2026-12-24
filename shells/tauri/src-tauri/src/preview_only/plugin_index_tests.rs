@@ -1430,3 +1430,22 @@ fn a_fetch_refusal_carries_the_status() {
         })
     );
 }
+
+#[test]
+fn a_row_says_the_kept_newer_version_is_blocked() {
+    let w = World::new("kept-row-blocked");
+    w.install_file(A, "1.0.0");
+    w.install_file(A, "1.1.0");
+    rollback("main", &w.state, A, &Stub::new()).expect("rolls back");
+    let row = || list_rows("main", &w.state, &Stub::new()).expect("lists")[0].clone();
+    assert_eq!(row()["kept_newer_version"], "1.1.0");
+    assert!(row()["rollback_block"].is_null());
+    w.publish(vec![], vec![block_version(A, "1.1.0")]);
+    w.refresh(NOW);
+    assert_eq!(row()["kept_newer_version"], "1.1.0");
+    assert_eq!(row()["rollback_block"], json!({ "reason": "blocked" }));
+    let ui = Stub::new();
+    let e = refused(rollback("main", &w.state, A, &ui));
+    assert_eq!(name_of(&e), "install_blocked", "{e}");
+    assert_eq!(ui.asked.get(), 0);
+}

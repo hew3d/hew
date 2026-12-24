@@ -69,10 +69,12 @@ function useConfirmKeys(
   }, [box, safe])
 }
 
-/** The web's in-pane "Go back to ...?": the same keys as the turn-on sheet. */
+/** The web's in-pane "Go back to ...?", or "Update to ...?" for a kept version
+ *  above the installed one: the same keys as the turn-on sheet. */
 export function RollbackConfirm({
   id,
   version,
+  update = false,
   lines,
   showsWindows,
   onKeep,
@@ -80,6 +82,7 @@ export function RollbackConfirm({
 }: {
   id: string
   version: string
+  update?: boolean
   lines: string[]
   showsWindows: boolean
   onKeep: () => void
@@ -89,12 +92,14 @@ export function RollbackConfirm({
   const keep = useRef<HTMLButtonElement>(null)
   // Roll back is disabled while this question is prepared, which takes its
   // focus away before the question can record it.
-  useConfirmKeys(box, keep, onKeep, () => document.querySelector<HTMLElement>(`[data-rollback="${CSS.escape(id)}"]`))
+  useConfirmKeys(box, keep, onKeep, () =>
+    document.querySelector<HTMLElement>(`[data-rollback="${CSS.escape(id)}"], [data-kept-update="${CSS.escape(id)}"]`),
+  )
   const windowLine = longWindowWarning(useWindowWarning())
   return (
-    <div ref={box} role="group" aria-label={t`Go back to ${version}?`} style={{ marginTop: '8px' }}>
+    <div ref={box} role="group" aria-label={update ? t`Update to ${version}?` : t`Go back to ${version}?`} style={{ marginTop: '8px' }}>
       <div>
-        {t`Go back to ${version}? It will be able to:`}
+        {update ? t`Update to ${version}? It will be able to:` : t`Go back to ${version}? It will be able to:`}
       </div>
       <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{t`ID: ${id}`}</div>
       {showsWindows && <div data-consent="windows">{consentLine('shows_windows')}</div>}
@@ -102,7 +107,7 @@ export function RollbackConfirm({
       <ul style={{ margin: '4px 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
         {lines.length === 0 ? (
           <li>
-            {t`Nothing. It asks for no permissions.`}
+            {t`Nothing. It has no permissions.`}
           </li>
         ) : (
           lines.map((line) => <li key={line}>{line}</li>)
@@ -113,7 +118,7 @@ export function RollbackConfirm({
           {t`Keep this version`}
         </button>
         <button type="button" style={buttonStyle(false, true)} onClick={onRollBack}>
-          {t`Roll back`}
+          {update ? t`Update` : t`Roll back`}
         </button>
       </div>
     </div>

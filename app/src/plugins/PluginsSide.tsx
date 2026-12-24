@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { i18n } from '@lingui/core'
 import { plural, t } from '@lingui/core/macro'
+import { intlLocale } from '../i18n/format'
 import type { PluginsSideProps } from '../preview/pluginUiTypes'
 import { Refusal } from './cardParts'
 import { TurnOnSheet } from './confirmSheets'
@@ -42,7 +43,7 @@ import { buttonStyle } from './styles'
 import type { PluginInstaller } from './types'
 import { readViewForm, writeViewForm, type ViewForm } from './viewForm'
 
-const time = (at: number): string => new Date(at).toLocaleString()
+const time = (at: number): string => new Date(at).toLocaleString(intlLocale())
 
 // The key caps are key names, the same in every language.
 // oxlint-disable-next-line lingui/no-unlocalized-strings -- key name

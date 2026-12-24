@@ -2576,6 +2576,14 @@ msgstr "لا يمكن الرجوع: يتطلب {names}."
 msgid "Cannot roll back: needs a newer Hew."
 msgstr "لا يمكن الرجوع: يتطلب إصدارًا أحدث من Hew."
 
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: command name \"{name}\" is taken."
+msgstr "لا يمكن التحديث: اسم الأمر \"{name}\" مستخدم."
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: its newer version and another plugin need each other."
+msgstr "لا يمكن التحديث: إصدارها الأحدث وإضافة أخرى يحتاج كل منهما إلى الآخر."
+
 #: src/panels/ScenesPanel.tsx
 msgid "Captured Properties"
 msgstr "الخصائص الملتقطة"
@@ -8746,6 +8754,10 @@ msgstr "لن يتغير شيء. ارجع لاختيار أحد الخيارات�
 #: src/plugins/confirmSheets.tsx
 msgid "Nothing. It asks for no permissions."
 msgstr "لا شيء. لا تطلب أي أذونات."
+
+#: src/plugins/confirmSheets.tsx
+msgid "Nothing. It has no permissions."
+msgstr "لا شيء. ليست لديها أي أذونات."
 
 #: src/settings/EditingPane.tsx
 msgid "Notices"
@@ -15017,6 +15029,7 @@ msgstr "لأعلى"
 
 #: src/i18n/dialogText.ts
 #: src/i18n/nativeMenu.ts
+#: src/plugins/confirmSheets.tsx
 #: src/plugins/ConsentSheet.tsx
 msgid "Update"
 msgstr "تحديث"
@@ -15108,9 +15121,18 @@ msgstr "تحديث المحدد"
 msgid "Update this plugin?"
 msgstr "أتريد تحديث هذه الإضافة؟"
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Update to {version}"
 msgstr "التحديث إلى {version}"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}?"
+msgstr "أتريد التحديث إلى {version}؟"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}? It will be able to:"
+msgstr "أتريد التحديث إلى {version}؟ سيكون بإمكانها:"
 
 #: src/viewport/gpuCapability.ts
 msgid "Update your graphics drivers first — that fixes most cases. Then check that hardware acceleration is turned on in Firefox's Performance settings, and that webgl.disabled hasn't been switched on in about:config."
@@ -15128,6 +15150,10 @@ msgstr "تم تحديث \"{name}\" في المكتبة"
 #: src/settings/FluentSettingsPage.tsx
 msgid "Updates"
 msgstr "التحديثات"
+
+#: src/i18n/dialogText.ts
+msgid "Updates from v{from} to v{to}."
+msgstr "التحديث من v{from} إلى v{to}."
 
 #: src/settings/AdvancedPane.tsx
 msgid "Updates:"
@@ -15217,6 +15243,7 @@ msgstr "الإصدار"
 #~ msgid "Version {0} needs {names}."
 #~ msgstr ""
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {newer} needs a newer Hew."
 msgstr "يتطلب الإصدار {newer} إصدارًا أحدث من Hew."
@@ -15229,6 +15256,7 @@ msgstr "الإصدار {pluginVersion}"
 msgid "Version {version} is on the Hew plugin list."
 msgstr "الإصدار {version} موجود في قائمة إضافات Hew."
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {version} needs {names}."
 msgstr "يتطلب الإصدار {version} {names}."

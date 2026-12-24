@@ -46,6 +46,7 @@
   "summary.later": "May ask for later:",
   "summary.plugin_says": "The plugin says:\n{reason}",
   "summary.goes_back": "Goes back from v{from} to v{to}.",
+  "summary.goes_forward": "Updates from v{from} to v{to}.",
   "summary.will_be_able": "It will be able to:",
   "summary.also_able": "It will also be able to:",
   "summary.removes": "Removes the plugin, its earlier version, and everything it saved.",

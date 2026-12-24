@@ -46,6 +46,7 @@
   "summary.later": "قد تطلب لاحقًا:",
   "summary.plugin_says": "تقول الإضافة:\n{reason}",
   "summary.goes_back": "الرجوع من v{from} إلى v{to}.",
+  "summary.goes_forward": "التحديث من v{from} إلى v{to}.",
   "summary.will_be_able": "سيكون بإمكانها:",
   "summary.also_able": "وسيكون بإمكانها أيضًا:",
   "summary.removes": "تُزال الإضافة وإصدارها السابق وكل ما حفظته.",

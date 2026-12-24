@@ -208,6 +208,11 @@ export type HostToSurface =
    *  page's own focus, select and dialog calls do nothing. Sent at the
    *  start and at each change, at any time. */
   | { t: 'input'; open: boolean }
+  /** Where the person's press landed, in the frame's own coordinates, when
+   *  Hew took the press and it was not delivered to the page (R48): the
+   *  text field there gets the keyboard. Sent after the `input` that opens
+   *  the window; dropped while the window is closed to input. */
+  | { t: 'press_at'; x: number; y: number }
 
 /** The boot script of a plugin window's frame, to the host. */
 export type SurfaceToHost =
@@ -217,7 +222,10 @@ export type SurfaceToHost =
   | { t: 'start_failed'; message: string }
   | { t: 'error'; message: string; stack?: string }
   | { t: 'user_activation'; kind: 'pointer' | 'key' }
-  | { t: 'focus'; editable: boolean }
+  /** Where the focus is: in a text field (`editable`), on one of the page's
+   *  controls (`control`, absent when not), or nowhere, when both are false
+   *  (R55). A checkbox or a `select` is a control (R56). */
+  | { t: 'focus'; editable: boolean; control?: boolean }
   | {
       t: 'key_forward'
       key: string

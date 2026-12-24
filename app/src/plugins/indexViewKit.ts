@@ -57,7 +57,7 @@ export function installedRow(
   id: string,
   name: string,
   over: Partial<Installed> = {},
-  extra: { previous_version?: string | null; optionalPermissions?: string[] } = {},
+  extra: { previous_version?: string | null; kept_newer_version?: string | null; optionalPermissions?: string[] } = {},
 ): Listed {
   const record = installedRecord(id, over)
   return {
@@ -65,5 +65,6 @@ export function installedRow(
     installed: record,
     manifest: { id, name, version: record.version, permissions: ['model.read'], optionalPermissions: extra.optionalPermissions },
     previous_version: extra.previous_version ?? null,
+    kept_newer_version: extra.kept_newer_version ?? null,
   }
 }

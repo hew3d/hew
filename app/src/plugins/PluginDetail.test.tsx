@@ -1,6 +1,9 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- test data. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { i18n } from '@lingui/core'
+import { msg } from '@lingui/core/macro'
+import { activateLocale } from '../i18n/activate'
 import { requiresPreview } from '../test/requiresPreview'
 import type { PluginLang } from './contributionView'
 import type { PaneData } from './paneData'
@@ -58,5 +61,23 @@ describe('PluginDetail names the plugin in its language (M5 Q2)', () => {
   it('shows the id when it has no language', () => {
     show()
     expect(screen.getByRole('region', { name: `Details of ${ID}` })).toBeInTheDocument()
+  })
+})
+
+describe('the Activity tab reads times in the app language (T2)', () => {
+  const AT = Date.UTC(2026, 11, 23, 14, 11, 30)
+  beforeEach(async () => {
+    await activateLocale('de')
+  })
+  afterEach(async () => {
+    await activateLocale('en')
+  })
+
+  it('shows each entry time as German reads it', async () => {
+    const withActivity: PaneData = { ...data, activity: async () => [{ at: AT, state: 'activated', reason: null }] }
+    render(<PluginDetail row={row} installer={installer} data={withActivity} run={null} onClose={() => {}} onChanged={async () => {}} />)
+    // The tab's words come from the German catalog too, so look it up as the app does.
+    fireEvent.click(screen.getByRole('tab', { name: i18n._(msg`Activity`) }))
+    expect(await screen.findByText(new Date(AT).toLocaleTimeString('de'))).toBeInTheDocument()
   })
 })

@@ -374,7 +374,7 @@ describe('PluginsSide', () => {
     const withPrevious = () => {
       const f = fake([row('com.example.one', 'One', { version: '2.0.0' }, { previous_version: '1.0.0' })])
       f.inst.previous = vi.fn(async () => ({
-        installed: installed('com.example.one', { version: '1.0.0' }),
+        installed: installed('com.example.one', { version: '1.0.0', grant: ['clipboard'] }),
         manifest: { id: 'com.example.one', name: 'One', version: '1.0.0', permissions: ['clipboard'] },
       }))
       return f
@@ -394,7 +394,7 @@ describe('PluginsSide', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Roll back to 1.0.0' }))
       fireEvent.click(within(await screen.findByRole('group', { name: 'Go back to 1.0.0?' })).getByRole('button', { name: 'Roll back' }))
       // The call carries what the sheet showed, so a change since is refused.
-      await waitFor(() => expect(inst.rollback).toHaveBeenCalledWith('com.example.one', rollbackFingerprint(installed('com.example.one', { version: '2.0.0' }), installed('com.example.one', { version: '1.0.0' }))))
+      await waitFor(() => expect(inst.rollback).toHaveBeenCalledWith('com.example.one', rollbackFingerprint(installed('com.example.one', { version: '2.0.0' }), installed('com.example.one', { version: '1.0.0', grant: ['clipboard'] }))))
     })
 
     it('a rollback refused and shown writes one log line, with the plugin id', async () => {

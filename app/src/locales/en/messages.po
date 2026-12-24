@@ -2619,6 +2619,14 @@ msgstr "Cannot roll back: needs {names}."
 msgid "Cannot roll back: needs a newer Hew."
 msgstr "Cannot roll back: needs a newer Hew."
 
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: command name \"{name}\" is taken."
+msgstr "Cannot update: command name \"{name}\" is taken."
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: its newer version and another plugin need each other."
+msgstr "Cannot update: its newer version and another plugin need each other."
+
 #: src/panels/ScenesPanel.tsx
 msgid "Captured Properties"
 msgstr "Captured Properties"
@@ -8831,6 +8839,10 @@ msgstr "Nothing will change. Go back to make a choice, or close this window."
 #: src/plugins/confirmSheets.tsx
 msgid "Nothing. It asks for no permissions."
 msgstr "Nothing. It asks for no permissions."
+
+#: src/plugins/confirmSheets.tsx
+msgid "Nothing. It has no permissions."
+msgstr "Nothing. It has no permissions."
 
 #: src/settings/EditingPane.tsx
 msgid "Notices"
@@ -15199,6 +15211,7 @@ msgstr "Up"
 
 #: src/i18n/dialogText.ts
 #: src/i18n/nativeMenu.ts
+#: src/plugins/confirmSheets.tsx
 #: src/plugins/ConsentSheet.tsx
 msgid "Update"
 msgstr "Update"
@@ -15290,9 +15303,18 @@ msgstr "Update Selected"
 msgid "Update this plugin?"
 msgstr "Update this plugin?"
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Update to {version}"
 msgstr "Update to {version}"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}?"
+msgstr "Update to {version}?"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}? It will be able to:"
+msgstr "Update to {version}? It will be able to:"
 
 #: src/viewport/gpuCapability.ts
 msgid "Update your graphics drivers first — that fixes most cases. Then check that hardware acceleration is turned on in Firefox's Performance settings, and that webgl.disabled hasn't been switched on in about:config."
@@ -15310,6 +15332,10 @@ msgstr "Updated \"{name}\" in the Library"
 #: src/settings/FluentSettingsPage.tsx
 msgid "Updates"
 msgstr "Updates"
+
+#: src/i18n/dialogText.ts
+msgid "Updates from v{from} to v{to}."
+msgstr "Updates from v{from} to v{to}."
 
 #: src/settings/AdvancedPane.tsx
 msgid "Updates:"
@@ -15399,6 +15425,7 @@ msgstr "Version"
 #~ msgid "Version {0} needs {names}."
 #~ msgstr "Version {0} needs {names}."
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {newer} needs a newer Hew."
 msgstr "Version {newer} needs a newer Hew."
@@ -15411,6 +15438,7 @@ msgstr "Version {pluginVersion}"
 msgid "Version {version} is on the Hew plugin list."
 msgstr "Version {version} is on the Hew plugin list."
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {version} needs {names}."
 msgstr "Version {version} needs {names}."

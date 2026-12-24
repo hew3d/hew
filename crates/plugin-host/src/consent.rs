@@ -153,6 +153,7 @@ pub fn english_template(code: &str) -> Option<&'static str> {
         "summary.later" => "May ask for later:",
         "summary.plugin_says" => "The plugin says:\n{reason}",
         "summary.goes_back" => "Goes back from v{from} to v{to}.",
+        "summary.goes_forward" => "Updates from v{from} to v{to}.",
         "summary.will_be_able" => "It will be able to:",
         "summary.also_able" => "It will also be able to:",
         "summary.removes" => "Removes the plugin, its earlier version, and everything it saved.",
@@ -1046,12 +1047,15 @@ pub fn consent_summary_in(words: &dyn Words, payload: &ConsentPayload) -> String
     out
 }
 
-/// What a rollback brings back, as plain text for a confirmation the host
-/// builds itself: "NAME vCURRENT goes back to vPREVIOUS.", [`WINDOWS_LINE`]
-/// when it declares a window, then "It will be
-/// able to:" with one line of Hew's copy per permission the previous
-/// record holds (its grant, then its optional grants), at most
-/// [`MAX_SUMMARY_LINES`]. The name is the previous manifest's, cleaned.
+/// What a swap to the kept version brings, as plain text for a confirmation
+/// the host builds itself: name, id, "Goes back from vCURRENT to vKEPT.",
+/// [`WINDOWS_LINE`] when it declares a window, then "It will be able to:"
+/// with one line of Hew's copy per permission the kept record holds (its
+/// grant, then its optional grants), at most [`MAX_SUMMARY_LINES`]. The name
+/// is the kept manifest's, cleaned. A kept version of higher precedence says
+/// "Updates from" instead, followed for a folder install by
+/// [`FOLDER_KEPT_LINE`] when a package comes back, or for a package by the
+/// folder and [`FOLDER_LINE`] when a folder record comes back.
 pub fn rollback_summary(
     current: &Installed,
     previous: &Installed,
@@ -1067,18 +1071,40 @@ pub fn rollback_summary_in(
     previous: &Installed,
     previous_manifest: &Manifest,
 ) -> String {
-    let goes_back = words.say(
-        "summary.goes_back",
+    let forward = previous.version.cmp_precedence(&current.version).is_gt();
+    let direction = words.say(
+        if forward {
+            "summary.goes_forward"
+        } else {
+            "summary.goes_back"
+        },
         &[
             ("from", &current.version.to_string()),
             ("to", &previous.version.to_string()),
         ],
     );
     let mut out = format!(
-        "{}\n{}{goes_back}\n",
+        "{}\n{}{direction}\n",
         value_line(&display_name(previous_manifest), MAX_NAME_CHARS),
         id_line(words, &current.id),
     );
+    if forward {
+        match (&current.source, &previous.source) {
+            (InstallSource::Dir { .. }, InstallSource::Dir { .. }) => {}
+            (InstallSource::Dir { .. }, _) => {
+                out.push_str(&format!("{}\n", words.say("folder_kept", &[])));
+            }
+            (_, InstallSource::Dir { path }) => {
+                let folder = value_line(path, MAX_VALUE_LINE_CHARS);
+                out.push_str(&format!(
+                    "{}\n{}\n",
+                    words.say("summary.dev_folder", &[("folder", &folder)]),
+                    words.say("folder_can_change", &[]),
+                ));
+            }
+            _ => {}
+        }
+    }
     push_windows_line(words, &mut out, shows_windows(previous_manifest));
     let lines: Vec<String> = previous
         .grant

@@ -28,6 +28,7 @@ import { DebugPane } from './DebugPane'
 import { FoldersPane } from './FoldersPane'
 import { AdvancedPane } from './AdvancedPane'
 import { paneAllowed, previewBuild } from '../preview'
+import { usePluginsSwitch } from '../preview/usePluginsSwitch'
 import { PluginsSettings } from '../preview/loaderRoots'
 import { PREVIEW_SETTINGS } from '../preview/copy'
 import { PreviewPane } from '../preview/PreviewPane'
@@ -181,8 +182,8 @@ const TABS: { id: Category; label: MessageDescriptor | string; icon: ReactElemen
   { id: 'theme', label: msg`Theme`, icon: <ThemeIcon /> },
   { id: 'language', label: msg`Language`, icon: <LanguageIcon /> },
   { id: 'folders', label: msg`Folders`, icon: <FoldersIcon /> },
-  // Only while the Plugins preview switch is on.
-  ...(previewBuild && paneAllowed('plugins') ? [{ id: 'plugins' as const, label: msg`Plugins`, icon: <PluginsIcon /> }] : []),
+  // Shown only while the Plugins preview switch is on (filtered at render).
+  ...(previewBuild ? [{ id: 'plugins' as const, label: msg`Plugins`, icon: <PluginsIcon /> }] : []),
   { id: 'advanced', label: msg`Advanced`, icon: <AdvancedIcon /> },
   { id: 'debug', label: msg`Debug`, icon: <DebugIcon /> },
   // Preview builds only, and English only (src/preview).
@@ -220,6 +221,10 @@ export function SettingsWindow({ onManagePlugins }: {
   const { t, i18n } = useLingui()
   const [active, setActive] = useState<Category>('units')
   useTextFieldMenuActions()
+  usePluginsSwitch() // redraws when the switch changes
+  const tabs = TABS.filter((tab) => tab.id !== 'plugins' || paneAllowed('plugins'))
+  // The open pane's tab can go while it shows: the switch is on Preview.
+  const shown: Category = tabs.some((tab) => tab.id === active) ? active : 'preview'
 
   return (
     <div
@@ -257,8 +262,8 @@ export function SettingsWindow({ onManagePlugins }: {
           flexShrink: 0,
         }}
       >
-        {TABS.map((tab) => {
-          const selected = active === tab.id
+        {tabs.map((tab) => {
+          const selected = shown === tab.id
           return (
             <button
               key={tab.id}
@@ -280,21 +285,21 @@ export function SettingsWindow({ onManagePlugins }: {
       {/* Active pane (classic form grid inside — see SettingsForm.tsx). */}
       <div
         role="tabpanel"
-        id={`settings-pane-${active}`}
-        aria-labelledby={`settings-tab-${active}`}
+        id={`settings-pane-${shown}`}
+        aria-labelledby={`settings-tab-${shown}`}
         style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '20px 24px 22px' }}
       >
-        {active === 'units' && <UnitsPane />}
-        {active === 'view' && <ViewPane />}
-        {active === 'controls' && <ControlsPane />}
-        {active === 'editing' && <EditingPane />}
-        {active === 'theme' && <ThemePane />}
-        {active === 'language' && <LanguagePane />}
-        {active === 'folders' && <FoldersPane />}
-        {active === 'advanced' && <AdvancedPane />}
-        {active === 'debug' && <DebugPane />}
-        {previewBuild && active === 'preview' && <PreviewPane />}
-        {previewBuild && paneAllowed('plugins') && active === 'plugins' && PluginsSettings !== null && (
+        {shown === 'units' && <UnitsPane />}
+        {shown === 'view' && <ViewPane />}
+        {shown === 'controls' && <ControlsPane />}
+        {shown === 'editing' && <EditingPane />}
+        {shown === 'theme' && <ThemePane />}
+        {shown === 'language' && <LanguagePane />}
+        {shown === 'folders' && <FoldersPane />}
+        {shown === 'advanced' && <AdvancedPane />}
+        {shown === 'debug' && <DebugPane />}
+        {previewBuild && shown === 'preview' && <PreviewPane />}
+        {previewBuild && paneAllowed('plugins') && shown === 'plugins' && PluginsSettings !== null && (
           <Suspense fallback={null}>
             <PluginsSettings onManage={onManagePlugins} />
           </Suspense>

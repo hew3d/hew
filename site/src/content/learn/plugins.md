@@ -83,11 +83,15 @@ The **Console** and **Activity** tabs in a plugin's details show what it printed
 
 ## Update and roll back
 
-When the list has a newer version of an installed plugin, a dot appears on the Library entry and the plugin shows under **Updates** in the sidebar. Press **Update *version***. The sheet shows what the new version can do, with anything new since your last approval marked, and asks as an install does.
+When the list has a newer version of an installed plugin, a dot appears on the Library entry and the plugin shows under **Updates** in the sidebar. Press **Update to *version***. The sheet shows what the new version can do, with anything new since your last approval marked, and asks as an install does.
 
 An update that would be able to do more than the version before it does not reach the list right away. It waits for a person to review it, and so does every version of a plugin that opens a window.
 
-Hew keeps the one version you had before the update. **Roll back to *version*** on the plugin's panel brings it back, after showing what that version can do. The button then goes away, because nothing earlier is kept. To return to the newer version, press **Update *version***, or install its file again. When rolling back can't work, the button is grayed and says why: the earlier version needs a newer Hew, it needs a plugin you no longer have, one of its command names is now used by another plugin, or the list has blocked it.
+Hew keeps the one version you had before the update. **Roll back to *version*** on the plugin's panel brings it back, after showing what that version can do. The two versions trade places: the newer one is now the kept one, and nothing earlier is kept, so the Roll back button goes away.
+
+**Update to *version*** takes you forward again. When the list offers the plugin, the button installs the list's version as any update does. Otherwise it brings back the kept copy, so a plugin installed from a file returns to its newer version without the file. Hew asks first and shows what that version can do.
+
+When rolling back or returning to the kept copy can't work, the button is grayed and says why: that version needs a newer Hew, it needs a plugin you no longer have, one of its command names is now used by another plugin, or the list has blocked it.
 
 ## Turn a plugin off
 

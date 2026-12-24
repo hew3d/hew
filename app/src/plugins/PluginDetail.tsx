@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { i18n, type MessageDescriptor } from '@lingui/core'
 import { msg, t } from '@lingui/core/macro'
-import { compactCount } from '../i18n/format'
+import { compactCount, intlLocale } from '../i18n/format'
 import { grantCapable } from './installer'
 import { requestGrant } from './grantSheet'
 import { PathText } from './pathText'
@@ -85,7 +85,7 @@ const TABS: readonly { id: Tab; label: MessageDescriptor }[] = [
 function when(at: number): string {
   if (!(at > 0)) return ''
   const d = new Date(at)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString()
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString(intlLocale())
 }
 
 export interface PluginDetailProps {

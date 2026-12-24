@@ -2578,6 +2578,14 @@ msgstr "Wiederherstellen nicht möglich: benötigt {names}."
 msgid "Cannot roll back: needs a newer Hew."
 msgstr "Wiederherstellen nicht möglich: benötigt eine neuere Hew-Version."
 
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: command name \"{name}\" is taken."
+msgstr "Update nicht möglich: Der Befehlsname „{name}“ ist vergeben."
+
+#: src/plugins/cardParts.tsx
+msgid "Cannot update: its newer version and another plugin need each other."
+msgstr "Update nicht möglich: Die neuere Version und ein anderes Plugin benötigen sich gegenseitig."
+
 #: src/panels/ScenesPanel.tsx
 msgid "Captured Properties"
 msgstr "Erfasste Eigenschaften"
@@ -8731,6 +8739,10 @@ msgstr "Es wird sich nichts ändern. Gehen Sie zurück, um eine Wahl zu treffen,
 #: src/plugins/confirmSheets.tsx
 msgid "Nothing. It asks for no permissions."
 msgstr "Nichts. Es verlangt keine Berechtigungen."
+
+#: src/plugins/confirmSheets.tsx
+msgid "Nothing. It has no permissions."
+msgstr "Nichts. Es hat keine Berechtigungen."
 
 #: src/settings/EditingPane.tsx
 msgid "Notices"
@@ -14954,6 +14966,7 @@ msgstr "Oben"
 
 #: src/i18n/dialogText.ts
 #: src/i18n/nativeMenu.ts
+#: src/plugins/confirmSheets.tsx
 #: src/plugins/ConsentSheet.tsx
 msgid "Update"
 msgstr "Update"
@@ -15045,9 +15058,18 @@ msgstr "Auswahl aktualisieren"
 msgid "Update this plugin?"
 msgstr "Dieses Plugin aktualisieren?"
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Update to {version}"
 msgstr "Auf {version} aktualisieren"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}?"
+msgstr "Auf {version} aktualisieren?"
+
+#: src/plugins/confirmSheets.tsx
+msgid "Update to {version}? It will be able to:"
+msgstr "Auf {version} aktualisieren? Es kann dann:"
 
 #: src/viewport/gpuCapability.ts
 msgid "Update your graphics drivers first — that fixes most cases. Then check that hardware acceleration is turned on in Firefox's Performance settings, and that webgl.disabled hasn't been switched on in about:config."
@@ -15065,6 +15087,10 @@ msgstr "„{name}“ in der Bibliothek aktualisiert"
 #: src/settings/FluentSettingsPage.tsx
 msgid "Updates"
 msgstr "Updates"
+
+#: src/i18n/dialogText.ts
+msgid "Updates from v{from} to v{to}."
+msgstr "Aktualisiert von v{from} auf v{to}."
 
 #: src/settings/AdvancedPane.tsx
 msgid "Updates:"
@@ -15154,6 +15180,7 @@ msgstr "Version"
 #~ msgid "Version {0} needs {names}."
 #~ msgstr ""
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {newer} needs a newer Hew."
 msgstr "Version {newer} benötigt eine neuere Hew-Version."
@@ -15166,6 +15193,7 @@ msgstr "Version {pluginVersion}"
 msgid "Version {version} is on the Hew plugin list."
 msgstr "Version {version} ist in der Hew-Plugin-Liste."
 
+#: src/plugins/cardParts.tsx
 #: src/plugins/indexList.ts
 msgid "Version {version} needs {names}."
 msgstr "Version {version} benötigt {names}."

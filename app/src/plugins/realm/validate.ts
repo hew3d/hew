@@ -310,7 +310,7 @@ const SURFACE_KEYS: Record<SurfaceToHost['t'], readonly string[]> = {
   start_failed: ['t', 'message'],
   error: ['t', 'message', 'stack'],
   user_activation: ['t', 'kind'],
-  focus: ['t', 'editable'],
+  focus: ['t', 'editable', 'control'],
   key_forward: ['t', 'key', 'code', 'keyCode', 'alt', 'ctrl', 'meta', 'shift', 'repeat', 'isComposing'],
   escape: ['t'],
   open_url: ['t', 'url'],
@@ -360,8 +360,11 @@ function checkSurface(data: unknown): { msg: SurfaceToHost; size: number } {
       if (kind !== 'pointer' && kind !== 'key') bad('unknown activation kind')
       return { msg: { t: 'user_activation', kind: kind as 'pointer' | 'key' }, size: 0 }
     }
-    case 'focus':
-      return { msg: { t: 'focus', editable: flag(m, 'editable') }, size: 0 }
+    case 'focus': {
+      const msg: SurfaceToHost = { t: 'focus', editable: flag(m, 'editable') }
+      if (has(m, 'control')) msg.control = flag(m, 'control')
+      return { msg, size: 0 }
+    }
     case 'key_forward': {
       const key = text(m, 'key', SURFACE_LIMITS.keyChars, 1)
       const code = text(m, 'code', SURFACE_LIMITS.codeChars)
