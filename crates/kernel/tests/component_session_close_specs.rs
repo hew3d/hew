@@ -1718,3 +1718,102 @@ fn a_history_trim_keeps_an_outer_edits_unrecorded_sketch_with_the_outer_edit() {
         "the outer close did not fold in its own drawing"
     );
 }
+
+// ------------- what a save writes for definitions the refused edit reaches
+
+/// `b` holds cube `a`, locked; `adef` places `b` and is placed 600,001
+/// times, so adding anything to `adef` makes its close refuse. With the
+/// edit of `adef` open, `inner` decides whether an edit of the `b` inside
+/// it is opened and closed first, and `grow_b` whether that edit draws a
+/// cube. A cube is drawn in `adef` when `b` is left alone. Returns the
+/// reopened save written with the outer edit still open.
+fn save_with_refused_outer_edit(inner: bool, grow_b: bool) -> Document {
+    let mut doc = Document::new();
+    let a = cube(&mut doc, 0., 0., 1.);
+    let (b, bi, _) = doc.make_component(&[NodeId::Object(a)]).expect("make b");
+    doc.set_nodes_locked(&[NodeId::Object(a)], true)
+        .expect("lock a");
+    let (adef, ai, _) = doc.make_component(&[NodeId::Instance(bi)]).expect("make a");
+    let (w, worlds) = tenfold(&mut doc, adef, 5);
+    for i in worlds.iter().take(4) {
+        doc.delete_node(NodeId::Instance(*i)).expect("delete");
+    }
+    for k in 0..5 {
+        doc.place_instance(
+            w,
+            Transform::translation(Vec3::new(10. * (k as f64 + 1.), 0., 0.)),
+        )
+        .expect("place w");
+    }
+    assert_eq!(doc.expanded_total(), 600_001);
+    doc.open_explode_session(ai).expect("open a");
+    if inner {
+        let inner = doc
+            .instance_ids()
+            .into_iter()
+            .find(|&i| doc.instance_def(i) == Some(b))
+            .expect("a surfaced placement of b");
+        doc.open_explode_session(inner).expect("open b");
+        if grow_b {
+            cube(&mut doc, 5000., 0., 1.);
+        }
+        doc.close_explode_session().expect("close b");
+    }
+    if !grow_b {
+        cube(&mut doc, 7000., 0., 1.);
+    }
+    assert!(
+        doc.clone().close_explode_session().is_err(),
+        "the outer close must refuse for this spec to reach the graft"
+    );
+    Document::load(&doc.save_for_persistence()).expect("the save reopens")
+}
+
+/// Every copy of the locked cube `a` (the unit cube at the origin, in
+/// whichever definition holds it) in `back`, with its lock.
+fn locks_of_the_locked_cube(back: &Document) -> Vec<bool> {
+    back.component_ids()
+        .into_iter()
+        .flat_map(|c| back.live_def_members(c))
+        .filter(|&o| {
+            let bx = aabb(back.object(o).expect("live"));
+            bx.0[0].abs() < 1e-9 && (bx.1[0] - 1.).abs() < 1e-9
+        })
+        .map(|o| back.node_locked(NodeId::Object(o)))
+        .collect()
+}
+
+/// A definition an inner close changed is written twice: grown where the
+/// edit's world nodes place it, and as it was where the content at open
+/// places it. The copy is the same document's own content, so it keeps
+/// its parts' locks.
+#[test]
+fn a_definition_copied_for_a_refused_edit_keeps_its_locks() {
+    let back = save_with_refused_outer_edit(true, true);
+    let locks = locks_of_the_locked_cube(&back);
+    assert!(
+        locks.len() >= 2,
+        "the copy of `b` is in the file: {locks:?}"
+    );
+    assert!(
+        locks.iter().all(|&l| l),
+        "every copy of the locked cube stays locked: {locks:?}"
+    );
+}
+
+/// An inner edit that was opened and closed with nothing done in it
+/// changed nothing: the save writes the same definitions as when it was
+/// never opened, so the placements of `b` stay one linked definition.
+#[test]
+fn an_untouched_inner_edit_does_not_split_a_definition_in_the_save() {
+    let control = save_with_refused_outer_edit(false, false);
+    let back = save_with_refused_outer_edit(true, false);
+    assert_eq!(
+        back.component_ids().len(),
+        control.component_ids().len(),
+        "an untouched inner edit added a definition to the save"
+    );
+    let locks = locks_of_the_locked_cube(&back);
+    assert!(!locks.is_empty(), "the save has no locked cube");
+    assert!(locks.iter().all(|&l| l));
+}

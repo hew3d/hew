@@ -19,7 +19,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let (target, old) = match std::fs::metadata(path) {
         Ok(meta) => {
-            if !meta.is_file() || has_other_names(&meta) || names_an_open_file(path) {
+            if meta.is_file() && names_an_open_file(path) {
+                return write_open_file(path, bytes);
+            }
+            if !meta.is_file() || has_other_names(&meta) {
                 return std::fs::write(path, bytes);
             }
             // Replacing a file needs no access to the file itself, so ask
@@ -100,7 +103,7 @@ fn through_links(path: &Path) -> Option<PathBuf> {
 /// With output redirected to a file it looks like that file, but whoever
 /// redirected it holds the file open and would not see a replacement.
 #[cfg(unix)]
-fn names_an_open_file(path: &Path) -> bool {
+pub(crate) fn names_an_open_file(path: &Path) -> bool {
     let mut hop = path.to_path_buf();
     // As many links as Linux itself follows.
     for _ in 0..40 {
@@ -123,20 +126,65 @@ fn names_an_open_file(path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn names_an_open_file(_path: &Path) -> bool {
+pub(crate) fn names_an_open_file(_path: &Path) -> bool {
     false
+}
+
+/// Replaces the content of a regular file named as an open one
+/// ([`names_an_open_file`]). Where it is this process's own stdout or stderr,
+/// the bytes go through that descriptor, so whatever is written there next
+/// follows them; opening the path again does that on macOS but not on Linux,
+/// where the next write would land over the bytes. A later JSON reply stays
+/// out of a file that was stdout ([`crate::stdout::holds_a_file`]).
+#[cfg(unix)]
+pub(crate) fn write_open_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    use std::os::fd::AsFd;
+
+    let held = match own_descriptor(path) {
+        Some(1) => std::io::stdout().as_fd().try_clone_to_owned()?,
+        Some(2) => std::io::stderr().as_fd().try_clone_to_owned()?,
+        _ => return std::fs::write(path, bytes),
+    };
+    let mut held = File::from(held);
+    crate::stdout::holds_a_file(&held);
+    held.set_len(0)?;
+    held.seek(SeekFrom::Start(0))?;
+    held.write_all(bytes)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn write_open_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    std::fs::write(path, bytes)
+}
+
+/// The number of this process's descriptor that `path` names, following
+/// links: `/dev/stdout` leads to 1 through `/proc/self/fd` or `/dev/fd`.
+#[cfg(unix)]
+fn own_descriptor(path: &Path) -> Option<u32> {
+    let descriptors = std::fs::canonicalize("/dev/fd").ok()?;
+    let mut hop = path.to_path_buf();
+    for _ in 0..40 {
+        let parent = hop.parent()?;
+        if std::fs::canonicalize(parent).is_ok_and(|dir| dir == descriptors) {
+            return hop.file_name()?.to_str()?.parse().ok();
+        }
+        let next = std::fs::read_link(&hop).ok()?;
+        hop = parent.join(next);
+    }
+    None
 }
 
 /// Whether the file has other hard links, which a replacement would leave
 /// with the old content.
 #[cfg(unix)]
-fn has_other_names(meta: &Metadata) -> bool {
+pub(crate) fn has_other_names(meta: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     meta.nlink() > 1
 }
 
 #[cfg(not(unix))]
-fn has_other_names(_meta: &Metadata) -> bool {
+pub(crate) fn has_other_names(_meta: &Metadata) -> bool {
     false
 }
 

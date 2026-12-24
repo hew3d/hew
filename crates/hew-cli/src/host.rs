@@ -598,10 +598,12 @@ fn write_file(target: &Path, bytes: &[u8]) -> Result<(), Refusal> {
 /// extended attributes and ACLs).
 ///
 /// Where a rename cannot do that, the file is written in place as
-/// `std::fs::write` would: not a regular file, a directory that takes no new
-/// entries, an owner this user cannot give the replacement, a filesystem
-/// that does not support setting permissions or syncing, or a rename the
-/// system refuses.
+/// `std::fs::write` would: not a regular file, a file with other hard links,
+/// a directory that takes no new entries, an owner this user cannot give the
+/// replacement, a filesystem that does not support setting permissions or
+/// syncing, or a rename the system refuses. An open file named through
+/// `/dev` or `/proc` (`/dev/stdout` redirected to a file) is written as
+/// [`crate::replace::write_open_file`] says.
 fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -610,7 +612,12 @@ fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let in_place = || std::fs::write(path, bytes);
 
     let old = match std::fs::metadata(path) {
-        Ok(meta) if !meta.is_file() => return in_place(),
+        Ok(meta) if meta.is_file() && crate::replace::names_an_open_file(path) => {
+            return crate::replace::write_open_file(path, bytes);
+        }
+        Ok(meta) if !meta.is_file() || crate::replace::has_other_names(&meta) => {
+            return in_place();
+        }
         Ok(meta) => {
             // A rename would replace a read-only file, which a plain write
             // refuses to do.
@@ -1167,13 +1174,53 @@ mod tests {
     fn printing_to_a_path_replaces_the_file() {
         let dir = scratch("snapshot-replace");
         let (file, kept) = (dir.join("a.pdf"), dir.join("kept.pdf"));
+        // A file with one name is replaced, not rewritten in place.
+        std::fs::write(&file, b"old").unwrap();
+        #[cfg(unix)]
+        let inode = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(&file).unwrap().ino()
+        };
+        CliHost::new()
+            .write_snapshot(file.to_str().unwrap(), b"new")
+            .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_ne!(std::fs::metadata(&file).unwrap().ino(), inode);
+        }
+        // A file with another name is written in place, so both names
+        // show the new bytes. Windows reports no other names.
         std::fs::write(&file, b"old").unwrap();
         std::fs::hard_link(&file, &kept).unwrap();
         CliHost::new()
             .write_snapshot(file.to_str().unwrap(), b"new")
             .unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        #[cfg(unix)]
+        assert_eq!(std::fs::read(&kept).unwrap(), b"new");
+        #[cfg(not(unix))]
         assert_eq!(std::fs::read(&kept).unwrap(), b"old");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A replacement would leave a file's other hard links with the old
+    /// content, so such a file is written in place under every name.
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_linked_file_is_written_in_place_under_every_name() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = scratch("hard-link");
+        let (file, other) = (dir.join("a.hew"), dir.join("b.hew"));
+        std::fs::write(&file, b"old").unwrap();
+        std::fs::hard_link(&file, &other).unwrap();
+        let inode = std::fs::metadata(&file).unwrap().ino();
+        replace_file(&file, b"new").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(std::fs::read(&other).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(&file).unwrap().ino(), inode);
+        assert_eq!(std::fs::metadata(&file).unwrap().nlink(), 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 

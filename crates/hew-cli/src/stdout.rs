@@ -13,18 +13,67 @@
 
 use std::fmt::Display;
 use std::io::{self, ErrorKind, Write};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Where [`print`] and [`print_failure`] send their text.
+static REPLIES: AtomicU8 = AtomicU8::new(TO_STDOUT);
+const TO_STDOUT: u8 = 0;
+const TO_STDERR: u8 = 1;
+const NOWHERE: u8 = 2;
+
+/// Records that `file` now holds an export. Where it is also the file behind
+/// stdout, no reply is added to it: replies go to stderr, or nowhere when
+/// stderr is that file too (`> out 2>&1`).
+#[cfg(unix)]
+pub(crate) fn holds_a_file(file: &std::fs::File) {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::MetadataExt;
+
+    let identity = |meta: io::Result<std::fs::Metadata>| meta.ok().map(|m| (m.dev(), m.ino()));
+    let behind = |fd: std::os::fd::BorrowedFd<'_>| {
+        identity(
+            fd.try_clone_to_owned()
+                .and_then(|fd| std::fs::File::from(fd).metadata()),
+        )
+    };
+    let Some(exported) = identity(file.metadata()) else {
+        return;
+    };
+    if behind(io::stdout().as_fd()) != Some(exported) {
+        return;
+    }
+    let to = if behind(io::stderr().as_fd()) == Some(exported) {
+        NOWHERE
+    } else {
+        TO_STDERR
+    };
+    REPLIES.store(to, Ordering::Relaxed);
+}
 
 /// Writes `text` verbatim to stdout and flushes it. Callers add their own
 /// newline, so a help page that already ends in one prints unchanged.
 /// Returns false when the reader has gone away and nothing was delivered.
 pub fn print(text: impl Display) -> bool {
-    print_to(&mut io::stdout().lock(), text)
+    match REPLIES.load(Ordering::Relaxed) {
+        TO_STDOUT => print_to(&mut io::stdout().lock(), text),
+        TO_STDERR => {
+            eprint!("{text}");
+            true
+        }
+        NOWHERE => true,
+        _ => unreachable!("REPLIES holds one of its three values"),
+    }
 }
 
 /// [`print`] for a line that reports a failure: with no reader on stdout it
 /// goes to stderr, so the failure is never silent.
 pub fn print_failure(line: impl Display) {
-    print_failure_to(&mut io::stdout().lock(), line);
+    match REPLIES.load(Ordering::Relaxed) {
+        TO_STDOUT => print_failure_to(&mut io::stdout().lock(), line),
+        TO_STDERR => eprintln!("{line}"),
+        NOWHERE => {}
+        _ => unreachable!("REPLIES holds one of its three values"),
+    }
 }
 
 /// [`print_failure`] for a command that takes its output stream as a

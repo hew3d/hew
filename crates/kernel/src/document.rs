@@ -22808,14 +22808,34 @@ impl Document {
             .chain(group_ids.iter().map(|&g| NodeId::Group(g)))
             .map(|n| (n, scale))
             .collect();
-        let mut open_group = None;
+        // A definition's parts are shared by all its placements, so with
+        // more than one a detached record on a part cannot be told to be
+        // the entered placement's: it may have been left at another one.
+        // A group edit inside a component edit resizes parts of that
+        // component too, so the decision follows the innermost component
+        // frame anywhere on the stack, not only the innermost frame.
+        let placed_elsewhere = self.innermost_component_frame_at().is_some_and(|(_, s)| {
+            self.instances.iter().any(|(id, r)| {
+                id != s.instance
+                    && !r.hidden
+                    && (r.def == s.component || self.def_reaches(r.def, s.component))
+            })
+        });
+        let mut shared_parts: Vec<NodeId> = if placed_elsewhere {
+            maps.keys().copied().collect()
+        } else {
+            Vec::new()
+        };
         match self.sessions.last().expect("stack checked non-empty") {
             // An annotation on the open group itself is detached while the
             // group is open, and the close re-attaches it as it stands: its
             // end on the group must stand in its resized place by then.
+            // Inside a component edit the open group is one of its parts.
             SessionFrame::Group(s) => {
                 maps.insert(NodeId::Group(s.group), scale);
-                open_group = Some(NodeId::Group(s.group));
+                if placed_elsewhere {
+                    shared_parts.push(NodeId::Group(s.group));
+                }
             }
             // The entered placement and the frame's groups resize with the
             // parts on loan, and every other placement about its own image
@@ -22861,10 +22881,13 @@ impl Document {
                 })
             })
             .collect();
+        // A detached one is carried too and stays detached, as in a
+        // whole-model resize: it is still drawn here, so its live ends go
+        // with what they are on. A dead end names no node in `maps` and
+        // stays where it is. One on a part shared with other placements
+        // stays where it is.
         let reanchored = self.carry_annotations_where(
-            |rec| {
-                !rec.detached || open_group.is_some_and(|g| rec.annotation.touches_any(&[g]))
-            },
+            |rec| !rec.detached || !rec.annotation.touches_any(&shared_parts),
             |id, annotation| {
                 if placed_whole.contains(&id) {
                     Some(annotation.carry(&scale))
@@ -29257,23 +29280,63 @@ impl Document {
         // every placement of the content at open, and could write a file
         // that does not reopen.
         let mut stale: BTreeSet<ComponentId> = BTreeSet::new();
-        fn closed_in(actions: &[DocAction], out: &mut BTreeSet<ComponentId>) {
+        // Only an inner edit that something happened in changed its
+        // definition: one opened and closed with nothing done in it (or
+        // with all of it undone) leaves the definition as it was, and
+        // copying it would split its placements in the file. Each open
+        // frame carries whether anything happened in it, and a changed
+        // frame counts as a change in the frame around it.
+        fn closed_in(
+            actions: &[DocAction],
+            frames: &mut Vec<bool>,
+            out: &mut BTreeSet<ComponentId>,
+        ) {
             for a in actions {
                 match a {
-                    DocAction::SessionClosed { component, .. } => {
-                        out.insert(*component);
+                    DocAction::SessionOpened { .. } | DocAction::GroupSessionOpened { .. } => {
+                        frames.push(false);
                     }
-                    DocAction::PlaceTextCompound(children) => closed_in(children, out),
+                    DocAction::SessionClosed { component, .. } => {
+                        // A close without its open in this history is
+                        // taken as changed.
+                        let changed = if frames.len() > 1 {
+                            frames.pop().unwrap_or(true)
+                        } else {
+                            true
+                        };
+                        if changed {
+                            out.insert(*component);
+                            if let Some(outer) = frames.last_mut() {
+                                *outer = true;
+                            }
+                        }
+                    }
+                    DocAction::GroupSessionClosed { .. } => {
+                        let changed = if frames.len() > 1 {
+                            frames.pop().unwrap_or(true)
+                        } else {
+                            true
+                        };
+                        if changed && let Some(outer) = frames.last_mut() {
+                            *outer = true;
+                        }
+                    }
+                    DocAction::PlaceTextCompound(children) => closed_in(children, frames, out),
                     _ => {
                         if let Some(children) = a.bundled_children() {
-                            closed_in(&children, out);
+                            closed_in(&children, frames, out);
+                        } else if let Some(top) = frames.last_mut() {
+                            *top = true;
                         }
                     }
                 }
             }
         }
+        // The bottom entry is this frame's own: what happens directly in it
+        // is not an inner edit's change.
         closed_in(
             &self.undo.actions[at_open.min(self.undo.actions.len())..],
+            &mut vec![true],
             &mut stale,
         );
         for (id, def) in at_open_doc.components.iter() {
@@ -29371,6 +29434,23 @@ impl Document {
             .filter(|&m| !copy_skips(&at_open_doc, m))
             .collect();
         restore_copied_locks(self, &at_open_doc, &live_at_open, &members);
+        // So does every nested definition the graft copied (`stale`).
+        let copied: Vec<(ComponentId, ComponentId)> = ctx
+            .def_map
+            .iter()
+            .filter(|(from, to)| from != to)
+            .map(|(&from, &to)| (from, to))
+            .collect();
+        for (from, to) in copied {
+            let src: Vec<NodeId> = at_open_doc.components[from]
+                .members
+                .iter()
+                .copied()
+                .filter(|&m| !copy_skips(&at_open_doc, m))
+                .collect();
+            let new = self.components[to].members.clone();
+            restore_copied_locks(self, &at_open_doc, &src, &new);
+        }
         members.extend(kept);
         self.components[component].members = members;
 

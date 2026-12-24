@@ -602,3 +602,161 @@ fn a_leader_on_a_nested_placement_detaches_when_the_edit_closes() {
     doc.redo().expect("redo the close");
     assert_eq!(doc.annotation_detached(id), Some(true));
 }
+
+// ----------------------------------- detached annotations in a scoped resize
+
+/// The two end points of a linear dimension.
+fn dimension_ends(doc: &Document, id: AnnotationId) -> (Point3, Point3) {
+    match doc.annotation(id).expect("live annotation") {
+        Annotation::LinearDimension { a, b, .. } => (a.point, b.point),
+        other => panic!("expected LinearDimension, got {other:?}"),
+    }
+}
+
+/// A dimension that lost one end in a component edit is still drawn there:
+/// its live end resizes with its part, and it stays detached, as in a
+/// whole-model resize.
+#[test]
+fn a_component_resize_carries_the_live_end_of_a_detached_dimension() {
+    let mut doc = Document::new();
+    let p = build_box(&mut doc, 0.0);
+    let q = build_box(&mut doc, 4.0);
+    let (_, instance, _) = doc
+        .make_component(&[NodeId::Object(p), NodeId::Object(q)])
+        .expect("component");
+    doc.open_explode_session(instance).expect("open");
+    let id = dimension(
+        &mut doc,
+        at(Some(NodeId::Object(p)), 1.0, 0.0, 0.0),
+        at(Some(NodeId::Object(q)), 6.0, 0.0, 0.0),
+    );
+    doc.delete_node(NodeId::Object(q)).expect("delete q");
+    assert_eq!(doc.annotation_detached(id), Some(true));
+    let before = doc.annotations();
+
+    doc.rescale_session(2.0, Point3::new(0.0, 0.0, 0.0))
+        .expect("scoped resize");
+    let (a, b) = dimension_ends(&doc, id);
+    assert!(close_to(a, Point3::new(2.0, 0.0, 0.0)), "live end: {a:?}");
+    assert!(close_to(b, Point3::new(6.0, 0.0, 0.0)), "dead end: {b:?}");
+    assert_eq!(doc.annotation_detached(id), Some(true));
+
+    let after = doc.annotations();
+    assert_undo_redo_exact(&mut doc, &before, &after);
+}
+
+/// A leader on a part detaches when the edit closes. Reopened and resized,
+/// the part takes the leader along, and it stays detached.
+#[test]
+fn a_component_resize_carries_a_leader_detached_by_an_earlier_close() {
+    let mut doc = Document::new();
+    let (_, instance, part) = component(&mut doc);
+    doc.open_explode_session(instance).expect("open");
+    let id = note(&mut doc, at(Some(NodeId::Object(part)), 2.0, 2.0, 1.0));
+    doc.close_explode_session().expect("close");
+    assert_eq!(doc.annotation_detached(id), Some(true));
+
+    doc.open_explode_session(instance).expect("open again");
+    let before = doc.annotations();
+    doc.rescale_session(2.0, Point3::new(0.0, 0.0, 0.0))
+        .expect("scoped resize");
+    assert_note(&doc, id, Point3::new(4.0, 4.0, 2.0), 2.0);
+    assert_eq!(doc.annotation_detached(id), Some(true));
+
+    let after = doc.annotations();
+    assert_undo_redo_exact(&mut doc, &before, &after);
+}
+
+/// As in a component edit: the live end of a dimension that lost its other
+/// end in a group edit resizes with its part, and it stays detached.
+#[test]
+fn a_group_resize_carries_the_live_end_of_a_detached_dimension() {
+    let mut doc = Document::new();
+    let p = build_box(&mut doc, 0.0);
+    let q = build_box(&mut doc, 4.0);
+    let (group, _) = doc
+        .group_nodes(&[NodeId::Object(p), NodeId::Object(q)])
+        .expect("group");
+    doc.open_group_session(group).expect("open");
+    let id = dimension(
+        &mut doc,
+        at(Some(NodeId::Object(p)), 1.0, 0.0, 0.0),
+        at(Some(NodeId::Object(q)), 6.0, 0.0, 0.0),
+    );
+    doc.delete_node(NodeId::Object(q)).expect("delete q");
+    assert_eq!(doc.annotation_detached(id), Some(true));
+    let before = doc.annotations();
+
+    doc.rescale_session(2.0, Point3::new(0.0, 0.0, 0.0))
+        .expect("scoped resize");
+    let (a, b) = dimension_ends(&doc, id);
+    assert!(close_to(a, Point3::new(2.0, 0.0, 0.0)), "live end: {a:?}");
+    assert!(close_to(b, Point3::new(6.0, 0.0, 0.0)), "dead end: {b:?}");
+    assert_eq!(doc.annotation_detached(id), Some(true));
+
+    let after = doc.annotations();
+    assert_undo_redo_exact(&mut doc, &before, &after);
+}
+
+/// A part is shared by every placement of its definition, so with two
+/// placements a leader detached by an earlier close cannot be told apart as
+/// the entered one's: a resize from the other placement leaves it where it
+/// is, and it stays detached.
+#[test]
+fn a_component_resize_leaves_a_detached_leader_when_the_part_has_two_placements() {
+    let mut doc = Document::new();
+    let (component, first, part) = component(&mut doc);
+    let (second, _) = doc
+        .place_instance(component, Transform::translation(Vec3::new(10.0, 0.0, 0.0)))
+        .expect("second placement");
+    doc.open_explode_session(first).expect("open the first");
+    let id = note(&mut doc, at(Some(NodeId::Object(part)), 2.0, 2.0, 1.0));
+    doc.close_explode_session().expect("close");
+    assert_eq!(doc.annotation_detached(id), Some(true));
+
+    doc.open_explode_session(second).expect("open the second");
+    let before = doc.annotations();
+    doc.rescale_session(2.0, Point3::new(10.0, 0.0, 0.0))
+        .expect("scoped resize");
+    assert_note(&doc, id, Point3::new(2.0, 2.0, 1.0), 1.0);
+    assert_eq!(doc.annotation_detached(id), Some(true));
+
+    let after = doc.annotations();
+    assert_undo_redo_exact(&mut doc, &before, &after);
+}
+
+/// The same holds in a group edit inside the component edit: the open
+/// group and what it holds are parts of the definition too, so a leader on
+/// them detached at the other placement stays where it is.
+#[test]
+fn a_group_resize_inside_a_component_edit_leaves_a_detached_leader_of_a_shared_part() {
+    let mut doc = Document::new();
+    let part = build_box(&mut doc, 0.0);
+    let (group, _) = doc.group_nodes(&[NodeId::Object(part)]).expect("group");
+    let (component, first, _) = doc
+        .make_component(&[NodeId::Group(group)])
+        .expect("component");
+    let (second, _) = doc
+        .place_instance(component, Transform::translation(Vec3::new(10.0, 0.0, 0.0)))
+        .expect("second placement");
+    doc.open_explode_session(first).expect("open the first");
+    let on_part = note(&mut doc, at(Some(NodeId::Object(part)), 2.0, 2.0, 1.0));
+    let on_group = note(&mut doc, at(Some(NodeId::Group(group)), 0.0, 2.0, 1.0));
+    doc.close_explode_session().expect("close");
+    assert_eq!(doc.annotation_detached(on_part), Some(true));
+    assert_eq!(doc.annotation_detached(on_group), Some(true));
+
+    doc.open_explode_session(second).expect("open the second");
+    doc.open_group_session(group)
+        .expect("open the member group");
+    let before = doc.annotations();
+    doc.rescale_session(2.0, Point3::new(10.0, 0.0, 0.0))
+        .expect("scoped resize");
+    assert_note(&doc, on_part, Point3::new(2.0, 2.0, 1.0), 1.0);
+    assert_note(&doc, on_group, Point3::new(0.0, 2.0, 1.0), 1.0);
+    assert_eq!(doc.annotation_detached(on_part), Some(true));
+    assert_eq!(doc.annotation_detached(on_group), Some(true));
+
+    let after = doc.annotations();
+    assert_undo_redo_exact(&mut doc, &before, &after);
+}
