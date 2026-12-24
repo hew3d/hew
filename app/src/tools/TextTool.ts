@@ -31,6 +31,7 @@ import * as THREE from 'three'
 import type { Tool, Snap } from './types'
 import type { Ray } from '../viewport/math'
 import type { V3 } from '../viewport/geoHelpers'
+import type { Scene as WasmScene } from '../wasm/loader'
 import { rayPlaneIntersect } from '../viewport/geoHelpers'
 
 /** Rubber-band preview color — matches `DimensionTool`'s / the draw tools'
@@ -57,7 +58,14 @@ function sub(a: V3, b: V3): V3 {
 
 type Stage =
   | { kind: 'idle' }
-  | { kind: 'dragging'; anchorNode: { kind: number; id: bigint } | null; anchorPoint: V3; offset: V3 }
+  | {
+      kind: 'dragging'
+      anchorNode: { kind: number; id: bigint } | null
+      anchorPoint: V3
+      offset: V3
+      /** Where the anchored node was when it was clicked. */
+      anchorPlace: string | null
+    }
 
 export class TextTool implements Tool {
   readonly name = 'Text'
@@ -78,9 +86,42 @@ export class TextTool implements Tool {
    * tool's doc comment). */
   private _viewDir: V3 | null = null
 
-  constructor(previewGroup: THREE.Group, onPlace: OnPlaceLeader) {
+  private wasmScene: WasmScene | undefined
+
+  constructor(previewGroup: THREE.Group, onPlace: OnPlaceLeader, wasmScene?: WasmScene) {
     this.preview = previewGroup
     this.onPlace = onPlace
+    this.wasmScene = wasmScene
+  }
+
+  /** Where `node` is now: an Object's bounds or an Instance's pose. `null`
+   *  once the handle no longer names a live node. */
+  private _placeOf(node: { kind: number; id: bigint } | null): string | null {
+    const scene = this.wasmScene
+    if (node === null || scene === undefined) return ''
+    if (!scene.node_is_live(node.kind, node.id)) return null
+    const at = node.kind === 2 ? scene.instance_pose(node.id) : scene.object_bounds(node.id)
+    return String(at)
+  }
+
+  /** An undo, redo or outside edit can remove or move the anchored node; the
+   *  leader then has nothing to pin to, so the gesture ends right away. */
+  private _dropStaleAnchor(): void {
+    if (this.stage.kind !== 'dragging') return
+    if (this._placeOf(this.stage.anchorNode) !== this.stage.anchorPlace) this.cancel()
+  }
+
+  onHistoryChanged(): void {
+    this._dropStaleAnchor()
+  }
+
+  onDocumentChanged(): void {
+    this._dropStaleAnchor()
+  }
+
+  /** A new or loaded document: its handles can repeat the old ones. */
+  onDocumentReset(): void {
+    this.cancel()
   }
 
   /** Live camera feed, called once per render frame while this tool is
@@ -112,7 +153,14 @@ export class TextTool implements Tool {
     const point: V3 = [snap.x, snap.y, snap.z]
 
     if (this.stage.kind === 'idle') {
-      this.stage = { kind: 'dragging', anchorNode: anchorNodeFromSnap(snap), anchorPoint: point, offset: [0, 0, 0] }
+      const anchorNode = anchorNodeFromSnap(snap)
+      this.stage = {
+        kind: 'dragging',
+        anchorNode,
+        anchorPoint: point,
+        offset: [0, 0, 0],
+        anchorPlace: this._placeOf(anchorNode),
+      }
       this._updatePreview()
       return
     }

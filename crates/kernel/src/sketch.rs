@@ -731,6 +731,14 @@ pub struct Sketch {
     /// ([`Sketch::split_circle_facet_at`]): the line stays drawn end to end
     /// as its home holds it.
     rigid: Vec<(Point3, Point3)>,
+    /// Transient drafting state (never saved, ignored by equality): the
+    /// edges of the solids' faces in this drawing, solid by solid, each
+    /// running with its face on the left and with the circle it is a facet
+    /// of, if any (a round wall's rim); empty when none is round. The edges
+    /// of the drawing carry no curve chain for it, so nothing treats a rim
+    /// as a drawn circle; [`Sketch::profile`] hands the circles to an offset
+    /// apart ([`Profile::outer_wall_circle`]).
+    face_edges: Vec<(Point3, Point3, Option<CurveGeom>)>,
 }
 
 /// Everything an undo needs to re-insert consumed scaffolding
@@ -815,7 +823,7 @@ impl Sketch {
     /// `imported` flags: what every rebuild of an existing sketch starts
     /// from, so the flags are carried structurally. Transient drafting
     /// state (curve bracket, bulk insertion cells, snapping, seams, rigid
-    /// lines) is NOT copied.
+    /// lines, face edges) is NOT copied.
     pub fn blank_like(&self) -> Sketch {
         let mut s = Self::blank(self.plane, self.detached);
         s.imported = self.imported;
@@ -850,6 +858,7 @@ impl Sketch {
             seams: Vec::new(),
             plane_tol: tol::PLANE_DIST,
             rigid: Vec::new(),
+            face_edges: Vec::new(),
         }
     }
 
@@ -883,6 +892,11 @@ impl Sketch {
     /// Sets the rigid lines (see the field `rigid`).
     pub(crate) fn set_rigid(&mut self, rigid: Vec<(Point3, Point3)>) {
         self.rigid = rigid;
+    }
+
+    /// Sets the solids' face edges (see the field `face_edges`).
+    pub(crate) fn set_face_edges(&mut self, edges: Vec<(Point3, Point3, Option<CurveGeom>)>) {
+        self.face_edges = edges;
     }
 
     /// `t` of every seam that is an endpoint of one of `edges` (the drawing
@@ -3485,6 +3499,31 @@ impl Sketch {
         let hole_curves: Vec<Vec<Option<CurveGeom>>> =
             r.holes.iter().map(|h| loop_geoms(h)).collect();
         profile.set_curve_attribution(outer_curves, hole_curves);
+        if !self.face_edges.is_empty() {
+            // The region runs with its material on the left, as a face does,
+            // so an edge running the same way bounds the face under the
+            // region: a solid on the other side of a shared line lends it
+            // nothing. The first solid holding the region is the one it
+            // belongs to. Drawing can cut a rim facet: a piece lies along it.
+            let circle_of = |a: SketchVertexId, b: SketchVertexId| -> Option<CurveGeom> {
+                let (a, b) = (self.vertices[a].position, self.vertices[b].position);
+                self.face_edges
+                    .iter()
+                    .find(|&&(c, d, _)| {
+                        (b - a).dot(d - c) > 0.0
+                            && crate::geom2d::point_near_segment(a, c, d, tol::POINT_MERGE)
+                            && crate::geom2d::point_near_segment(b, c, d, tol::POINT_MERGE)
+                    })
+                    .and_then(|&(_, _, g)| g)
+            };
+            let circles = |cycle: &[SketchVertexId]| -> Vec<Option<CurveGeom>> {
+                (0..cycle.len())
+                    .map(|k| circle_of(cycle[k], cycle[(k + 1) % cycle.len()]))
+                    .collect()
+            };
+            profile.outer_wall_circles = circles(&r.outer);
+            profile.hole_wall_circles = r.holes.iter().map(|h| circles(h)).collect();
+        }
 
         // Smooth-chain keys (E1): an analytic-less chain that still shades
         // smooth, keyed densely in first-appearance order over the outer
@@ -5029,6 +5068,14 @@ pub struct Profile {
     outer_smooth: Vec<Option<u32>>,
     /// Same, per hole boundary edge.
     hole_smooth: Vec<Vec<Option<u32>>>,
+    /// Per outer boundary edge, the circle of the solid's round wall whose
+    /// rim the edge is a facet of, for a region lifted off a solid's face.
+    /// Kept apart from `outer_curves`: the edge is the solid's, not a drawn
+    /// circle, and only [`crate::offset::offset_profile`] reads it. Parallel
+    /// to `outer`; empty ⇒ none.
+    outer_wall_circles: Vec<Option<CurveGeom>>,
+    /// Same, per hole boundary edge.
+    hole_wall_circles: Vec<Vec<Option<CurveGeom>>>,
 }
 
 /// Typed reasons a would-be [`Profile`] is rejected. The kernel never fixes
@@ -5177,6 +5224,8 @@ impl Profile {
             hole_curves: Vec::new(),
             outer_smooth: Vec::new(),
             hole_smooth: Vec::new(),
+            outer_wall_circles: Vec::new(),
+            hole_wall_circles: Vec::new(),
         })
     }
 
@@ -5222,6 +5271,28 @@ impl Profile {
     /// The smooth-chain key of hole `i`'s edge `k` (E1), or `None`.
     pub fn hole_smooth(&self, i: usize, k: usize) -> Option<u32> {
         self.hole_smooth
+            .get(i)
+            .and_then(|h| h.get(k))
+            .copied()
+            .flatten()
+    }
+
+    /// Whether any boundary edge is a facet of a round wall's rim.
+    pub(crate) fn has_wall_circles(&self) -> bool {
+        self.outer_wall_circles
+            .iter()
+            .chain(self.hole_wall_circles.iter().flatten())
+            .any(Option::is_some)
+    }
+
+    /// The round wall's circle outer edge `k` is a facet of, or `None`.
+    pub(crate) fn outer_wall_circle(&self, k: usize) -> Option<CurveGeom> {
+        self.outer_wall_circles.get(k).copied().flatten()
+    }
+
+    /// The round wall's circle hole `i`'s edge `k` is a facet of, or `None`.
+    pub(crate) fn hole_wall_circle(&self, i: usize, k: usize) -> Option<CurveGeom> {
+        self.hole_wall_circles
             .get(i)
             .and_then(|h| h.get(k))
             .copied()

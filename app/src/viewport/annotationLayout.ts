@@ -495,8 +495,8 @@ export function axisDimensionPlane(
 
 /**
  * The working plane an arrow-key lock pins for a linear dimension: the
- * plane through the baseline closest to having world axis `axis` as its
- * normal — `normalize(perp(axis, base))`, exactly the locked axis plane
+ * plane through the baseline closest to having drawing axis `axis` (of
+ * `axes`, world by default) as its normal — `normalize(perp(axis, base))`, exactly the locked axis plane
  * whenever the baseline is perpendicular to the axis. Same arrow → axis
  * convention as the draw tools (`arrowToAxis`: an arrow names the PLANE'S
  * OWN normal, so ArrowUp/blue is the flat plane). `null` when the baseline
@@ -504,8 +504,12 @@ export function axisDimensionPlane(
  * baseline, so the lock is unusable for this baseline and callers fall
  * through to the natural choice.
  */
-export function lockedDimensionPlaneNormal(axis: 0 | 1 | 2, base: V3): V3 | null {
-  return normalizeV3(perpComponentV3(WORLD_AXES[axis], base))
+export function lockedDimensionPlaneNormal(
+  axis: 0 | 1 | 2,
+  base: V3,
+  axes: readonly V3[] = WORLD_AXES,
+): V3 | null {
+  return normalizeV3(perpComponentV3(axes[axis], base))
 }
 
 // -------------------------------------------------------- §4: radial geometry

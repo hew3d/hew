@@ -45,9 +45,23 @@
  * a brand-new plane.
  */
 
+/** What an undo step says it touched (`DocChangeJs`; optional so a scene
+ *  that reports nothing still satisfies `RetypeScene`). */
+interface UndoneStep {
+  free(): void
+  objects_touched?(): Iterable<bigint>
+  sketches_touched?(): Iterable<bigint>
+}
+
+/** The Objects and sketches the window's own undo changed. */
+export interface RetypeTouched {
+  objects: bigint[]
+  sketches: bigint[]
+}
+
 export interface RetypeScene {
   history_generation(): bigint
-  scene_undo(): { free(): void }
+  scene_undo(): UndoneStep
   scene_redo(): { free(): void }
   /** Undo-stack depth: the NET step count. The generation counts every
    *  push, so a bracketed gesture (its inner edits drained into one
@@ -170,7 +184,15 @@ export class RetypeWindow<Spec> {
   /** `holds`: the tool holds commits that record nothing (Line, see
    *  `armHeld`), so a re-commit or restore that records nothing leaves the
    *  window with zero entries. Without it, such a re-commit counts one. */
-  constructor(private readonly scene: RetypeScene, keys: EndedKeys = {}, private readonly holds = false) {
+  constructor(
+    private readonly scene: RetypeScene,
+    keys: EndedKeys = {},
+    private readonly holds = false,
+    /** Told what the window's own undo touched, once the new geometry is
+     *  down: the re-commit reports only what it changed itself, so without
+     *  this the retracted shape can stay on screen. */
+    private readonly onUndone: ((touched: RetypeTouched) => void) | null = null,
+  ) {
     this.entry = new EndedEntry(keys)
   }
 
@@ -324,7 +346,8 @@ export class RetypeWindow<Spec> {
     }
     this.entry.reset()
     this.ownWrite(() => {
-      for (let i = 0; i < hot.entries; i += 1) this.scene.scene_undo().free()
+      this.undoSteps(hot.entries)
+      this.reportUndone()
     })
     stepTaken('retracted')
     return 'ok'
@@ -350,7 +373,34 @@ export class RetypeWindow<Spec> {
       this.end()
       return 'stale'
     }
-    return this.ownWrite(() => this.applyOpen(hot, recommit, restore, next))
+    return this.ownWrite(() => {
+      const outcome = this.applyOpen(hot, recommit, restore, next)
+      this.reportUndone()
+      return outcome
+    })
+  }
+
+  /** What the current apply's undos touched, until `reportUndone`. */
+  private undone: { objects: Set<bigint>; sketches: Set<bigint> } = { objects: new Set(), sketches: new Set() }
+
+  private undoSteps(count: number): void {
+    for (let i = 0; i < count; i += 1) {
+      const step = this.scene.scene_undo()
+      try {
+        for (const o of step.objects_touched?.() ?? []) this.undone.objects.add(o)
+        for (const s of step.sketches_touched?.() ?? []) this.undone.sketches.add(s)
+      } finally {
+        step.free()
+      }
+    }
+  }
+
+  private reportUndone(): void {
+    const { objects, sketches } = this.undone
+    this.undone = { objects: new Set(), sketches: new Set() }
+    if (objects.size > 0 || sketches.size > 0) {
+      this.onUndone?.({ objects: [...objects], sketches: [...sketches] })
+    }
   }
 
   private applyOpen(
@@ -359,7 +409,7 @@ export class RetypeWindow<Spec> {
     restore: (spec: Spec) => boolean,
     next: (spec: Spec) => Spec,
   ): RetypeOutcome {
-    for (let i = 0; i < hot.entries; i += 1) this.scene.scene_undo().free()
+    this.undoSteps(hot.entries)
     const genAfterUndo = this.genN()
     const depthAfterUndo = this.depth()
     if (recommit(hot.spec)) {
@@ -382,7 +432,7 @@ export class RetypeWindow<Spec> {
       if (!churned) {
         for (let i = 0; i < hot.entries; i += 1) this.scene.scene_redo().free()
       } else {
-        for (let i = 0; i < recorded; i += 1) this.scene.scene_undo().free()
+        this.undoSteps(recorded)
         const genBeforeRestore = this.genN()
         const depthBeforeRestore = this.depth()
         if (!restore(hot.spec)) {

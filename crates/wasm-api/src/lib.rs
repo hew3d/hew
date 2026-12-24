@@ -19827,6 +19827,39 @@ mod tests {
         scene.scene_undo().unwrap();
     }
 
+    /// The edge pick's reach is a world distance on a placement scaled
+    /// unevenly, along both the stretched and the squashed direction.
+    #[test]
+    fn pick_solid_edge_reach_is_in_world_units_on_an_uneven_placement() {
+        let mut scene = Scene::new();
+        let (s, r) = ground_unit_square(&mut scene);
+        let obj = scene.extrude_region(s, r, 1.0).unwrap();
+        scene.make_component(&[0], &[obj]).unwrap();
+        let instance = scene.instance_ids()[0];
+        scene
+            .transform_instance(
+                instance,
+                &[
+                    20.0, 0.0, 0.0, 0.0, //
+                    0.0, 0.5, 0.0, 0.0, //
+                    0.0, 0.0, 1.0, 0.0,
+                ],
+            )
+            .unwrap();
+        // The top face is 20 x 0.5. `x` in from the short edge, `y` in from
+        // the long one.
+        let hit = |x: f64, y: f64, reach: f64| {
+            scene
+                .pick_solid_edge(x, y, 10.0, 0.0, 0.0, -1.0, reach)
+                .unwrap()
+                .is_some()
+        };
+        assert!(!hit(4.0, 0.25, 0.2), "4 m from the short edge");
+        assert!(hit(0.15, 0.25, 0.2), "0.15 m from the short edge");
+        assert!(hit(4.0, 0.15, 0.2), "0.15 m from the long edge");
+        assert!(!hit(4.0, 0.15, 0.1), "out of reach of the long edge");
+    }
+
     /// The Fillet tool's wasm surface end to end: pick an edge, expand it,
     /// preview, clamp, commit, resize, remove; then the recording replays
     /// into a fresh scene with the same state hash and saved bytes.

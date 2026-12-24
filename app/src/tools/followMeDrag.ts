@@ -270,6 +270,15 @@ export function nearestOnWalk(
   return { point: bestPoint, arcLen: bestArcLen }
 }
 
+/**
+ * Where a drag on a CLOSED walk starts, signed: a press just behind the seam
+ * is a short way back from it, not almost a whole lap ahead. `arcLen` is the
+ * press's forward arc length, in `[0, walk.total]`.
+ */
+export function signedArmLen(walk: SeamWalk, arcLen: number): number {
+  return arcLen > walk.total / 2 ? arcLen - walk.total : arcLen
+}
+
 /** The walk's own vertices from the seam up to (and including) `arcLen`
  *  (clamped to `[0, walk.total]`), plus the exact interpolated point at
  *  `arcLen` itself — the "swept so far" sub-path for the drag preview. */

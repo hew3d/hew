@@ -1097,6 +1097,8 @@ impl Document {
         }
         let mut work = Sketch::on_plane(plane);
         let mut fixed: Vec<(Point3, Point3)> = Vec::new();
+        // Every face edge of every object, in object order, for the offset.
+        let mut face_edges: Vec<(Point3, Point3, Option<CurveGeom>)> = Vec::new();
         let mut stored: Vec<StoredEdge> = Vec::new();
         let mut claimed: Vec<(Point3, Point3, CurveGeom)> = Vec::new();
         let mut poly_claimed: Vec<(Point3, Point3, CurveGeom)> = Vec::new();
@@ -1124,6 +1126,22 @@ impl Document {
                         let other = he
                             .twin
                             .map(|t| obj.loops()[obj.half_edges()[t].loop_id].face);
+                        // For an offset: the edge as it runs round `f`, with
+                        // the circle it is a facet of, and the other way for
+                        // a face across it on the plane. (An edge can claim
+                        // a circle standing across the plane, a round end
+                        // cap's: not this face's shape.)
+                        let circle = crate::offset::rim_circle_of_piece(obj, f, h)
+                            .filter(|g| plane.signed_distance(g.center).abs() <= tol::PLANE_DIST);
+                        let (p, q) = if obj.vertices()[he.origin].position == a {
+                            (a, b)
+                        } else {
+                            (b, a)
+                        };
+                        face_edges.push((p, q, circle));
+                        if other.is_some_and(|g| on.contains(&g)) {
+                            face_edges.push((q, p, circle));
+                        }
                         // An edge between two faces on the plane is drawing,
                         // unless they are painted differently, carry different
                         // attribute dictionaries, or the edge is soft: that
@@ -1385,6 +1403,9 @@ impl Document {
         work.set_snap_to_existing(true);
         let seams = seams_of(&work, &fixed);
         work.set_seams(seams);
+        if face_edges.iter().any(|e| e.2.is_some()) {
+            work.set_face_edges(face_edges);
+        }
         // A foreign facet keeps its curve (§16 R30) but is another sketch's
         // or an object's line: drawing ending on its exact circle does not
         // bend it there, or it would no longer be drawn end to end.

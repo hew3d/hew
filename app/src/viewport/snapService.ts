@@ -282,6 +282,18 @@ export class SnapService {
     this.lastSnap = null
   }
 
+  /** `resolve` with no held snap, leaving the live pointer's hold as it was:
+   *  for sampling pixels the pointer is not resting on. */
+  resolveUnheld(...args: Parameters<SnapService['resolve']>): ReturnType<SnapService['resolve']> {
+    const held = this.lastSnap
+    this.lastSnap = null
+    try {
+      return this.resolve(...args)
+    } finally {
+      this.lastSnap = held
+    }
+  }
+
   /**
    * Turn precision snapping on or off for every subsequent query.
    *

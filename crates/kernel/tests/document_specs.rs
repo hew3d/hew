@@ -9739,6 +9739,53 @@ fn island_transform_undo_survives_a_consume_and_restore_cycle() {
     d2.undo().expect("undo island move after extrusion cycle");
 }
 
+/// Painting a face, a logical face or a solid with the material it already
+/// has changes nothing: no undo step, and Redo survives.
+#[test]
+fn painting_the_same_material_records_nothing_and_keeps_redo() {
+    let mut doc = Document::new();
+    let obj = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0);
+    let red = doc.add_material(Material::solid("red", Rgba8::rgb(200, 0, 0)));
+    let blue = doc.add_material(Material::solid("blue", Rgba8::rgb(0, 0, 200)));
+    let top = face_with_normal(&doc, obj, Vec3::new(0.0, 0.0, 1.0));
+    doc.paint_logical_face(obj, top, Some(red)).expect("paint");
+    doc.set_object_material(obj, Some(red)).expect("base");
+    doc.set_object_material(obj, Some(blue)).expect("base");
+    doc.undo().expect("undo");
+    let depths = (doc.undo_depth(), doc.redo_depth());
+
+    doc.paint_logical_face(obj, top, Some(red)).expect("same");
+    doc.paint_face(obj, top, Some(red)).expect("same");
+    doc.set_object_material(obj, Some(red)).expect("same");
+    assert_eq!((doc.undo_depth(), doc.redo_depth()), depths);
+
+    doc.redo().expect("redo survives");
+    assert_eq!(
+        doc.object(obj).expect("live").default_material(),
+        Some(blue)
+    );
+    // A real change still records.
+    let depth = doc.undo_depth();
+    doc.paint_logical_face(obj, top, Some(blue)).expect("paint");
+    assert_eq!(doc.undo_depth(), depth + 1);
+}
+
+/// A placement painted its own material again records nothing.
+#[test]
+fn painting_a_placement_its_own_material_records_nothing() {
+    let mut doc = Document::new();
+    let obj = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0);
+    let red = doc.add_material(Material::solid("red", Rgba8::rgb(200, 0, 0)));
+    let (_, inst, _) = doc.make_component(&[NodeId::Object(obj)]).expect("make");
+    let depth = doc.undo_depth();
+    doc.set_instance_material(inst, None).expect("same");
+    assert_eq!(doc.undo_depth(), depth);
+    doc.set_instance_material(inst, Some(red)).expect("paint");
+    assert_eq!(doc.undo_depth(), depth + 1);
+    doc.set_instance_material(inst, Some(red)).expect("same");
+    assert_eq!(doc.undo_depth(), depth + 1);
+}
+
 // --------------------------------------------------------------- annotations
 
 /// A plane whose normal is +Z through the origin (matches [`ground`], spelled
@@ -11868,4 +11915,119 @@ fn an_unshielded_cleanup_merges_a_saved_cuts_seams_and_keeps_each_claim() {
             "each survivor keeps its own claim"
         );
     }
+}
+
+/// A whole-document rescale carries every annotation with the geometry:
+/// anchored and free ends, offsets, planes and captured circles. A detached
+/// one moves too and stays detached. Undo and redo are verbatim.
+#[test]
+fn rescale_document_scales_annotations_and_undo_redo_is_verbatim() {
+    let mut doc = Document::new();
+    let obj = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0);
+    let gone = extrude_box(&mut doc, 5.0, 0.0, 6.0, 1.0, 0.0, 1.0);
+    let on = |x: f64| point_anchor(Some(NodeId::Object(obj)), Point3::new(x, 0.0, 0.0));
+    let plane = Plane::from_point_normal(Point3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0))
+        .expect("plane");
+    let dim = doc
+        .add_linear_dimension(on(0.0), on(1.0), Vec3::new(0.0, -0.5, 0.0), plane, None)
+        .expect("dimension");
+    let free = point_anchor(None, Point3::new(3.0, 0.0, 0.0));
+    let half = doc
+        .add_linear_dimension(on(0.0), free, Vec3::new(0.0, -0.5, 0.0), xy_plane(), None)
+        .expect("half-free dimension");
+    let radial = doc
+        .add_radial_dimension(
+            free,
+            RadialKind::Radius,
+            CapturedCurve {
+                center: Point3::new(2.0, 0.0, 0.0),
+                radius: 1.0,
+                plane: xy_plane(),
+            },
+            Vec3::new(1.0, 0.0, 0.0),
+            None,
+        )
+        .expect("radial");
+    let label = doc
+        .add_leader_text(
+            point_anchor(Some(NodeId::Object(gone)), Point3::new(5.0, 0.0, 0.0)),
+            Vec3::new(0.0, -1.0, 0.0),
+            "corner".into(),
+        )
+        .expect("label");
+    doc.delete_node(NodeId::Object(gone)).expect("delete");
+    assert_eq!(doc.annotation_detached(label), Some(true));
+    let before = doc.annotations();
+
+    doc.rescale_document(2.0).expect("rescale");
+    let after = doc.annotations();
+    match doc.annotation(dim).expect("live") {
+        Annotation::LinearDimension {
+            a,
+            b,
+            offset,
+            plane,
+            ..
+        } => {
+            assert_eq!(a.point, Point3::ORIGIN);
+            assert_eq!(b.point, Point3::new(2.0, 0.0, 0.0));
+            assert_eq!(*offset, Vec3::new(0.0, -1.0, 0.0));
+            assert!(plane.signed_distance(Point3::new(0.0, 0.0, 2.0)).abs() < 1e-12);
+        }
+        other => panic!("{other:?}"),
+    }
+    match doc.annotation(half).expect("live") {
+        Annotation::LinearDimension { b, .. } => {
+            assert_eq!(b.point, Point3::new(6.0, 0.0, 0.0));
+        }
+        other => panic!("{other:?}"),
+    }
+    match doc.annotation(radial).expect("live") {
+        Annotation::RadialDimension { anchor, curve, .. } => {
+            assert_eq!(anchor.point, Point3::new(6.0, 0.0, 0.0));
+            assert_eq!(curve.center, Point3::new(4.0, 0.0, 0.0));
+            assert_eq!(curve.radius, 2.0);
+        }
+        other => panic!("{other:?}"),
+    }
+    match doc.annotation(label).expect("live") {
+        Annotation::LeaderText { anchor, offset, .. } => {
+            assert_eq!(anchor.point, Point3::new(10.0, 0.0, 0.0));
+            assert_eq!(*offset, Vec3::new(0.0, -2.0, 0.0));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(doc.annotation_detached(dim), Some(false));
+    assert_eq!(doc.annotation_detached(label), Some(true));
+
+    for _ in 0..3 {
+        doc.undo().expect("undo");
+        assert_eq!(doc.annotations(), before);
+        doc.redo().expect("redo");
+        assert_eq!(doc.annotations(), after);
+    }
+    Document::load(&doc.save()).expect("the resized model reopens");
+}
+
+/// A shrink that lands a dimension's two ends on one point leaves that
+/// dimension frozen and detached, so the saved file still opens.
+#[test]
+fn rescale_document_detaches_a_dimension_it_would_collapse() {
+    let mut doc = Document::new();
+    let id = doc
+        .add_linear_dimension(
+            point_anchor(None, Point3::ORIGIN),
+            point_anchor(None, Point3::new(1e-6, 0.0, 0.0)),
+            Vec3::new(0.0, 1.0, 0.0),
+            xy_plane(),
+            None,
+        )
+        .expect("dimension");
+    let before = doc.annotations();
+    doc.rescale_document(1e-4).expect("rescale");
+    assert_eq!(doc.annotation(id), Some(&before[0].1));
+    assert_eq!(doc.annotation_detached(id), Some(true));
+    Document::load(&doc.save()).expect("reopens");
+    doc.undo().expect("undo");
+    assert_eq!(doc.annotations(), before);
 }

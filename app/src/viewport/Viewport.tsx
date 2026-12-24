@@ -82,6 +82,7 @@ import type { ToolContext, ToolRegistration } from '../tools/toolRegistration'
 import { toolRegistration } from '../tools/registrations'
 import { usableTool } from '../tools/toolRegistry'
 import { draftEdgesToErase, inHistoryBracket } from '../tools/transformSelection'
+import { placeCopyBeside } from '../clipboard/linkedPaste'
 import { explodeInstances, ungroupGroups } from '../explodeActions'
 import { isLinkedSet } from '../linkedCopies'
 import { routeBooleanMany, subtractThroughPlacement, opLabel, OP_SUBTRACT } from './placementBoolean'
@@ -94,7 +95,7 @@ import { PositionTextureTool } from '../tools/PositionTextureTool'
 import { MoveTool } from '../tools/MoveTool'
 import { RotateTool } from '../tools/RotateTool'
 import { ScaleTool } from '../tools/ScaleTool'
-import { lockHintFor } from '../lock/lockModel'
+import { copyAllowed, lockHintFor } from '../lock/lockModel'
 import { FlipTool, flipAlongAxis } from '../tools/FlipTool'
 import { TapeMeasureTool, type RescaleConfirmInfo, type SessionScopeIds } from '../tools/TapeMeasureTool'
 export type { RescaleConfirmInfo } from '../tools/TapeMeasureTool'
@@ -106,6 +107,7 @@ import { TextPlaceTool, type TextPlacement } from '../tools/TextPlaceTool'
 import { LibraryPlaceTool, type LibraryPlacement } from '../tools/LibraryPlaceTool'
 import { pastedDrawingRefs } from '../clipboard/drawingClipboard'
 import { PlaceImageTool, type ImagePlacement } from '../tools/PlaceImageTool'
+import { CAMERA_HANDOFF_TOOL_NAMES } from '../panels/cameraHandoffTools'
 import { PositionCameraTool } from '../tools/PositionCameraTool'
 import { LookAroundTool, LOOK_AROUND_RAD_PER_PIXEL } from '../tools/LookAroundTool'
 import { WalkTool } from '../tools/WalkTool'
@@ -552,6 +554,8 @@ interface Props {
     initialText: string
     placeholder: string
   }) => void
+  /** The open editor's target is gone (a document load): close it. */
+  onCloseAnnotationEditor?: () => void
   /** Request entering a node's editing context (double-click). */
   onEnterContext?: (node: NodeRef) => void
   /** Request popping one level off the context path (Esc). */
@@ -944,6 +948,10 @@ export interface ViewportApi {
    * `readOnly` (Shop Mode has no keyboard).
    */
   setFlyLatched: (on: boolean) => void
+  /** Whether a library, image or 3D-text placement is waiting for its click.
+   * It runs without a rail tool of its own, so App asks before treating a
+   * click on the highlighted tool as nothing to do. */
+  placementArmed: () => boolean
   toggleFlyLatched: () => void
   /** The current flight state — what the last `onFlyChange` reported. */
   getFlyState: () => FlyState
@@ -2605,6 +2613,7 @@ export default function Viewport({
   onSelectAnnotation,
   selectedAnnotations = NO_IDS,
   onOpenAnnotationEditor,
+  onCloseAnnotationEditor,
   onEnterContext,
   onExitContext,
   onIsolationChange,
@@ -2662,6 +2671,8 @@ export default function Viewport({
   onSelectAnnotationRef.current = onSelectAnnotation
   const onOpenAnnotationEditorRef = useRef(onOpenAnnotationEditor)
   onOpenAnnotationEditorRef.current = onOpenAnnotationEditor
+  const onCloseAnnotationEditorRef = useRef(onCloseAnnotationEditor)
+  onCloseAnnotationEditorRef.current = onCloseAnnotationEditor
   const onEnterContextRef = useRef(onEnterContext)
   onEnterContextRef.current = onEnterContext
   const onExitContextRef = useRef(onExitContext)
@@ -4327,6 +4338,15 @@ export default function Viewport({
       return { ndcX, ndcY, ray: makeWorldRay(ndcX, ndcY, camera) }
     }
 
+    /** The snap a pointer at canvas pixel (`xPx`, `yPx`) would get, with no
+     *  hold carried from a neighboring pixel: a tool sampling along a drag. */
+    function snapAtPixel(xPx: number, yPx: number): { snap: Snap | null; ray: Ray } | null {
+      const at = canvasPixelRay(xPx, yPx)
+      if (at === null) return null
+      const { snap } = snapService.resolveUnheld(at.ray, el.clientHeight, apertureBasis())
+      return { snap, ray: at.ray }
+    }
+
     /** `selectClickItem` at canvas pixel (`xPx`, `yPx`): what a Select click there takes. */
     function selectClickAt(xPx: number, yPx: number): SelItem | null {
       const at = canvasPixelRay(xPx, yPx)
@@ -4690,7 +4710,14 @@ export default function Viewport({
           }
         }
       }
-      acquireHoverLock = node !== null ? (lockHintFor(wasmScene, node)?.message ?? null) : null
+      // A copy leaves what it copies where it is, so what may be copied is not
+      // announced as locked.
+      const armed = toolControllerRef.current?.activeTool
+      const copying = armed !== undefined && 'currentCopyState' in armed &&
+        (armed as { currentCopyState(): string }).currentCopyState() !== 'off'
+      acquireHoverLock = node !== null && !(copying && copyAllowed(wasmScene, node))
+        ? (lockHintFor(wasmScene, node)?.message ?? null)
+        : null
       const activeInstance = activeInstanceOf(activeContextRef.current)
       const key = annotation !== null
         ? `annotation:${annotation}`
@@ -4972,6 +4999,9 @@ export default function Viewport({
     // `endDragCommit` can switch it back on from every exit path.
     const dragCommitGate = new DragCommitGate()
     let dragCommitHoldsControls = false
+    /** The pointer whose press the active tool last received, so that only its
+     *  own `pointercancel` ends a drag the tool commits on release. */
+    let toolPressPointerId: number | null = null
     function releaseDragCommitControls(): void {
       if (!dragCommitHoldsControls) return
       dragCommitHoldsControls = false
@@ -5009,7 +5039,7 @@ export default function Viewport({
     // `cancelAnnotationEditor` resolve against this — the parent (App.tsx)
     // only ever passes typed TEXT through, never annotation internals.
     type PendingAnnotationEdit =
-      | { kind: 'edit'; id: bigint; snapshot: AnnotationSnapshot }
+      | { kind: 'edit'; id: bigint; initialText: string }
       | { kind: 'new-leader'; leader: PlacedLeader }
     let pendingAnnotationEdit: PendingAnnotationEdit | null = null
 
@@ -5109,12 +5139,13 @@ export default function Viewport({
     /** Abandon an armed/active drag-move (Esc, focus loss, pointercancel). */
     function abortDragMove(): void {
       if (dragMove === null) return
-      if (dragMove.active) {
+      const wasActive = dragMove.active
+      dragMove = null
+      if (wasActive) {
         toolController.activeTool.cancel()
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool names are identifiers
         switchToolRef.current?.('Select')
       }
-      dragMove = null
     }
 
     const marqueeOverlay = document.createElement('div')
@@ -6259,6 +6290,9 @@ export default function Viewport({
     }
 
     function runDelete(nodes: NodeRef[], guides: readonly bigint[] = [], annotations: readonly bigint[] = [], options?: { cut?: boolean }): void {
+      // What a drag in hand pressed on may be about to go.
+      abortDragMove()
+      _cancelAnnotationDrag()
       if (nodes.length === 0 && guides.length === 0 && annotations.length === 0) return
       // A lone guide or annotation deletes through its own call, whose Undo
       // step is named by its kind ("Delete guide", "Delete dimension"),
@@ -6311,6 +6345,10 @@ export default function Viewport({
       // through `delete_def_member` instead — see the loop below.
       const editCtx = computeEditContext(wasmScene, activeContextRef.current)
       const activeComponent = editCtx.kind === 'instance' ? editCtx.component : null
+      // A solid picked from outside the component is not one of its members.
+      const activeMembers = new Set(
+        activeComponent === null ? [] : wasmScene.component_member_objects(activeComponent),
+      )
       // Remove an emptied sketch husk (its own undo step). Guarded on
       // sketch_ids: a sketch already removed (e.g. wholly consumed by an
       // extrusion) must not be tombstoned twice.
@@ -6365,7 +6403,7 @@ export default function Viewport({
         try {
           if (n.kind === 'sketch') {
             wasmScene.delete_sketch(n.id)
-          } else if (n.kind === 'object' && activeComponent !== null) {
+          } else if (n.kind === 'object' && activeComponent !== null && activeMembers.has(n.id)) {
             // Editing INSIDE a component instance's own definition (component-
             // edit-parity.md phase A2): an 'object' node here is a definition
             // member — `delete_def_member` splices it out of the definition
@@ -6459,17 +6497,11 @@ export default function Viewport({
     }
 
     function runPlaceInstance(instanceId: bigint): bigint | null {
-      const componentId = wasmScene.instance_def(instanceId)
-      if (componentId === undefined) return null
       // Place at a small offset from the original — user can Move it.
       const OFFSET = 0.5
-      const affine = new Float64Array([
-        1, 0, 0, OFFSET,
-        0, 1, 0, OFFSET,
-        0, 0, 1, 0,
-      ])
       try {
-        const newInstanceId = wasmScene.place_instance(componentId, affine)
+        const newInstanceId = placeCopyBeside(wasmScene, instanceId, OFFSET)
+        if (newInstanceId === null) return null
         handleSceneRefresh()
         return newInstanceId
       } catch (err) {
@@ -6692,6 +6724,12 @@ export default function Viewport({
         if (!sameSessionStackNodes(prevStack, stack)) tapeMeasure.forgetRecall()
       }
 
+      // 3D Text cannot be placed while a component is open (the menu greys
+      // it), so a placement armed earlier ends here.
+      if (stack[stack.length - 1]?.kind === 'instance' && toolController.activeTool instanceof TextPlaceTool) {
+        toolController.activeTool.end()
+      }
+
       const labeled = stack.map((node) => ({
         node,
         label: node.kind === 'instance'
@@ -6889,6 +6927,10 @@ export default function Viewport({
     function notifyLoaded(): void {
       // A refused field-of-view entry belongs to the outgoing document.
       cancelFovEntry()
+      // An open label editor names the outgoing document's annotation. Drop
+      // the target first, so nothing the closing field does can write it.
+      pendingAnnotationEdit = null
+      onCloseAnnotationEditorRef.current?.()
       // Adversarial-review finding 5: a document swap can land MID-LOUPE —
       // Shop Mode's QR receive path (`ShopApp.tsx`'s `applyOpenedBytes`,
       // which calls this) resolves on a background fetch, so a finger can
@@ -7065,6 +7107,9 @@ export default function Viewport({
         // array window (the generation guard already prevented any
         // wrong-action harm; this releases the window's keyboard capture).
         disarmActivePostCommitWindow()
+        // A drag in hand holds what it pressed on; the history step ends it.
+        abortDragMove()
+        _cancelAnnotationDrag()
         try {
           applyHistoryChange(wasmSceneRef.current.scene_undo())
           onHistoryChangedRef.current?.()
@@ -7079,6 +7124,9 @@ export default function Viewport({
       if (wasmSceneRef.current.can_scene_redo()) {
         // Mirror runUndo — see disarmActivePostCommitWindow.
         disarmActivePostCommitWindow()
+        // A drag in hand holds what it pressed on; the history step ends it.
+        abortDragMove()
+        _cancelAnnotationDrag()
         try {
           applyHistoryChange(wasmSceneRef.current.scene_redo())
           onHistoryChangedRef.current?.()
@@ -8547,9 +8595,18 @@ export default function Viewport({
         // value" concept for a leader the way there is for a dimension's
         // text_override — an empty leader is just a leader with nothing to
         // say, so leave the prior content alone instead).
-        if (pending.snapshot.kind === 'leader' && text.trim() === '') return
+        // Read again: an Undo or an edit since the editor opened stands, and
+        // only the text is written over it. An annotation that is gone takes
+        // nothing.
+        const current = readAnnotation(wasmScene, pending.id)
+        if (current === null) return
+        if (current.kind === 'leader' && text.trim() === '') return
+        // Nothing typed: writing the text back would add an undo step and
+        // drop Redo.
+        const edited = current.kind !== 'leader' && text.trim() === '' ? '' : text
+        if (edited === pending.initialText) return
         try {
-          commitAnnotationText(wasmScene, pending.id, pending.snapshot, text)
+          commitAnnotationText(wasmScene, pending.id, current, text)
         } catch (err) {
           handleToast(friendlyErrorText(err))
           return
@@ -8673,10 +8730,22 @@ export default function Viewport({
       // handoff) rather than through the named-tool `switchToolRef` switch,
       // since 3D Text has no rail slot (design doc: Draw menu + palette
       // only).
+      // A placement takes the pointer, so a camera or walkthrough tool is left
+      // first: its drag binding and disabled orbit controls would otherwise
+      // stay behind, and the rail would keep naming it.
+      function leaveCameraToolForPlacement(): void {
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- a tool id
+        if (CAMERA_HANDOFF_TOOL_NAMES.has(lastAppliedToolNameRef.current ?? '')) switchToolRef.current?.('Select')
+      }
+      function placementArmed(): boolean {
+        const tool = toolController.activeTool
+        return tool instanceof LibraryPlaceTool || tool instanceof PlaceImageTool || tool instanceof TextPlaceTool
+      }
       function armLibraryPlacement(
         placement: LibraryPlacement,
         onDone?: (placed: boolean) => void,
       ): void {
+        leaveCameraToolForPlacement()
         const tool = new LibraryPlaceTool(
           wasmScene,
           previewGroup,
@@ -8736,6 +8805,7 @@ export default function Viewport({
         at?: { clientX: number; clientY: number },
         onDone?: (placed: boolean) => void,
       ): void {
+        leaveCameraToolForPlacement()
         // The ghost's picture: decoded by the browser (EXIF orientation
         // applied, as `imageInfo.ts` and the kernel measure it), sRGB like
         // the renderer's own textures.
@@ -8781,6 +8851,7 @@ export default function Viewport({
       }
 
       function armTextPlacement(placement: TextPlacement): void {
+        leaveCameraToolForPlacement()
         const tool = new TextPlaceTool(
           wasmScene,
           previewGroup,
@@ -8791,22 +8862,22 @@ export default function Viewport({
             onSelectRef.current?.({ kind: 'instance', id: instanceId }, 'replace')
           },
           handleToast,
+          () => {
+            toolController.resetToSelect()
+            // oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS cursor keyword
+            renderer.domElement.style.cursor = 'default'
+            onToolRevertedRef.current?.()
+          },
         )
-        const ctx = activeContextRef.current
-        const deepest = ctx.length > 0 ? ctx[ctx.length - 1] : null
-        tool.setActiveContext(deepest?.kind === 'object' ? deepest.id : null)
+        applyEditContext(tool, computeEditContext(wasmScene, activeContextRef.current))
         tool.setFaceEligibility(faceDrawEligible)
-        tool.setComponentContext(
-          deepest?.kind === 'instance' ? (wasmScene.instance_def(deepest.id) ?? null) : null,
-        )
-        tool.setActiveGroup(deepest?.kind === 'group' ? deepest.id : null)
         toolController.setTool(tool)
       }
 
       apiRefRef.current.current = { refreshSelectionColors: () => { sceneRenderer.refreshSelectionColors(); scheduleRender() }, runBoolean, operandTriangles, runGroup, runUngroup, runReparent, runDelete, runMakeComponent, runPlaceInstance, runExplodeInstance, runMakeUnique, runFlipAlong, runOpenExplodeSession, runOpenExplodeSessionOrFallback: openExplodeSessionOrFallback, runCloseExplodeSession, explodeSessionInstance: () => explodeSessionInstanceRef.current, runOpenGroupSession, runCloseGroupSession, runCloseInnermostSession, sessionStack: () => [...sessionStackRef.current], sessionMembers: () => (sessionDirectMembersRef.current === null ? null : [...sessionDirectMembersRef.current]), hasArmedGesture: () => toolHasArmedGesture(toolController.activeTool), settleForContextChange: () => toolController.activeTool.settleForContextChange?.() ?? false, confirmPendingRescale, cancelPendingRescale, notifyLoaded, refreshScene, refreshSketches, refreshSessionScope, syncMaterialOpacity, isCapturingInput, documentChanged: () => { toolController.activeTool.onDocumentChanged?.() }, runUndo, runRedo, zoomExtents, zoomToWorldBounds, setHealthOverlay, setStandardView, setViewDirection, orbitDrag, endOrbitDrag, subscribeCameraOrientation, setCamera, captureFrame, renderPrintPages, getPrintView, computePrintExtent, getSelectedIds: () => sceneRenderer.getSelectedIds(), getHiddenIds: () => ({ objects: [...baseHidden.objects], instances: [...baseHidden.instances] }), getEffectiveHiddenIds, isolate, clearIsolation, setFramingInset: (rightPx: number, leftPx = 0) => { framingInset = { left: leftPx, right: rightPx } }, refreshIsolation, getIsolation: () => {
         const isolation = isolationCtl.state()
         return isolation === null ? null : [...isolation.targets]
-      }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, setRealisticMaterials, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), getWorldBatchInfo: () => sceneRenderer.getWorldBatchInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
+      }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, setRealisticMaterials, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), getWorldBatchInfo: () => sceneRenderer.getWorldBatchInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, placementArmed, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
       apiRefRef.current.current.getCageOverlayInfo = () => sceneRenderer.getCageOverlayInfo()
     }
 
@@ -8866,6 +8937,7 @@ export default function Viewport({
       resolveSelectable: (snap, ray) => resolveSelectableRef(snap, ray, selectionDeps()),
       selectClickAt,
       strokeSampleAt,
+      snapAtPixel,
       addToSelection: (item) => {
         onSelectManyRef.current?.([item], 'add')
         scheduleRender()
@@ -8941,8 +9013,9 @@ export default function Viewport({
           }
         },
         // The open editing frames: a placement being edited paints face by
-        // face, not as a whole.
-        () => sessionStackRef.current,
+        // face, not as a whole. That includes one edited through its
+        // placement, which no session holds.
+        () => [...sessionStackRef.current, ...activeContextRef.current],
         // A painted placement: only the world placements drawing it re-key
         // on the new material (every outer one, for a nested placement). A
         // painted linked copy also names its set, whose shared solid may
@@ -9326,7 +9399,7 @@ export default function Viewport({
           initialText: '',
           placeholder: t`Leader text…`,
         })
-      })
+      }, wasmScene)
     }
 
     function makeSliceTool(): SliceTool {
@@ -9501,7 +9574,7 @@ export default function Viewport({
     }
 
     function makeEditVertexTool(): EditVertexTool {
-      return new EditVertexTool(
+      const tool = new EditVertexTool(
         wasmScene,
         previewGroup,
         // A vertex drag bakes new sketch geometry: refresh objects AND rebuild
@@ -9516,6 +9589,8 @@ export default function Viewport({
         handleToast,
         (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )
+      applyEditContext(tool, computeEditContext(wasmScene, activeContextRef.current))
+      return tool
     }
 
     function makeAxesTool(): AxesTool {
@@ -9597,6 +9672,12 @@ export default function Viewport({
       // `toolController.activeToolName`, which several branches below
       // deliberately overwrite with 'Select'.
       lastAppliedToolNameRef.current = toolName
+      // A tool picked while Select holds a drag ends the drag: neither the
+      // threshold nor the release may replace the tool picked here.
+      if (dragMove !== null) {
+        if (dragMove.active) toolController.activeTool.cancel()
+        dragMove = null
+      }
       clearHostBuffer()
       // A tool switch always wins over a stale shift-pan state: if the user
       // changes tools while Shift happens to be held, the explicit
@@ -9635,6 +9716,12 @@ export default function Viewport({
       // NEW tool as a click (the gate also checks the tool), and a touch
       // press's switched-off camera controls come back on.
       endDragCommit()
+      // Picking a camera tool (Orbit/Pan/Zoom/Zoom Window) ends a LATCHED
+      // flight (review finding): those tools need OrbitControls live, and a
+      // flight holds it disabled. A right-button hold is unaffected. Ahead of
+      // the walkthrough exit below, which leaves the controls alone while a
+      // flight is on.
+      if (flyLatched && activeCameraToolForName(toolName) !== null) setFlyLatched(false)
       // Exiting a walkthrough tool (design §4) — see the const's doc above.
       // `dist` MUST be read before `controls.target` is overwritten below:
       // `controls.getDistance()` measures FROM the (still stale, pre-reseed)
@@ -9659,6 +9746,8 @@ export default function Viewport({
           ? controls.getDistance()
           : rig.effectiveDistance(controls.getDistance())
         controls.target.copy(camera.position).addScaledVector(walkthroughForwardV, dist)
+        // `update` pulls an eye farther than the limits back in.
+        admitViewDistance(dist)
         controls.update()
       }
       // ONE unconditional assignment covering every case below, including
@@ -9670,10 +9759,6 @@ export default function Viewport({
       // case without ever clearing it, leaving the FOV readout stuck
       // showing the stale Zoom reading.
       activeCameraTool = activeCameraToolForName(toolName)
-      // Picking a camera tool (Orbit/Pan/Zoom/Zoom Window) ends a LATCHED
-      // flight (review finding): those tools need OrbitControls live, and a
-      // flight holds it disabled. A right-button hold is unaffected.
-      if (flyLatched && activeCameraTool !== null) setFlyLatched(false)
       // A mid-hold Ctrl/Meta tap must not survive a tool switch: without
       // this, holding Ctrl on Scale then clicking over to Push/Pull before
       // releasing would leave a tap armed against the OLD tool, and the
@@ -11479,6 +11564,8 @@ export default function Viewport({
       // Registered tools read their live modifiers off each event (Eraser's
       // Ctrl/Cmd crease).
       activeRegistration()?.reg.onPointer?.(activeTool, ev, 'move')
+      // Before the move: a tool whose release was lost ends its press first.
+      activeTool.onPointerButtons?.(ev.buttons)
       activeTool.onPointerMove(snap, ray)
       refreshAcquireHover(ray)
       if (isRawDragTool) {
@@ -12059,6 +12146,8 @@ export default function Viewport({
       // `readOnly`: Shop Mode's only drawing-side tool, Tape Measure, has its
       // own loupe gesture above, and a drag there belongs to the camera.
       const [pressX, pressY] = canvasPoint(ev)
+      // A second finger's press does not take over the first one's drag.
+      if (ev.isPrimary || toolPressPointerId === null) toolPressPointerId = ev.pointerId
       const armedDrag = readOnlyRef.current
         ? (activeTool.onPointerDown(snap, ray), false)
         : dragCommitGate.press(activeTool, ev.pointerId, pressX, pressY, () => activeTool.onPointerDown(snap, ray))
@@ -12113,7 +12202,8 @@ export default function Viewport({
     function _openAnnotationEditorFor(id: bigint): void {
       const snapshot = readAnnotation(wasmScene, id)
       if (snapshot === null) return
-      pendingAnnotationEdit = { kind: 'edit', id, snapshot }
+      const initialText = initialEditorText(snapshot)
+      pendingAnnotationEdit = { kind: 'edit', id, initialText }
       const worldPos = sceneRenderer.annotationTextWorldPosition(id)
       const p = worldPos !== null
         ? worldToPixels(new THREE.Vector3(worldPos[0], worldPos[1], worldPos[2]))
@@ -12122,7 +12212,7 @@ export default function Viewport({
         id,
         screenX: p.x,
         screenY: p.y,
-        initialText: initialEditorText(snapshot),
+        initialText,
         placeholder: snapshot.kind === 'leader' ? t`Leader text…` : t`Override (blank = computed)`,
       })
     }
@@ -12207,6 +12297,10 @@ export default function Viewport({
             handleToast(locked.message, locked.code)
             return
           }
+          // Editing through a placement, a member has no context of its own:
+          // entering one would lose which placement it is edited through.
+          // The click has selected it, which is all there is to do.
+          if (selectable.kind === 'object' && activeContextRef.current[activeContextRef.current.length - 1]?.kind === 'instance') return
           if (activeContextRef.current.length > 0) {
             // Already drilled into an object/K1-K2-instance context on top
             // of whatever session (if any) sits beneath it — the resolved
@@ -12275,6 +12369,11 @@ export default function Viewport({
           pick.free()
         }
       } else if (!toolHasArmedGesture(toolController.activeTool)) {
+        // A drawn line under the cursor is not empty space.
+        if (toolController.activeToolName === 'Select') {
+          const drawn = selectClickItem(ndcX, ndcY, ray)
+          if (drawn !== null && drawn.item.kind !== 'annotation' && drawn.item.kind !== 'guide' && isDraftKind(drawn.item.kind)) return
+        }
         // Double-click on empty space: pop the object context first if one
         // is open, else close the innermost session frame — one layer per
         // gesture (docs/design/group-session.md), mirroring the Escape
@@ -12415,6 +12514,8 @@ export default function Viewport({
       }
       // A finished shape's post-commit retype window is not a gesture: a
       // cancel() would close it, so a tool without one is left as it is (D26, D40).
+      // What was half typed into that window goes with the blanked box.
+      ;(tool as { dropIdleEntry?: () => void }).dropIdleEntry?.()
       onMeasurementRef.current?.('')
       reportToolHint()
       updatePointerCues(toolController.activeTool)
@@ -12506,6 +12607,16 @@ export default function Viewport({
       // the preview without committing anything.
       if (ev.key === 'Escape' && annotationDrag !== null) {
         _cancelAnnotationDrag()
+        return
+      }
+
+      // An armed 3D Text placement takes Escape before isolation or an open
+      // context does: one Esc cancels it.
+      if (ev.key === 'Escape' && toolController.activeTool instanceof TextPlaceTool && !keyboardBelongsToFieldOrDialog(ev.target)) {
+        const textTool = toolController.activeTool
+        textTool.onKey(ev)
+        updatePointerCues(textTool)
+        scheduleRender()
         return
       }
 
@@ -12956,6 +13067,15 @@ export default function Viewport({
       // still-armed drag.
       abortFovDrag(ev.pointerId)
       clearMarquee()
+      if (toolPressPointerId === ev.pointerId) {
+        toolPressPointerId = null
+        // No release will come for a tool that commits on one (Follow Me).
+        const cancelTool = toolController.activeTool
+        if ('onPointerCancel' in cancelTool) {
+          (cancelTool as { onPointerCancel(): void }).onPointerCancel()
+          scheduleRender()
+        }
+      }
       reportToolHint()
       if (dragCommitGate.pointerId === ev.pointerId) endDragCommit()
       // Both scoped to the arming pointer too (ADVERSARIAL-REVIEW finding
@@ -12995,7 +13115,13 @@ export default function Viewport({
       reportToolHint()
       refreshAcquireHover()
     }
-    const onPointerUpTracked = (ev: PointerEvent) => { heldButtons = ev.buttons; onPointerUp(ev); reportToolHint(); refreshAcquireHover() }
+    const onPointerUpTracked = (ev: PointerEvent) => {
+      heldButtons = ev.buttons
+      onPointerUp(ev)
+      if (ev.pointerId === toolPressPointerId) toolPressPointerId = null
+      reportToolHint()
+      refreshAcquireHover()
+    }
     const onDoubleClickTracked = (ev: MouseEvent) => { onDoubleClick(ev); reportToolHint() }
     const onKeyDownTracked = (ev: KeyboardEvent) => {
       if (isViewerEvent(ev)) return
@@ -13580,6 +13706,8 @@ export default function Viewport({
       flyEnsureLoop()
     }
     function onFlyKeyUpCapture(ev: KeyboardEvent): void {
+      // macOS sends no keyup for a letter released while Command is down.
+      if (ev.key === 'Meta') flight.clearKeys()
       if (ev.key === 'Shift') flight.setSprint(false)
       const key = flyKeyForCode(ev.code)
       if (key !== null) flight.release(key)

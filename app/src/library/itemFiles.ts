@@ -6,8 +6,8 @@
  * The wasm module must be initialized (`wasm/loader.ts`'s `loadKernel()`)
  * before any of these free functions can be called; every export here
  * awaits that once, lazily, so callers never have to think about init
- * ordering. `sha256Hex` needs no wasm at all — it's the browser's own
- * SubtleCrypto — but lives here because it's the third leg of the "identify
+ * ordering. `sha256Hex` needs no wasm at all (`sha256.ts` stands in where
+ * the browser has no SubtleCrypto), but lives here because it's the third leg of the "identify
  * and read a library item file" trio the browser modal needs on every load.
  */
 
@@ -18,6 +18,7 @@ import {
   render_item_thumbnail,
   update_item_meta,
 } from '../wasm/pkg/wasm_api.js'
+import { sha256 } from './sha256'
 import type { LibraryItemMeta, LibraryItemSummary } from './types'
 
 let readyPromise: Promise<void> | null = null
@@ -102,17 +103,22 @@ export async function readItemAsset(bytes: Uint8Array, path: string): Promise<Ui
 }
 
 /** SHA-256 of `bytes` as lowercase hex — the provenance content hash AND
- * the thumbnail cache key (`LibraryItem.contentHash`). Pure browser
- * SubtleCrypto; no wasm involved. */
+ * the thumbnail cache key (`LibraryItem.contentHash`). Browser SubtleCrypto
+ * where there is one; a page served over plain http from another machine has
+ * none, and there the same digest is computed here. No wasm involved. */
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   // `Uint8Array<ArrayBufferLike>` (this project's TS/DOM lib version) isn't
   // structurally a `BufferSource` (which wants a plain `ArrayBuffer`, not
   // the `ArrayBuffer | SharedArrayBuffer` union) — a wasm-returned view in
   // particular could be backed by either. The bytes are never mutated here,
   // so the assertion is safe.
-  // oxlint-disable-next-line lingui/no-unlocalized-strings -- Web Crypto algorithm name
-  const digest = await crypto.subtle.digest('SHA-256', bytes as BufferSource)
-  return Array.from(new Uint8Array(digest))
+  // `subtle` is typed as always there; an insecure context leaves it out.
+  const subtle = crypto.subtle as SubtleCrypto | undefined
+  const digest = subtle === undefined
+    ? sha256(bytes)
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- Web Crypto algorithm name
+    : new Uint8Array(await subtle.digest('SHA-256', bytes as BufferSource))
+  return Array.from(digest)
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
 }

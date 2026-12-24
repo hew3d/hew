@@ -81,6 +81,7 @@ import {
 import { axisFromPoints } from './revolveMath'
 import { getDeformMode, DEFORM_MODE_LABEL, type DeformMode } from './deformMode'
 import type { NodeRef } from '../panels/treeModel'
+import { lockHintForPick, type LockHint } from '../lock/lockModel'
 import { i18n } from '@lingui/core'
 import { t } from '@lingui/core/macro'
 import { BUSY_REFUSED } from '../busyCard'
@@ -240,8 +241,38 @@ export class DeformTool implements Tool {
 
   /** Keep the tool in step with the app selection while idle. */
   setSelection(nodes: NodeRef[]): void {
+    // The host pushes the same selection again after a commit.
+    const changed =
+      nodes.length !== this.selection.length ||
+      nodes.some((n) => !this.selection.some((m) => m.kind === n.kind && m.id === n.id))
     this.selection = [...nodes]
-    if (this.stage.kind === 'pick-object' || this.stage.kind === 'pick-face') this._restart()
+    if (changed) this._closeRetype()
+    if (this._dropIfGone()) return
+    const st = this.stage
+    if (st.kind === 'pick-object' || st.kind === 'pick-face') {
+      this._restart()
+    } else if (changed && st.kind === 'pick-base' && st.first === null) {
+      this.axisLine.clear()
+      this._restart()
+    }
+  }
+
+  /** The retype window belongs to the solid and mode it was armed for. */
+  private _closeRetype(): void {
+    if (this.retype.status() === 'none') return
+    this.retype.close()
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** A gesture whose solid no longer exists is over. */
+  private _dropIfGone(): boolean {
+    const st = this.stage
+    if (st.kind === 'pick-object' || this.objectsGroup === null) return false
+    if (this.objectsGroup.getObjectByName(`Object_${st.object}`) !== undefined) return false
+    this.cancel()
+    return true
   }
 
   /** The Twist / Bend / Taper / Bend to Path menu entries while the tool is
@@ -249,6 +280,7 @@ export class DeformTool implements Tool {
   setMode(mode: DeformMode): void {
     if (mode === this.mode) return
     this.mode = mode
+    this._closeRetype()
     this._resetGesture()
     this._restart()
   }
@@ -306,6 +338,7 @@ export class DeformTool implements Tool {
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
+    if (this._dropIfGone()) return
     if (this.stage.kind !== 'pick-face' || !this.retype.check()) return
     this.typed = ''
     this._endedText = ''
@@ -349,6 +382,39 @@ export class DeformTool implements Tool {
     if (this.retype.status() !== 'ended') this.retype.close()
     // Undo, redo or another edit may have changed any object's size.
     this.tooLarge.clear()
+    this._remeasure()
+  }
+
+  /** The shape may have changed under the tool: back a gesture out and
+   *  measure the box again. */
+  private _remeasure(): void {
+    if (this._dropIfGone()) return
+    const st = this.stage
+    switch (st.kind) {
+      case 'pick-object':
+        return
+      case 'pick-face':
+        this.hoverLine.clear()
+        this._refreshBox()
+        return
+      case 'drag': {
+        const box = this._boxOf(st.object)
+        if (box !== null && sameBox(box, st.box)) {
+          // Same box: the drag goes on, previewed and limited afresh.
+          st.drag.limits = { neg: null, pos: null }
+          this._clearGhost()
+          return
+        }
+        this._resetGesture()
+        this.stage = { kind: 'pick-face', object: st.object, box: st.box }
+        this._refreshBox()
+        return
+      }
+      default:
+        this._resetGesture()
+        this.hoverLine.clear()
+        this.stage = { kind: 'pick-base', object: st.object, first: null }
+    }
   }
 
   onDocumentReset(): void {
@@ -366,6 +432,10 @@ export class DeformTool implements Tool {
     if (this.limitNote !== '') return this.limitNote
     if (this.problem !== '') return this.problem
     if (this.note !== '') return this.note
+    if (this.stage.kind === 'pick-face' || this.stage.kind === 'pick-base') {
+      const locked = this._lockOf(this.stage.object)
+      if (locked !== null) return locked.message
+    }
     const verb = DEFORM_MODE_LABEL[this.mode].toLowerCase()
     switch (this.stage.kind) {
       case 'pick-object':
@@ -414,6 +484,19 @@ export class DeformTool implements Tool {
   }
 
   // --------------------------------------------------------------- starting up
+
+  /** Why the solid cannot change, or null when it can. */
+  private _lockOf(object: bigint): LockHint | null {
+    return lockHintForPick(this.wasmScene, object, undefined, { shape: true })
+  }
+
+  /** Says a locked solid is locked (with its Unlock) and answers true. */
+  private _refuseLocked(object: bigint): boolean {
+    const locked = this._lockOf(object)
+    if (locked === null) return false
+    this.onToast(locked.message, locked.code)
+    return true
+  }
 
   /** The one object the selection names, or null. */
   private _selectedObject(): bigint | null {
@@ -662,6 +745,7 @@ export class DeformTool implements Tool {
   private _beginDrag(face: BoxFace, ray: Ray): void {
     if (this.stage.kind !== 'pick-face') return
     const { object, box } = this.stage
+    if (this._refuseLocked(object)) return
     const frame = frameForFace(box.min, box.max, face)
     if (!(frame.length > 1e-6)) {
       this.onToast('That solid is too thin along that direction to deform.')
@@ -857,10 +941,13 @@ export class DeformTool implements Tool {
         this.stations = token.n
         this.typed = ''
         this.onMeasurementCb('')
-        this.note = `Stations set to ${token.n}.`
-        this.noteRay = this.lastRay
         this.ghostKey = ''
         this._previewAmount()
+        // A refused count backs the drag out: nothing was set.
+        if (this.stage.kind === 'drag') {
+          this.note = `Stations set to ${token.n}.`
+          this.noteRay = this.lastRay
+        }
         return
       }
       const amount = typedAmount(mode, buf)
@@ -870,6 +957,11 @@ export class DeformTool implements Tool {
         return
       }
       this.typed = ''
+      if (Math.abs(amount - identityAmount(mode)) < AMOUNT_EPS) {
+        // A typed "no change": the drag ends and the solid stays as it is.
+        this._escape()
+        return
+      }
       this._commitDrag(sidedAmount(mode, amount, drag.amount), buf)
       return
     }
@@ -898,6 +990,11 @@ export class DeformTool implements Tool {
         return
       }
       const amount = typedAmount(spec.mode, buf)
+      if (amount !== null && Math.abs(amount - identityAmount(spec.mode)) < AMOUNT_EPS) {
+        // "No change" takes the deform back; there is nothing to commit.
+        this._committing(() => this._retypeRetract(spec.object, buf), buf)
+        return
+      }
       if (amount !== null) {
         this._committing(() => {
           this._retypeApply({ ...spec, amount: sidedAmount(spec.mode, amount, spec.amount) }, buf)
@@ -1026,6 +1123,16 @@ export class DeformTool implements Tool {
       this._refreshBox()
     }
     return committed
+  }
+
+  /** Undoes the last deform without redoing it. */
+  private _retypeRetract(object: bigint, typedText: string): void {
+    const outcome = this.retype.retract()
+    if (outcome === 'stale') this._showEndedFrom(typedText)
+    if (outcome !== 'ok') return
+    this._changed(object)
+    this.onCommit(object)
+    this._refreshBox()
   }
 
   /** The box changed with the shape: measure it again for the next gesture. */
@@ -1168,6 +1275,7 @@ export class DeformTool implements Tool {
   private _pickBase(snap: Snap | null): void {
     if (this.stage.kind !== 'pick-base' || snap === null) return
     const { object, first } = this.stage
+    if (this._refuseLocked(object)) return
     const edge = first === null ? this._edgeAt(snap) : null
     if (edge !== null) {
       if (axisFromPoints(edge.a, edge.b) === null) return
@@ -1325,6 +1433,10 @@ export class DeformTool implements Tool {
     this.ghost = null
     this.ghostKey = ''
   }
+}
+
+function sameBox(a: Box, b: Box): boolean {
+  return a.min.every((v, i) => Math.abs(v - b.min[i]) < 1e-6) && a.max.every((v, i) => Math.abs(v - b.max[i]) < 1e-6)
 }
 
 /** The ray's hit on a plane, also when the plane lies behind the eye. */

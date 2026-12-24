@@ -87,6 +87,8 @@ export interface ToolContext {
   selectClickAt(xPx: number, yPx: number): SelItem | null
   /** One sample of an Eraser stroke at canvas pixel (`xPx`, `yPx`). */
   strokeSampleAt(xPx: number, yPx: number): StrokeSample
+  /** The snap a pointer at canvas pixel (`xPx`, `yPx`) would get. */
+  snapAtPixel(xPx: number, yPx: number): { snap: Snap | null; ray: Ray } | null
   /** Add `item` to the selection, leaving the rest of it as it is. */
   addToSelection(item: SelItem): void
   /** Drop the whole selection: nodes, guides, and annotations. */

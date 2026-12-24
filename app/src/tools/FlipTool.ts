@@ -4,7 +4,8 @@
  * The gizmo is three translucent squares through the center of the
  * selection's bounding box, one per world axis, each colored by the axis
  * that is its normal (red for the plane across the red axis, and so on) and
- * sized to the box. Hovering a square highlights it and shows a ghost of the
+ * sized to the box. The box is of what the flip will change: a locked item it
+ * would leave behind does not count, while a copy takes everything. Hovering a square highlights it and shows a ghost of the
  * mirrored selection; clicking commits. Hovering any visible face of the
  * model, including a face of the selection itself, mirrors across that
  * face's plane instead, with the same ghost and click. The face is the one
@@ -42,7 +43,8 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { resolveDraft } from './planeUnits'
 import { clearPreview } from './transformPreview'
-import { leaveBehind } from '../lock/lockGate'
+import { gateCopyOperands, leaveBehind } from '../lock/lockGate'
+import { gateSelection, sameNodes } from '../lock/lockModel'
 import {
   buildSelectionPreview,
   commitSelectionTransform,
@@ -51,12 +53,13 @@ import {
   transformedEdges,
   inHistoryBracket,
 } from './transformSelection'
-import { reflectionAffine, type Affine } from './transformMath'
+import { composeAffine, reflectionAffine, type Affine } from './transformMath'
+import { applyAffine3x4, transformNormalThroughPose } from '../viewport/geoHelpers'
 import { axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
 import { getCopiesLinked } from '../settings/editing'
 import { nextCopyState, linkedFor, type CopyState, type OnCopyModeChange } from './copyMode'
-import { worldFacePlane, FacePickCache, type FaceEligible } from './faceDraw'
+import { worldFacePlane, FacePickCache, type FaceEligible, type RawFacePick } from './faceDraw'
 import { isMac, COPY_MODIFIER_LABEL } from '../platform'
 import type { NodeRef } from '../panels/treeModel'
 import { isDraftKind, isSketchScopedKind, nodeKindToNumber, nodeRefFromJs } from '../panels/treeModel'
@@ -100,6 +103,17 @@ const AXIS_UNIT: readonly V3[] = [
   [0, 0, 1],
 ]
 
+/** A sketch's lines, none for one the document no longer holds: after an
+ *  Undo the gizmo is redrawn before the host prunes the selection. */
+export function liveSketchLines(wasmScene: WasmScene, sketch: bigint): Float32Array {
+  try {
+    return wasmScene.sketch_lines(sketch)
+  } catch (err) {
+    if (parseKernelErrorCode(err) === 'UnknownSketch') return new Float32Array(0)
+    throw err
+  }
+}
+
 /** The world bounding box of a selection: the solids (`objectBounds`), the
  *  sketches' lines, and drawn shapes' edges. Members of an open component
  *  are mapped through its placement. `null` when nothing has geometry. */
@@ -132,7 +146,7 @@ export function flipSelectionBounds(
         addPoint([e.b[0], e.b[1], e.b[2]])
       }
     } else if (node.kind === 'sketch') {
-      const lines = wasmScene.sketch_lines(node.id)
+      const lines = liveSketchLines(wasmScene, node.id)
       for (let i = 0; i + 2 < lines.length; i += 3) addPoint(mapPoint([lines[i], lines[i + 1], lines[i + 2]]))
     } else if (node.kind === 'object' && pose !== undefined) {
       try {
@@ -378,9 +392,56 @@ export class FlipTool implements Tool {
     else this._hideGizmo()
   }
 
+  /** Undo or Redo moved the geometry under the gizmo (a tool hook). */
+  onHistoryChanged(): void {
+    this._remeasure()
+  }
+
+  /** The document changed: the box, or what is locked in it, may differ. */
+  onDocumentChanged(): void {
+    this._remeasure()
+  }
+
+  /** Another document: every handle and the measured center are stale. */
+  onDocumentReset(): void {
+    this.selection = []
+    this.selectedGuides = []
+    this.facePicks.clear()
+    this.center = null
+    this.cancel()
+  }
+
+  /** Drop the hover ghost and draw the gizmo on the geometry as it is now. */
+  private _remeasure(): void {
+    this.facePicks.clear()
+    this._clearHover()
+    if (this.selection.length > 0) this._showGizmo()
+  }
+
+  /** What the flip will act on: a copy takes the whole selection; in place,
+   *  what `leaveBehind` lets through at the click, asked quietly (everything
+   *  when all of it is locked, so there is still a gizmo to click). */
+  private _affected(): NodeRef[] {
+    if (this.copyState !== 'off') return this.selection
+    const outcome = gateSelection(this.wasmScene, this.selection, { descendants: true })
+    return outcome.kind === 'refused' ? this.selection : outcome.go
+  }
+
   /** Advance the copy cycle (Flip, Copy, the other kind of copy, Flip). */
   toggleCopyMode(): void {
+    const before = this._affected()
     this.copyState = nextCopyState(this.copyState)
+    // With a locked item selected, a copy and a flip in place act on
+    // different sets, so the gizmo and the ghost change with the mode.
+    if (!sameNodes(before, this._affected())) {
+      const plane = this.hover?.plane ?? null
+      this._clearHover()
+      this._showGizmo()
+      if (plane !== null) {
+        this.hover = { plane, ghost: this._buildGhost(plane) }
+        this._paintSquares()
+      }
+    }
     this.onCopyModeChange(this.copyState, linkedFor(this.copyState, getCopiesLinked()))
   }
 
@@ -465,8 +526,11 @@ export class FlipTool implements Tool {
     this.squares = []
     let committed: FlipResult
     // An in-place flip leaves locked items behind (OW-1); a mirrored copy
-    // only reads them, so it takes everything selected.
-    const flipNodes = copy === 'none' ? leaveBehind(this.wasmScene, this.selection, this.onToast, { descendants: true }) : this.selection
+    // only reads them, so it takes everything selected, unless a locked
+    // group holds a source (as a Move copy).
+    const flipNodes = copy === 'none'
+      ? leaveBehind(this.wasmScene, this.selection, this.onToast, { descendants: true })
+      : gateCopyOperands(this.wasmScene, this.selection, this.onToast)
     if (flipNodes === null) {
       this._showGizmo()
       return false
@@ -551,14 +615,53 @@ export class FlipTool implements Tool {
     if (this.facePicks.pickFor(this.wasmScene, ray, pred) === null) return null
     const raw = this.facePicks.rawPickFor(ray)
     if (raw === null) return null
-    const plane = worldFacePlane(this.wasmScene, raw.object, raw.face, raw.instance ?? null)
+    const plane = this._placedFacePlane(ray, raw) ?? worldFacePlane(this.wasmScene, raw.object, raw.face, raw.instance ?? null)
     if (plane === null) return null
     return { kind: 'face', point: plane.point, normal: plane.normal }
   }
 
+  /** The world plane of a face struck through a component, posed by the
+   *  placement the ray hit. The pick names only the outer instance, and a
+   *  member can sit in it several times or inside a nested component, so the
+   *  placement is the one whose posed plane passes nearest the hit point.
+   *  Null for a face that is not in a component, or when none can be read. */
+  private _placedFacePlane(ray: Ray, raw: RawFacePick): { point: V3; normal: V3 } | null {
+    if (raw.instance === undefined) return null
+    const local = worldFacePlane(this.wasmScene, raw.object, raw.face, null)
+    const outer = this.wasmScene.instance_pose(raw.instance)
+    if (local === null || outer === undefined) return null
+    const members = this.wasmScene.instance_expanded_members(raw.instance)
+    const poses = this.wasmScene.instance_expanded_local_poses(raw.instance)
+    const k = raw.depth / Math.hypot(ray.direction[0], ray.direction[1], ray.direction[2])
+    const hit = ray.origin.map((o, i) => o + k * ray.direction[i])
+    let best: { point: V3; normal: V3 } | null = null
+    let bestOff = Infinity
+    for (let i = 0; i < members.length; i++) {
+      if (members[i] !== raw.object) continue
+      // The member's own placement first, then the instance's.
+      const pose = composeAffine(
+        Array.from(poses.subarray(i * 12, i * 12 + 12)) as unknown as Affine,
+        Array.from(outer) as unknown as Affine,
+      )
+      const normal = transformNormalThroughPose(pose, local.normal)
+      if (normal === null) continue
+      // The plane of an unrelated placement can cross the hit point too, so
+      // the hit must also lie within that placement's own bounds.
+      const b = this.wasmScene.object_bounds(raw.object, Float64Array.from(pose))
+      const outside = Math.max(0, ...hit.map((h, a) => Math.max(b[a] - h, h - b[a + 3])))
+      const point = applyAffine3x4(pose, local.point)
+      const off = outside + Math.abs(normal.reduce((sum, n, a) => sum + n * (hit[a] - point[a]), 0))
+      if (off < bestOff) {
+        bestOff = off
+        best = { point, normal }
+      }
+    }
+    return best
+  }
+
   private _showGizmo(): void {
     this._hideGizmo()
-    const box = flipSelectionBounds(this.wasmScene, this.selection, this._activeInstance)
+    const box = flipSelectionBounds(this.wasmScene, this._affected(), this._activeInstance)
     if (box === null) {
       this.center = null
       return
@@ -659,7 +762,7 @@ export class FlipTool implements Tool {
     if (m === null) return null
     const ghost = withGuidePreviews(
       this.wasmScene,
-      buildSelectionPreview(this.wasmScene, this.objectsGroup, this.instanceGroupGetter, this.selection, this._activeInstance),
+      buildSelectionPreview(this.wasmScene, this.objectsGroup, this.instanceGroupGetter, this._affected(), this._activeInstance),
       this.selectedGuides,
     )
     if (ghost === null) return null

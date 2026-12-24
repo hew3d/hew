@@ -1723,6 +1723,10 @@ msgstr "Разделяющая линия должна начинаться и �
 msgid "A stop or radius point has to sit on the edge, farther from its end than the radius."
 msgstr "Точка остановки или радиусная точка должна лежать на ребре, дальше от его конца, чем радиус."
 
+#: src/tools/followMeStart.ts
+msgid "A sweep along the whole path will be refused: the last leg is too short for the profile to turn onto it. Make the last leg longer or the profile smaller, or drag to stop the sweep before the last corner."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "A tag with that name already exists. Choose a different name."
 msgstr "Тег с таким именем уже существует. Выберите другое имя."
@@ -4501,6 +4505,11 @@ msgctxt "drawn shape"
 msgid "Edge shape"
 msgstr "Форма ребра"
 
+#: src/tools/CircleTool.ts
+#: src/tools/PolygonTool.ts
+#~ msgid "Edge-on view. Orbit or type a radius"
+#~ msgstr "Вид с ребра. Вращение вида или введите радиус"
+
 #: src/palette/registry.ts
 msgid "edges only"
 msgstr "только рёбра"
@@ -5521,6 +5530,7 @@ msgstr "направляющая"
 
 #: src/i18n/historyLabels.ts
 #: src/panels/ObjectInfoPanel.tsx
+#: src/tools/TapeMeasureTool.ts
 msgid "Guide"
 msgstr "Направляющая"
 
@@ -9528,6 +9538,7 @@ msgstr "Поместите изображение PNG или JPEG на гран�
 msgid "Place another instance of the selected component."
 msgstr "Поместите ещё один экземпляр выбранного компонента."
 
+#: src/clipboard/linkedPaste.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
@@ -9595,6 +9606,15 @@ msgstr "Плагины устанавливаются из библиотеки.
 #: src/palette/registry.ts
 msgid "png"
 msgstr "png"
+
+#: src/tools/CircleTool.ts
+#: src/tools/PolygonTool.ts
+msgid "Point at the drawing plane or type a radius"
+msgstr "Укажите точку на плоскости построения или введите радиус"
+
+#: src/tools/FollowMeTool.ts
+msgid "Point at the profile to sweep, then press Enter."
+msgstr "Укажите профиль для ведения, затем нажмите Enter."
 
 #: src/shop/ScanSheet.tsx
 msgid "Point the camera at the QR code on the desktop."
@@ -12165,6 +12185,10 @@ msgstr "ведение"
 msgid "Sweep a profile along a path into a solid."
 msgstr "Проведите профиль по пути, чтобы получить тело."
 
+#: src/tools/FollowMeTool.ts
+msgid "Sweep ended at the corner."
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "sweep sections"
 msgstr "по сечениям"
@@ -12379,6 +12403,10 @@ msgstr "Не удалось расшифровать код — запросит
 #: src/shop/ShopApp.tsx
 msgid "That code has expired — ask for a fresh one from the desktop."
 msgstr "Срок действия кода истёк — запросите новый на десктопе."
+
+#: src/tools/FollowMeTool.ts
+msgid "That component changed after you picked the face. Pick the face again."
+msgstr ""
 
 #: src/kernelErrors.ts
 msgid "That component instance is no longer there — the model changed since it was picked. Click it again."
@@ -13411,6 +13439,10 @@ msgstr "Срок действия кода истёк — откройте за�
 msgid "This code is for <0>{foreignHost}</0>, not this server — open it there?"
 msgstr "Этот код предназначен для <0>{foreignHost}</0>, а не для этого сервера — открыть его там?"
 
+#: src/tools/FollowMeTool.ts
+msgid "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Click the profile to sweep the whole path instead."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This component is already open for editing further out. Step back out to it (Escape) instead of opening it again — and close the editor before saving."
 msgstr "Этот компонент уже открыт для редактирования на более высоком уровне. Вернитесь к нему (Esc), а не открывайте заново — и закройте редактор перед сохранением."
@@ -13789,8 +13821,12 @@ msgid "This path can't be swept in reverse from here — it either only closes g
 msgstr "Этот путь нельзя провести в обратном направлении отсюда — он либо замыкается только в одну сторону, либо слишком круто изгибается для обратного прохода. Перетащите вперёд или начните профиль там, где больше места для разворота."
 
 #: src/tools/FollowMeTool.ts
-msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
-msgstr "Этот путь замкнут, поэтому полное ведение не может иметь скручивания или конечного размера. Перетащите вдоль него для частичного ведения или нажмите Esc, чтобы сбросить параметр."
+#~ msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
+#~ msgstr "Этот путь замкнут, поэтому полное ведение не может иметь скручивания или конечного размера. Перетащите вдоль него для частичного ведения или нажмите Esc, чтобы сбросить параметр."
+
+#: src/tools/FollowMeTool.ts
+msgid "This path is closed, so the sweep can’t take a twist, an end size or stations. Press Esc to clear the option."
+msgstr "Этот путь замкнут, поэтому ведение не может иметь скручивания, конечного размера или станций. Нажмите Esc, чтобы сбросить параметр."
 
 #: src/plugins/errorCopy.ts
 msgid "This plugin can't be installed. Its package has a problem its author needs to fix."

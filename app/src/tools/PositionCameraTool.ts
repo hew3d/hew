@@ -11,19 +11,17 @@
  * (`positionCameraDrag`). Both endings auto-switch the active tool to Look
  * Around (SketchUp's own behavior) via `onAutoSwitchToLookAround`.
  *
- * Click vs. drag is decided at `onPointerUp` (the `Tool` interface's one
- * genuine release hook — see its doc comment) by comparing the net
- * WORLD-space movement since the press against
- * `POSITION_CAMERA_DRAG_THRESHOLD_M`, the same idiom `SectionPlaneTool`'s
- * `OFFSET_DRAG_THRESHOLD_M` uses (`Tool` hands gestures a `Ray`, not screen
- * pixels, so a pixel threshold is unavailable here). `onPointerMove` while
- * pressed applies a LIVE preview via the drag math (so the view visibly
- * tracks the cursor while dragging); `onPointerUp` recomputes the FINAL pose
- * fresh (click or drag) from the press/release points themselves, mirroring
- * `SectionPlaneTool._commitOffsetOrToggle`'s "re-derive at commit" — a
- * degenerate near-zero-movement release must still resolve to the CLICK
- * pose (horizontal, pre-click heading), not the drag math's literal
- * straight-down look for `press == release`.
+ * Click vs. drag is decided at `onPointerUp` by how far the pointer moved on
+ * SCREEN since the press (`onPointerRawDown`/`onPointerScreenMove`), the same
+ * threshold every other drag uses. World distance cannot decide it: the
+ * press itself moves the camera, so an unmoved pointer resolves to a
+ * different point at release, and zoomed out a pixel of hand movement is
+ * many centimetres. With no screen position (a caller that sends none) the
+ * world distance against `POSITION_CAMERA_DRAG_THRESHOLD_M` decides.
+ * `onPointerMove` while pressed applies a LIVE preview via the drag math (so
+ * the view visibly tracks the cursor while dragging); `onPointerUp`
+ * recomputes the FINAL pose fresh (click or drag) from the press/release
+ * points themselves.
  *
  * Eye height (VCB, `cameraEyeHeightVcb.ts`) is session-shared: the
  * `getEyeHeight`/`setEyeHeight` callbacks read/write a value Viewport.tsx
@@ -36,14 +34,12 @@ import { t } from '@lingui/core/macro'
 import type { Tool, Snap, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import { getLengthUnit } from '../settings/units'
+import { exceedsDragThreshold } from '../viewport/dragMove'
 import { eyeHeightCapturesKey, eyeHeightHandleKey } from './cameraEyeHeightVcb'
 import { positionCameraClick, positionCameraDrag, type V3 } from './cameraWalkMath'
 
-/** Net world-space movement (meters) since the press that turns a release
- * into a genuine DRAG rather than a plain CLICK — comfortably past
- * float/ray noise on a static click while far below any deliberate drag
- * (mirrors `SectionPlaneTool.OFFSET_DRAG_THRESHOLD_M`'s reasoning, scaled
- * up: a camera placement drag is a much coarser gesture than a sweep). */
+/** World-space movement (meters) that counts as a drag when no screen
+ * position is known. */
 export const POSITION_CAMERA_DRAG_THRESHOLD_M = 0.05
 
 export type GetForward = () => V3
@@ -66,6 +62,9 @@ export class PositionCameraTool implements Tool {
   /** The camera's forward direction snapshotted at press — the heading a
    * plain click preserves (design §4). */
   private preClickForward: V3 = [1, 0, 0]
+  /** Where the press was on screen, and where the pointer is now. */
+  private pressScreen: [number, number] | null = null
+  private screen: [number, number] | null = null
   private typed = ''
 
   constructor(
@@ -90,11 +89,38 @@ export class PositionCameraTool implements Tool {
   }
 
   onPointerDown(snap: Snap | null, _ray: Ray): void {
+    this.pressScreen = null
+    this.screen = null
     if (snap === null) return
     this.pressPoint = toV3(snap)
     this.preClickForward = this.getForward()
     const { eye, forward } = positionCameraClick(this.pressPoint, this.getEyeHeight(), this.preClickForward)
     this.applyPose(eye, forward)
+  }
+
+  onPointerRawDown(xPx: number, yPx: number): void {
+    this.pressScreen = [xPx, yPx]
+    this.screen = [xPx, yPx]
+  }
+
+  onPointerScreenMove(xPx: number, yPx: number): void {
+    this.screen = [xPx, yPx]
+  }
+
+  /** A move with the button up means the release never arrived. */
+  onPointerButtons(buttons: number): void {
+    if ((buttons & 1) === 0) this.pressPoint = null
+  }
+
+  onPointerCancel(): void {
+    this.pressPoint = null
+  }
+
+  private isDrag(press: V3, release: V3): boolean {
+    const d = dist(press, release)
+    if (this.pressScreen === null || this.screen === null) return d >= POSITION_CAMERA_DRAG_THRESHOLD_M
+    // A drag that comes back to the same point has nothing to look toward.
+    return d > 1e-9 && exceedsDragThreshold(...this.pressScreen, ...this.screen)
   }
 
   onPointerUp(snap: Snap | null, _ray: Ray): void {
@@ -104,9 +130,9 @@ export class PositionCameraTool implements Tool {
     const release = snap !== null ? toV3(snap) : press
     const eyeHeight = this.getEyeHeight()
     const { eye, forward } =
-      dist(press, release) < POSITION_CAMERA_DRAG_THRESHOLD_M
-        ? positionCameraClick(press, eyeHeight, this.preClickForward)
-        : positionCameraDrag(press, release, eyeHeight, this.preClickForward)
+      this.isDrag(press, release)
+        ? positionCameraDrag(press, release, eyeHeight, this.preClickForward)
+        : positionCameraClick(press, eyeHeight, this.preClickForward)
     this.applyPose(eye, forward)
     this.onAutoSwitchToLookAround()
   }

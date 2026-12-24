@@ -215,6 +215,8 @@ import type { V3 } from '../viewport/geoHelpers'
 import { crossV3, normalizeV3, dotV3, subV3 } from '../viewport/geoHelpers'
 import { worldFaceNormal } from './faceDraw'
 import { snapEdgeEndpoints } from './snapEdge'
+import { memberSketchInstance } from './memberSketch'
+import { inHistoryBracket } from './transformSelection'
 import {
   AXIS_ALONG_EDGE_SIN,
   AXIS_ALONG_EDGE_COS,
@@ -485,6 +487,9 @@ type Stage =
        *  (design tool-parity §3): resizing to preserve an arbitrary
        *  empty-space-anchored distance has no meaningful "this distance". */
       p0OnGeometry: boolean
+      /** `_anchorStamp` of what `p0` was picked on, to tell whether an undo
+       *  or redo touched it. */
+      p0Stamp?: string | null
       /** What `p0` landed on (finding 6, group-session.md) — the scoped-
        *  rescale arm gate's other endpoint, alongside `p1Attribution`. */
       p0Attribution: GeometryAttribution
@@ -894,6 +899,9 @@ export class TapeMeasureTool implements Tool {
     p1: [number, number, number]
     p1Attribution: GeometryAttribution
     dist: number
+    /** `history_generation` when measured: any later write may have moved
+     *  what the two points were on. */
+    generation: bigint | undefined
   } | null = null
 
   /** The parallel guide this tool just placed, kept so a typed distance can
@@ -1155,7 +1163,7 @@ export class TapeMeasureTool implements Tool {
 
     const handle = this._sketchPickCache.pickFor(this.wasmScene, ray)
     if (handle !== null) {
-      const plane = planeFromSketch(this.wasmScene, handle)
+      const plane = this._sketchPlane(handle)
       if (plane !== null && !plane.ground) {
         return { constraintPlane: { point: plane.origin, normal: plane.normal } }
       }
@@ -1293,6 +1301,7 @@ export class TapeMeasureTool implements Tool {
       this._snapProjected = false
       this.stage = {
         kind: 'measure', p0, p0OnGeometry, p0Attribution,
+        p0Stamp: p0OnGeometry ? this._anchorStamp(p0Attribution) : null,
         p1: p0, onGeometry: p0OnGeometry, p1Attribution: p0Attribution,
       }
       this._updatePreviewLine()
@@ -1687,7 +1696,13 @@ export class TapeMeasureTool implements Tool {
   /** The document changed: a guide window another write made stale ends now,
    *  with no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
-    if (this.stage.kind !== 'idle' || !this._guideWindow.check()) return
+    if (this.stage.kind !== 'idle') return
+    if (this._recall !== null && this._recall.generation !== this._generation()) {
+      this._recall = null
+      this.typed = ''
+      this._pushReadout('', false)
+    }
+    if (!this._guideWindow.check()) return
     this._guideRecall = null
     this.typed = ''
     this._endedText = ''
@@ -1729,6 +1744,46 @@ export class TapeMeasureTool implements Tool {
     this._pushReadout('', false)
   }
 
+  private _generation(): bigint | undefined {
+    return typeof this.wasmScene.history_generation === 'function' ? this.wasmScene.history_generation() : undefined
+  }
+
+  /** The state of whatever an on-geometry point was picked on: its owner when
+   *  the snap names one, else the whole model. `null` when it cannot be read. */
+  private _anchorStamp(attr: GeometryAttribution): string | null {
+    const scene = this.wasmScene
+    const object = (id: bigint): string => (scene.node_is_live(0, id) ? String(scene.object_bounds(id)) : 'gone')
+    const instance = (id: bigint): string => (scene.node_is_live(2, id) ? String(scene.instance_pose(id)) : 'gone')
+    const sketch = (id: bigint): string => {
+      try {
+        return String(scene.sketch_lines(id))
+      } catch {
+        return 'gone'
+      }
+    }
+    try {
+      if (attr?.kind === 'object') return object(attr.object)
+      if (attr?.kind === 'instance') return instance(attr.instance)
+      if (attr?.kind === 'sketch') return sketch(attr.sketch)
+      return [
+        ...Array.from(scene.object_ids(), object),
+        ...Array.from(scene.instance_ids(), instance),
+        ...Array.from(scene.sketch_ids(), sketch),
+      ].join(';')
+    } catch {
+      return null
+    }
+  }
+
+  /** Undo or redo mid-measurement: when what the first point was picked on
+   *  changed or went, the measurement ends rather than measure from nothing. */
+  onHistoryChanged(): void {
+    if (this.stage.kind !== 'measure' || this.stage.p0Stamp == null) return
+    if (this._anchorStamp(this.stage.p0Attribution) === this.stage.p0Stamp) return
+    this._resetToIdle('clear')
+    this._notifyGesturePoints([])
+  }
+
   /** A new/loaded document replaced the Scene — rewind completely, parity
    *  with the draw tools' own `onDocumentReset`. */
   onDocumentReset(): void {
@@ -1749,10 +1804,16 @@ export class TapeMeasureTool implements Tool {
     }
     const handle = this._sketchPickCache.pickFor(this.wasmScene, ray)
     if (handle !== null) {
-      const plane = planeFromSketch(this.wasmScene, handle)
+      const plane = this._sketchPlane(handle)
       if (plane !== null && !plane.ground) return plane
     }
     return null
+  }
+
+  /** A hovered sketch's plane where it is shown (posed, for a drawing of the
+   *  open component). */
+  private _sketchPlane(handle: bigint): DrawPlane | null {
+    return planeFromSketch(this.wasmScene, handle, memberSketchInstance(this.wasmScene, this._editContext, handle))
   }
 
   /**
@@ -2151,7 +2212,7 @@ export class TapeMeasureTool implements Tool {
     const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2]
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
     this._recall = (p0OnGeometry && p1OnGeometry && dist > 1e-6)
-      ? { p0, p0Attribution, p1, p1Attribution, dist }
+      ? { p0, p0Attribution, p1, p1Attribution, dist, generation: this._generation() }
       : null
   }
 
@@ -2272,10 +2333,14 @@ export class TapeMeasureTool implements Tool {
 
     if (!onGeometry && this.createGuides && !this._measureOnly) {
       try {
-        if (dist > 1e-9) {
-          this.wasmScene.add_guide_line(p0[0], p0[1], p0[2], dx / dist, dy / dist, dz / dist)
-        }
-        this.wasmScene.add_guide_point(p1[0], p1[1], p1[2])
+        // Line and point are one gesture, so one Undo removes both.
+        const both = dist > 1e-9 && typeof this.wasmScene.history_bracket_open === 'function'
+        inHistoryBracket(this.wasmScene, t`Guide`, () => {
+          if (dist > 1e-9) {
+            this.wasmScene.add_guide_line(p0[0], p0[1], p0[2], dx / dist, dy / dist, dz / dist)
+          }
+          this.wasmScene.add_guide_point(p1[0], p1[1], p1[2])
+        }, both)
         this.onGuideCreated()
       } catch (err) {
         const raw = err instanceof Error ? err.message : String(err)
@@ -2353,7 +2418,7 @@ export class TapeMeasureTool implements Tool {
           const frame = getDrawingAxes(this.wasmScene)
           dir = [frame.x, frame.y, frame.z][this.lockAxis]
         } else {
-          dir = [1, 0, 0]
+          dir = getDrawingAxes(this.wasmScene).x
         }
       } else {
         dir = [rel[0] / relLen, rel[1] / relLen, rel[2] / relLen]

@@ -164,12 +164,13 @@ export const projectTool = defineTool({
 export const eraserTool = defineTool({
   name: 'Eraser',
   create(ctx) {
-    return new EraserTool(
+    const tool = new EraserTool(
       ctx.scene,
       ctx.previewGroup,
       {
         clickAt: (xPx, yPx) => ctx.selectClickAt(xPx, yPx),
         sampleAt: (xPx, yPx) => ctx.strokeSampleAt(xPx, yPx),
+        snapAt: (xPx, yPx) => ctx.snapAtPixel(xPx, yPx),
         resolveRef: (snap, ray) => ctx.resolveSelectable(snap, ray),
         select: (item) => { ctx.addToSelection(item) },
         clearSelection: () => { ctx.clearSelection() },
@@ -178,6 +179,8 @@ export const eraserTool = defineTool({
       },
       ctx.toast,
     )
+    ctx.scopeToEditContext(tool)
+    return tool
   },
   // Ctrl/Cmd held means crease, read live off each event: a pointer event,
   // or the key itself going down or up under a still pointer.

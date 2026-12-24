@@ -65,6 +65,14 @@ export interface LibraryPlacement {
    *  the paste lands in the same document. Library placements leave it
    *  unset: a library item has no original to link to. */
   origin?: string | null
+  /**
+   * How the item's coordinates are turned against the document's: a
+   * row-major 3×4 affine of which only the linear part is read. A clipboard
+   * copy taken while the drawing axes were turned is expressed in those
+   * axes, and a paste must keep the orientation the content had. Unset for
+   * a Library item: its saved axes ARE how it means to be placed.
+   */
+  orientation?: readonly number[] | null
   displayName: string
   /** Ghost meshes in ITEM coordinates (origin = the item's own origin). */
   ghost: THREE.Group
@@ -143,6 +151,13 @@ export class LibraryPlaceTool implements Tool {
   private _ensureGhost(): THREE.Group {
     if (this.ghostRoot !== null) return this.ghostRoot
     const root = new THREE.Group()
+    const affine = this._affineAt([0, 0, 0])
+    this.placement.ghost.applyMatrix4(new THREE.Matrix4().set(
+      affine[0], affine[1], affine[2], affine[3],
+      affine[4], affine[5], affine[6], affine[7],
+      affine[8], affine[9], affine[10], affine[11],
+      0, 0, 0, 1,
+    ))
     root.add(this.placement.ghost)
     root.add(this._originMarker())
     this.preview.add(root)
@@ -176,6 +191,17 @@ export class LibraryPlaceTool implements Tool {
     return lines
   }
 
+  /** The item→world affine that puts the item's origin at `point`, in the
+   *  item's `orientation`. */
+  private _affineAt(point: V3): Float64Array {
+    const m = this.placement.orientation ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    return new Float64Array([
+      m[0], m[1], m[2], point[0],
+      m[4], m[5], m[6], point[1],
+      m[8], m[9], m[10], point[2],
+    ])
+  }
+
   /** The placement point this event resolves: the inference snap when one
    *  is live (Move parity), else the ground-plane hit, else the last known
    *  point (horizon rays keep the ghost where it was rather than vanishing
@@ -200,11 +226,7 @@ export class LibraryPlaceTool implements Tool {
     if (this.finished) return
     const point = this._resolvePoint(snap, ray)
     if (point === null) return
-    const affine = new Float64Array([
-      1, 0, 0, point[0],
-      0, 1, 0, point[1],
-      0, 0, 1, point[2],
-    ])
+    const affine = this._affineAt(point)
     let result: LibraryInsertResult
     try {
       const linked = this.placement.linkedCommit?.(affine) ?? null
@@ -241,6 +263,13 @@ export class LibraryPlaceTool implements Tool {
       this.escPressed = true
       this.cancel()
     }
+  }
+
+  /** Another document was loaded: what was armed belongs to the previous
+   *  one. Cancels as Escape does, so the app returns to Select. */
+  onDocumentReset(): void {
+    this.escPressed = true
+    this.cancel()
   }
 
   private escPressed = false

@@ -406,25 +406,33 @@ describe('FollowMeTool — a nested placement\'s occurrence reaches the _with tw
     return { scene, tool, onCommit, onToast }
   }
 
-  // A face loop is a CLOSED path, so a twist is refused unless the sweep is
-  // partial: both specs stop short with a typed length.
-  it('a typed twist and a typed stop send the occurrence as the last argument', (ctx) => {
+  // A face loop is a CLOSED path, so it takes no twist, partial sweep or not,
+  // and leaves no retype window. The occurrence rides the plain call.
+  it('a twisted partial sweep of a nested face is blocked, and the plain one sends the occurrence as the last argument', (ctx) => {
     needsTwist(ctx)
     const { scene, tool, onCommit } = setupNested()
     tool.onPointerDown(null, RAY) // the nested face as the path
     typeText(tool, '30°')
     tool.onKey(key('Enter'))
+    expect(tool.statusHint()).toContain('This path is closed') // shown before the click
     tool.onPointerMove(null, RAY) // hover the profile
     typeText(tool, '1')
-    tool.onKey(key('Enter')) // partial sweep of 1
-    const call = (scene.follow_me_around_instance_face_with as ReturnType<typeof vi.fn>).mock.calls[0]
-    expect(call.slice(0, 6)).toEqual([20n, 21n, 99n, 30n, 31n, 1])
-    expect(call[6]).toBeCloseTo(Math.PI / 6, 12)
-    expect(call[9]).toBe(2)
+    tool.onKey(key('Enter')) // partial sweep of 1, twisted
+    expect(scene.follow_me_around_instance_face_with).not.toHaveBeenCalled()
+    expect(scene.follow_me_around_instance_face).not.toHaveBeenCalled()
+    expect(onCommit).not.toHaveBeenCalled()
+
+    tool.onKey(key('Escape')) // clears the twist, keeps the path
+    tool.onPointerMove(null, RAY)
+    typeText(tool, '1')
+    tool.onKey(key('Enter')) // plain partial sweep of 1
+    const call = (scene.follow_me_around_instance_face as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call).toEqual([20n, 21n, 99n, 30n, 31n, 1, 2])
+    expect(scene.follow_me_around_instance_face_with).not.toHaveBeenCalled()
     expect(onCommit).toHaveBeenCalled()
   })
 
-  it('a retype after a partial commit redoes the sweep on the SAME placement', (ctx) => {
+  it('a plain partial commit carries the occurrence, and a twist typed afterwards neither undoes nor sweeps again', (ctx) => {
     needsTwist(ctx)
     const { scene, tool } = setupNested()
     tool.onPointerDown(null, RAY)
@@ -434,9 +442,8 @@ describe('FollowMeTool — a nested placement\'s occurrence reaches the _with tw
     expect((scene.follow_me_around_instance_face as ReturnType<typeof vi.fn>).mock.calls[0][6]).toBe(2)
     typeText(tool, '45°')
     tool.onKey(key('Enter'))
-    const call = (scene.follow_me_around_instance_face_with as ReturnType<typeof vi.fn>).mock.calls[0]
-    expect(call[5]).toBe(1)
-    expect(call[6]).toBeCloseTo(Math.PI / 4, 12)
-    expect(call[9]).toBe(2)
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(scene.follow_me_around_instance_face_with).not.toHaveBeenCalled()
+    expect(scene.follow_me_around_instance_face).toHaveBeenCalledTimes(1)
   })
 })

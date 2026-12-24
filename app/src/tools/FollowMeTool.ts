@@ -204,7 +204,8 @@ import {
 import { isDraftRef, resolveDraft } from './planeUnits'
 import { pickRegionAt, pickFaceAt, regionRing, ringSegments, rayAtProfile, facePickOccurrence } from './profilePick'
 import { pickEdgePath } from './edgePathPick'
-import { seamWalk, nearestOnWalk, subWalkTo, reverseWalk, snapStopToCorner, type SeamWalk } from './followMeDrag'
+import { exceedsDragThreshold } from '../viewport/dragMove'
+import { seamWalk, nearestOnWalk, signedArmLen, subWalkTo, reverseWalk, snapStopToCorner, type SeamWalk } from './followMeDrag'
 
 /**
  * Twist and end scale are a Preview feature (src/preview, `follow-me-twist`).
@@ -364,12 +365,20 @@ interface DraggingStage {
   closed: boolean
   armLen: number
   liveLen: number
+  /** The profile's boundary at the press, to notice an undo that removed or
+   *  moved it under the drag. Empty when it could not be read. */
+  profileRing: Vec3[]
   /** The raw, UNSIGNED forward-walk arc length (`nearestOnWalk(walk, …)`,
    *  always in `[0, walk.total]`) as of the last processed pointer event —
    *  `_advanceDragLen`'s only frame-to-frame memory, letting it recover the
    *  true direction of travel from a wrapped delta. Never itself read
    *  anywhere outside that method; `liveLen` is the value with meaning. */
   lastRawU: number
+  /** The length typed before the press, for a release that is a click. */
+  clickStop: number | undefined
+  /** The sweep options before the press applied a typed one; an abandoned
+   *  drag puts them back. */
+  optsBefore: SweepOpts
 }
 
 type Stage =
@@ -403,7 +412,7 @@ function twistOffer(): string {
 }
 /** The profile stage's warning when a typed option meets a closed path. */
 function closedPathWarning(): string {
-  return t`This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option.`
+  return t`This path is closed, so the sweep can’t take a twist, an end size or stations. Press Esc to clear the option.`
 }
 /** A typed `0%` end size: the grammar drops it, so say why. */
 function endSizeZero(): string {
@@ -552,6 +561,10 @@ function pathMiss(): string {
  */
 const MIN_PARTIAL_SWEEP_LEN = 1e-3
 
+/** A picked path or profile that shifted by no more than this (the kernel's
+ *  `tol::MAKING`) has not moved. */
+const ANCHOR_MOVED = 1e-5
+
 /** The mean of a flat `[x,y,z,x,y,z,…]` point array (a region/face boundary
  *  loop) — the same "profile centroid" the kernel's own seam choice uses
  *  (`profile_centroid`, ops.rs), reused here as the closed-path seam
@@ -567,6 +580,41 @@ function _centroidOfFlat(flat: ArrayLike<number>): Vec3 {
     cz += flat[i + 2]
   }
   return [cx / n, cy / n, cz / n]
+}
+
+/** Whether geometry read at a pick still reads the same. Nothing read at the
+ *  pick proves nothing, so it counts as unchanged. */
+function samePoints(before: readonly number[], now: readonly number[]): boolean {
+  if (before.length === 0) return true
+  if (before.length === now.length && before.every((v, i) => Math.abs(v - now[i]) <= ANCHOR_MOVED)) return true
+  // An undo can re-cut one outline into more or fewer segments without moving
+  // it: same length, and each one's corners on the other.
+  return Math.abs(_lengthOf(before) - _lengthOf(now)) <= ANCHOR_MOVED && _liesOn(before, now) && _liesOn(now, before)
+}
+
+/** Total length of flat `[ax,ay,az,bx,by,bz,…]` segments. */
+function _lengthOf(segs: readonly number[]): number {
+  let total = 0
+  for (let i = 0; i + 5 < segs.length; i += 6) {
+    total += Math.hypot(segs[i + 3] - segs[i], segs[i + 4] - segs[i + 1], segs[i + 5] - segs[i + 2])
+  }
+  return total
+}
+
+/** Whether every end of `segs` is on one of `others`. */
+function _liesOn(segs: readonly number[], others: readonly number[]): boolean {
+  for (let i = 0; i + 2 < segs.length; i += 3) {
+    let found = false
+    for (let j = 0; j + 5 < others.length && !found; j += 6) {
+      const d = [0, 1, 2].map((k) => others[j + 3 + k] - others[j + k])
+      const p = [0, 1, 2].map((k) => segs[i + k] - others[j + k])
+      const l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+      const s = l2 > 0 ? Math.max(0, Math.min(1, (p[0] * d[0] + p[1] * d[1] + p[2] * d[2]) / l2)) : 0
+      found = Math.hypot(p[0] - d[0] * s, p[1] - d[1] * s, p[2] - d[2] * s) <= ANCHOR_MOVED
+    }
+    if (!found) return false
+  }
+  return true
 }
 
 export class FollowMeTool implements Tool {
@@ -595,6 +643,9 @@ export class FollowMeTool implements Tool {
   /** The picked-path highlight (persists from pick until commit/cancel). A
    *  fat line (`makeFatSegments`) — see `PATH_HOVER_COLORS`. */
   private pathHighlight: LineSegments2 | null = null
+  /** The picked path's segments at the pick, to notice an undo that removed or
+   *  moved it. Empty when they could not be read. */
+  private pathAnchor: number[] = []
   /** The pre-click hover preview of the target under the cursor. */
   private hoverHighlight: LineSegments2 | null = null
   /** The verdict badge on the hovered profile region (screen-constant, so it
@@ -632,9 +683,17 @@ export class FollowMeTool implements Tool {
    *  thing (it is not offered as a profile; the click says the same). */
   private hoverLockedHint: string | null = null
 
+  /** The pointer on screen, where the drag's press was, and whether it has
+   *  since traveled far enough to be a drag. Null without screen positions. */
+  private screen: [number, number] | null = null
+  private pressScreen: [number, number] | null = null
+  private draggedOnScreen = false
+
   /** VCB buffer — raw string being typed by the user, live at the profile
    *  stage and while dragging (see `capturesKey`). */
   private typed: string = ''
+  /** The box shows `typed` in red because Enter found no profile to sweep. */
+  private typedUnused = false
   /** The "swept so far" overlay during a drag — a brighter sub-segment of the
    *  path highlight, from the seam up to the live drag point. */
   private dragHighlight: LineSegments2 | null = null
@@ -765,11 +824,12 @@ export class FollowMeTool implements Tool {
     const base = this._stageHint()
     const opts = sweepOptsText(this.opts)
     if (opts !== '') {
-      // Said now, not after the click: a full sweep around a closed path
-      // cannot twist or end smaller.
-      const warn =
-        this.stage.kind === 'pick-profile' && this._pathIsClosed(this.stage.path) ? ` ${closedPathWarning()}` : ''
-      return `${base} (${opts})${warn}`
+      if (!this._optionsBlocked()) return `${base} (${opts})`
+      // Said now, not after the click. The stage copy invites a click that
+      // would be refused, so only a placement refusal is kept beside it.
+      return this.stage.kind === 'pick-profile' && this.profileVerdict?.kind === 'refused'
+        ? `${base} (${opts}) ${closedPathWarning()}`
+        : `(${opts}) ${closedPathWarning()}`
     }
     // Typed options are otherwise invisible: name them at the profile stage
     // (spelled `deg`, which every keyboard can type).
@@ -863,7 +923,9 @@ export class FollowMeTool implements Tool {
       // referenced from OUTSIDE its own context (read-only, no merge entry
       // point there).
       (this.stage.path.instance === undefined ||
-        (this._activeInstance !== null && this.stage.path.instance === this._activeInstance))
+        (this._activeInstance !== null && this.stage.path.instance === this._activeInstance)) &&
+      // A locked solid can be followed but not merged into.
+      lockHintForPick(this.wasmScene, this.stage.path.objectHandle, this.stage.path.instance, { shape: true }) === null
     ) {
       return ` ${t`Ctrl/Cmd-click to merge with the solid.`}`
     }
@@ -944,6 +1006,17 @@ export class FollowMeTool implements Tool {
     }
   }
 
+  /** A plugin hold blanks the measurement box: the text it showed goes too,
+   *  so a later key cannot extend a value no one can see. The resize window
+   *  stays as it was. */
+  dropIdleEntry(): void {
+    if (this.stage.kind !== 'pick-path') return
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- key name, not copy
+    if (this._endedText !== '') while (this.retype.endedKey('Backspace') !== null) { /* drain */ }
+    this.typed = ''
+    this._endedText = ''
+  }
+
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
@@ -1014,9 +1087,9 @@ export class FollowMeTool implements Tool {
     }
     // pick-profile, nothing typed yet: only what can START a fresh entry —
     // the non-letter subset of isLengthInputKey (digits, sign, decimal
-    // point, feet/inch/fraction marks, space, Backspace) — never a bare
-    // unit-suffix letter, which is indistinguishable from its shortcut here.
-    return key === 'Backspace' || /^[0-9.\-'"/ ]$/.test(key)
+    // point, feet/inch/fraction marks, Backspace) — never a bare unit-suffix
+    // letter or Space, which are indistinguishable from their shortcuts here.
+    return key === 'Backspace' || /^[0-9.\-'"/]$/.test(key)
   }
 
   /** The single editing-context channel (component-edit-parity.md phase A1;
@@ -1130,6 +1203,11 @@ export class FollowMeTool implements Tool {
     // would THIS profile be accepted as a start?
     if (this.stage.kind === 'pick-profile') {
       this._hoverProfile(ray)
+      // The entry Enter could not use has a profile now.
+      if (this.typedUnused && (this.hoveredRegion !== null || this.hoveredProfileFace !== null)) {
+        this.typedUnused = false
+        if (this.typed !== '') this._reportTyped()
+      }
       return
     }
     // Path stage: show the sweep target — the face-loop or edge-chain under
@@ -1249,11 +1327,28 @@ export class FollowMeTool implements Tool {
         this._notifyMiss(this._ineligibleFaceHint(instance, true))
         return
       }
-      this._commitFaceProfile(object, face, this.stage.path, this.stage.pathSource)
+      this._applyPendingOption(this.stage.path)
+      const length = this._clickLength()
+      this._commitFaceProfile(object, face, this.stage.path, this.stage.pathSource, length, length !== undefined)
       return
     }
     const { sketchHandle, regionHandle } = regionHit
-    this._armOrCommit(this.stage.path, this.stage.pathSource, sketchHandle, regionHandle, ray)
+    const optsBefore = this.opts
+    this._applyPendingOption(this.stage.path)
+    this._armOrCommit(this.stage.path, this.stage.pathSource, sketchHandle, regionHandle, ray, optsBefore)
+  }
+
+  /** The partial-sweep length in the box, which a profile click commits as
+   *  Enter does. */
+  private _clickLength(): number | undefined {
+    if (parseToken(this.typed.trim()) !== null) return undefined
+    const meters = parseLengthToMeters(this.typed)
+    return meters === null || Math.abs(meters) < 1e-6 ? undefined : Math.abs(meters)
+  }
+
+  onPointerScreenMove(xPx: number, yPx: number): void {
+    this.screen = [xPx, yPx]
+    if (this.pressScreen !== null && exceedsDragThreshold(...this.pressScreen, xPx, yPx)) this.draggedOnScreen = true
   }
 
   /**
@@ -1269,7 +1364,7 @@ export class FollowMeTool implements Tool {
    */
   onPointerUp(_snap: Snap | null, ray: Ray): void {
     if (this.stage.kind !== 'dragging') return
-    const { path, pathSource, sketchHandle, regionHandle, pickRay, walk, armLen } = this.stage
+    const { path, pathSource, sketchHandle, regionHandle, pickRay, walk, armLen, clickStop } = this.stage
     const { arcLen: rawU } = nearestOnWalk(walk, ray.origin, ray.direction)
     // Same signed accumulator as every `onPointerMove` frame (K2) — the
     // release is just one more sample of the same drag history, not a
@@ -1278,12 +1373,19 @@ export class FollowMeTool implements Tool {
     // see `_clampedDragLen`'s doc for why the STORED accumulator must stay
     // unclamped while only the value sent onward is bounded.
     const signedLen = this._clampedDragLen(this._advanceDragLen(rawU))
-    const stopLen = Math.abs(signedLen - armLen) < MIN_PARTIAL_SWEEP_LEN ? undefined : signedLen
+    // A release within the click distance of its press is a click, however far
+    // along the path the tremble reads (behind a closed path's seam, a stub).
+    const still = this.pressScreen !== null && !this.draggedOnScreen
+    const draggedLen = still || Math.abs(signedLen - armLen) < MIN_PARTIAL_SWEEP_LEN ? undefined : signedLen
+    // A click carrying a typed length commits that length, and is judged at it.
+    const typedClick = draggedLen === undefined && clickStop !== undefined
+    const stopLen = draggedLen ?? clickStop
     if (this._releaseOnRed(sketchHandle, this.stage.ring, stopLen, walk.total, path, pathSource, pickRay)) return
+    this._applyPendingOption(path)
     // The Viewport reads the real release event's Ctrl/Cmd state into
     // `_mergeModifier` immediately before calling this (see its doc) — a
     // fresh, commit-time read, not whatever was held at the arming press.
-    this._commit(path, sketchHandle, regionHandle, pickRay, stopLen, this._mergeModifier)
+    this._commit(path, sketchHandle, regionHandle, pickRay, stopLen, this._mergeModifier, typedClick)
   }
 
   /**
@@ -1294,7 +1396,8 @@ export class FollowMeTool implements Tool {
    * builds). `corner-overhang` is not gated: its verdict does not yet agree
    * with the kernel on every placement. Nothing is committed, no toast shows,
    * and the tool goes back to the profile stage with the red outline and its
-   * reason restored. Typed lengths never come through here. Returns true when
+   * reason restored. A typed length comes through here only from a click
+   * that commits it. Returns true when
    * the release was swallowed.
    */
   private _releaseOnRed(
@@ -1321,6 +1424,60 @@ export class FollowMeTool implements Tool {
     return true
   }
 
+  /** The browser took the pointer away (palm rejection, a system gesture), so
+   *  no release will come: drop the drag, as Escape does. */
+  onPointerCancel(): void {
+    if (this.stage.kind === 'dragging') this._abandonDrag()
+  }
+
+  /** Back from a drag to the PROFILE stage (not the path stage): the path is
+   *  still picked and highlighted, only the drag is abandoned. */
+  private _abandonDrag(): void {
+    if (this.stage.kind !== 'dragging') return
+    const { path, pathSource, optsBefore } = this.stage
+    this.stage = { kind: 'pick-profile', path, pathSource }
+    this.opts = optsBefore
+    this.typed = ''
+    this._clearDragPreview()
+    this.onMeasurementCb('')
+  }
+
+  /** Another document replaced this one: every held handle now names nothing,
+   *  or something else. */
+  onDocumentReset(): void {
+    this.note = ''
+    this.cancel()
+  }
+
+  /** Undo/redo: the gesture ends only when what it is anchored to is gone or
+   *  has moved. A lost path ends it; a lost profile only ends its drag. */
+  onHistoryChanged(): void {
+    this.note = ''
+    if (this.stage.kind === 'pick-path') {
+      this._clearHover()
+      return
+    }
+    const { path } = this.stage
+    if (!samePoints(this.pathAnchor, this._targetHighlight(path).points)) {
+      this.cancel()
+      return
+    }
+    if (this.stage.kind === 'dragging') {
+      const { sketchHandle, regionHandle, profileRing } = this.stage
+      const ring = regionRing(this.wasmScene, sketchHandle, regionHandle)
+      if (samePoints(ringSegments(profileRing), ringSegments(ring))) return
+      this._abandonDrag()
+    }
+    // What was under the cursor may be gone too, and Enter commits to it.
+    this.profileHoverKey = null
+    this.profileVerdict = null
+    this.hoveredRegion = null
+    this.hoveredProfileFace = null
+    this.hoverLockedHint = null
+    this._clearHover()
+    if (this.lastMoveRay !== null) this._hoverProfile(this.lastMoveRay)
+  }
+
   /**
    * Arm the drag-to-partial-sweep gesture (E4): build the seam walk for this
    * profile region and enter `dragging`. When a walk can't be built — the
@@ -1336,25 +1493,33 @@ export class FollowMeTool implements Tool {
     sketchHandle: bigint,
     regionHandle: bigint,
     ray: Ray,
+    optsBefore: SweepOpts,
   ): void {
+    const clickStop = this._clickLength()
     const walk = this._buildWalk(sketchHandle, regionHandle)
     if (walk === null) {
       // No drag preview possible — commit outright, exactly as a plain click
       // would. `_mergeModifier` was just set by the Viewport from this same
       // press event (see its doc), so this is still a live, commit-time read.
       if (
+        clickStop === undefined &&
         this._releaseOnRed(sketchHandle, this._profileRing(sketchHandle, regionHandle), undefined, null, path, pathSource, ray)
       ) {
         return
       }
-      this._commit(path, sketchHandle, regionHandle, ray, undefined, this._mergeModifier)
+      this._commit(path, sketchHandle, regionHandle, ray, clickStop, this._mergeModifier, clickStop !== undefined)
       return
     }
     const { arcLen } = nearestOnWalk(walk, ray.origin, ray.direction)
     const closed = this.pathPoly?.closed ?? false
+    const armLen = closed ? signedArmLen(walk, arcLen) : arcLen
     this.typed = ''
+    this.pressScreen = this.screen
+    this.draggedOnScreen = false
     this.stage = {
       kind: 'dragging',
+      clickStop,
+      optsBefore,
       path,
       pathSource,
       sketchHandle,
@@ -1364,16 +1529,19 @@ export class FollowMeTool implements Tool {
       ring: this._profileRing(sketchHandle, regionHandle),
       reverse: closed ? reverseWalk(walk) : null,
       closed,
-      armLen: arcLen,
-      liveLen: arcLen,
+      armLen,
+      liveLen: armLen,
+      profileRing: regionRing(this.wasmScene, sketchHandle, regionHandle),
       lastRawU: arcLen,
     }
     // The profile-region verdict outline/badge is retired the moment the
     // gesture starts — the picked-path highlight (undisturbed) and the new
-    // drag overlay are the only cues from here.
+    // drag overlay are the only cues from here. The key goes too, so the
+    // verdict is drawn again if the gesture ends back at the profile stage.
     this._clearHover()
-    this._drawDragPreview(arcLen)
-    this._reportDragMeasurement(arcLen)
+    this.profileHoverKey = null
+    this._drawDragPreview(armLen)
+    this._reportDragMeasurement(armLen)
   }
 
   /** The active instance's pose, or null outside one (or unreadable). */
@@ -1496,14 +1664,7 @@ export class FollowMeTool implements Tool {
         return
       }
       if (this.stage.kind === 'dragging') {
-        // Cancels back to the PROFILE stage (not the path stage) — the path
-        // is still picked and highlighted; only the in-progress drag is
-        // abandoned.
-        const { path, pathSource } = this.stage
-        this.stage = { kind: 'pick-profile', path, pathSource }
-        this.typed = ''
-        this._clearDragPreview()
-        this.onMeasurementCb('')
+        this._abandonDrag()
         return
       }
       if (this.stage.kind === 'pick-profile' && (this.typed !== '' || !isDefaultSweepOpts(this.opts))) {
@@ -1599,14 +1760,46 @@ export class FollowMeTool implements Tool {
           stopLen,
           merge,
         )
+      } else if (this.hoveredProfileFace !== null) {
+        const { objectHandle, faceHandle } = this.hoveredProfileFace
+        this._commitFaceProfile(objectHandle, faceHandle, this.stage.path, this.stage.pathSource, stopLen)
+      } else {
+        this.typedUnused = true
+        this._reportTyped()
       }
       return
     }
 
+    // Space with nothing typed is the host's (back to Select), not an entry.
+    if (ev.key === ' ' && this.typed === '' && this.stage.kind === 'pick-profile') return
     if (isEntryKey(this.typed, ev.key, isInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(typedLengthReadout(this.typed))
+      this.typedUnused = false
+      this._reportTyped()
     }
+  }
+
+  /** Show the typed entry, in red when it cannot be used as things stand. */
+  private _reportTyped(): void {
+    let reason: string | null = null
+    if (this.stage.kind !== 'pick-path') {
+      if (this.typedUnused) {
+        reason = this.hoverLockedHint ?? t`Point at the profile to sweep, then press Enter.`
+      } else if (this._pathIsClosed(this.stage.path) && parseToken(this.typed.trim()) !== null) {
+        reason = closedPathWarning()
+      }
+    }
+    const text = typedLengthReadout(this.typed)
+    if (reason === null) this.onMeasurementCb(text)
+    else this.onMeasurementCb(text, { blocked: { code: 'TypedValueUnused', reason } })
+  }
+
+  /** A twist, end size or station count still in the box when the sweep is
+   *  committed counts as entered. A closed path takes none: the box already
+   *  shows it in red, and the plain sweep goes ahead. */
+  private _applyPendingOption(path: PathTarget): void {
+    const token = parseToken(this.typed.trim())
+    if (token !== null && !this._pathIsClosed(path)) this.opts = this._withToken(this.opts, token)
   }
 
   /** `opts` with one typed token applied. */
@@ -1704,6 +1897,7 @@ export class FollowMeTool implements Tool {
     this.retype.close()
     this.hoveredRegion = null
     this.hoveredProfileFace = null
+    this.hoverLockedHint = null
     // Route every live overlay through its own proper disposal FIRST — a fat
     // line (`LineSegments2`) needs `disposeFatSegments` to drop its material
     // from the resolution registry (`fatLine.ts`), which the generic
@@ -1829,6 +2023,9 @@ export class FollowMeTool implements Tool {
     pickRay: Ray,
     stopLen?: number,
     merge = false,
+    /** `stopLen` was typed and committed by a click: refused, the click
+     *  sweeps the whole path, as it did with nothing typed. */
+    fromClick = false,
   ): void {
     const fallback: Stage =
       this.stage.kind === 'dragging' || this.stage.kind === 'pick-profile'
@@ -1855,7 +2052,7 @@ export class FollowMeTool implements Tool {
       this.noteRay = this.lastMoveRay
     }
     try {
-      this._guardClosedPath(path, stopLen, opts)
+      this._guardClosedPath(path, opts)
       const objectId = this._invokeFollowMe(path, sketchHandle, regionHandle, stopLen, merge, opts)
       this._finishCommit(objectId, { invoke: (o) => replay(o, merge), opts })
       sayCorner()
@@ -1906,13 +2103,15 @@ export class FollowMeTool implements Tool {
         } catch (fallbackErr) {
           // The separate-birth sweep failed too — ITS refusal is what the
           // user needs to hear now, the merge's is superseded.
-          this._refuseCommit(path, fallback, fallbackErr, stopLen)
+          if (fromClick) this._commit(path, sketchHandle, regionHandle, pickRay, undefined, merge)
+          else this._refuseCommit(path, fallback, fallbackErr, stopLen)
           return
         }
       }
       // Typed refusal: keep the picked path so the user can adjust the
       // profile and click (or drag/type) again.
-      this._refuseCommit(path, fallback, err, stopLen)
+      if (fromClick) this._commit(path, sketchHandle, regionHandle, pickRay, undefined, merge)
+      else this._refuseCommit(path, fallback, err, stopLen)
     }
   }
 
@@ -1950,13 +2149,15 @@ export class FollowMeTool implements Tool {
    *  `pick-path`, clear every live overlay, and fire the caller's commit
    *  callback. */
   private _finishCommit(objectId: bigint, redo?: RetypeSpec): void {
+    const closed = this.stage.kind !== 'pick-path' && this._pathIsClosed(this.stage.path)
     this.stage = { kind: 'pick-path' }
     this.missNotified = false
     this.typed = ''
     this.opts = { ...DEFAULT_SWEEP_OPTS }
     // The options reset for the next gesture, but the sweep just made stays
-    // retypeable: a twist or end size typed now redoes it.
-    if (TWIST && redo !== undefined && typeof this.wasmScene.history_generation === 'function') {
+    // retypeable: a twist or end size typed now redoes it. Not around a closed
+    // path, which takes none of them.
+    if (TWIST && !closed && redo !== undefined && typeof this.wasmScene.history_generation === 'function') {
       // Arming is part of the commit, not a foreign write (D36).
       this.retype.ownWrite(() => this.retype.arm(redo))
     } else {
@@ -2136,14 +2337,19 @@ export class FollowMeTool implements Tool {
     return path.kind === 'face' || (this.pathPoly?.closed ?? false)
   }
 
+  /** Whether the options set so far would refuse any sweep of the path. */
+  private _optionsBlocked(): boolean {
+    return this.stage.kind !== 'pick-path' && !isDefaultSweepOpts(this.opts) && this._pathIsClosed(this.stage.path)
+  }
+
   /**
-   * A twist or end size cannot close a loop's seam: a face-loop path (or a
-   * closed drawn chain) swept in full refuses `TwistNeedsOpenPath`. Say so
-   * before calling rather than after, with the same copy the kernel's
-   * refusal gets. A partial sweep (`stopLen`) opens the loop, so it passes.
+   * A twist, end size or station count needs an open path: the kernel refuses
+   * them on a face loop or a closed drawn chain (`TwistNeedsOpenPath`), for a
+   * partial sweep too. Say so before calling rather than after, with the same
+   * copy the kernel's refusal gets.
    */
-  private _guardClosedPath(path: PathTarget, stopLen: number | undefined, opts: SweepOpts): void {
-    if (isDefaultSweepOpts(opts) || stopLen !== undefined) return
+  private _guardClosedPath(path: PathTarget, opts: SweepOpts): void {
+    if (isDefaultSweepOpts(opts)) return
     if (this._pathIsClosed(path)) throw new Error('TwistNeedsOpenPath: twist and end size need an open path')
   }
 
@@ -2162,16 +2368,18 @@ export class FollowMeTool implements Tool {
     path: PathTarget,
     pathSource: PathSource,
     stopLen?: number,
+    fromClick = false,
   ): void {
     const fallback: Stage = { kind: 'pick-profile', path, pathSource }
     const opts = { ...this.opts }
     const invoke = (o: SweepOpts): bigint =>
       this._invokeFaceProfile(profileObject, profileFace, path, stopLen, o)
     try {
-      this._guardClosedPath(path, stopLen, opts)
+      this._guardClosedPath(path, opts)
       this._finishCommit(invoke(opts), { invoke, opts })
     } catch (err) {
-      this._refuseCommit(path, fallback, err, stopLen)
+      if (fromClick) this._commitFaceProfile(profileObject, profileFace, path, pathSource)
+      else this._refuseCommit(path, fallback, err, stopLen)
     }
   }
 
@@ -2317,17 +2525,18 @@ export class FollowMeTool implements Tool {
     this._clearHover()
     this._resolvePathGeometry(path)
     const { points } = this._targetHighlight(path)
+    this.pathAnchor = points
     if (points.length === 0) return
     this.pathHighlight = this._buildLines(points, pathHoverColors().path, 996)
     this.preview.add(this.pathHighlight)
   }
 
   /** Show the pre-click hover preview of the target under the cursor. */
-  private _showHover(key: string, points: number[]): void {
+  private _showHover(key: string, points: number[], color = pathHoverColors().hover): void {
     if (key === this.hoverKey) return // same target — nothing to rebuild
     this._clearHover()
     if (points.length === 0) return
-    this.hoverHighlight = this._buildLines(points, pathHoverColors().hover, 995)
+    this.hoverHighlight = this._buildLines(points, color, 995)
     this.preview.add(this.hoverHighlight)
     this.hoverKey = key
   }
@@ -2369,10 +2578,14 @@ export class FollowMeTool implements Tool {
     }
     // A sketch region wins over any face fallback — clear its hover state.
     this.hoveredProfileFace = null
+    this.hoverLockedHint = null
     // Kept live even when the region is unchanged (below), so a typed
     // Enter can commit against it at any moment (E4).
     this.hoveredRegion = { sketchHandle, regionHandle, pickRay: ray }
-    const key = `region:${sketchHandle}:${regionHandle}`
+    // The options are part of the key: setting or clearing one can block or
+    // unblock the profile already under the cursor.
+    const optionsBlocked = this._optionsBlocked()
+    const key = `region:${sketchHandle}:${regionHandle}:${optionsBlocked}`
     if (key === this.profileHoverKey) return // same region — verdict still current
     this.profileHoverKey = key
 
@@ -2390,6 +2603,7 @@ export class FollowMeTool implements Tool {
     const verdictColors = cueColors()
     const hoverTint = pathHoverColors().hover
     const badgeColor = (): number => {
+      if (optionsBlocked) return verdictColors.blocked
       switch (this.profileVerdict?.kind) {
         case 'refused': return verdictColors.blocked
         case 'ok': return verdictColors.ok
@@ -2412,12 +2626,12 @@ export class FollowMeTool implements Tool {
     // where the sweep would actually start from, which is the thing being
     // judged. For a strongly concave profile that point can fall outside the
     // outline — the same caveat the kernel's own seam choice carries.
-    if (this.profileVerdict.kind !== 'unknown' && ring.length > 0) {
+    if ((optionsBlocked || this.profileVerdict.kind !== 'unknown') && ring.length > 0) {
       const centroid = _centroidOfFlat(ring.flat())
       this.hoverMarker = this._makeMarker(
         centroid,
         badgeColor(),
-        this.profileVerdict.kind === 'refused' ? 'cross' : 'ring',
+        optionsBlocked || this.profileVerdict.kind === 'refused' ? 'cross' : 'ring',
         VERDICT_BADGE_PX,
       )
       this.preview.add(this.hoverMarker)
@@ -2482,7 +2696,8 @@ export class FollowMeTool implements Tool {
       return
     }
     this.hoveredProfileFace = { objectHandle: object, faceHandle: face }
-    const key = `profile-face:${object}:${face}`
+    const optionsBlocked = this._optionsBlocked()
+    const key = `profile-face:${object}:${face}:${optionsBlocked}`
     if (key === this.hoverKey) return // same face — nothing to rebuild
     let points: number[] = []
     try {
@@ -2501,7 +2716,7 @@ export class FollowMeTool implements Tool {
     } catch {
       points = []
     }
-    this._showHover(key, points)
+    this._showHover(key, points, optionsBlocked ? cueColors().blocked : undefined)
   }
 
   /** The start verdict for a profile region living in `profileSketch`. The
@@ -2653,6 +2868,7 @@ export class FollowMeTool implements Tool {
     this._dispose(this.pathHighlight)
     this.pathHighlight = null
     this.pathPoly = null
+    this.pathAnchor = []
     this.profileHoverKey = null
     this.profileVerdict = null
   }
@@ -2723,7 +2939,7 @@ export class FollowMeTool implements Tool {
    *  own short word prefix, not a sign the readout expects to be parsed. */
   private _reportDragMeasurement(signedLen: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(typedLengthReadout(this.typed))
+      this._reportTyped()
       return
     }
     const tag = signedLen < 0 ? 'reverse ' : ''

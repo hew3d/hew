@@ -42,7 +42,7 @@
  */
 
 import * as THREE from 'three'
-import type { ClickAcquire, Tool, Snap, StrokeSample, StrokeSolid } from './types'
+import type { ClickAcquire, Tool, Snap, StrokeSample, StrokeSolid, EditContext } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { isNodeItem, selKey, type NodeRef, type SelItem } from '../panels/treeModel'
@@ -55,7 +55,7 @@ import { cueColors, pathHoverColors } from './FollowMeTool'
 import { geometryOf, type PlaneUnitsScene } from './planeUnits'
 import { takeTouched, type TouchedIds } from './offsetShared'
 import { inHistoryBracket } from './transformSelection'
-import { lockHintFor } from '../lock/lockModel'
+import { deleteBlocked, gateSelection, isLockableKind, lockHintFor, lockedMessage } from '../lock/lockModel'
 import { leaveBehind } from '../lock/lockGate'
 
 export type OnToast = (message: string, code?: string) => void
@@ -98,12 +98,13 @@ export function strokeErases(item: SelItem, viaEdge: boolean): boolean {
 
 /** The solid whose outline a stroke crossed between two consecutive
  *  samples over solids `a` and `b` (either null off every solid), or null
- *  when both are over the same one. The outline is the nearer one's: the
+ *  when both are over the same one (two parts of one group or instance are
+ *  one selectable solid). The outline is the nearer one's: the
  *  farther solid is the one seen past it. */
 export function outlineCrossed(a: StrokeSolid | null, b: StrokeSolid | null): StrokeSolid | null {
   if (a === null) return b
   if (b === null) return a
-  if (a.key === b.key) return null
+  if (a.key === b.key || (a.item !== null && b.item !== null && selKey(a.item) === selKey(b.item))) return null
   return a.depth <= b.depth ? a : b
 }
 
@@ -113,6 +114,9 @@ export interface EraserHost {
   clickAt(xPx: number, yPx: number): SelItem | null
   /** One sample of a stroke at canvas pixel (`xPx`, `yPx`). */
   sampleAt(xPx: number, yPx: number): StrokeSample
+  /** The snap a pointer at canvas pixel (`xPx`, `yPx`) would get: the crease
+   *  half's samples between two pointer events. */
+  snapAt?(xPx: number, yPx: number): { snap: Snap | null; ray: Ray } | null
   /** The selectable thing under the snap, as the Select tool would pick it
    *  (the crease half's fall-through for drawn lines). */
   resolveRef(snap: Snap | null, ray: Ray): NodeRef | null
@@ -136,7 +140,8 @@ const SEAM = 2
 export const CLICK_SLOP_PX = 4
 
 /** Stroke sampling step between two pointer events, in CSS pixels: under
- *  the guide and annotation pick radius, so a crossed one is never skipped. */
+ *  the guide and annotation pick radius, so a crossed one is not skipped
+ *  unless the move is long enough to reach `MAX_SAMPLES_PER_EVENT`. */
 export const SAMPLE_STEP_PX = 4
 
 /** The most samples one pointer event runs, each a full Select pick: a
@@ -147,14 +152,16 @@ export const MAX_SAMPLES_PER_EVENT = 64
 export type EraserTarget =
   | { kind: 'erase'; key: string; item: SelItem }
   | { kind: 'drawn'; key: string; ref: NodeRef }
-  | { kind: 'solid'; key: string; object: bigint; edges: bigint[] }
-  | { kind: 'seam'; key: string; object: bigint; edges: bigint[] }
+  | { kind: 'solid'; key: string; object: bigint; edges: bigint[]; instance?: bigint }
+  | { kind: 'seam'; key: string; object: bigint; edges: bigint[]; instance?: bigint }
   | { kind: 'component'; key: string }
 
 export class EraserTool implements Tool {
   readonly name = 'Eraser'
 
   private crease = false
+  /** The placement being edited, whose members' edges are creased directly. */
+  private editingInstance: bigint | null = null
   private target: EraserTarget | null = null
   private pressed = false
   private pressPx: [number, number] | null = null
@@ -182,6 +189,10 @@ export class EraserTool implements Tool {
   ) {
     this.hoverLine = new LineSlot(preview, 995)
     this.collectLine = new LineSlot(preview, 996)
+  }
+
+  setEditContext(ctx: EditContext): void {
+    this.editingInstance = ctx.kind === 'instance' ? ctx.id : null
   }
 
   /** The crease modifier (Ctrl, or Cmd on a Mac), read live from each
@@ -281,13 +292,16 @@ export class EraserTool implements Tool {
     const edgeElement = own !== null ? own.element : yielded?.yieldedElement
     const edgeInstance = own !== null ? own.instance : yielded?.yieldedInstance
     if (edgeObject !== undefined && edgeElement !== undefined) {
-      if (edgeInstance !== undefined) return { kind: 'component', key: `i:${edgeInstance}` }
+      if (edgeInstance !== undefined && edgeInstance !== this.editingInstance) {
+        return { kind: 'component', key: `i:${edgeInstance}` }
+      }
+      const instance = edgeInstance
       const object = edgeObject
       const edge = edgeElement
       const smooth = this.wasmScene.edge_smoothness(object, edge)
-      if (smooth === SEAM) return { kind: 'seam', key: `m:${object}:${edge}`, object, edges: [edge] }
+      if (smooth === SEAM) return { kind: 'seam', key: `m:${object}:${edge}`, object, edges: [edge], instance }
       if (smooth === TANGENT) {
-        return { kind: 'solid', key: `s:${object}:${edge}`, object, edges: [edge] }
+        return { kind: 'solid', key: `s:${object}:${edge}`, object, edges: [edge], instance }
       }
       if (smooth === HARD) {
         // The whole logical edge, walked along a tangent chain: the base
@@ -301,7 +315,7 @@ export class EraserTool implements Tool {
         }
         if (group.length > 0) {
           const key = `s:${object}:${group.map(String).sort().join('.')}`
-          return { kind: 'solid', key, object, edges: group }
+          return { kind: 'solid', key, object, edges: group, instance }
         }
         // A hard edge that bends nowhere is a drawn line on a face: fall through.
       }
@@ -356,12 +370,13 @@ export class EraserTool implements Tool {
     return t.kind === (this.pressMode === 'crease' ? 'solid' : 'erase')
   }
 
-  /** Add `t` to the drag's list, once. An erase also selects it. */
+  /** Add `t` to the drag's list, once. An erase also selects it, unless the
+   *  release will leave it behind: it stays listed, so the release says so. */
   private collect(t: EraserTarget | null): void {
     if (t === null || !this.collects(t) || this.collected.has(t.key)) return
     this.collected.set(t.key, t)
-    if (t.kind === 'erase') this.host.select(t.item)
-    else this._drawCollected()
+    if (t.kind !== 'erase') this._drawCollected()
+    else if (!isNodeItem(t.item) || !deleteBlocked(this.wasmScene, t.item, { descendants: true })) this.host.select(t.item)
   }
 
   /** The line work of a crease target, as flat segment endpoints. */
@@ -370,7 +385,9 @@ export class EraserTool implements Tool {
     if (t.kind === 'solid' || t.kind === 'seam') {
       const out: number[] = []
       for (const e of t.edges) {
-        const p = this.wasmScene.edge_endpoints(t.object, e)
+        const p = t.instance === undefined
+          ? this.wasmScene.edge_endpoints(t.object, e)
+          : this.wasmScene.edge_endpoints_in_instance(t.instance, t.object, e)
         if (p !== undefined && p.length >= 6) out.push(p[0], p[1], p[2], p[3], p[4], p[5])
       }
       return out
@@ -384,6 +401,12 @@ export class EraserTool implements Tool {
   hoverHint(): string | null {
     const t_ = this.target
     if (t_ === null || this.pressed) return null
+    // An erase of a whole item answers by the rule the click runs, so a
+    // group holding something locked says so and a deletable item does not.
+    if (t_.kind === 'erase' && isNodeItem(t_.item) && isLockableKind(t_.item.kind)) {
+      const outcome = gateSelection(this.wasmScene, [t_.item], { descendants: true, deleting: true })
+      return outcome.kind === 'refused' ? lockedMessage(outcome.block) : null
+    }
     const node: NodeRef | null =
       t_.kind === 'erase'
         ? (isNodeItem(t_.item) ? t_.item : null)
@@ -429,17 +452,42 @@ export class EraserTool implements Tool {
           this.samplePx = this.pressPx
           this.target = this._sampleAt(this.pressPx[0], this.pressPx[1], true)
         } else {
+          this.samplePx = this.pressPx
           this.collect(this.target)
           this._noteSeamInDrag(this.target)
         }
       }
     }
-    if (!this.erasing) return
+    if (!this.erasing) {
+      if (this.pressed && this.dragging) this._creaseSampleTo(x, y)
+      return
+    }
     if (this.pressed && this.dragging) {
       this._sampleTo(x, y)
       return
     }
     if (!this.pressed) this.target = this.clickTargetAt(x, y)
+  }
+
+  /** `_sampleTo` for a crease drag: take every edge between the last sampled
+   *  pixel and (`x`, `y`), so a fast move skips none. */
+  private _creaseSampleTo(x: number, y: number): void {
+    const [fx, fy] = this.samplePx ?? [x, y]
+    const steps = Math.min(MAX_SAMPLES_PER_EVENT, Math.max(1, Math.ceil(Math.hypot(x - fx, y - fy) / SAMPLE_STEP_PX)))
+    for (let i = 1; i <= steps; i++) {
+      const f = i / steps
+      const at = this.host.snapAt?.(fx + (x - fx) * f, fy + (y - fy) * f)
+      if (at === undefined || at === null) continue
+      let t: EraserTarget | null
+      try {
+        t = this.creaseTargetAt(at.snap, at.ray)
+      } catch {
+        t = null
+      }
+      this.collect(t)
+      this._noteSeamInDrag(t)
+    }
+    this.samplePx = [x, y]
   }
 
   /** Sample the stroke from the last sampled pixel up to (`x`, `y`). */
@@ -576,17 +624,29 @@ export class EraserTool implements Tool {
     let edges = targets.flatMap((t) => (t.kind === 'solid' || t.kind === 'seam' ? [t] : []))
     if (edges.length === 0) return
     // Creasing an edge of a locked Object is an edit of it: left behind.
-    const goObjects = leaveBehind(this.wasmScene, edges.map((e) => ({ kind: 'object' as const, id: e.object })), this.onToast)
+    // One node per Object, however many of its edges the drag took.
+    const owners = [...new Set(edges.map((e) => e.object))]
+    const goObjects = leaveBehind(this.wasmScene, owners.map((id) => ({ kind: 'object' as const, id })), this.onToast)
     if (goObjects === null) return
     edges = edges.filter((e) => goObjects.some((n) => n.id === e.object))
     if (edges.length === 0) return
     const touched: TouchedIds = { objectIds: [], componentIds: [], instanceIds: [] }
+    const done: typeof edges = []
     try {
       this._inBracket(words().historyLabel, edges.length, () => {
         for (const t of edges) {
           // Each logical edge toggles from its own first edge's flag.
           const creased = t.edges.length > 0 && this.wasmScene.edge_is_creased(t.object, t.edges[0])
-          const change = this.wasmScene.set_crease(t.object, BigUint64Array.from(t.edges), !creased)
+          let change
+          try {
+            change = this.wasmScene.set_crease(t.object, BigUint64Array.from(t.edges), !creased)
+          } catch (err) {
+            // Some soft joints are only known to the kernel: in a drag, one
+            // is passed over like a seam and the other edges are creased.
+            if (edges.length === 1 || parseKernelErrorCode(err) !== words().seamCode) throw err
+            continue
+          }
+          done.push(t)
           const got = takeTouched(change)
           touched.objectIds.push(...got.objectIds)
           touched.componentIds.push(...got.componentIds)
@@ -597,6 +657,11 @@ export class EraserTool implements Tool {
       this._toast(err)
       return
     }
+    if (done.length < edges.length && !this.seamToasted) {
+      this.seamToasted = true
+      this.onToast(words().seamToast, words().seamCode)
+    }
+    if (done.length === 0) return
     this.host.onCreaseCommit(touched)
     // A crease changes nothing visible until the object is smoothed: say
     // what happened (playtest run 3, F-44).
@@ -604,7 +669,7 @@ export class EraserTool implements Tool {
     // some and uncrease others: count both after the commit.
     let creasedN = 0
     let uncreasedN = 0
-    for (const t of edges) {
+    for (const t of done) {
       const on = t.edges.length > 0 && this.wasmScene.edge_is_creased(t.object, t.edges[0])
       if (on) creasedN++
       else uncreasedN++
@@ -671,8 +736,23 @@ export class EraserTool implements Tool {
 
   /** An undo or redo during a drag can take away what it touched: erasing
    *  the rest would not be what was drawn across, so the press is
-   *  abandoned. */
+   *  abandoned. What the cursor was over may be gone too, so its highlight
+   *  is dropped and, while erasing, picked again. */
   onHistoryChanged(): void {
+    this._abandonPress()
+    this._clearHover()
+    this.target = null
+    this._repick()
+  }
+
+  /** Another document loaded: a press and everything it pointed at belong to
+   *  the old one. */
+  onDocumentReset(): void {
+    this.cancel()
+  }
+
+  /** The system took the pointer: no release is coming for this press. */
+  onPointerCancel(): void {
     this._abandonPress()
   }
 

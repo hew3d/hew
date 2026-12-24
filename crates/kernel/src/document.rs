@@ -517,12 +517,16 @@ struct AnnotationReanchor {
     after: Annotation,
     /// `detached` immediately before this mutation. Always `false` for a
     /// [`Document::reanchor_touched`] entry (it only ever touches an
-    /// annotation that was not already `detached`); for
+    /// annotation that was not already `detached`); for a resize and for
     /// [`Document::reevaluate_liveness_recorded`] this can be `true` (an
     /// annotation already detached by an earlier, unrelated cause whose
     /// liveness state this mutation is separately recording).
     before_detached: bool,
     after_detached: bool,
+    /// The map could not carry the record: it kept its old value while what
+    /// it is attached to moved, and it is `detached` for that reason and not
+    /// for want of a live node. A liveness pass must not clear it.
+    frozen: bool,
 }
 
 /// What [`Document::fold_into_component`] built and the exact-undo state it
@@ -2327,9 +2331,8 @@ enum DocAction {
         /// SESSION rescale — the world (and its axes frame) is not what is
         /// being resized, so both arms leave the axes alone.
         axes_origin: Option<Point3>,
-        /// The exact before/after snapshot of every annotation anchored to
-        /// a scaled node ([`Document::reanchor_touched`]); undo/redo
-        /// restore it verbatim.
+        /// The exact before/after snapshot of every annotation the resize
+        /// carried, or could not carry ([`AnnotationReanchor::frozen`]).
         reanchored: Vec<AnnotationReanchor>,
     },
     /// `set_axes` swapped the document's movable drawing axes (tool-parity
@@ -4171,6 +4174,48 @@ impl DocAction {
         }
     }
 
+    /// The annotations a resize in this entry could not carry
+    /// ([`AnnotationReanchor::frozen`]).
+    fn frozen_annotations(&self) -> Vec<AnnotationId> {
+        match self {
+            DocAction::Compound { actions, .. } | DocAction::PlaceTextCompound(actions) => actions
+                .iter()
+                .flat_map(|a| a.frozen_annotations())
+                .collect(),
+            DocAction::Rescale { reanchored, .. } => reanchored
+                .iter()
+                .filter(|r| r.frozen)
+                .map(|r| r.annotation)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The annotations a single action created, for
+    /// [`Document::rescale_session`] as [`DocAction::created_guides`] is.
+    fn created_annotations(&self) -> Vec<AnnotationId> {
+        match self {
+            DocAction::Compound { actions, .. } | DocAction::PlaceTextCompound(actions) => actions
+                .iter()
+                .flat_map(DocAction::created_annotations)
+                .collect(),
+            DocAction::CreatedAnnotation { annotation } => vec![*annotation],
+            DocAction::Imported { annotations, .. } => annotations.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The annotations a [`DocAction::GroupSessionOpened`] detached by
+    /// hiding its group; empty for any other entry.
+    fn annotations_detached_by_group_open(&self) -> BTreeSet<AnnotationId> {
+        match self {
+            DocAction::GroupSessionOpened { reanchored, .. } => {
+                reanchored.iter().map(|r| r.annotation).collect()
+            }
+            _ => BTreeSet::new(),
+        }
+    }
+
     /// The construction guides a single action created —
     /// [`Document::rescale_session`]'s scope walk (a guide placed while a
     /// session is open belongs to the open context and resizes with it;
@@ -4430,9 +4475,8 @@ impl AttrElem {
 }
 
 /// Whether `node` (in `doc`) is hidden from what the user visually sees —
-/// its own user-hidden flag, or any ancestor group's. Shared by
-/// [`Document::extract_item`]'s re-origin step and
-/// [`visible_world_bottom_center`]: an anchor/shift derived from invisible
+/// its own user-hidden flag, or any ancestor group's. Read by
+/// [`visible_world_bottom_center`]: an anchor derived from invisible
 /// geometry would float the VISIBLE part off the cursor (round-3 review).
 fn visibly_hidden(doc: &Document, node: NodeId) -> bool {
     if doc.node_user_hidden(node) {
@@ -4463,7 +4507,8 @@ fn visibly_hidden(doc: &Document, node: NodeId) -> bool {
 /// member's own pose lives in the definition's local frame — anchoring on
 /// it, or shifting it, would corrupt the shared definition; nested content
 /// contributes only through the expanded placements of the world instances
-/// that render it). `None` when there's nothing to anchor on (no visible
+/// that render it). Drawing held by a group counts only when there is
+/// nothing else to anchor on. `None` when there's nothing to anchor on (no visible
 /// content at all).
 ///
 /// Factored out of [`Document::extract_item`]'s own re-origin step
@@ -4507,6 +4552,30 @@ fn visible_world_bottom_center(doc: &Document) -> Option<Point3> {
     for s in doc.carried_drawing() {
         for v in doc.sketches[s].vertices().values() {
             extend(v.position);
+        }
+    }
+    // Groups that hold only drawing: with nothing else to anchor on, their
+    // own lines are what the user sees.
+    if !lo.x.is_finite() {
+        for (&s, &g) in &doc.group_sketches {
+            if doc.sketch_tombstoned(&s)
+                || doc.def_sketches.contains_key(&s)
+                || visibly_hidden(doc, NodeId::Group(g))
+            {
+                continue;
+            }
+            for v in doc.sketches[s].vertices().values() {
+                lo = Point3::new(
+                    lo.x.min(v.position.x),
+                    lo.y.min(v.position.y),
+                    lo.z.min(v.position.z),
+                );
+                hi = Point3::new(
+                    hi.x.max(v.position.x),
+                    hi.y.max(v.position.y),
+                    hi.z.max(v.position.z),
+                );
+            }
         }
     }
     if !lo.x.is_finite() {
@@ -10395,27 +10464,29 @@ impl Document {
                     .apply_transform(&shift)
                     .map_err(DocumentError::Transform)?;
             }
-            // So does the carried drawing (a clipboard copy's world
-            // sketches, `extract_clipboard_item_with_drawing`).
+            // So does the drawing the copied groups hold themselves (a
+            // definition's groups stay in the definition's own frame), and
+            // the carried drawing (a clipboard copy's world sketches,
+            // `extract_clipboard_item_with_drawing`).
+            let held: Vec<SketchId> = item
+                .group_sketches
+                .keys()
+                .copied()
+                .filter(|s| !item.def_sketches.contains_key(s) && !owned_sketches.contains(s))
+                .collect();
             let carried = item.carried_drawing();
-            for sid in owned_sketches.into_iter().chain(carried) {
+            for sid in owned_sketches.into_iter().chain(held).chain(carried) {
                 item.sketches[sid]
                     .apply_transform(&shift)
                     .map_err(DocumentError::Transform)?;
             }
-            // Same "what the user SEES" exclusion `visible_world_bottom_center`
-            // applied to the anchor itself — a visibly-hidden instance's pose
-            // is left untouched by the shift too (it never contributed to
-            // `anchor`, so shifting it would move it relative to the new
-            // origin for no reason tied to what's visible).
+            // Every world instance shifts, a visibly-hidden one included: it
+            // never contributed to `anchor`, but it keeps its place among
+            // the rest, as a hidden object does.
             let shiftable_instances: Vec<InstanceId> = item
                 .instances
                 .iter()
-                .filter(|(id, r)| {
-                    !r.hidden
-                        && r.owner_def.is_none()
-                        && !visibly_hidden(&item, NodeId::Instance(*id))
-                })
+                .filter(|(_, r)| !r.hidden && r.owner_def.is_none())
                 .map(|(id, _)| id)
                 .collect();
             for iid in shiftable_instances {
@@ -12306,7 +12377,8 @@ impl Document {
     }
 
     /// Paint `face` of `object` with `material` (`None` resets it to the default
-    /// material), recording an undoable [`DocAction::PaintFace`].
+    /// material), recording an undoable [`DocAction::PaintFace`]. The
+    /// material it already has records nothing.
     ///
     /// Works on world objects **and** component-definition members alike;
     /// painting a definition member repaints the face in every instance of that
@@ -12341,6 +12413,10 @@ impl Document {
         let face_ref = FaceRef::of(&rec.object, face);
         let f = &mut rec.object.faces[face];
         let prev = f.material;
+        if prev == material {
+            // Already that material: no undo step, and Redo is kept.
+            return Ok(DocChange::default());
+        }
         f.material = material;
         self.undo.push(DocAction::PaintFace {
             object,
@@ -12355,7 +12431,7 @@ impl Document {
 
     /// Set `object`'s **base material** (`None` clears it to the renderer's
     /// default), recording an undoable [`DocAction::SetObjectMaterial`] (
-    /// follow-up). A face with no own material resolves to the base, so the
+    /// follow-up). The base it already has records nothing. A face with no own material resolves to the base, so the
     /// solid — and any faces grown from it by extrude/boolean — render
     /// consistently. Explicitly painted faces still override the base.
     ///
@@ -12380,6 +12456,10 @@ impl Document {
             _ => return Err(DocumentError::UnknownObject),
         };
         let prev = rec.object.default_material;
+        if prev == material {
+            // Already that material: no undo step, and Redo is kept.
+            return Ok(DocChange::default());
+        }
         rec.object.default_material = material;
         self.undo.push(DocAction::SetObjectMaterial {
             object,
@@ -12436,6 +12516,7 @@ impl Document {
     /// by an open session included) and is cleared on the solid; then the
     /// paint applies. Nothing else changes on screen, and it is all ONE
     /// undo entry. A named component's base means "every copy" and stays.
+    /// With no base to move, the material it already has records nothing.
     ///
     /// The returned [`DocChange`] names the instance and, for a nested one,
     /// every world placement drawing it; no member geometry changes. After
@@ -12467,6 +12548,10 @@ impl Document {
         // the base, not its own color: move the base onto every other copy
         // first, as joining does, so nothing else changes on screen.
         let moved_base = self.linked_base_move(instance).map(Box::new);
+        if moved_base.is_none() && self.instances[instance].material == material {
+            // Already that material: no undo step, and Redo is kept.
+            return Ok(DocChange::default());
+        }
         if let Some(m) = &moved_base {
             // The move rewrites the shared member and every other copy.
             let mut touched = vec![NodeId::Object(m.keeper)];
@@ -13647,77 +13732,71 @@ impl Document {
         if touched.is_empty() {
             return Vec::new();
         }
+        self.reanchor_by(|n| touched.contains(&n).then_some(*t), |_| false)
+    }
+
+    /// [`Document::reanchor_touched`] with a map per node: `map_of` gives the
+    /// world-space map a node just moved by, `None` for one that stayed.
+    /// Every anchor of an annotation moves in one step, by its own node's
+    /// map. A `detached` annotation is left alone unless `takes_detached`
+    /// picks it; one that is picked is carried and stays detached.
+    fn reanchor_by(
+        &mut self,
+        map_of: impl Fn(NodeId) -> Option<Transform>,
+        takes_detached: impl Fn(&Annotation) -> bool,
+    ) -> Vec<AnnotationReanchor> {
+        self.carry_annotations_where(
+            |rec| !rec.detached || takes_detached(&rec.annotation),
+            |_, annotation| annotation.reanchor(&map_of),
+        )
+    }
+
+    /// Carries every live annotation through `scale`, the map a whole-model
+    /// resize applies to the whole world. Unlike
+    /// [`Document::reanchor_touched`] it takes a free-floating annotation and
+    /// a `detached` one too: both are drawn in the model, so they keep their
+    /// place in it. `detached` stays as it was, except that a dimension the
+    /// resize would shrink to nothing keeps its old value and detaches.
+    /// Returns the before/after snapshots for verbatim undo and redo.
+    fn rescale_all_annotations(&mut self, scale: &Transform) -> Vec<AnnotationReanchor> {
+        self.carry_annotations_where(|_| true, |_, annotation| Some(annotation.carry(scale)))
+    }
+
+    /// The one write path of every carry: runs `carry` on the live
+    /// annotations `picked` selects and records what it did. `carry` answers
+    /// `None` for an annotation nothing moved under, which stays unrecorded,
+    /// and otherwise whether the record could be carried. One that could not
+    /// be, or that the file loader would refuse as carried (a shrink can
+    /// bring a dimension's ends too close together), keeps its old value and
+    /// detaches.
+    fn carry_annotations_where(
+        &mut self,
+        picked: impl Fn(&AnnotationRecord) -> bool,
+        carry: impl Fn(AnnotationId, &mut Annotation) -> Option<bool>,
+    ) -> Vec<AnnotationReanchor> {
         let mut changes = Vec::new();
         for (id, rec) in self.annotations.iter_mut() {
-            if rec.hidden || rec.detached {
+            if rec.hidden || !picked(rec) {
                 continue;
             }
             let before = rec.annotation.clone();
-            if let Some(ok) = rec.annotation.reanchor(touched, t) {
-                let after_detached = !ok;
-                rec.detached = after_detached;
-                changes.push(AnnotationReanchor {
-                    annotation: id,
-                    before,
-                    after: rec.annotation.clone(),
-                    before_detached: false,
-                    after_detached,
-                });
+            let before_detached = rec.detached;
+            let Some(carried) = carry(id, &mut rec.annotation) else {
+                continue;
+            };
+            let frozen = !carried || check_annotation_geometry(&rec.annotation).is_err();
+            if frozen {
+                rec.annotation = before.clone();
+                rec.detached = true;
             }
-        }
-        changes
-    }
-
-    /// [`Document::reanchor_touched`] for the annotations anchored to the
-    /// ENTERED group of an open group session while a resize scales all it
-    /// holds. The open hides the group, so those annotations are detached
-    /// for the session's duration and `reanchor_touched` skips them; the
-    /// close reattaches them where they are. Each one whose only non-live
-    /// anchor is the entered group (detached by the session, not by an
-    /// earlier cause) is carried through `t` exactly as a resize of the
-    /// whole group carries it, with `touched` plus the group as the moved
-    /// nodes, and stays detached until the close. Returns the exact
-    /// before/after snapshots, for verbatim undo/redo replay.
-    fn reanchor_entered_group(
-        &mut self,
-        entered: GroupId,
-        touched: &[NodeId],
-        t: &Transform,
-    ) -> Vec<AnnotationReanchor> {
-        let group = NodeId::Group(entered);
-        let carried: Vec<AnnotationId> = self
-            .annotations
-            .iter()
-            .filter(|(_, rec)| {
-                !rec.hidden
-                    && rec.detached
-                    && rec.annotation.touches_any(&[group])
-                    && rec
-                        .annotation
-                        .anchored_nodes()
-                        .into_iter()
-                        .all(|n| n == group || self.node_is_live(n))
-            })
-            .map(|(id, _)| id)
-            .collect();
-        if carried.is_empty() {
-            return Vec::new();
-        }
-        let mut moved: Vec<NodeId> = touched.to_vec();
-        moved.push(group);
-        let mut changes = Vec::new();
-        for id in carried {
-            let rec = &mut self.annotations[id];
-            let before = rec.annotation.clone();
-            if rec.annotation.reanchor(&moved, t).is_some() {
-                changes.push(AnnotationReanchor {
-                    annotation: id,
-                    before,
-                    after: rec.annotation.clone(),
-                    before_detached: true,
-                    after_detached: true,
-                });
-            }
+            changes.push(AnnotationReanchor {
+                annotation: id,
+                before,
+                after: rec.annotation.clone(),
+                before_detached,
+                after_detached: rec.detached,
+                frozen,
+            });
         }
         changes
     }
@@ -13768,6 +13847,16 @@ impl Document {
     /// all call this (or replay its recorded output) against the same node
     /// set, so a detach and its exact inverse always round-trip.
     fn reevaluate_liveness_recorded(&mut self, nodes: &[NodeId]) -> Vec<AnnotationReanchor> {
+        self.reevaluate_liveness_where(nodes, |_| true)
+    }
+
+    /// [`Document::reevaluate_liveness_recorded`] for the annotations
+    /// `picked` selects.
+    fn reevaluate_liveness_where(
+        &mut self,
+        nodes: &[NodeId],
+        picked: impl Fn(AnnotationId) -> bool,
+    ) -> Vec<AnnotationReanchor> {
         if nodes.is_empty() {
             return Vec::new();
         }
@@ -13778,7 +13867,7 @@ impl Document {
         let updates: Vec<(AnnotationId, bool, bool)> = self
             .annotations
             .iter()
-            .filter(|(_, rec)| !rec.hidden && rec.annotation.touches_any(nodes))
+            .filter(|&(id, rec)| !rec.hidden && rec.annotation.touches_any(nodes) && picked(id))
             .map(|(id, rec)| {
                 let live = rec
                     .annotation
@@ -13801,6 +13890,7 @@ impl Document {
                 after: value,
                 before_detached,
                 after_detached,
+                frozen: false,
             });
         }
         changes
@@ -22350,7 +22440,8 @@ impl Document {
     /// Uniformly scales the WHOLE document about the world origin (design
     /// tool-parity §3 — the Tape Measure "resize the model" flow): every
     /// world Object's geometry, every Sketch's geometry, every construction
-    /// guide, and every component instance's pose. Component DEFINITIONS
+    /// guide, every dimension and label, and every component instance's
+    /// pose. Component DEFINITIONS
     /// are never touched — an instance's shared geometry stays at its
     /// authored size; only the placing pose scales, so every instance of a
     /// definition still shows it scaled by that instance's own pose
@@ -22479,21 +22570,8 @@ impl Document {
         // or the frame detaches from the geometry it anchors. `x`/`y` are
         // unit directions, unaffected by a uniform scale about the origin.
         self.axes.origin = scale.apply_point(self.axes.origin);
-        // Dimensions and leader text anchored to anything just scaled ride
-        // the same transform. A group holds no geometry of its own, but an
-        // anchor may name it.
-        let touched: Vec<NodeId> = object_ids
-            .iter()
-            .map(|&o| NodeId::Object(o))
-            .chain(instance_ids.iter().map(|&i| NodeId::Instance(i)))
-            .chain(
-                self.groups
-                    .keys()
-                    .filter(|&g| self.group_is_live(g))
-                    .map(NodeId::Group),
-            )
-            .collect();
-        let reanchored = self.reanchor_touched(&touched, &scale);
+
+        let reanchored = self.rescale_all_annotations(&scale);
 
         self.undo.push(DocAction::Rescale {
             factor,
@@ -22533,7 +22611,9 @@ impl Document {
     /// their authored size, only instance poses scale"), and the frame's
     /// drawing ([`Document::session_frame_sketches`], less drawing whose
     /// owner does not scale) and the guides created since the open scale
-    /// along. The world — outside
+    /// along, as do the annotations attached to any of it and, under a
+    /// component frame, to the definition's placements, and the free
+    /// ones placed since the open. The world — outside
     /// geometry, pre-session sketches, the drawing axes — is untouched.
     /// Recorded as [`DocAction::Rescale`] with the anchor and no axes
     /// snapshot.
@@ -22673,6 +22753,13 @@ impl Document {
         }
         guide_ids.retain(|&g| self.guides.get(g).is_some_and(|r| !r.hidden));
 
+        // One placed since the open belongs to the open context, as a guide
+        // does: its free ends scale with it.
+        let session_annotations: Vec<AnnotationId> = self.undo.actions[undo_len..]
+            .iter()
+            .flat_map(DocAction::created_annotations)
+            .collect();
+
         // Snapshot every touched entity's PRE-scale state before mutating
         // anything (`rescale_document`'s posture: undo restores this
         // verbatim, never a recomputed inverse).
@@ -22711,24 +22798,81 @@ impl Document {
             let rec = &mut self.instances[id];
             rec.pose = rec.pose.then(&scale);
         }
-        let mut touched: Vec<NodeId> = object_ids
+        // Dimensions and leader text on what just resized go with it: one
+        // map per node that moved, so a dimension between two of them moves
+        // both ends at once.
+        let mut maps: BTreeMap<NodeId, Transform> = object_ids
             .iter()
             .map(|&o| NodeId::Object(o))
             .chain(instance_ids.iter().map(|&i| NodeId::Instance(i)))
             .chain(group_ids.iter().map(|&g| NodeId::Group(g)))
+            .map(|n| (n, scale))
             .collect();
-        // An annotation anchored to the ENTERED instance of a component
-        // edit names content this resize scales (the instance's pose does
-        // not change; its definition's content does), so it rides along
-        // as it does when that content is scaled from outside.
-        if let Some(SessionFrame::Component(s)) = self.sessions.last() {
-            touched.push(NodeId::Instance(s.instance));
+        let mut open_group = None;
+        match self.sessions.last().expect("stack checked non-empty") {
+            // An annotation on the open group itself is detached while the
+            // group is open, and the close re-attaches it as it stands: its
+            // end on the group must stand in its resized place by then.
+            SessionFrame::Group(s) => {
+                maps.insert(NodeId::Group(s.group), scale);
+                open_group = Some(NodeId::Group(s.group));
+            }
+            // The entered placement and the frame's groups resize with the
+            // parts on loan, and every other placement about its own image
+            // of the anchor.
+            SessionFrame::Component(s) => {
+                maps.insert(NodeId::Instance(s.instance), scale);
+                let groups = self.component_frame_owners(self.sessions.len() - 1).1;
+                maps.extend(
+                    groups
+                        .into_iter()
+                        .map(NodeId::Group)
+                        .filter(|&g| self.node_is_live(g))
+                        .map(|g| (g, scale)),
+                );
+                let local_anchor = s.pose_inv.apply_point(anchor);
+                maps.extend(
+                    self.instances
+                        .iter()
+                        .filter(|&(id, r)| {
+                            id != s.instance
+                                && !r.hidden
+                                && r.owner_def.is_none()
+                                && r.def == s.component
+                        })
+                        .map(|(id, r)| {
+                            let image = r.pose.apply_point(local_anchor);
+                            (NodeId::Instance(id), rescale_transform(factor, image))
+                        }),
+                );
+            }
         }
-        let mut reanchored = self.reanchor_touched(&touched, &scale);
-        if let Some(SessionFrame::Group(s)) = self.sessions.last() {
-            let entered = s.group;
-            reanchored.extend(self.reanchor_entered_group(entered, &touched, &scale));
-        }
+        // A free annotation placed since the open belongs to the open
+        // context, as a guide does: with every end it has on what resizes
+        // here by `scale`, or with none, it is carried whole.
+        let placed_whole: BTreeSet<AnnotationId> = session_annotations
+            .into_iter()
+            .filter(|&id| {
+                self.annotations.get(id).is_some_and(|rec| {
+                    rec.annotation
+                        .anchored_nodes()
+                        .iter()
+                        .all(|n| maps.get(n) == Some(&scale))
+                })
+            })
+            .collect();
+        let reanchored = self.carry_annotations_where(
+            |rec| {
+                !rec.detached || open_group.is_some_and(|g| rec.annotation.touches_any(&[g]))
+            },
+            |id, annotation| {
+                if placed_whole.contains(&id) {
+                    Some(annotation.carry(&scale))
+                } else {
+                    annotation.reanchor(|n| maps.get(&n).copied())
+                }
+            },
+        );
 
         self.undo.push(DocAction::Rescale {
             factor,
@@ -29411,7 +29555,10 @@ impl Document {
         // ungroup posture's own deletion — matching the component close's
         // emptied-definition rule. A group of lines alone is not empty.
         // Otherwise the group returns and a fresh liveness recompute
-        // reattaches annotations whose anchors are all live again.
+        // reattaches the annotations the open detached, once their anchors
+        // are all live again. One that was detached before the open, or that
+        // a resize in the session could not carry, does not stand where its
+        // group is, and stays detached.
         let holds_drawing = self.group_sketches.iter().any(|(s, &g)| {
             g == session.group
                 && !self.hidden_sketches.contains(s)
@@ -29422,7 +29569,20 @@ impl Document {
             Vec::new()
         } else {
             self.groups[session.group].hidden = false;
-            self.reevaluate_liveness_recorded(&[NodeId::Group(session.group)])
+            let mut returning: BTreeSet<AnnotationId> = session
+                .undo_len_at_open
+                .checked_sub(1)
+                .and_then(|i| self.undo.actions.get(i))
+                .map(DocAction::annotations_detached_by_group_open)
+                .unwrap_or_default();
+            for action in &self.undo.actions[session.undo_len_at_open..] {
+                for id in action.frozen_annotations() {
+                    returning.remove(&id);
+                }
+            }
+            self.reevaluate_liveness_where(&[NodeId::Group(session.group)], |id| {
+                returning.contains(&id)
+            })
         };
 
         let change = group_change(session.group, None, &members);

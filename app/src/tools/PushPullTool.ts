@@ -39,9 +39,12 @@ import {
 } from './previewTint'
 import { lockHintForPick } from '../lock/lockModel'
 import { defaultFaceEligible, ineligibleFaceHint, sessionIsOpen, worldFaceNormal, EDIT_CONTEXT_HINT_CODE, FacePickCache, type FaceEligible, type RawFacePick } from './faceDraw'
-import { ctxOfFace, ctxOfSketch, readPlaneUnits, type PlaneUnitsScene } from './planeUnits'
-import { pickPolicyGeneration, pickRenderMode } from './pickPolicy'
+import { ctxOfFace, type PlaneUnitsScene } from './planeUnits'
+import { pickPolicyGeneration } from './pickPolicy'
 import { regionUnderRay } from './regionPick'
+import { drawnRegionInScope, pickDrawnRegion, type RegionPick } from './drawnRegionPick'
+import { pickRegionAt, rayOntoPlaneAt } from './profilePick'
+import { sameOutline, stillUnderAnchor } from './heldOutline'
 
 /** Snap kinds whose point is a deliberate depth reference for push/pull — the
  * cursor was parked on a real feature. `on-face` is excluded on purpose: it
@@ -92,17 +95,6 @@ const REGION_IN_FRONT_EPS_M = 1e-9
  * `_commitFromTyped`).
  */
 const MIN_INWARD_DRAG_M = 1e-9
-
-/** A `pick_sketch_region` hit: the region handles plus its ray depth in
- *  metres along the normalized ray (the scale `pick_face` reports in). */
-type RegionPick = {
-  sketch: bigint
-  region: bigint
-  depth: number
-  /** The region's sketch is a detached shape (separate-shapes design D8):
-   *  drawn to stay apart from the face it lies on. */
-  detached: boolean
-}
 
 /**
  * Whether a picked sketch region sits IN FRONT of the object face picked on
@@ -463,6 +455,19 @@ export class PushPullTool implements Tool {
       this.typed = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** A plugin hold blanks the measurement box: the text it showed goes too,
+   *  so a later key cannot extend a value no one can see. The resize window
+   *  stays as it was. */
+  dropIdleEntry(): void {
+    if (this.capturingInput()) return
+    this._clearZero()
+    this._retypeBlocked = null
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- key name, not copy
+    if (this._endedText !== '') while (this.retype.endedKey('Backspace') !== null) { /* drain */ }
+    this.typed = ''
+    this._endedText = ''
   }
 
   /** The document changed: a window another write made stale ends now, with
@@ -889,32 +894,9 @@ export class PushPullTool implements Tool {
     region: RegionPick | null
   } | null = null
 
-  /**
-   * Whether the picked region is inside the editing scope, or null when the
-   * question does not apply (Wireframe, or nothing is open for editing) or
-   * cannot be answered (the region is not in its plane's listing — then the
-   * plain depth rule stands). Only a non-Wireframe mode with a scope makes the kernel's
-   * picks prefer in-scope candidates, so only there can a region and a face
-   * differ in standing. A region picked through the entered instance
-   * (`_in_instance`) is in scope by construction; a world region is in scope
-   * when it is drawn on an eligible object's face, or is a free sketch of
-   * the open session.
-   */
+  /** `drawnRegionInScope` under this tool's own eligibility. */
   private _regionInScope(region: RegionPick | null, activeInstance: bigint | null): boolean | null {
-    if (region === null || pickRenderMode() === 'wireframe') return null
-    if (activeInstance !== null) return true
-    try {
-      if (!sessionIsOpen(this.wasmScene)) return null
-      const ctx = ctxOfSketch(this.wasmScene, region.sketch)
-      if (ctx === null) return null
-      const pu = readPlaneUnits(this.wasmScene as unknown as PlaneUnitsScene, ctx)
-      const hit = pu?.regions.find((r) => r.extrude?.sketch === region.sketch && r.extrude.region === region.region)
-      if (hit === undefined) return null
-      if (hit.over !== null) return this._isEligible(hit.over.object, undefined)
-      return Array.from(this.wasmScene.explode_session_sketches() ?? []).includes(region.sketch)
-    } catch {
-      return null
-    }
+    return drawnRegionInScope(this.wasmScene, region, activeInstance, (o, i) => this._isEligible(o, i))
   }
 
   private _pickRegionFor(ray: Ray, activeInstance: bigint | null): RegionPick | null {
@@ -926,33 +908,7 @@ export class PushPullTool implements Tool {
     ) {
       return this._regionPickCache.region
     }
-    const regionPick =
-      activeInstance !== null
-        ? this.wasmScene.pick_sketch_region_in_instance(
-            activeInstance,
-            ray.origin[0], ray.origin[1], ray.origin[2],
-            ray.direction[0], ray.direction[1], ray.direction[2],
-          )
-        : this.wasmScene.pick_sketch_region(
-            ray.origin[0], ray.origin[1], ray.origin[2],
-            ray.direction[0], ray.direction[1], ray.direction[2],
-          )
-    let region: RegionPick | null = null
-    if (regionPick !== undefined) {
-      try {
-        // `pick_sketch_region`'s depth is the ray parameter for the RAW
-        // direction; `pick_face`'s is metres along the normalized ray.
-        // Bring the world region's onto the same scale so the two compare.
-        // The `_in_instance` sibling already answers in world metres (it
-        // multiplies its definition-local parameter by the world
-        // direction's length itself) — scaling it again would double-count
-        // any non-unit direction.
-        const dirLen = activeInstance !== null ? 1 : Math.hypot(ray.direction[0], ray.direction[1], ray.direction[2])
-        region = { sketch: regionPick.sketch(), region: regionPick.region(), depth: regionPick.depth() * dirLen, detached: regionPick.detached() }
-      } finally {
-        regionPick.free()
-      }
-    }
+    const region = pickDrawnRegion(this.wasmScene, ray, activeInstance)
     this._regionPickCache = { ray, instance: activeInstance, gen: pickPolicyGeneration(), region }
     return region
   }
@@ -1003,10 +959,12 @@ export class PushPullTool implements Tool {
   private _blendEffectsAt(distance: number): BlendEffects | null {
     if (this.stage.kind !== 'dragging') return null
     const target = this.stage.target
-    if (target.kind !== 'face') return null
+    // A new object leaves the source, and its fillets, as they are.
+    if (target.kind !== 'face' || this._ghostMakesNewObject() || target.newObjectOnly === true) return null
     if (Math.abs(distance) < 1e-6) return null
     try {
-      const preview = this.wasmScene.push_pull_blend_preview(target.objectHandle, target.faceHandle, distance)
+      const local = this._localDistance(target.instance, distance)
+      const preview = this.wasmScene.push_pull_blend_preview(target.objectHandle, target.faceHandle, local)
       try {
         const e = effectsOf(preview.removed_blends(), preview.converted_blends(), null)
         return e.removed.length === 0 && e.converted.length === 0 ? null : e
@@ -1120,6 +1078,7 @@ export class PushPullTool implements Tool {
       this._throughMemo = null
       this._reach = null
       this.stage = { kind: 'dragging', target, anchor, distance: 0 }
+      this._grabbedOutline = this._worldOutline(target)
     } else if (this.stage.kind === 'dragging') {
       // Second click: commit with current distance
       const { target, anchor, distance } = this.stage
@@ -1315,6 +1274,69 @@ export class PushPullTool implements Tool {
     // (the chip still saying "double-click it" over a face just entered).
     this._hoverTarget = null
     this._lastHoverRay = null
+  }
+
+  /** A document was loaded in place: the handles a drag or a memo holds name
+   *  other things in the new one. */
+  onDocumentReset(): void {
+    this.cancel()
+    this._clearPickMemos()
+  }
+
+  /** Undo/redo changed the model under this tool. A drag goes on when what
+   *  it was started on is still there, judged afresh; otherwise it ends, as
+   *  a click could only be refused. */
+  onHistoryChanged(): void {
+    this._clearPickMemos()
+    if (this.stage.kind !== 'dragging') return
+    const target = this._stillGrabbed(this.stage.target, this.stage.anchor)
+    if (target === null) {
+      this.cancel()
+      return
+    }
+    this.stage = { ...this.stage, target }
+    this._throughMemo = null
+    this._reach = null
+    const { anchor, distance } = this.stage
+    this._blockedReason = this._verdictAtPending(this.lastSnap, distance)
+    this._drawGhostPreview(anchor, target.normal, this._ghostDepth(distance))
+  }
+
+  private _clearPickMemos(): void {
+    this._idleTargetCache = null
+    this._regionPickCache = null
+    this._pickCache.clear()
+  }
+
+  /** The dragged face's or region's outline at the first click (world), or
+   *  null when it could not be read. */
+  private _grabbedOutline: Float32Array | number[] | null = null
+
+  private _worldOutline(target: PushPullTarget): Float32Array | number[] | null {
+    try {
+      const loop = target.kind === 'region'
+        ? this.wasmScene.region_boundary(target.sketchHandle, target.regionHandle)
+        : this.wasmScene.face_boundary(target.objectHandle, target.faceHandle)
+      return target.instance !== null ? this._poseMapBoundary(loop, target.instance) : loop
+    } catch {
+      return null // a stale handle
+    }
+  }
+
+  /** `target` if the thing grabbed at `anchor` is still there, else null. A
+   *  region whose sketch was restored under a new handle is still there: it
+   *  is found again at the anchor by its outline. */
+  private _stillGrabbed(target: PushPullTarget, anchor: [number, number, number]): PushPullTarget | null {
+    const before = this._grabbedOutline
+    if (before === null) return target // nothing to judge by
+    const now = this._worldOutline(target)
+    if (now !== null) return stillUnderAnchor(before, now, anchor) ? target : null
+    if (target.kind !== 'region') return null
+    const hit = this._repickRegion(anchor, target.normal, target.instance)
+    if (hit === null) return null
+    const again: PushPullTarget = { ...target, sketchHandle: hit.sketch, regionHandle: hit.region }
+    const outline = this._worldOutline(again)
+    return outline !== null && sameOutline(before, outline) ? again : null
   }
 
   /** The pointer left the canvas: nothing is hovered (Tool.onPointerLeave). */
@@ -1753,24 +1775,15 @@ export class PushPullTool implements Tool {
     }
   }
 
-  /** The sketch region under `anchor`, picked along −`normal` from just above
+  /** The sketch region under `anchor`, picked along −`normal` from just off
    *  the plane (instance-scoped like the first click's pick). */
   private _repickRegion(
     anchor: [number, number, number],
     normal: [number, number, number],
     instance: bigint | null,
   ): { sketch: bigint; region: bigint } | null {
-    const o: [number, number, number] = [anchor[0] + normal[0], anchor[1] + normal[1], anchor[2] + normal[2]]
-    const d: [number, number, number] = [-normal[0], -normal[1], -normal[2]]
-    const pick = instance !== null
-      ? this.wasmScene.pick_sketch_region_in_instance(instance, o[0], o[1], o[2], d[0], d[1], d[2])
-      : this.wasmScene.pick_sketch_region(o[0], o[1], o[2], d[0], d[1], d[2])
-    if (pick === undefined) return null
-    try {
-      return { sketch: pick.sketch(), region: pick.region() }
-    } finally {
-      pick.free()
-    }
+    const hit = pickRegionAt(this.wasmScene, rayOntoPlaneAt(anchor, normal), instance)
+    return hit === null ? null : { sketch: hit.sketchHandle, region: hit.regionHandle }
   }
 
   /** Whether `object` is a lone flat face (Model Health verdict `flat_sheet`,

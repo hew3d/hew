@@ -699,7 +699,9 @@ export function DocumentTree({
 
   const handlePointerUp = (e: PointerEvent) => {
     const st = dragRef.current
-    if (st !== null && st.active) {
+    // Something (an Undo) may have removed what is being carried.
+    if (st !== null) st.dragged = st.dragged.filter((n) => scene.node_is_live?.(nodeKindToNumber(n.kind), n.id) !== false)
+    if (st !== null && st.active && st.dragged.length > 0) {
       const resolved = resolveDropTarget(e.clientX, e.clientY)
       const result =
         resolved !== null
@@ -737,6 +739,9 @@ export function DocumentTree({
 
   const handlePointerCancel = () => endDrag()
 
+  const dragHandlersRef = useRef({ move: handlePointerMove, up: handlePointerUp })
+  dragHandlersRef.current = { move: handlePointerMove, up: handlePointerUp }
+
   // Stable identity (no external deps besides `startRowDrag`'s own
   // closures, captured fresh per invocation) so this teardown only ever
   // targets whatever listeners the CURRENTLY in-flight drag actually added.
@@ -769,15 +774,32 @@ export function DocumentTree({
     if (isFrozen(node)) return
     // A text selection or the row's own image would start WebKit's native
     // drag on mouse movement and cancel the pointer stream mid-drag.
+    // Cancelling also keeps focus where it was, so leave a text field by
+    // hand: what was typed there commits, to what it was typed for. A row
+    // rename is the exception: its blur cancels, so it keeps focus and Enter
+    // still commits it.
+    const focused = document.activeElement
+    if ((focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) && focused !== e.target && focused.dataset.keepFocus === undefined) {
+      focused.blur()
+    }
     e.preventDefault()
     if (dragRef.current !== null) return
-    const dragged =
+    const picked =
       isSelected(node) && selectedIds.length > 1
         ? selectedIds.filter((n) => nodeKindToNumber(n.kind) >= 0)
         : [node]
+    // A member of a dragged group rides along inside it.
+    const groups = new Set(picked.filter((n) => n.kind === 'group').map((n) => n.id))
+    const dragged = picked.filter((n) => {
+      let parent = scene.node_parent(nodeKindToNumber(n.kind), n.id)
+      while (parent !== undefined && !groups.has(parent)) parent = scene.node_parent(1, parent)
+      return parent === undefined
+    })
     if (dragged.length === 0) return
-    const onMove = (ev: PointerEvent) => handlePointerMove(ev)
-    const onUp = (ev: PointerEvent) => handlePointerUp(ev)
+    // Through the ref, so the move and the drop are judged by what is true
+    // when they happen, not when the button went down.
+    const onMove = (ev: PointerEvent) => dragHandlersRef.current.move(ev)
+    const onUp = (ev: PointerEvent) => dragHandlersRef.current.up(ev)
     const onCancel = () => handlePointerCancel()
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -1974,6 +1996,7 @@ function Row({
           defaultValue={label}
           aria-label={t`Rename`}
           data-testid="outliner-row-rename"
+          data-keep-focus
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}

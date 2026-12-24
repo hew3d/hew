@@ -65,9 +65,9 @@
  * the box and its grips come from the nodes alone. Guides with no node
  * beside them are refused: there is nothing to size the grips from.
  *
- * The gizmo box is computed from the selection's rendered mesh positions —
- * TODO: reuse Object Info's world-AABB helper (`panels/objectBounds.ts`)
- * here instead of the local `_selectionBox` walk.
+ * The gizmo box covers what the scale will change: a locked item it would
+ * leave behind does not count (`_affected`). It is tight around a rotated
+ * component and takes in the lines drawn inside one.
  *
  * The box outline is real world geometry — it stays sized to the actual
  * selection. Grip MARKERS are not: each is held to a small, CONSTANT
@@ -92,6 +92,7 @@ import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { resolveDraft } from './planeUnits'
 import { clearPreview } from './transformPreview'
 import { leaveBehind } from '../lock/lockGate'
+import { gateSelection } from '../lock/lockModel'
 import { commitSelectionTransform, buildSelectionPreview, transformedEdges } from './transformSelection'
 import { withGuidePreviews } from './guidePreview'
 import { surfaceSketchTransformReports } from './draftCommit'
@@ -103,7 +104,9 @@ import { rayPlaneIntersect } from '../viewport/geoHelpers'
 import { axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
 import type { NodeRef } from '../panels/treeModel'
-import { collectLeafIds, isDraftKind, nodeRefFromJs } from '../panels/treeModel'
+import { collectLeafIds, isDraftKind, nodeEq, nodeRefFromJs, pruneDeadSelection } from '../panels/treeModel'
+import { MAKING_TOL } from './tolerance'
+import { liveSketchLines } from './FlipTool'
 import { LockEndOnCue } from '../viewport/lockEndOn'
 
 /** A scale landed on `nodes`, and on `guides` when guides were carried;
@@ -130,6 +133,23 @@ export function floorScaleFactor(raw: number): number | null {
   return Math.sign(raw) * Math.max(Math.abs(raw), MIN_SCALE)
 }
 
+/** What a typed factor may be raised to when the kernel cannot build a scale
+ *  that small, nearest first (`ScaleTool._commit`). */
+const TYPED_FLOORS: readonly number[] = [1.1e-4, 1e-3, MIN_SCALE]
+
+/** `f` with its magnitude raised to at least `floor`, sign kept. */
+function raiseTo(f: number, floor: number): number {
+  return Math.sign(f) * Math.max(Math.abs(f), floor)
+}
+
+/** A typed factor against `extent`, applied as typed: `MIN_SCALE` is for
+ *  drags. It stops only where the result would be under 0.01 mm, which is
+ *  not a size. Null for zero, as `floorScaleFactor`. */
+function typedScaleFactor(raw: number, extent: number): number | null {
+  if (!Number.isFinite(raw) || Math.abs(raw) < 1e-9) return null
+  return raiseTo(raw, extent > 0 ? Math.min(MIN_SCALE, MAKING_TOL / extent) : MIN_SCALE)
+}
+
 /** Keys a scale buffer takes: the length grammar plus the comma that
  *  separates one value per driven axis (`2,3`, `24cm,24cm`). Scale-local, so
  *  other tools keep the plain length grammar. */
@@ -153,6 +173,9 @@ function editScaleBuffer(buf: string, key: string): string {
 function bareFactor(buf: string): string {
   return buf.trim().replace(/\s*x$/i, '')
 }
+
+/** A box side shorter than this has no extent to scale (`_perAxisRatio`). */
+const ZERO_EXTENT = 1e-9
 
 /** A grip on the gizmo box: its world position, the grip that anchors it by
  * default (the geometric opposite), and which axes it drives. `axisIndex`
@@ -233,7 +256,9 @@ function gripColor(grip: Grip, axisColors: readonly number[]): number {
   return blendAxisColors(axisColors[grip.axisIndex], axisColors[grip.axisIndex2])
 }
 
-/** The 14 (or 26 with edges) grips of an axis-aligned box `[min, max]`. */
+/** The 14 (or 26 with edges) grips of an axis-aligned box `[min, max]`. A
+ * grip whose driven axes all have no extent (the blue face grips of a flat
+ * drawing) could only do nothing, so it is left out. */
 function gripsFromBox(min: Vec3, max: Vec3, includeEdgeGrips: boolean): Grip[] {
   const c: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
   const grips: Grip[] = []
@@ -283,7 +308,10 @@ function gripsFromBox(min: Vec3, max: Vec3, includeEdgeGrips: boolean): Grip[] {
     }
   }
 
-  return grips
+  const drives = (axis: 0 | 1 | 2 | null): boolean => axis !== null && max[axis] - min[axis] >= ZERO_EXTENT
+  return grips.filter((g) =>
+    g.axisIndex === null ? drives(0) || drives(1) || drives(2) : drives(g.axisIndex) || drives(g.axisIndex2),
+  )
 }
 
 /** SHIP the optional 12 edge (2-axis) grips alongside the required 6 face +
@@ -472,6 +500,8 @@ export class ScaleTool implements Tool {
 
   setSelection(nodes: NodeRef[]): void {
     this.selection = nodes
+    // Deleted from under the drag: there is nothing left to scale.
+    if (this._dragLostNode(nodes)) this.cancel()
     if (this.stage.kind === 'idle') {
       if (nodes.length > 0) {
         this._showGizmo(nodes)
@@ -481,6 +511,37 @@ export class ScaleTool implements Tool {
         this._hideHotMarkers()
       }
     }
+  }
+
+  /** Dragging, and a dragged node is neither selected nor in the document. */
+  private _dragLostNode(selected: readonly NodeRef[]): boolean {
+    if (this.stage.kind !== 'dragging') return false
+    const gone = this.stage.nodes.filter((n) => !selected.some((s) => nodeEq(s, n)))
+    if (gone.length === 0) return false
+    const instance = this._activeInstance
+    // Members of an open component are not in the document's own lists.
+    const members = instance !== null ? Array.from(this.wasmScene.instance_expanded_members(instance)) : []
+    const judged = instance !== null ? gone.filter((n) => n.kind === 'object') : gone
+    return pruneDeadSelection(this.wasmScene, judged, members).length < judged.length
+  }
+
+  /** Undo or Redo: the geometry a drag was measured on may have moved or
+   *  gone, so the drag ends; the box and grips follow the new geometry. A
+   *  retype window the host ended keeps its red buffer. */
+  onHistoryChanged(): void {
+    if (this.stage.kind !== 'idle') this.cancel()
+    if (this.selection.length > 0) this._showGizmo(this.selection)
+  }
+
+  /** Another document: every handle and measured box is stale. */
+  onDocumentReset(): void {
+    this.selection = []
+    this.selectedGuides = []
+    this.cancel()
+    this.gizmoGrips = null
+    this._gizmoCenter = null
+    this._gizmoMin = null
+    this._gizmoMax = null
   }
 
   constructor(
@@ -501,7 +562,7 @@ export class ScaleTool implements Tool {
     this.onToast = onToast
     this.instanceGroupGetter = instanceGroupGetter
     this.onMeasurementCb = onMeasurement
-    this.retype = new RetypeWindow(wasmScene, { buffer: isScaleInputKey })
+    this.retype = new RetypeWindow(wasmScene, { buffer: isScaleInputKey }, true)
 
   }
 
@@ -535,7 +596,7 @@ export class ScaleTool implements Tool {
     this._dragSnap = snap
     this._judgeEndOn(snap, ray)
     const cursor = this._resolveCursor(snap, ray)
-    if (cursor === null) return // ray parallel to the grip plane — hold the last cursor
+    if (cursor === null) return // nothing under the cursor — hold the last one
     this.stage.lastCursor = cursor
     this._renderDrag()
   }
@@ -677,7 +738,7 @@ export class ScaleTool implements Tool {
       this._dragSnap = null
       this._reportFactors([1, 1, 1])
       this._refreshHotMarkers()
-    } else if (this.stage.kind === 'dragging' && snap !== null) {
+    } else if (this.stage.kind === 'dragging' && (snap !== null || this._faceGripDrag() === null)) {
       this._dragSnap = snap
       // A face grip seen end-on: the pointer cannot set the factor, so the
       // click does nothing and the drag stays open. A hovered reference sets
@@ -692,6 +753,7 @@ export class ScaleTool implements Tool {
       // constraint the drag uses; a parallel-ray null keeps the last cursor.
       const cursor = this._resolveCursor(snap, ray)
       if (cursor !== null) this.stage.lastCursor = cursor
+      else if (snap === null) return // nothing under the cursor to scale to
       const { nodes, guides, axisIndex, axisIndex2, boxExtent } = this.stage
       let factors = this._currentFactors()
       // The cursor sits exactly on the anchor (factor 0): a singular scale
@@ -764,7 +826,10 @@ export class ScaleTool implements Tool {
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
-    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    if (this.stage.kind !== 'idle') return
+    // A lock or unlock changes what the box covers, with no new selection.
+    if (this.gizmoGroup !== null && this.selection.length > 0) this._showGizmo(this.selection)
+    if (!this.retype.check()) return
     this.typed = ''
     this._endedText = ''
     this.onMeasurementCb('')
@@ -947,11 +1012,9 @@ export class ScaleTool implements Tool {
   }
 
   /**
-   * World-space bounding box of the whole selection, computed from the
-   * rendered meshes — pose-correct for instances (their definition-local
-   * geometry is mapped through the instance group's matrix) and free of FFI
-   * buffer copies. Free sketches contribute their world-space line
-   * endpoints. Null when nothing in the selection has geometry.
+   * World-space bounding box of the whole selection: solids and components
+   * from their rendered meshes (`_expandByInstance`), and free sketches from
+   * their world-space line endpoints. Null when nothing in the selection has geometry.
    */
   private _selectionBox(nodes: NodeRef[]): THREE.Box3 | null {
     const box = new THREE.Box3()
@@ -989,16 +1052,13 @@ export class ScaleTool implements Tool {
         continue
       }
       if (node.kind === 'sketch') {
-        const lines = this.wasmScene.sketch_lines(node.id)
+        const lines = liveSketchLines(this.wasmScene, node.id)
         for (let i = 0; i + 2 < lines.length; i += 3) {
           pt.set(lines[i], lines[i + 1], lines[i + 2])
           if (activePoseMatrix !== null) pt.applyMatrix4(activePoseMatrix)
           box.expandByPoint(pt)
         }
-      } else if (node.kind === 'instance') {
-        const group = this.instanceGroupGetter !== null ? this.instanceGroupGetter(node.id) : null
-        if (group !== null) box.expandByObject(group)
-      } else if (node.kind === 'group') {
+      } else if (node.kind === 'instance' || node.kind === 'group') {
         // A group's leaves are its world objects AND its instances
         // (`node_leaf_objects` stops at instances), so walk the JS tree to
         // gather both — otherwise the scale box excludes grouped instances.
@@ -1009,10 +1069,7 @@ export class ScaleTool implements Tool {
           const objGroup = this.objectsGroup?.getObjectByName(`Object_${id}`)
           if (objGroup !== undefined) box.expandByObject(objGroup)
         }
-        for (const id of instanceIds) {
-          const g = this.instanceGroupGetter !== null ? this.instanceGroupGetter(id) : null
-          if (g !== null) box.expandByObject(g)
-        }
+        for (const id of instanceIds) this._expandByInstance(box, id)
       } else {
         if (activeInstance !== null && activeInstanceGroup !== null) {
           // SceneRenderer names a materialized placement's meshes
@@ -1041,6 +1098,28 @@ export class ScaleTool implements Tool {
     return box
   }
 
+  /** Grow `box` by a component as it stands: every vertex of its meshes
+   *  through its placement (a turned mesh's local box would be loose), and
+   *  the lines drawn inside it, which its group does not hold. */
+  private _expandByInstance(box: THREE.Box3, id: bigint): void {
+    const group = this.instanceGroupGetter !== null ? this.instanceGroupGetter(id) : null
+    if (group !== null) box.expandByObject(group, true)
+    // Optional for older test doubles, as in `objectBounds.ts`.
+    const lines = (this.wasmScene as Partial<Pick<WasmScene, 'instance_sketch_bounds'>>).instance_sketch_bounds?.(id)
+    if (lines !== undefined && lines.length === 6) {
+      box.expandByPoint(new THREE.Vector3(lines[0], lines[1], lines[2]))
+      box.expandByPoint(new THREE.Vector3(lines[3], lines[4], lines[5]))
+    }
+  }
+
+  /** The part of `nodes` a scale will change: what `leaveBehind` lets
+   *  through at the grab, asked quietly. All of them when everything is
+   *  locked, so there is still a gizmo to click. */
+  private _affected(nodes: NodeRef[]): NodeRef[] {
+    const outcome = gateSelection(this.wasmScene, nodes, { descendants: true })
+    return outcome.kind === 'refused' ? nodes : outcome.go
+  }
+
   /** (Re)compute the box + grips for `nodes` and redraw the idle gizmo. */
   private _showGizmo(nodes: NodeRef[]): void {
     this._hideGizmo()
@@ -1049,7 +1128,7 @@ export class ScaleTool implements Tool {
     // pivot), so it stays.
     this.hotGrip = null
     if (this.stage.kind === 'idle') this._hideHotMarkers()
-    const box = this._selectionBox(nodes)
+    const box = this._selectionBox(this._affected(nodes))
     if (box === null) {
       this._gizmoCenter = null
       this._gizmoMin = null
@@ -1334,16 +1413,23 @@ export class ScaleTool implements Tool {
       }
     }
     if (best === null || bestRatioSq > 1) return null
-    // Grips that share the winner's pixel (the +Z and -Z grips seen down
-    // the blue axis in a Top view) tie on screen: the one nearest the eye,
-    // the one a person sees, wins rather than list order.
-    let pick = best
-    for (const grip of grips) {
-      if (grip === pick) continue
-      if (this._depthAlongRay(ray, grip.pos) >= this._depthAlongRay(ray, pick.pos)) continue
+    // Grips that share the winner's pixel tie on screen. A face grip beats an
+    // edge grip there: in a view along an axis the edges in front of and
+    // behind a face's center sit under its pixel, and their second axis
+    // points at the camera. Then the one nearest the eye, the one a person
+    // sees (the +Z grip over the -Z one in a Top view), rather than list order.
+    const winner = best
+    const tied = [winner, ...grips.filter((grip) => {
+      if (grip === winner) return false
       const tol = this._pickToleranceAt(ray, grip.pos)
-      if (this._distSqToRay(ray, grip.pos) / (tol * tol) > 1) continue
-      if (this._sharesPixel(ray, grip.pos, best.pos)) pick = grip
+      return this._distSqToRay(ray, grip.pos) / (tol * tol) <= 1 && this._sharesPixel(ray, grip.pos, winner.pos)
+    })]
+    const isEdge = (g: Grip): boolean => g.axisIndex2 !== null
+    const hasFace = tied.some((g) => g.axisIndex !== null && !isEdge(g))
+    let pick: Grip | null = null
+    for (const grip of tied) {
+      if (hasFace && isEdge(grip)) continue
+      if (pick === null || this._depthAlongRay(ray, grip.pos) < this._depthAlongRay(ray, pick.pos)) pick = grip
     }
     return pick
   }
@@ -1403,18 +1489,20 @@ export class ScaleTool implements Tool {
    * inference falls back to a ground-plane snap (`kind === 'ground'`), which
    * is off the grip's plane — there we project the ray onto the plane
    * ourselves (the kernel's constraint plane only filters candidates, it never
-   * synthesises an empty-space point). Returns null only when an edge grip's
-   * plane is parallel to the ray (no intersection) — the caller holds the last
-   * cursor. A corner grip (no constraint) just takes the snap.
+   * synthesises an empty-space point). A corner grip (no constraint) takes the
+   * snap. Where neither gives a point (an edge grip's plane seen edge-on, a
+   * corner grip with no ground under the cursor, as in a Front view), the
+   * cursor is read on the plane through the grip that faces the view. Null
+   * only for a face grip without a snap: the caller holds the last cursor.
    */
   private _resolveCursor(snap: Snap | null, ray: Ray): Vec3 | null {
     if (this.stage.kind !== 'dragging') return null
     const { grab, axisIndex, axisIndex2 } = this.stage
+    const facing = (): Vec3 | null => rayPlaneIntersect(ray.origin, ray.direction, grab, ray.direction)
     // Face grip / corner: the Viewport's snap is already what we want (axis-
     // locked for a face, ground for a corner).
-    if (axisIndex === null || axisIndex2 === null) {
-      return snap !== null ? [snap.x, snap.y, snap.z] : null
-    }
+    if (axisIndex === null) return snap !== null ? [snap.x, snap.y, snap.z] : facing()
+    if (axisIndex2 === null) return snap !== null ? [snap.x, snap.y, snap.z] : null
     // Edge grip: a genuine inference snap is constraint-plane-filtered onto the
     // plane already — use it. A ground fallback (or nothing) means empty space:
     // project the ray onto the two-axis plane instead.
@@ -1423,7 +1511,7 @@ export class ScaleTool implements Tool {
     }
     const normal: Vec3 = [0, 0, 0]
     normal[this._fixedAxis(axisIndex, axisIndex2)] = 1
-    return rayPlaneIntersect(ray.origin, ray.direction, grab, normal)
+    return rayPlaneIntersect(ray.origin, ray.direction, grab, normal) ?? facing()
   }
 
   private _pivot(): Vec3 {
@@ -1444,7 +1532,7 @@ export class ScaleTool implements Tool {
    */
   private _perAxisRatio(pivot: Vec3, grab: Vec3, cursor: Vec3, axis: 0 | 1 | 2): number | null {
     const denom = grab[axis] - pivot[axis]
-    if (Math.abs(denom) < 1e-9) return 1 // zero-extent box on this axis — no-op
+    if (Math.abs(denom) < ZERO_EXTENT) return 1 // zero-extent box on this axis — no-op
     return floorScaleFactor((cursor[axis] - pivot[axis]) / denom)
   }
 
@@ -1530,11 +1618,11 @@ export class ScaleTool implements Tool {
   private _scalarFor(value: string, extent: number): number | null {
     if (this._isBareFactor(value)) {
       const n = parseDistance(bareFactor(value))
-      return n === null ? null : floorScaleFactor(n)
+      return n === null ? null : typedScaleFactor(n, extent)
     }
     const meters = parseLengthToMeters(value, getLengthUnit())
     if (meters === null || extent < 1e-9) return null
-    return floorScaleFactor(meters / extent)
+    return typedScaleFactor(meters / extent, extent)
   }
 
   /** The driven axes a comma list fills, lower axis first (red before green
@@ -1712,12 +1800,14 @@ export class ScaleTool implements Tool {
     return refusal !== null
   }
 
-  /** Commit, then open the retype window on the result (an identity scale
-   *  records nothing and opens nothing). */
+  /** Commit, then open the retype window on the result. A scale that recorded
+   *  nothing (an identity, or one that maps the drawing onto itself) opens
+   *  nothing: a retype would undo the step before it. */
   private _commitAndArm(spec: RetypeSpec): void {
     // The commit refreshes the document: that is not another write (D36).
     this.retype.ownWrite(() => {
-      if (this._commit(spec.nodes, spec.guides, spec.pivot, spec.factors)) this.retype.arm(spec)
+      const before = this.retype.mark()
+      if (this._commit(spec.nodes, spec.guides, spec.pivot, spec.factors)) this.retype.armRecorded(spec, before)
     })
   }
 
@@ -1769,6 +1859,33 @@ export class ScaleTool implements Tool {
     return s === null ? null : this._factorsForScalar(axisIndex, axisIndex2, s)
   }
 
+  /** Scale through the kernel. A typed scale too small for it to build
+   *  (`Singular`) lands on the smallest one that works instead of being
+   *  refused; a drag never gets under `MIN_SCALE`, so it has no other try. */
+  private _transform(nodes: NodeRef[], guides: bigint[], pivot: Vec3, factors: Vec3): NodeRef[] {
+    const run = (f: Vec3): NodeRef[] =>
+      commitSelectionTransform(
+        this.wasmScene,
+        nodes,
+        affineToFloat64(nonUniformScaleAboutPivot(f[0], f[1], f[2], pivot)),
+        this._activeInstance,
+        t({ context: 'tool', message: 'Scale' }),
+        guides,
+      )
+    let tried = factors
+    let floors = TYPED_FLOORS
+    for (;;) {
+      try {
+        return run(tried)
+      } catch (err) {
+        const smallest = Math.min(...tried.map((f) => Math.abs(f)))
+        floors = floors.filter((floor) => floor > smallest)
+        if (floors.length === 0 || parseKernelErrorCode(err) !== 'Singular') throw err
+        tried = tried.map((f) => raiseTo(f, floors[0])) as Vec3
+      }
+    }
+  }
+
   /** True when a non-identity scale reached the kernel (false = identity, or
    *  refused and toasted). */
   private _commit(nodes: NodeRef[], guides: bigint[], pivot: Vec3, factors: Vec3): boolean {
@@ -1779,16 +1896,7 @@ export class ScaleTool implements Tool {
     let committed: NodeRef[] = nodes
     if (!isIdentity) {
       try {
-        const affine = nonUniformScaleAboutPivot(factors[0], factors[1], factors[2], pivot)
-        const affineF64 = affineToFloat64(affine)
-        committed = commitSelectionTransform(
-          this.wasmScene,
-          nodes,
-          affineF64,
-          this._activeInstance,
-          t({ context: 'tool', message: 'Scale' }),
-          guides,
-        )
+        committed = this._transform(nodes, guides, pivot, factors)
       } catch (err) {
         const code = parseKernelErrorCode(err)
         const rawMsg = err instanceof Error ? err.message : String(err)

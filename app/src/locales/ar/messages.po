@@ -4612,6 +4612,11 @@ msgctxt "drawn shape"
 msgid "Edge shape"
 msgstr "شكل الحافة"
 
+#: src/tools/CircleTool.ts
+#: src/tools/PolygonTool.ts
+#~ msgid "Edge-on view. Orbit or type a radius"
+#~ msgstr "عرض مواجه للحافة. دوران أو اكتب نصف قطرًا"
+
 #: src/tools/EraserTool.ts
 #~ msgid "Edges of a solid can't be erased."
 #~ msgstr "لا يمكن مسح حواف المجسّم المصمت."
@@ -5636,6 +5641,7 @@ msgstr "دليل"
 
 #: src/i18n/historyLabels.ts
 #: src/panels/ObjectInfoPanel.tsx
+#: src/tools/TapeMeasureTool.ts
 msgid "Guide"
 msgstr "خط إرشادي"
 
@@ -9695,6 +9701,7 @@ msgstr "ضع صورة PNG أو JPEG على وجه أو على الأرض."
 msgid "Place another instance of the selected component."
 msgstr "ضع نسخة أخرى من المكوّن المحدد."
 
+#: src/clipboard/linkedPaste.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
@@ -9762,6 +9769,15 @@ msgstr "تُثبَّت الإضافات من المكتبة."
 #: src/palette/registry.ts
 msgid "png"
 msgstr "png"
+
+#: src/tools/CircleTool.ts
+#: src/tools/PolygonTool.ts
+msgid "Point at the drawing plane or type a radius"
+msgstr "أشِر إلى مستوي الرسم أو اكتب نصف قطرًا"
+
+#: src/tools/FollowMeTool.ts
+msgid "Point at the profile to sweep, then press Enter."
+msgstr "أشر إلى المقطع المراد كنسه، ثم اضغط Enter."
 
 #: src/shop/ScanSheet.tsx
 msgid "Point the camera at the QR code on the desktop."
@@ -14037,8 +14053,12 @@ msgid "This path can't be swept in reverse from here — it either only closes g
 msgstr "لا يمكن كنس هذا المسار في الاتجاه المعاكس من هنا — فهو إما ينغلق في اتجاه واحد فقط، أو ينعطف بحدة أكبر من اللازم للرجوع للخلف. اسحب للأمام بدلاً من ذلك، أو ابدأ المقطع في مكان به مساحة كافية للرجوع."
 
 #: src/tools/FollowMeTool.ts
-msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
-msgstr "هذا المسار مغلق، لذا لا يقبل الكنس الكامل لَيًّا أو حجم نهاية. اسحب على امتداده لكنس جزئي، أو اضغط Esc لمسح الخيار."
+#~ msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
+#~ msgstr "هذا المسار مغلق، لذا لا يقبل الكنس الكامل لَيًّا أو حجم نهاية. اسحب على امتداده لكنس جزئي، أو اضغط Esc لمسح الخيار."
+
+#: src/tools/FollowMeTool.ts
+msgid "This path is closed, so the sweep can’t take a twist, an end size or stations. Press Esc to clear the option."
+msgstr "هذا المسار مغلق، لذا لا يقبل الكنس لَيًّا أو حجم نهاية أو محطات. اضغط Esc لمسح الخيار."
 
 #: src/plugins/errorCopy.ts
 msgid "This plugin can't be installed. Its package has a problem its author needs to fix."

@@ -146,8 +146,8 @@ export function softenToast(n: number): string {
 /** Parse the Soften angle field: a number of degrees strictly between 0 and 180. */
 export function parseSoftenDegrees(text: string): number | null {
   const t = text.trim().replace(/°$/, '').trim()
-  if (!/^\d+(\.\d+)?$|^\.\d+$/.test(t)) return null
-  const n = parseFloat(t)
+  if (!/^\d+([.,]\d+)?$|^[.,]\d+$/.test(t)) return null
+  const n = parseFloat(t.replace(',', '.'))
   return n > 0 && n < 180 ? n : null
 }
 

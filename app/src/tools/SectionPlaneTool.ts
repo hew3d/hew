@@ -134,6 +134,12 @@ const PREVIEW_FILL_OPACITY = 0.12
 const PREVIEW_SCREEN_PX = legacyScreenConstantToPixels(0.06, LEGACY_REFERENCE_FOV_DEG, LEGACY_REFERENCE_VIEWPORT_HEIGHT_PX)
 const PREVIEW_BASE_HALF = 1
 
+/** Whether two section planes cut in the same place, active or not. */
+function sameCut(a: SectionPlane, b: SectionPlane): boolean {
+  const same = (p: V3, q: V3) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= 1e-9
+  return same(a.origin, b.origin) && same(a.normal, b.normal)
+}
+
 function normalizeOrZ(v: V3): V3 {
   const len = Math.hypot(v[0], v[1], v[2])
   return len < 1e-9 ? [0, 0, 1] : [v[0] / len, v[1] / len, v[2] / len]
@@ -204,6 +210,8 @@ export class SectionPlaneTool implements Tool {
    *  kernel history, so there is nothing to undo first (Undo ends this
    *  window, via `forgetRecall`). */
   private _recallBase: SectionPlane | null = null
+  /** The plane the document held right after that commit. */
+  private _recallSeen: SectionPlane | null = null
 
   constructor(
     wasmScene: WasmScene,
@@ -306,7 +314,26 @@ export class SectionPlaneTool implements Tool {
 
   // ── Tool interface ──────────────────────────────────────────────────────
 
+  /** A Scene or View > Section Cut can change the plane under a live sweep.
+   *  A different plane ends the sweep; a Cut toggle is carried into it. */
+  private _settleSweep(): void {
+    if (this.stage.kind !== 'offsetting') return
+    const { basePlane } = this.stage
+    const current = this.getCurrentPlane()
+    if (current !== null && sameCut(current, basePlane)) {
+      if (current.active !== basePlane.active) {
+        this.stage = { ...this.stage, basePlane: { ...basePlane, active: current.active } }
+      }
+      return
+    }
+    this.stage = { kind: 'idle' }
+    this.typed = ''
+    this.onMeasurementCb('')
+    this.onCancelOffset()
+  }
+
   onPointerMove(snap: Snap | null, ray: Ray): void {
+    this._settleSweep()
     if (this.stage.kind === 'offsetting') {
       const { basePlane, baseDistance } = this.stage
       const cursorDistance = projectRayOntoAxis(ray.origin, ray.direction, basePlane.origin, basePlane.normal)
@@ -328,6 +355,7 @@ export class SectionPlaneTool implements Tool {
   }
 
   onPointerDown(snap: Snap | null, ray: Ray): void {
+    this._settleSweep()
     if (this.stage.kind !== 'offsetting' && this._recallBase !== null) {
       this._recallBase = null
       this.typed = ''
@@ -379,6 +407,7 @@ export class SectionPlaneTool implements Tool {
       return
     }
 
+    this._settleSweep()
     if (this.stage.kind === 'idle') {
       if (this._ownsRetypeKey(ev.key)) {
         if (ev.key === 'Enter') {
@@ -388,13 +417,14 @@ export class SectionPlaneTool implements Tool {
             this.typed = ''
             this.onMeasurementCb('')
             // The document's plane changed under the window (scene activation
-            // removed it, or Section Cut was toggled): do not re-apply a stale base.
+            // or Section Cut): do not re-apply a stale base.
             const cur = this.getCurrentPlane()
-            if (base === null || cur === null || cur.active !== base.active) {
+            const seen = this._recallSeen
+            if (base === null || cur === null || seen === null || !sameCut(cur, seen) || cur.active !== seen.active) {
               this._recallBase = null
               return
             }
-            this.onOffsetCommit(offsetSectionPlane(base, meters))
+            this._commitFrom(base, meters)
           } else if (this.typed !== '') this._refuse(this.typed)
         } else if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
           this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
@@ -459,8 +489,15 @@ export class SectionPlaneTool implements Tool {
     this.stage = { kind: 'idle' }
     this.typed = ''
     this.onMeasurementCb('')
-    this._recallBase = basePlane
-    this.onOffsetCommit(offsetSectionPlane(basePlane, delta))
+    this._commitFrom(basePlane, delta)
+  }
+
+  /** Commit `base` moved by `delta`, leaving the retype window open on it. */
+  private _commitFrom(base: SectionPlane, delta: number): void {
+    this._recallBase = base
+    this.onOffsetCommit(offsetSectionPlane(base, delta))
+    const now = this.getCurrentPlane()
+    this._recallSeen = now === null ? null : { origin: [...now.origin], normal: [...now.normal], active: now.active }
   }
 
   /**
@@ -484,8 +521,7 @@ export class SectionPlaneTool implements Tool {
       this.onToggle()
       return
     }
-    this._recallBase = basePlane
-    this.onOffsetCommit(offsetSectionPlane(basePlane, delta))
+    this._commitFrom(basePlane, delta)
   }
 
   /**

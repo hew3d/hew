@@ -4670,6 +4670,11 @@ msgctxt "drawn shape"
 msgid "Edge shape"
 msgstr ""
 
+#: src/tools/CircleTool.ts
+#: src/tools/PolygonTool.ts
+#~ msgid "Edge-on view. Orbit or type a radius"
+#~ msgstr ""
+
 #: src/tools/EraserTool.ts
 #~ msgid "Edges of a solid can't be erased."
 #~ msgstr ""
@@ -5697,6 +5702,7 @@ msgstr ""
 
 #: src/i18n/historyLabels.ts
 #: src/panels/ObjectInfoPanel.tsx
+#: src/tools/TapeMeasureTool.ts
 msgid "Guide"
 msgstr ""
 
@@ -9791,6 +9797,7 @@ msgstr ""
 msgid "Place another instance of the selected component."
 msgstr ""
 
+#: src/clipboard/linkedPaste.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
@@ -9857,6 +9864,15 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "png"
+msgstr ""
+
+#: src/tools/CircleTool.ts
+#: src/tools/PolygonTool.ts
+msgid "Point at the drawing plane or type a radius"
+msgstr ""
+
+#: src/tools/FollowMeTool.ts
+msgid "Point at the profile to sweep, then press Enter."
 msgstr ""
 
 #: src/shop/ScanSheet.tsx
@@ -14193,7 +14209,11 @@ msgid "This path can't be swept in reverse from here — it either only closes g
 msgstr ""
 
 #: src/tools/FollowMeTool.ts
-msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
+#~ msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
+#~ msgstr ""
+
+#: src/tools/FollowMeTool.ts
+msgid "This path is closed, so the sweep can’t take a twist, an end size or stations. Press Esc to clear the option."
 msgstr ""
 
 #: src/plugins/errorCopy.ts

@@ -19,7 +19,10 @@
 //!   mid-session serializes as if the whole stack were closed.
 //! - whole-document rescale refuses while any frame is open.
 
-use kernel::{BooleanOp, Document, DocumentError, NodeId, ObjectId, Plane, Point3};
+use kernel::{
+    Anchor, Annotation, AnnotationId, BooleanOp, Document, DocumentError, NodeId, ObjectId, Plane,
+    Point3, Vec3,
+};
 
 // ----------------------------------------------------------------- helpers
 
@@ -684,6 +687,83 @@ fn rescale_session_scales_group_contents_about_the_anchor_and_nothing_else() {
 }
 
 // -------------------------------------------------------------- spec 14
+
+/// Adds a leader label at `p`, anchored to `node`.
+fn label(doc: &mut Document, node: Option<NodeId>, p: Point3) -> AnnotationId {
+    doc.add_leader_text(
+        Anchor { node, point: p },
+        Vec3::new(0.0, -1.0, 0.0),
+        "label".into(),
+    )
+    .expect("label")
+}
+
+/// A leader label's anchor point and text offset.
+fn label_at(doc: &Document, id: AnnotationId) -> (Point3, Vec3) {
+    match doc.annotation(id).expect("live") {
+        Annotation::LeaderText { anchor, offset, .. } => (anchor.point, *offset),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// **A group-frame rescale carries the annotations on its contents** (and
+/// free ones placed since the open, as guides are), and no others.
+#[test]
+fn rescale_session_carries_the_annotations_of_the_group_and_nothing_else() {
+    let mut doc = Document::new();
+    let (group, a, _) = two_box_group(&mut doc);
+    let outside = build_box(&mut doc, 10.0, 10.0, 0.0, 12.0, 12.0, 1.0);
+    let p = Point3::new(2.0, 0.0, 0.0);
+    let on_member = label(&mut doc, Some(NodeId::Object(a)), p);
+    let on_group = label(&mut doc, Some(NodeId::Group(group)), p);
+    let on_outside = label(&mut doc, Some(NodeId::Object(outside)), p);
+    let free_before = label(&mut doc, None, p);
+
+    doc.open_group_session(group).expect("open");
+    let free_since = label(&mut doc, None, p);
+    let outside_since = label(&mut doc, Some(NodeId::Object(outside)), p);
+    let before = doc.annotations();
+    doc.rescale_session(2.0, Point3::new(1.0, 0.0, 0.0))
+        .expect("rescale");
+    let after = doc.annotations();
+
+    let moved = (Point3::new(3.0, 0.0, 0.0), Vec3::new(0.0, -2.0, 0.0));
+    let still = (p, Vec3::new(0.0, -1.0, 0.0));
+    assert_eq!(label_at(&doc, on_member), moved);
+    assert_eq!(label_at(&doc, on_group), moved);
+    assert_eq!(label_at(&doc, free_since), moved);
+    assert_eq!(label_at(&doc, on_outside), still);
+    assert_eq!(label_at(&doc, free_before), still);
+    assert_eq!(label_at(&doc, outside_since), still);
+
+    doc.undo().expect("undo");
+    assert_eq!(doc.annotations(), before);
+    doc.redo().expect("redo");
+    assert_eq!(doc.annotations(), after);
+    doc.close_group_session().expect("close");
+}
+
+/// **A component-frame rescale carries a label on the entered placement**:
+/// the placement is hidden while it is open, and returns resized.
+#[test]
+fn rescale_session_carries_the_annotations_of_the_entered_instance() {
+    let mut doc = Document::new();
+    let lone = build_box(&mut doc, 0.0, 0.0, 0.0, 2.0, 2.0, 1.0);
+    let (_, instance, _) = doc
+        .make_component(&[NodeId::Object(lone)])
+        .expect("make_component");
+    let id = label(
+        &mut doc,
+        Some(NodeId::Instance(instance)),
+        Point3::new(2.0, 0.0, 0.0),
+    );
+    doc.open_explode_session(instance).expect("open");
+    doc.rescale_session(2.0, Point3::new(0.0, 0.0, 0.0))
+        .expect("rescale");
+    doc.close_explode_session().expect("close");
+    assert_eq!(label_at(&doc, id).0, Point3::new(4.0, 0.0, 0.0));
+    assert_eq!(doc.annotation_detached(id), Some(false));
+}
 
 /// **A member instance scales via its pose** under a group frame — the
 /// shared definition stays at its authored size, so other placements of

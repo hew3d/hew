@@ -35,6 +35,9 @@ export const WALK_TURN_RAD_PER_PIXEL = 0.0025
  * height, whichever `walkDrag` selects). A ~200px drag walks ~4 m — brisk
  * but controllable. */
 export const WALK_MOVE_M_PER_PIXEL = 0.02
+/** Lowest eye height a Shift drag leaves behind for the session: typed
+ * entry accepts only heights above zero, and a drag must not do worse. */
+const MIN_DRAGGED_EYE_HEIGHT_M = 0.1
 
 export type GetEye = () => V3
 export type GetForward = () => V3
@@ -65,6 +68,14 @@ export class WalkTool implements Tool {
   private shiftActive = false
   private sampledShift = false
   private typed = ''
+  /** Eye height at the start of the current drag: the difference at release
+   * is what the drag itself raised or lowered. */
+  private dragStartHeight = 0
+  /** The camera pose as this tool last saw it. A different one at the next
+   * gesture means something else moved the view (a standard view, a Scene,
+   * Zoom Extents, a file open). */
+  private seenEye: V3 = [0, 0, 0]
+  private seenForward: V3 = [1, 0, 0]
 
   constructor(
     private getEye: GetEye,
@@ -86,6 +97,26 @@ export class WalkTool implements Tool {
     this.liveEye = this.baseEye
     this.liveYaw = this.baseYaw
     this.liveHeight = this.baseHeight
+    this.remember()
+  }
+
+  private remember(): void {
+    this.seenEye = [...this.getEye()]
+    this.seenForward = [...this.getForward()]
+  }
+
+  private catchUpWithCamera(): void {
+    const eye = this.getEye()
+    const forward = this.getForward()
+    const moved =
+      eye.some((v, i) => Math.abs(v - this.seenEye[i]) > 1e-9) ||
+      forward.some((v, i) => Math.abs(v - this.seenForward[i]) > 1e-9)
+    if (moved) this.syncFromCamera()
+  }
+
+  private apply(eye: V3, forward: V3): void {
+    this.applyPose(eye, forward)
+    this.remember()
   }
 
   /**
@@ -108,6 +139,8 @@ export class WalkTool implements Tool {
       this.baseHeight += d[2]
       this.liveEye = [eye[0], eye[1], eye[2]]
       this.liveHeight += d[2]
+      this.dragStartHeight += d[2]
+      this.remember()
       return
     }
     this.baseYaw = headingFromForward(this.getForward())
@@ -116,6 +149,7 @@ export class WalkTool implements Tool {
     this.liveEye = this.baseEye
     this.liveYaw = this.baseYaw
     this.liveHeight = this.baseHeight
+    this.remember()
   }
 
   statusHint(): string {
@@ -128,6 +162,10 @@ export class WalkTool implements Tool {
   onPointerDown(_snap: Snap | null, _ray: Ray): void { /* no-op — real gesture is in the raw hooks */ }
 
   onPointerRawDown(xPx: number, yPx: number): void {
+    // Still dragging means the previous release never arrived.
+    this._commit()
+    this.catchUpWithCamera()
+    this.dragStartHeight = this.baseHeight
     this.pressPx = xPx
     this.pressPy = yPx
     this.dragging = true
@@ -138,12 +176,14 @@ export class WalkTool implements Tool {
 
   onPointerRawMove(xPx: number, yPx: number, buttons: number, mods: { shift: boolean }): void {
     if ((buttons & 1) === 0) {
-      this.dragging = false
+      this._commit()
       return
     }
     if (!this.dragging) {
       // Button held but no press event reached us first (shouldn't normally
       // happen) — treat this sample as a fresh press so the drag still works.
+      this.catchUpWithCamera()
+      this.dragStartHeight = this.baseHeight
       this.pressPx = xPx
       this.pressPy = yPx
       this.dragging = true
@@ -193,23 +233,32 @@ export class WalkTool implements Tool {
     this.liveEye = eye
     this.liveYaw = yaw
     this.liveHeight = height
-    this.applyPose(eye, forwardFromYawPitch(yaw, 0))
+    this.apply(eye, forwardFromYawPitch(yaw, 0))
   }
 
   onPointerUp(_snap: Snap | null, _ray: Ray): void {
     this._commit()
   }
 
-  /** Commits the live drag preview as the new base pose, and persists the
-   * (possibly Shift-changed) height to the session-shared value so
-   * Position Camera/Look Around pick it up too. */
+  onPointerCancel(): void {
+    this._commit()
+  }
+
+  /** Commits the live drag preview as the new base pose, and carries a
+   * Shift drag's height change over to the session-shared value so Position
+   * Camera/Look Around pick it up too. Only the change carries over: the
+   * altitude a flight left the eye at is not an eye height. */
   private _commit(): void {
     if (!this.dragging) return
     this.dragging = false
     this.baseEye = this.liveEye
     this.baseYaw = this.liveYaw
     this.baseHeight = this.liveHeight
-    if (this.baseHeight !== this.getEyeHeight()) this.setEyeHeight(this.baseHeight)
+    const raised = this.liveHeight - this.dragStartHeight
+    if (Math.abs(raised) < 1e-9) return
+    const session = this.getEyeHeight()
+    const next = this.dragStartHeight === session ? this.liveHeight : session + raised
+    this.setEyeHeight(Math.max(next, Math.min(MIN_DRAGGED_EYE_HEIGHT_M, session)))
   }
 
   onKey(ev: KeyboardEvent): void {
@@ -222,12 +271,14 @@ export class WalkTool implements Tool {
     this.typed = typed
     if (refusal !== null) this.onToast(refusal)
     if (committed !== null) {
+      this.catchUpWithCamera()
       this.setEyeHeight(committed)
+      this.dragStartHeight = committed
       this.baseHeight = committed
       this.baseEye = [this.baseEye[0], this.baseEye[1], committed]
       this.liveEye = this.baseEye
       this.liveHeight = committed
-      this.applyPose(this.baseEye, forwardFromYawPitch(this.baseYaw, 0))
+      this.apply(this.baseEye, forwardFromYawPitch(this.baseYaw, 0))
     }
     this.onMeasurement(readout)
   }

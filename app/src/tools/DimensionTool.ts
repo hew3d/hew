@@ -103,7 +103,16 @@ import {
 } from './drawPlane'
 import { formatLength } from '../settings/units'
 import { MAKING_TOL } from './tolerance'
-import { crossV3, normalizeV3, facePlaneBasis, rayPlaneIntersect, type V3 } from '../viewport/geoHelpers'
+import {
+  applyAffine3x4,
+  applyAffine3x4Linear,
+  transformNormalThroughPose,
+  crossV3,
+  normalizeV3,
+  facePlaneBasis,
+  rayPlaneIntersect,
+  type V3,
+} from '../viewport/geoHelpers'
 import { friendlyErrorText } from '../kernelErrors'
 import {
   axisDimensionPlane,
@@ -119,6 +128,8 @@ import { worldFaceNormal } from './faceDraw'
 import { ctxGround, ctxOfFace, ctxOfSketchUnits, planeOfCtxIn, readPlaneUnits, type PlaneUnitsScene } from './planeUnits'
 import { projectPointOntoPlane } from './tapeOffset'
 import { snapEdgeEndpoints } from './snapEdge'
+import { memberSketchInstance } from './memberSketch'
+import { getDrawingAxes, WORLD_DRAWING_AXES, type DrawingAxes } from './drawingAxes'
 import { axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
 
@@ -179,7 +190,7 @@ export type OnToast = (message: string, code?: string) => void
  * clear before it can be committed — below this the a1/b1 dimension line is
  * indistinguishable from the a-b baseline and no plane can be derived from
  * it (see `planeFromLineAndOffset`). */
-const MIN_OFFSET = 1e-4
+const MIN_OFFSET = MAKING_TOL
 
 /** A click within this fraction of a curve's own radius (floored, so a tiny
  * circle isn't unreasonably fussy) counts as landing on the CENTRE rather
@@ -382,15 +393,25 @@ function tryResolveListedCurve(
 function tryResolveCurve(
   wasmScene: WasmScene,
   snap: Snap,
+  editContext: EditContext,
   ray?: Ray,
   ctxHint: string | null = null,
 ): ResolvedCurve | null {
-  return tryResolveSketchCurve(wasmScene, snap) ?? tryResolveListedCurve(wasmScene, snap, ray, ctxHint)
+  // A drawing of the open component is definition-local: only the posed
+  // sketch reading answers for it, never the world listing.
+  if (snap.sketch !== undefined && memberSketchInstance(wasmScene, editContext, snap.sketch) !== null) {
+    return tryResolveSketchCurve(wasmScene, snap, editContext)
+  }
+  return tryResolveSketchCurve(wasmScene, snap, editContext) ?? tryResolveListedCurve(wasmScene, snap, ray, ctxHint)
 }
 
 /** The free-sketch reading: the snap names a sketch curve by handle, whose
  *  exact geometry the kernel answers. */
-function tryResolveSketchCurve(wasmScene: WasmScene, snap: Snap): ResolvedCurve | null {
+function tryResolveSketchCurve(
+  wasmScene: WasmScene,
+  snap: Snap,
+  editContext: EditContext,
+): ResolvedCurve | null {
   if (snap.sketch === undefined) return null
   let curveHandle: bigint | undefined
   if (snap.elementKind === 'sketch-curve' && snap.sketchCurve !== undefined) {
@@ -399,20 +420,43 @@ function tryResolveSketchCurve(wasmScene: WasmScene, snap: Snap): ResolvedCurve 
     curveHandle = wasmScene.sketch_edge_curve(snap.sketch, snap.element)
   }
   if (curveHandle === undefined) return null
-  const geom = wasmScene.sketch_curve_geom(snap.sketch, curveHandle)
+  return curveByHandle(wasmScene, snap.sketch, curveHandle, editContext)
+}
+
+/** The world circle of a sketch curve, or `null` when it is gone, or is shown
+ *  as something other than a circle (a stretched placement's ellipse). */
+function curveByHandle(
+  wasmScene: WasmScene,
+  sketch: bigint,
+  curveHandle: bigint,
+  editContext: EditContext,
+): ResolvedCurve | null {
+  const geom = wasmScene.sketch_curve_geom(sketch, curveHandle)
   if (geom === undefined) return null
-  const plane = wasmScene.sketch_plane(snap.sketch)
+  const plane = wasmScene.sketch_plane(sketch)
   if (plane === undefined) return null
-  return {
-    center: [geom[0], geom[1], geom[2]],
-    radius: geom[3],
-    planePoint: [plane[0], plane[1], plane[2]],
-    planeNormal: [plane[3], plane[4], plane[5]],
-    sketch: snap.sketch,
-    curveHandle,
-    ctx: null,
-    fullCircle: false,
+  let center: V3 = [geom[0], geom[1], geom[2]]
+  let radius = geom[3]
+  let planePoint: V3 = [plane[0], plane[1], plane[2]]
+  let planeNormal: V3 = [plane[3], plane[4], plane[5]]
+  const instance = memberSketchInstance(wasmScene, editContext, sketch)
+  if (instance !== null) {
+    const pose = wasmScene.instance_pose(instance)
+    const basis = facePlaneBasis(planeNormal)
+    if (pose === undefined || basis === null) return null
+    const u = applyAffine3x4Linear(pose, basis.u)
+    const v = applyAffine3x4Linear(pose, basis.v)
+    const stretch = length(u)
+    const tol = 1e-9 * stretch * stretch
+    if (Math.abs(stretch - length(v)) > 1e-9 * stretch || Math.abs(dot(u, v)) > tol) return null
+    const normal = transformNormalThroughPose(pose, planeNormal)
+    if (normal === null) return null
+    center = applyAffine3x4(pose, center)
+    planePoint = applyAffine3x4(pose, planePoint)
+    planeNormal = normal
+    radius *= stretch
   }
+  return { center, radius, planePoint, planeNormal, sketch, curveHandle, ctx: null, fullCircle: false }
 }
 
 /** Whether `a`/`b` describe the same analytic circle: center + radius +
@@ -757,7 +801,7 @@ export class DimensionTool implements Tool {
     if (ray === undefined) return null
     const handle = this._sketchPickCache.pickFor(this.wasmScene, ray)
     if (handle !== null) {
-      const plane = planeFromSketch(this.wasmScene, handle)
+      const plane = this._sketchPlane(handle)
       if (plane !== null && !plane.ground) {
         return { constraintPlane: { point: plane.origin, normal: plane.normal } }
       }
@@ -853,7 +897,7 @@ export class DimensionTool implements Tool {
     const point: V3 = [snap.x, snap.y, snap.z]
 
     if (this.stage.kind === 'idle') {
-      const curve = tryResolveCurve(this.wasmScene, snap, ray)
+      const curve = tryResolveCurve(this.wasmScene, snap, this._editContext, ray)
       if (curve !== null) {
         const firstIsCenter = length(sub(point, curve.center)) < centerClickTolerance(curve.radius)
         const firstPoint = firstIsCenter ? curve.center : nearestRimPoint(curve, point)
@@ -983,13 +1027,64 @@ export class DimensionTool implements Tool {
     this.onMeasurementCb('')
   }
 
+  /** Undo or redo ends a live gesture: the points and curve it holds may no
+   *  longer be where they were picked. */
+  onHistoryChanged(): void {
+    if (this.stage.kind !== 'idle') this.cancel()
+  }
+
+  /** A Delete or another write ends a gesture whose solid or curve is gone;
+   *  any other gesture goes on. */
+  onDocumentChanged(): void {
+    const stage = this.stage
+    const live = (node: { kind: number; id: bigint } | null): boolean =>
+      node === null || this.wasmScene.node_is_live(node.kind, node.id)
+    if (stage.kind === 'have-a' && !live(stage.aNode)) this.cancel()
+    else if (stage.kind === 'have-b' && !(live(stage.aNode) && live(stage.bNode))) this.cancel()
+    else if (stage.kind === 'have-curve' && !this._curveStillThere(stage)) this.cancel()
+  }
+
+  private _curveStillThere(stage: Extract<LinearStage, { kind: 'have-curve' }>): boolean {
+    const { curve, firstPoint } = stage
+    let now: ResolvedCurve | null
+    try {
+      now = curve.sketch !== null && curve.curveHandle !== null
+        ? curveByHandle(this.wasmScene, curve.sketch, curve.curveHandle, this._editContext)
+        : tryResolveListedCurve(
+            this.wasmScene,
+            { x: firstPoint[0], y: firstPoint[1], z: firstPoint[2], kind: 'endpoint' },
+            undefined,
+            curve.ctx,
+          )
+    } catch {
+      return false // the sketch itself is gone
+    }
+    return now !== null && sameCurve(curve, now)
+  }
+
+  /** A new or loaded document: nothing held belongs to it. */
+  onDocumentReset(): void {
+    this.cancel()
+  }
+
   private _resolveGesturePlane(ray: Ray): DrawPlane | null {
     const handle = this._sketchPickCache.pickFor(this.wasmScene, ray)
     if (handle !== null) {
-      const plane = planeFromSketch(this.wasmScene, handle)
+      const plane = this._sketchPlane(handle)
       if (plane !== null && !plane.ground) return plane
     }
     return null
+  }
+
+  /** A hovered sketch's plane where it is shown (posed, for a drawing of the
+   *  open component). */
+  private _sketchPlane(handle: bigint): DrawPlane | null {
+    return planeFromSketch(this.wasmScene, handle, memberSketchInstance(this.wasmScene, this._editContext, handle))
+  }
+
+  /** The drawing axes an arrow lock names. */
+  private _frame(): DrawingAxes {
+    return typeof this.wasmScene.axes === 'function' ? getDrawingAxes(this.wasmScene) : WORLD_DRAWING_AXES
   }
 
   /**
@@ -1033,7 +1128,7 @@ export class DimensionTool implements Tool {
     snap: Snap,
     aPoint: V3,
   ): { plane: DrawPlane; adopted: boolean } | null {
-    if (this.planeLock !== null) return { plane: axisDrawPlane(this.planeLock, aPoint), adopted: false }
+    if (this.planeLock !== null) return { plane: axisDrawPlane(this.planeLock, aPoint, this._frame()), adopted: false }
 
     const adopted = this._resolveGesturePlane(ray)
     if (adopted !== null) return { plane: adopted, adopted: true }
@@ -1087,7 +1182,7 @@ export class DimensionTool implements Tool {
    * (`stage.gesturePlane`) stands.
    */
   private _haveAPlane(stage: Extract<LinearStage, { kind: 'have-a' }>): DrawPlane | null {
-    if (this.planeLock !== null) return axisDrawPlane(this.planeLock, stage.aPoint)
+    if (this.planeLock !== null) return axisDrawPlane(this.planeLock, stage.aPoint, this._frame())
     return stage.gesturePlane
   }
 
@@ -1188,7 +1283,8 @@ export class DimensionTool implements Tool {
     const base = normalizeV3(sub(stage.bPoint, stage.aPoint))
     if (base === null) return null
     if (this.planeLock !== null) {
-      const normal = lockedDimensionPlaneNormal(this.planeLock, base)
+      const frame = this._frame()
+      const normal = lockedDimensionPlaneNormal(this.planeLock, base, [frame.x, frame.y, frame.z])
       if (normal !== null) {
         const hit = ray !== undefined ? rayPlaneIntersect(ray.origin, ray.direction, stage.aPoint, normal) : null
         return { point: stage.aPoint, normal, hit }
@@ -1282,7 +1378,7 @@ export class DimensionTool implements Tool {
    */
   private _classify(stage: Extract<LinearStage, { kind: 'have-curve' }>, snap: Snap, point: V3): Classification {
     const { curve, firstPoint, firstIsCenter } = stage
-    const curve2 = tryResolveCurve(this.wasmScene, snap, undefined, curve.ctx)
+    const curve2 = tryResolveCurve(this.wasmScene, snap, this._editContext, undefined, curve.ctx)
     const same = curve2 !== null && sameCurve(curve, curve2)
     if (same) {
       const isCenter2 = length(sub(point, curve.center)) < centerClickTolerance(curve.radius)
@@ -1305,7 +1401,7 @@ export class DimensionTool implements Tool {
     if (firstIsCenter) {
       // No rim anchor to build a radial dimension from — the only sane
       // reading of "centre, then some unrelated point" is a plain distance.
-      return { kind: 'linear', aPoint: firstPoint, bPoint: point }
+      return this._linearTo(firstPoint, point)
     }
     // A click on the bare interior of the face the curve is drawn on names
     // nothing to measure to either: drawn on a face, the curve is read exactly
@@ -1325,7 +1421,12 @@ export class DimensionTool implements Tool {
       const kind = stage.preferredKind ?? this._defaultRadialKind(stage)
       return { kind, anchor: firstPoint, leaderDir }
     }
-    return { kind: 'linear', aPoint: firstPoint, bPoint: point }
+    return this._linearTo(firstPoint, point)
+  }
+
+  /** A linear dimension from `a` to `b`; nothing when they are one point. */
+  private _linearTo(a: V3, b: V3): Classification {
+    return length(sub(b, a)) < MAKING_TOL ? { kind: 'ignore' } : { kind: 'linear', aPoint: a, bPoint: b }
   }
 
   private _commitLinear(stage: Extract<LinearStage, { kind: 'have-b' }>): void {

@@ -26,7 +26,8 @@
  * Held at module scope (survives tool switches/re-renders within one tab).
  * Under Tauri, also mirrored into the Rust app-state clipboard
  * (`clipboard_set`/`clipboard_get`, raw IPC bodies like the file saves, shared across every open document
- * window) so a copy in one window pastes in another — `refreshFromShell`
+ * window, behind a small header that carries where the copy was taken) so a
+ * copy in one window pastes in another — `refreshFromShell`
  * pulls the shared state in whenever this window regains focus, treating
  * the shell as the cross-window source of truth at that moment while
  * leaving the richer same-window copy (`count`/`kinds`) alone when it's
@@ -65,9 +66,9 @@ export interface ClipboardContent {
    * The item→world affine (row-major 3×4, 12 numbers — the same shape
    * `insert_item`'s own `affine` parameter takes) Paste In Place must pass
    * to `insert_item` for the pasted copy to overlap the original exactly,
-   * or `null` when unknown (a cross-window paste with no local record of
-   * the source selection, or the source selection resolved to no visible
-   * content). Read from `Scene.extract_item_placement` at Copy time
+   * or `null` when unknown (the source selection resolved to no visible
+   * content). It travels to other windows with the bytes (`toShellBytes`).
+   * Read from `Scene.extract_item_placement` at Copy time
    * (App.tsx's `doCopy`), since Paste In Place has no access to the
    * ORIGINAL selection by the time it runs — the kernel computes this,
    * never re-derived here, because it depends on internal `extract_item`
@@ -110,6 +111,43 @@ export interface LinkSource {
 }
 
 let current: ClipboardContent | null = null
+
+/**
+ * What the shell holds: the item bytes, preceded by the copy's
+ * `placementAffine` when it has one, so Paste In Place in another window
+ * lands where the copy was taken. The item is a zip (`PK…`), so the mark
+ * cannot be the start of one. The shell itself only stores the bytes.
+ */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- a byte mark, never shown
+const PLACED_MARK = Uint8Array.from('HEWCLIP1', (c) => c.charCodeAt(0))
+const PLACED_HEADER = PLACED_MARK.length + 12 * 8
+
+function toShellBytes(bytes: Uint8Array, placementAffine: number[] | null): Uint8Array {
+  if (placementAffine === null || placementAffine.length !== 12) return bytes
+  const out = new Uint8Array(PLACED_HEADER + bytes.length)
+  out.set(PLACED_MARK)
+  const view = new DataView(out.buffer)
+  placementAffine.forEach((v, i) => view.setFloat64(PLACED_MARK.length + i * 8, v, true))
+  out.set(bytes, PLACED_HEADER)
+  return out
+}
+
+function fromShellBytes(raw: ArrayBuffer): { bytes: Uint8Array; placementAffine: number[] | null } {
+  const all = new Uint8Array(raw)
+  if (all.length < PLACED_HEADER || !PLACED_MARK.every((b, i) => all[i] === b)) {
+    return { bytes: all, placementAffine: null }
+  }
+  const view = new DataView(raw)
+  return {
+    bytes: all.slice(PLACED_HEADER),
+    placementAffine: Array.from({ length: 12 }, (_, i) => view.getFloat64(PLACED_MARK.length + i * 8, true)),
+  }
+}
+
+function sameAffine(a: number[] | null, b: number[] | null): boolean {
+  if (a === null || b === null) return a === b
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false
@@ -158,7 +196,7 @@ export async function setClipboardBytes(
 ): Promise<ClipboardContent> {
   const content = await withProvenance(bytes, count, kinds, sourceDocId, placementAffine, linkSource, drawingCount)
   current = content
-  await pushToShell(bytes)
+  await pushToShell(toShellBytes(bytes, placementAffine))
   return content
 }
 
@@ -215,9 +253,11 @@ export async function refreshClipboardFromShell(): Promise<void> {
       current = null
       return
     }
-    const bytes = new Uint8Array(raw)
-    if (current !== null && bytesEqual(current.bytes, bytes)) return
-    current = await withProvenance(bytes, -1, [], '', null, null, -1)
+    const { bytes, placementAffine } = fromShellBytes(raw)
+    // The same shape copied from somewhere else has the same bytes, so the
+    // place counts too.
+    if (current !== null && bytesEqual(current.bytes, bytes) && sameAffine(current.placementAffine, placementAffine)) return
+    current = await withProvenance(bytes, -1, [], '', placementAffine, null, -1)
   } catch {
     /* shell without the command — leave whatever's local alone */
   }

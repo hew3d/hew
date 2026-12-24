@@ -112,13 +112,14 @@ import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
-import { runDraft, addDraftSegment, refreshAfterDraft, draftTargetFromSketchTarget, faceDrawsDetached } from './draftCommit'
+import { runDraft, addDraftSegment, refreshAfterDraft, refreshAfterUndone, draftTargetFromSketchTarget, faceDrawsDetached } from './draftCommit'
 import { cameraView } from './viewPlaneInference'
 import { namedPointLeavesPlane, isNamedPointSnap, drawPlaneThrough, isGroundPlane, SketchPickCache, resolveIdleDrawTarget, resolveClickDrawTarget, nextGestureLockPlane, groundNaturalTarget, DrawPlaneTracker, pinnedPlaneThrough, faceStageDrawPlane, idleFallbackPlane, customPipPlaneFor, pinCustomPlane, type DrawPlane, type IdleDrawTarget, type CameraView, type DrawPlaneState, type IdleHoverResolution } from './drawPlane'
 import { getDrawingAxes } from './drawingAxes'
 import { ReferenceLines, drawingFrame, projectedSnap, resolveDrawCursor, resolveIdleReference, type DrawCursor } from './referenceLines'
 import { ineligibleFacePlane, FacePickCache, defaultFaceEligible, worldFaceNormal, worldFacePlane, snapOnObjectBoundary, type FaceEligible, type FaceThroughPick, cursorOnFrozenPlane, firstPointOnFace } from './faceDraw'
 import { PlanePin } from './planePin'
+import { heldFaceStands, heldPlaneStands, withoutStaleSketch } from './gestureAnchor'
 import {
   ARC_MIN_CHORD_M,
   ARC_MIN_SAGITTA_M,
@@ -439,7 +440,12 @@ export class ArcTool implements Tool {
     this.sep = new DetachedMode(onMeasurement, onDetachedChange)
     this.onMeasurementCb = this.sep.report
     this.onMeasurementRaw = onMeasurement
-    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
+    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey }, false, (touched) => {
+      refreshAfterUndone(touched, {
+        onObject: (o) => this.onFaceImprint(o),
+        onSketch: (sketch) => this.onCommit({ sketchHandle: sketch, regionsCreated: [] }),
+      })
+    })
   }
 
   /** Set the active editing context (entered object), or null for top level. */
@@ -932,7 +938,8 @@ export class ArcTool implements Tool {
    * does nothing here — the arc's plane is frozen at its first click.
    */
   setShiftHeld(held: boolean): void {
-    if (this.capturingInput()) {
+    // With a size half typed after a shape, Shift is the way to an inch mark.
+    if (this.capturingInput() || this.typed !== '' || this._endedText !== '') {
       this.pin.markShift(held) // keep the autorepeat guard honest, never toggle
       return
     }
@@ -1077,6 +1084,17 @@ export class ArcTool implements Tool {
     this.onMeasurementCb('')
   }
 
+  /** A plugin hold blanks the measurement box: the text it showed goes too,
+   *  so a later key cannot extend a value no one can see. The resize window
+   *  stays as it was. */
+  dropIdleEntry(): void {
+    if (this.capturingInput()) return
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- key name, not copy
+    if (this._endedText !== '') while (this.retype.endedKey('Backspace') !== null) { /* drain */ }
+    this.typed = ''
+    this._endedText = ''
+  }
+
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
@@ -1178,7 +1196,7 @@ export class ArcTool implements Tool {
           }
           this.typed = ''
           this.onMeasurementCb('')
-          if (meters !== null) this._retypeBulge(Math.abs(meters), buf)
+          if (meters !== null) this._retypeBulge(meters, buf)
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
@@ -1368,6 +1386,50 @@ export class ArcTool implements Tool {
     this._pickCache.clear()
   }
 
+  /**
+   * Undo or redo ran under the tool. A gesture whose face or sketch is gone
+   * or has moved ends, since its next click could only be refused; the plane
+   * lock and pin stay, as on Escape. Any other gesture goes on, and what it
+   * could still go back to (`natural`, `fromFace`) is checked the same way.
+   */
+  onHistoryChanged(): void {
+    if (this.faceStage.kind !== 'idle') {
+      if (!heldFaceStands(this.wasmScene, this.faceStage, this._activeInstance)) this._endStaleGesture()
+    } else if (this.planeStage.kind !== 'idle') {
+      // Detached draws on the frozen plane alone: a removed sketch ends nothing.
+      if (!this.sep.on && !heldPlaneStands(this.wasmScene, this.planeStage)) {
+        this._endStaleGesture()
+        return
+      }
+      const { fromFace } = this.planeStage
+      const back = {
+        target: withoutStaleSketch(this.wasmScene, this.planeStage).target,
+        natural: withoutStaleSketch(this.wasmScene, this.planeStage.natural),
+        fromFace: fromFace !== undefined && heldFaceStands(this.wasmScene, fromFace, this._activeInstance)
+          ? fromFace
+          : undefined,
+      }
+      if (this.planeStage.kind === 'chord') {
+        this.planeStage = { ...this.planeStage, ...back }
+      } else {
+        const { rehomedFrom } = this.planeStage
+        this.planeStage = {
+          ...this.planeStage,
+          ...back,
+          ...(rehomedFrom !== undefined ? { rehomedFrom: withoutStaleSketch(this.wasmScene, rehomedFrom) } : {}),
+        }
+      }
+    }
+  }
+
+  private _endStaleGesture(): void {
+    const lock = this.idlePlaneLock
+    const pinned = this.pin.current
+    this.cancel()
+    this.idlePlaneLock = lock
+    this.pin.restore(pinned)
+  }
+
   /** Ctrl/Cmd clean tap (Viewport-driven; a bare Ctrl never reaches onKey):
    *  flip Detached for the next arc (separate-shapes design §6.1). */
   toggleDetached(): void {
@@ -1392,6 +1454,42 @@ export class ArcTool implements Tool {
     } else if (this.faceStage.kind === 'bulge') {
       this._commitTypedFaceBulge(distance)
     }
+  }
+
+  /** A click with a typed value Enter would accept commits that value,
+   *  toward `cursor` when the click gives one. */
+  private _commitTypedClick(cursor: V3 | null): boolean {
+    const meters = this.typed === '' ? null : parseLengthToMeters(this.typed)
+    if (meters === null) return false
+    if (cursor !== null) {
+      if (this.planeStage.kind !== 'idle') {
+        this._lastPlaneCursor = cursor
+        this._lastPlaneCursorStraightOver = this._cursorStraightOver
+      } else {
+        this._lastFaceCursor = cursor
+      }
+    }
+    if (!this._typedWouldCommit(meters)) return false
+    this.lastSnap = null
+    this._commitTyped(meters)
+    return true
+  }
+
+  private _typedWouldCommit(meters: number): boolean {
+    const points = (a: V3, to: V3 | null) =>
+      meters >= ARC_MIN_CHORD_M && to !== null && directionBetween(a, to) !== null
+    if (this.planeStage.kind === 'chord') return points(this.planeStage.a, this._lastPlaneCursor)
+    if (this.faceStage.kind === 'chord') return points(this.faceStage.a, this._lastFaceCursor)
+    if (this.planeStage.kind === 'bulge') {
+      const { plane, a, b } = this.planeStage
+      const sign = this._resolvePlaneSagittaSign(plane, a, b)
+      return sign !== null && this._planeChain(plane, a, b, sign * meters) !== null
+    }
+    if (this.faceStage.kind !== 'bulge') return false
+    const { a, b, normal } = this.faceStage
+    const sign = this._resolveFaceSagittaSign()
+    const basis = facePlaneBasis(normal)
+    return sign !== null && basis !== null && arcPolylineOnPlane(a, b, sign * meters, basis.u, basis.v) !== null
   }
 
   /** Chord stage (plane mode, ground or non-ground): place B at `distance`
@@ -1488,15 +1586,16 @@ export class ArcTool implements Tool {
   }
 
   /**
-   * Redraw the just-committed arc with |sagitta| = `d` on the side it was
-   * drawn (the sign of the committed sagitta), same chord, same closure —
+   * Redraw the just-committed arc with |sagitta| = |`d`| on the side it was
+   * drawn (the sign of the committed sagitta), or on the other side for a
+   * negative `d`, same chord, same closure —
    * through the shared window, so the result is exactly what a third click
    * at that bulge would have produced.
    */
   private _retypeBulge(d: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
-    if (d < ARC_MIN_SAGITTA_M) {
+    if (Math.abs(d) < ARC_MIN_SAGITTA_M) {
       this.onMeasurementCb(flatBulgeHint())
       return
     }
@@ -1691,6 +1790,7 @@ export class ArcTool implements Tool {
 
     const { plane } = this.planeStage
     const resolvedCursor = this._anchoredCursor(snap, ray, plane)
+    if (this._commitTypedClick(resolvedCursor?.point ?? null)) return
     if (resolvedCursor === null) return
     const cursor = resolvedCursor.point
     // What the commit sees is the snap the cue showed (a reference line is a hard pick).
@@ -1992,7 +2092,8 @@ export class ArcTool implements Tool {
     if (this.faceStage.kind === 'idle') {
       this._trackIdleHover(snap, ray)
       this._clearPreview()
-      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
+      // An open retype window owns the readout, as in the plane branch.
+      if (this.typed === '' && !this.retype.isOpen && this._endedText === '') this.onMeasurementCb('')
       return
     }
     const cursor = this._faceCursor(snap, ray)
@@ -2059,6 +2160,7 @@ export class ArcTool implements Tool {
     }
 
     const cursor = this._faceCursor(snap, ray)
+    if (this._commitTypedClick(cursor)) return
     if (cursor === null) return
 
     if (this.faceStage.kind === 'chord') {

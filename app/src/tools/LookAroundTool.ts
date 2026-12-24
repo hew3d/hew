@@ -57,6 +57,11 @@ export class LookAroundTool implements Tool {
   private lastPx: number | null = null
   private lastPy: number | null = null
   private typed = ''
+  /** The camera pose as this tool last saw it. A different one at the next
+   * gesture means something else moved the view (a standard view, a Scene,
+   * Zoom Extents, a file open). */
+  private seenEye: V3 = [0, 0, 0]
+  private seenForward: V3 = [1, 0, 0]
 
   constructor(
     private getEye: GetEye,
@@ -72,6 +77,26 @@ export class LookAroundTool implements Tool {
     const forward = getForward()
     this.yaw = headingFromForward(forward)
     this.pitch = pitchFromForward(forward)
+    this.remember()
+  }
+
+  private remember(): void {
+    this.seenEye = [...this.getEye()]
+    this.seenForward = [...this.getForward()]
+  }
+
+  private catchUpWithCamera(): void {
+    const eye = this.getEye()
+    const forward = this.getForward()
+    const moved =
+      eye.some((v, i) => Math.abs(v - this.seenEye[i]) > 1e-9) ||
+      forward.some((v, i) => Math.abs(v - this.seenForward[i]) > 1e-9)
+    if (moved) this.syncFromCamera()
+  }
+
+  private apply(eye: V3, forward: V3): void {
+    this.applyPose(eye, forward)
+    this.remember()
   }
 
   /**
@@ -87,6 +112,7 @@ export class LookAroundTool implements Tool {
     const forward = this.getForward()
     this.yaw = headingFromForward(forward)
     this.pitch = pitchFromForward(forward)
+    this.remember()
   }
 
   statusHint(): string {
@@ -105,6 +131,7 @@ export class LookAroundTool implements Tool {
    * event coalescing, which can deliver a fast synthetic/programmatic drag
    * as a single move event; see `WalkTool.onPointerRawDown`, the same fix). */
   onPointerRawDown(xPx: number, yPx: number): void {
+    this.catchUpWithCamera()
     this.lastPx = xPx
     this.lastPy = yPx
   }
@@ -118,6 +145,7 @@ export class LookAroundTool implements Tool {
       return
     }
     if (this.lastPx === null || this.lastPy === null) {
+      this.catchUpWithCamera()
       this.lastPx = xPx
       this.lastPy = yPx
       return
@@ -129,7 +157,7 @@ export class LookAroundTool implements Tool {
     const { yawRad, pitchRad } = lookAroundDrag(this.yaw, this.pitch, dx, dy, LOOK_AROUND_RAD_PER_PIXEL)
     this.yaw = yawRad
     this.pitch = pitchRad
-    this.applyPose(this.eye, forwardFromYawPitch(this.yaw, this.pitch))
+    this.apply(this.eye, forwardFromYawPitch(this.yaw, this.pitch))
   }
 
   onKey(ev: KeyboardEvent): void {
@@ -142,13 +170,14 @@ export class LookAroundTool implements Tool {
     this.typed = typed
     if (refusal !== null) this.onToast(refusal)
     if (committed !== null) {
+      this.catchUpWithCamera()
       this.setEyeHeight(committed)
       // Re-height IN PLACE: same x/y, new z (design §4) — the eye-height
       // convention every one of the three tools shares (an absolute Z
       // above the ground plane, not an offset from wherever the eye
       // happens to be right now).
       this.eye = [this.eye[0], this.eye[1], committed]
-      this.applyPose(this.eye, forwardFromYawPitch(this.yaw, this.pitch))
+      this.apply(this.eye, forwardFromYawPitch(this.yaw, this.pitch))
     }
     this.onMeasurement(readout)
   }

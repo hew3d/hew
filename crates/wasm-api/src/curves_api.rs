@@ -2169,8 +2169,8 @@ impl Scene {
     /// misses, or nothing is in range.
     ///
     /// Read-only. Coordinates are object-local (an instance pick is mapped
-    /// into the definition's frame, and the aperture divided by the pose's
-    /// scale).
+    /// into the definition's frame); the distances the aperture limits are
+    /// always world ones, whatever the placement's scale.
     ///
     /// # Errors
     /// `BadVector` for a non-finite ray or aperture.
@@ -2191,6 +2191,8 @@ impl Scene {
             origin,
             direction: kernel::Vec3::new(dx, dy, dz),
         };
+        // With the document as the source, a placement whose member has not
+        // been read yet is hit too, as in `pick_face`.
         let Some((source, depth)) = self
             .inference
             .pick_face_from(&ray, &|id| self.doc.object(id))
@@ -2204,16 +2206,17 @@ impl Scene {
             return Ok(None);
         };
         let mut hit = origin + dir * depth;
-        let mut reach = aperture;
+        let world_hit = hit;
+        let mut placed = None;
         if let Some(i) = source.instance {
-            let (Some(pose), true) = (self.doc.instance_pose(i), true) else {
+            let Some(pose) = self.doc.instance_pose(i) else {
                 return Ok(None);
             };
             let Ok(inv) = pose.inverse() else {
                 return Ok(None);
             };
             hit = inv.apply_point(hit);
-            reach = aperture / pose.similarity_scale().unwrap_or(1.0);
+            placed = Some(pose);
         }
         let Some(obj) = self.doc.object(source.object) else {
             return Ok(None);
@@ -2229,8 +2232,14 @@ impl Scene {
                 let Some((a, b)) = obj.edge_endpoints(e) else {
                     continue;
                 };
-                let d = segment_distance(hit, a, b);
-                if d > reach {
+                // Measured in the world: a placement scaled unevenly has no
+                // one factor that converts the aperture.
+                let (a, b) = match &placed {
+                    Some(p) => (p.apply_point(a), p.apply_point(b)),
+                    None => (a, b),
+                };
+                let d = segment_distance(world_hit, a, b);
+                if d > aperture {
                     continue;
                 }
                 let slot = if obj.edge_convexity(e).is_some() {

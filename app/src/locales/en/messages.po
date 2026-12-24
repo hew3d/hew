@@ -4679,6 +4679,11 @@ msgctxt "drawn shape"
 msgid "Edge shape"
 msgstr "Edge shape"
 
+#: src/tools/CircleTool.ts
+#: src/tools/PolygonTool.ts
+#~ msgid "Edge-on view. Orbit or type a radius"
+#~ msgstr "Edge-on view. Orbit or type a radius"
+
 #: src/tools/EraserTool.ts
 #~ msgid "Edges of a solid can't be erased."
 #~ msgstr "Edges of a solid can't be erased."
@@ -5707,6 +5712,7 @@ msgstr "guide"
 
 #: src/i18n/historyLabels.ts
 #: src/panels/ObjectInfoPanel.tsx
+#: src/tools/TapeMeasureTool.ts
 msgid "Guide"
 msgstr "Guide"
 
@@ -9804,6 +9810,7 @@ msgstr "Place a PNG or JPEG picture on a face or the ground."
 msgid "Place another instance of the selected component."
 msgstr "Place another instance of the selected component."
 
+#: src/clipboard/linkedPaste.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
@@ -9871,6 +9878,15 @@ msgstr "Plugins are installed from the Library."
 #: src/palette/registry.ts
 msgid "png"
 msgstr "png"
+
+#: src/tools/CircleTool.ts
+#: src/tools/PolygonTool.ts
+msgid "Point at the drawing plane or type a radius"
+msgstr "Point at the drawing plane or type a radius"
+
+#: src/tools/FollowMeTool.ts
+msgid "Point at the profile to sweep, then press Enter."
+msgstr "Point at the profile to sweep, then press Enter."
 
 #: src/shop/ScanSheet.tsx
 msgid "Point the camera at the QR code on the desktop."
@@ -14215,8 +14231,12 @@ msgid "This path can't be swept in reverse from here — it either only closes g
 msgstr "This path can't be swept in reverse from here — it either only closes going one direction, or bends too tightly to walk backward. Drag forward instead, or start the profile somewhere with more room to reverse."
 
 #: src/tools/FollowMeTool.ts
-msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
-msgstr "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
+#~ msgid "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
+#~ msgstr "This path is closed, so a full sweep can’t take a twist or an end size. Drag along it for a partial sweep, or press Esc to clear the option."
+
+#: src/tools/FollowMeTool.ts
+msgid "This path is closed, so the sweep can’t take a twist, an end size or stations. Press Esc to clear the option."
+msgstr "This path is closed, so the sweep can’t take a twist, an end size or stations. Press Esc to clear the option."
 
 #: src/plugins/errorCopy.ts
 msgid "This plugin can't be installed. Its package has a problem its author needs to fix."

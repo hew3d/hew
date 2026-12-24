@@ -123,7 +123,7 @@ import { RetypeWindow, EndedEntry, isTypedEntryKey } from './retypeWindow'
 import { buildGuidePreview, withGuidePreviews } from './guidePreview'
 import { GuideTarget, type OnGuideCommit } from './guideTarget'
 import type { NodeRef } from '../panels/treeModel'
-import { isSketchScopedKind, nodeKindToNumber, nodeRefFromJs } from '../panels/treeModel'
+import { isSketchScopedKind, nodeKindToNumber, nodeRefFromJs, pruneDeadSelection, type SelItem } from '../panels/treeModel'
 import { displayedLength, isFreePick } from './displayedValue'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { isMac, COPY_MODIFIER_LABEL } from '../platform'
@@ -131,6 +131,28 @@ import { nextCopyState, linkedFor, type CopyState, type OnCopyModeChange } from 
 import { getCopiesLinked } from '../settings/editing'
 import { parseLinkedResult, type LinkedWrapRef } from '../viewport/linkedWraps'
 import { DashedLink } from './dashedLink'
+
+/** Whether anything a live gesture captured (nodes, guides) has gone from
+ *  the document, as after an Undo or a menu delete. Inside a component
+ *  (`activeInstance`) its own members count as present. */
+export function gestureTargetsGone(
+  wasmScene: WasmScene,
+  nodes: readonly NodeRef[],
+  guides: readonly bigint[],
+  activeInstance: bigint | null,
+): boolean {
+  const captured: SelItem[] = [...nodes, ...guides.map((id) => ({ kind: 'guide' as const, id }))]
+  const component = activeInstance === null ? undefined : wasmScene.instance_def(activeInstance)
+  const kept = component === undefined
+    ? pruneDeadSelection(wasmScene, captured)
+    : pruneDeadSelection(
+      wasmScene,
+      captured,
+      Array.from(wasmScene.component_member_objects(component)),
+      Array.from(wasmScene.component_member_sketches(component)),
+    )
+  return kept.length !== captured.length
+}
 
 /** A move or copy landed on `nodes`, and on `guides` when guides were
  *  carried (the moved ones, or their copies); both become the selection. */
@@ -316,6 +338,9 @@ export class MoveTool implements Tool {
     historyGen: string
     /** Whether the copy this window follows was linked; the array repeats it. */
     linked: boolean
+    /** False when the copy (or the last array) recorded no history step, as
+     *  when it lands on drawing already there: nothing to retract. */
+    recorded: boolean
     /** The copy state the copy was made under, re-armed on the retype window. */
     copyState: CopyState
     /** The second-direction axis of the grid that is laid (null = the default direction). */
@@ -458,7 +483,9 @@ export class MoveTool implements Tool {
     this.onCommit = onCommit
     this.onToast = onToast
     this.onMeasurementCb = onMeasurement
-    this.retype = new RetypeWindow(wasmScene, { buffer: (k) => isArrayToken(k) || isLengthInputKey(k) })
+    // A re-commit may record nothing (a copy onto drawing already there);
+    // the window then holds zero entries (`holds`).
+    this.retype = new RetypeWindow(wasmScene, { buffer: (k) => isArrayToken(k) || isLengthInputKey(k) }, true)
     this.instanceGroupGetter = instanceGroupGetter
     this.onCopyModeChange = onCopyModeChange
     this.onArrayCommit = onArrayCommit ?? onCommit
@@ -642,9 +669,31 @@ export class MoveTool implements Tool {
     this.onMeasurementCb('')
   }
 
+  /** The host opened or replaced the document: every handle the tool holds
+   *  belongs to the old one. */
+  onDocumentReset(): void {
+    this.nodesAcquired = false
+    this.refusedClick = false
+    this._resetToIdle()
+  }
+
+  /** Undo or redo ends a live gesture: what it was measured on may have
+   *  moved or gone. */
+  onHistoryChanged(): void {
+    if (this.stage.kind !== 'idle') this.cancel()
+  }
+
+  private _dropGestureWithoutTargets(): void {
+    if (this.stage.kind !== 'base') return
+    const { nodes, guide, guides } = this.stage
+    const held = guide === null ? guides : [...guides, guide]
+    if (gestureTargetsGone(this.wasmScene, nodes, held, this._activeInstance)) this.cancel()
+  }
+
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
+    this._dropGestureWithoutTargets()
     if (this.stage.kind !== 'idle' || !this.retype.check()) return
     this._noteEnded()
     this.typed = ''
@@ -981,6 +1030,12 @@ export class MoveTool implements Tool {
         this._chooseGridAxis(arrowToAxis(ev.key))
         return
       }
+      // Pressed before a grid is typed, an arrow is not captured, but the
+      // choice is kept for the grid that may follow.
+      if (this.arrayHot !== null && (arrowToAxis(ev.key) !== null || ev.key === 'ArrowDown')) {
+        this.arrayHot = { ...this.arrayHot, pendingAxis2: arrowToAxis(ev.key) }
+        return
+      }
       const next = this._editIdleBuffer(this.typed, ev.key)
       if (next !== this.typed) {
         this.typed = next
@@ -1099,7 +1154,9 @@ export class MoveTool implements Tool {
       this._resetToIdle()
       this.guides.ended()
       this._releaseAcquiredNodes()
-      if (dist !== 0) {
+      // With a direction (a lock, or a moved cursor) a length too small to
+      // matter just ends the gesture, like a click in place.
+      if (dist !== 0 && Math.hypot(...dir) < 1e-12) {
         this.onToast(t`Move the cursor the way it should go, or lock an axis with an arrow key, then type the distance.`)
       }
       return
@@ -1128,7 +1185,7 @@ export class MoveTool implements Tool {
    *  carried guide. */
   private _buildPreview(nodes: NodeRef[], guides: readonly bigint[]): THREE.Object3D | null {
     const mesh = nodes.length > 0
-      ? buildSelectionPreview(this.wasmScene, this.objectsGroup, this.instanceGroupGetter, nodes)
+      ? buildSelectionPreview(this.wasmScene, this.objectsGroup, this.instanceGroupGetter, nodes, this._activeInstance)
       : null
     return withGuidePreviews(this.wasmScene, mesh, guides)
   }
@@ -1143,6 +1200,7 @@ export class MoveTool implements Tool {
       const nodes = dropRidingDrafts(this.wasmScene, allNodes)
       this.arrayLast = null
       const affineF64 = affineToFloat64(translationAffine(tx, ty, tz))
+      const genAtStart = this.wasmScene.history_generation()
       const copyables = nodes.filter(
         (n) => n.kind === 'object' || n.kind === 'group' || n.kind === 'instance',
       )
@@ -1164,6 +1222,8 @@ export class MoveTool implements Tool {
         // The preference is read at the moment of the copy, not when the
         // tool was armed.
         const linked = this.retypeLinked ?? linkedFor(this.copyState, getCopiesLinked())
+        const genBefore = this.wasmScene.history_generation()
+        let recorded = true
         try {
           const sketchSources = nodes.filter((n) => isSketchScopedKind(n.kind))
           // A later step of the copy can still refuse and take the guide
@@ -1184,6 +1244,7 @@ export class MoveTool implements Tool {
             ),
           )
           guideCopies = made
+          recorded = this.wasmScene.history_generation() !== genBefore
           // The copy gesture is now "hot" for an ×N / /N array refinement,
           // whichever kinds were copied; the resolve retracts its one step.
           this.arrayHot = {
@@ -1194,6 +1255,7 @@ export class MoveTool implements Tool {
             vector: [tx, ty, tz],
             historyGen: this.wasmScene.history_generation().toString(),
             linked,
+            recorded,
             copyState: this.copyState,
             axis2: null,
           }
@@ -1207,11 +1269,18 @@ export class MoveTool implements Tool {
           }
         }
         surfaceSketchTransformReports((m) => this.onToast(m))
-        this.retype.arm({ nodes, guide: null, guides, vector: [tx, ty, tz], copyState: this.copyState, linked })
+        this._armRetype({ nodes, guide: null, guides, vector: [tx, ty, tz], copyState: this.copyState, linked }, recorded)
       } else {
+        // Copy may have been switched off after the gesture began, with
+        // locked things admitted as copy sources: a move leaves them behind.
+        const movable = leaveBehind(this.wasmScene, allNodes, this.onToast, { descendants: true })
+        if (movable === null) {
+          if (!this.retype.isOpen) this._releaseAcquiredNodes()
+          return false
+        }
         // The whole selection: the planner leaves riding shapes to their
         // owner and hands them back re-found where they landed.
-        const committed = commitSelectionTransform(this.wasmScene, allNodes, affineF64, this._activeInstance, undefined, guides)
+        const committed = commitSelectionTransform(this.wasmScene, movable, affineF64, this._activeInstance, undefined, guides)
         this.onCommit(committed, guides)
         surfaceSketchTransformReports((m) => this.onToast(m))
         this._landedOnAcquired()
@@ -1219,7 +1288,8 @@ export class MoveTool implements Tool {
         // its apply() undoes the commit first, which restores the drawing
         // with its ORIGINAL unit keys (they are geometry hashes), and an
         // arranging landing's re-resolved refs name the moved geometry.
-        this.retype.arm({ nodes: allNodes, guide: null, guides, vector: [tx, ty, tz], copyState: 'off', linked: false })
+        this._armRetype({ nodes: movable, guide: null, guides, vector: [tx, ty, tz], copyState: 'off', linked: false },
+          this.wasmScene.history_generation() !== genAtStart)
       }
       return true
     } catch (err) {
@@ -1233,6 +1303,13 @@ export class MoveTool implements Tool {
       if (!this.retype.isOpen) this._releaseAcquiredNodes()
       return false
     }
+  }
+
+  /** Open the retype window on a commit. One that recorded no history step
+   *  is held with no entries, so a retype never undoes earlier work. */
+  private _armRetype(spec: RetypeSpec, recorded: boolean): void {
+    if (recorded) this.retype.arm(spec)
+    else this.retype.armHeld(spec)
   }
 
   /** `_commit` for a construction guide: one `transform_guide`, or in copy
@@ -1252,6 +1329,7 @@ export class MoveTool implements Tool {
           vector: [tx, ty, tz],
           historyGen: this.wasmScene.history_generation().toString(),
           linked: false,
+          recorded: true,
           copyState: this.copyState,
           axis2: null,
         }
@@ -1320,9 +1398,11 @@ export class MoveTool implements Tool {
     const arr = this.arrayHot
     if (arr === null) return this._commitHot(hot, v)
     try {
+      const genBefore = this.wasmScene.history_generation()
       const created = this._arrayAt(arr, v, spec)
       this.arrayHot = {
         ...arr,
+        recorded: this.wasmScene.history_generation() !== genBefore,
         vector: v,
         historyGen: this.wasmScene.history_generation().toString(),
       }
@@ -1388,11 +1468,11 @@ export class MoveTool implements Tool {
   private _restoreAfterRefusedArray(hot: NonNullable<MoveTool['arrayHot']>, genBefore: bigint): void {
     try {
       if (this.wasmScene.history_generation() !== genBefore) throw new Error('history moved during a refused array')
-      this.wasmScene.scene_redo().free()
+      if (hot.recorded) this.wasmScene.scene_redo().free()
       this.arrayHot = { ...hot, historyGen: this.wasmScene.history_generation().toString() }
       // The undo + redo moved the generation: re-arm the retype window on
       // the restored entry, or a distance typed next reports 'stale'.
-      this.retype.arm({ nodes: [...hot.sources, ...hot.sketchSources], guide: hot.guide, guides: hot.guides, vector: hot.vector, copyState: hot.copyState, linked: hot.linked })
+      this._armRetype({ nodes: [...hot.sources, ...hot.sketchSources], guide: hot.guide, guides: hot.guides, vector: hot.vector, copyState: hot.copyState, linked: hot.linked }, hot.recorded)
     } catch {
       this.arrayHot = null
     }
@@ -1441,7 +1521,7 @@ export class MoveTool implements Tool {
     const hot = this.arrayHot
     if (hot === null) return
     const laid = this.arrayLast?.count2 !== undefined
-    if (laid && axis !== null && this._gridDir2(hot.vector, axis) === null) {
+    if (axis !== null && this._gridDir2(hot.vector, axis) === null) {
       this.onToast(t`Rows cannot run along the move — pick another direction.`)
       return
     }
@@ -1657,8 +1737,9 @@ export class MoveTool implements Tool {
       return
     }
 
-    // Retract the previous commit/resolve: always exactly one entry.
-    this.wasmScene.scene_undo().free()
+    // Retract the previous commit/resolve: one entry, or none when it
+    // recorded nothing.
+    if (current.recorded) this.wasmScene.scene_undo().free()
     const genBefore = this.wasmScene.history_generation()
     let created: ArrayLanding
     try {
@@ -1671,15 +1752,22 @@ export class MoveTool implements Tool {
       return
     }
 
+    const recorded = this.wasmScene.history_generation() !== genBefore
     this.arrayHot = {
       ...hot,
+      recorded,
       pendingAxis2: undefined,
       historyGen: this.wasmScene.history_generation().toString(),
     }
     this.arrayLast = spec
+    // The grid is laid across the move; say the chosen direction was not used.
+    if (spec.count2 !== undefined && hot.axis2 !== null && this._gridDir2(hot.vector, hot.axis2) === null) {
+      this.arrayHot = { ...this.arrayHot, axis2: null }
+      this.onToast(t`Rows cannot run along the move — pick another direction.`)
+    }
     // A distance typed now re-spaces THIS array (see `_relayArray`); the
     // array is one undo step, so one undo retracts it.
-    this.retype.arm({ nodes: [...hot.sources, ...hot.sketchSources], guide: hot.guide, guides: hot.guides, vector: hot.vector, copyState: hot.copyState, linked: hot.linked })
+    this._armRetype({ nodes: [...hot.sources, ...hot.sketchSources], guide: hot.guide, guides: hot.guides, vector: hot.vector, copyState: hot.copyState, linked: hot.linked }, recorded)
     this._landArray(created)
   }
 

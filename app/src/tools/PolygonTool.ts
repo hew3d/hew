@@ -98,7 +98,7 @@ import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
-import { runDraft, addDraftLoop, refreshAfterDraft, draftTargetFromSketchTarget, faceDrawsDetached } from './draftCommit'
+import { runDraft, addDraftLoop, refreshAfterDraft, refreshAfterUndone, draftTargetFromSketchTarget, faceDrawsDetached } from './draftCommit'
 import { cameraView } from './viewPlaneInference'
 import { namedPointLeavesPlane, isNamedPointSnap, drawPlaneThrough, isGroundPlane, SketchPickCache, resolveIdleDrawTarget, resolveClickDrawTarget, nextGestureLockPlane, groundNaturalTarget, DrawPlaneTracker, pinnedPlaneThrough, faceStageDrawPlane, idleFallbackPlane, customPipPlaneFor, pinCustomPlane, type DrawPlane, type IdleDrawTarget, type CameraView, type DrawPlaneState, type IdleHoverResolution } from './drawPlane'
 import { getDrawingAxes } from './drawingAxes'
@@ -106,6 +106,7 @@ import { ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, 
 import { ineligibleFacePlane, FacePickCache, defaultFaceEligible, worldFaceNormal, worldFacePlane, snapOnObjectBoundary, type FaceEligible, type FaceThroughPick, cursorOnFrozenPlane, firstPointOnFace } from './faceDraw'
 import { pickRenderMode } from './pickPolicy'
 import { PlanePin } from './planePin'
+import { heldFaceStands, heldPlaneStands, withoutStaleSketch } from './gestureAnchor'
 
 /** SketchUp parity default (design §1). */
 export const DEFAULT_POLYGON_SIDES = 6
@@ -351,7 +352,12 @@ export class PolygonTool implements Tool {
     this.onMeasurementCb = this.sep.report
     this.onMeasurementRaw = onMeasurement
     this.onSideCountChangeCb = onSideCountChange
-    this.retype = new RetypeWindow(wasmScene, { buffer: isPolygonInputKey })
+    this.retype = new RetypeWindow(wasmScene, { buffer: isPolygonInputKey }, false, (touched) => {
+      refreshAfterUndone(touched, {
+        onObject: (o) => this.onFaceImprint(o),
+        onSketch: (sketch) => this.onCommit({ sketchHandle: sketch, regionsCreated: [] }),
+      })
+    })
   }
 
   /** The current side count. */
@@ -809,7 +815,8 @@ export class PolygonTool implements Tool {
    * does nothing here — the polygon's plane is frozen at its first click.
    */
   setShiftHeld(held: boolean): void {
-    if (this.capturingInput()) {
+    // With a size half typed after a shape, Shift is the way to an inch mark.
+    if (this.capturingInput() || this.typed !== '' || this._endedText !== '') {
       this.pin.markShift(held) // keep the autorepeat guard honest, never toggle
       return
     }
@@ -894,7 +901,7 @@ export class PolygonTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
+        this._showNoRim()
         return
       }
       this._lastFaceCursor = cursorOnPlane
@@ -917,7 +924,7 @@ export class PolygonTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
+        this._showNoRim()
         return
       }
       this._lastPlaneCursor = cursor
@@ -993,6 +1000,17 @@ export class PolygonTool implements Tool {
     this.retype.end()
     this.typed = ''
     this.onMeasurementCb('')
+  }
+
+  /** A plugin hold blanks the measurement box: the text it showed goes too,
+   *  so a later key cannot extend a value no one can see. The resize window
+   *  stays as it was. */
+  dropIdleEntry(): void {
+    if (this.capturingInput()) return
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- key name, not copy
+    if (this._endedText !== '') while (this.retype.endedKey('Backspace') !== null) { /* drain */ }
+    this.typed = ''
+    this._endedText = ''
   }
 
   /** The document changed: a window another write made stale ends now, with
@@ -1250,6 +1268,41 @@ export class PolygonTool implements Tool {
     this._pickCache.clear()
   }
 
+  /**
+   * Undo or redo ran under the tool. A gesture whose face or sketch is gone
+   * or has moved ends, since its next click could only be refused; the plane
+   * lock and pin stay, as on Escape. Any other gesture goes on, and what it
+   * could still go back to (`natural`, `fromFace`) is checked the same way.
+   */
+  onHistoryChanged(): void {
+    if (this.faceStage.kind !== 'idle') {
+      if (!heldFaceStands(this.wasmScene, this.faceStage, this._activeInstance)) this._endStaleGesture()
+    } else if (this.planeStage.kind !== 'idle') {
+      // Detached draws on the frozen plane alone: a removed sketch ends nothing.
+      if (!this.sep.on && !heldPlaneStands(this.wasmScene, this.planeStage)) {
+        this._endStaleGesture()
+        return
+      }
+      const { natural, fromFace } = this.planeStage
+      this.planeStage = {
+        ...this.planeStage,
+        target: withoutStaleSketch(this.wasmScene, this.planeStage).target,
+        natural: withoutStaleSketch(this.wasmScene, natural),
+        fromFace: fromFace !== undefined && heldFaceStands(this.wasmScene, fromFace, this._activeInstance)
+          ? fromFace
+          : undefined,
+      }
+    }
+  }
+
+  private _endStaleGesture(): void {
+    const lock = this.idlePlaneLock
+    const pinned = this.pin.current
+    this.cancel()
+    this.idlePlaneLock = lock
+    this.pin.restore(pinned)
+  }
+
   /** Ctrl/Cmd clean tap (Viewport-driven; a bare Ctrl never reaches onKey):
    *  flip Detached for the next polygon (separate-shapes design §6.1). */
   toggleDetached(): void {
@@ -1344,6 +1397,7 @@ export class PolygonTool implements Tool {
         ]
       }
 
+      const keep = this._keepGesture()
       this.planeStage = { kind: 'idle' }
       this.typed = ''
       this._lastPlaneCursor = null
@@ -1352,6 +1406,8 @@ export class PolygonTool implements Tool {
       const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitPlanePolygon(plane, target, center, rim))) {
         this.retype.armRecorded({ mode: 'plane', plane, target, center, rim, sides: this.sides, detached: this.sep.on }, before)
+      } else {
+        keep()
       }
     } else if (this.faceStage.kind === 'anchored') {
       const { object, face, normal, center } = this.faceStage
@@ -1376,6 +1432,7 @@ export class PolygonTool implements Tool {
         center[2] + u[2] * dirU * r + v[2] * dirV * r,
       ]
 
+      const keep = this._keepGesture()
       this.faceStage = { kind: 'idle' }
       this.typed = ''
       this._lastFaceCursor = null
@@ -1384,6 +1441,8 @@ export class PolygonTool implements Tool {
       const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitFacePolygon(object, face, rim, center, normal))) {
         this.retype.armRecorded({ mode: 'face', object, face, normal, center, rim, sides: this.sides, detached: this._faceDetached(object) }, before)
+      } else {
+        keep()
       }
     }
   }
@@ -1446,6 +1505,49 @@ export class PolygonTool implements Tool {
       : this._commitFacePolygon(hot.object, hot.face, rim, hot.center, hot.normal, hot.detached)
   }
 
+  /** The gesture as it is now, to put back if the kernel refuses the commit:
+   *  the placed center and the typed size are not lost to a refusal. */
+  private _keepGesture(): () => void {
+    const { planeStage, faceStage, typed, _lastPlaneCursor, _lastFaceCursor } = this
+    return () => {
+      this.planeStage = planeStage
+      this.faceStage = faceStage
+      this.typed = typed
+      this._lastPlaneCursor = _lastPlaneCursor
+      this._lastFaceCursor = _lastFaceCursor
+      if (typed !== '') this.onMeasurementCb(this._typedReadout())
+    }
+  }
+
+  /** A click with a readable radius typed commits that radius, as Push/Pull
+   *  does. `cursor` (when the click gives one) says which way the rim points. */
+  private _commitTypedClick(cursor: V3 | null): boolean {
+    const count = parsePolygonSideCount(this.typed)
+    if (count !== null) {
+      // The click then commits its own radius with the typed count.
+      this.sides = clampSides(count)
+      this.onSideCountChangeCb(this.sides)
+      this.typed = ''
+      this.onMeasurementCb('')
+      return false
+    }
+    const meters = parseLengthToMeters(this.typed)
+    if (meters === null || Math.abs(meters) < DEGENERATE_RADIUS_M) return false
+    if (cursor !== null) {
+      if (this.planeStage.kind === 'anchored') this._lastPlaneCursor = cursor
+      else this._lastFaceCursor = cursor
+    }
+    this.lastSnap = null
+    this._commitTyped(meters)
+    return true
+  }
+
+  /** The pointer's ray gives no point on the gesture's plane (seen edge-on,
+   *  or behind the view): say so instead of ignoring the click. */
+  private _showNoRim(): void {
+    if (this.typed === '' && this._endedText === '') this.onMeasurementCb(t`Point at the drawing plane or type a radius`)
+  }
+
   // ------------------------------------------------------------------ plane mode
 
   private _onPointerDownPlane(snap: Snap | null, ray: Ray): void {
@@ -1472,7 +1574,11 @@ export class PolygonTool implements Tool {
       // Second click: commit the polygon.
       const { plane, target, center } = this.planeStage
       const resolvedCursor = this._anchoredCursor(snap, ray, plane, center)
-      if (resolvedCursor === null) return
+      if (this._commitTypedClick(resolvedCursor?.point ?? null)) return
+      if (resolvedCursor === null) {
+        this._showNoRim()
+        return
+      }
       const cursor = resolvedCursor.point
       // What the commit sees is the snap the cue showed (a reference line is a hard pick).
       const pickSnap = resolvedCursor.snap
@@ -1493,12 +1599,13 @@ export class PolygonTool implements Tool {
 
       const before = this.retype.mark()
       const committed = this.retype.ownWrite(() => this._commitPlanePolygon(plane, target, center, cursor))
+      if (!committed) return // refused: the center stays placed
       this.planeStage = { kind: 'idle' }
       this.typed = ''
       this._lastPlaneCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
-      if (committed) this.retype.armRecorded({ mode: 'plane', plane, target, center, rim: cursor, sides: this.sides, detached: this.sep.on }, before)
+      this.retype.armRecorded({ mode: 'plane', plane, target, center, rim: cursor, sides: this.sides, detached: this.sep.on }, before)
     }
   }
 
@@ -1587,7 +1694,11 @@ export class PolygonTool implements Tool {
       const { object, face, normal, center } = this.faceStage
 
       const cursorOnPlane = this._faceCursor(snap, ray)
-      if (cursorOnPlane === null) return
+      if (this._commitTypedClick(cursorOnPlane)) return
+      if (cursorOnPlane === null) {
+        this._showNoRim()
+        return
+      }
 
       // Skip degenerate polygons (zero radius) — stay anchored. `center` and
       // `cursorOnPlane` both lie on the face plane, so the 3-D distance is
@@ -1606,6 +1717,7 @@ export class PolygonTool implements Tool {
       }
       if (this._commitDisplayed(snap, center, cursorOnPlane)) return
 
+      const keep = this._keepGesture()
       this.faceStage = { kind: 'idle' }
       this.typed = ''
       this._lastFaceCursor = null
@@ -1615,6 +1727,8 @@ export class PolygonTool implements Tool {
       const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitFacePolygon(object, face, cursorOnPlane, center, normal))) {
         this.retype.armRecorded({ mode: 'face', object, face, normal, center, rim: cursorOnPlane, sides: this.sides, detached: this._faceDetached(object) }, before)
+      } else {
+        keep()
       }
     }
   }

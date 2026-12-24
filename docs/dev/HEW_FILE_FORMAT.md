@@ -1981,11 +1981,16 @@ silently written as a healthy-looking free anchor.
 
 `detached` (`bool`, default `false`, omitted when `false`) marks an
 annotation whose anchored node was deleted or consumed (by a boolean,
-slice, push-through, or an equivalent operand-consuming op), or whose
-captured `curve` couldn't survive a non-similarity transform on its node (a
-squashed circle has no valid radius) — kept, not deleted, and rendered in a
-warning color rather than silently showing stale geometry. It is
-**stored**, not re-derived on load: the kernel decides it at the moment of
+slice, push-through, or an equivalent operand-consuming op), or was a part
+of a component open for editing when that edit closed (the part belongs to
+the definition again, and is no longer a node of the world), or that could
+not follow a transform or resize of its node: a captured `curve` under a
+non-similarity transform (a squashed circle has no valid radius), or a
+linear dimension whose ends would land within 1e-9 m of each other (an entry
+a reader rejects, see below). An entry that could not follow holds its value
+from before the change, and its node may still be live. A detached entry is
+kept, not deleted, and rendered in a warning color rather than silently
+showing stale geometry. It is **stored**, not re-derived on load: the kernel decides it at the moment of
 the mutation that caused it (an event the file's post-mutation state alone
 cannot always reconstruct — a distorted `curve`, in particular, looks like
 any other valid circle without this flag) and it round-trips unchanged,

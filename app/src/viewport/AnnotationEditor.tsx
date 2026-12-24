@@ -24,7 +24,8 @@ export interface AnnotationEditorProps {
   screenY: number
   initialText: string
   placeholder?: string
-  onCommit: (text: string) => void
+  /** Return false to refuse for now: the editor stays open and editable. */
+  onCommit: (text: string) => boolean | void
   onCancel: () => void
 }
 
@@ -63,7 +64,7 @@ export function AnnotationEditor({ screenX, screenY, initialText, placeholder, o
   const commit = (value: string): void => {
     if (settledRef.current) return
     settledRef.current = true
-    onCommit(value)
+    if (onCommit(value) === false) settledRef.current = false
   }
   const cancel = (): void => {
     if (settledRef.current) return

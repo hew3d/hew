@@ -136,15 +136,30 @@ export function interiorPoint(ring: readonly Vec3[], normal: Vec3): Vec3 {
   return candidates.find(inside) ?? mean
 }
 
+/** How far off its plane a re-pick at `p` starts: 0.01 mm (`tol::MAKING`),
+ *  below any gap a person draws, plus the rounding a point read back in
+ *  single precision carries (outlines are), which grows away from the
+ *  origin. */
+export function pickMargin(p: Vec3): number {
+  return 1e-5 + Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2])) * 2 ** -22
+}
+
+/** A ray onto the plane through `p` (normal `normal`), from just off its
+ *  normal side. Starting any higher would let another drawing lying close
+ *  above take the pick. */
+export function rayOntoPlaneAt(p: Vec3, normal: Vec3): Ray {
+  const len = Math.hypot(normal[0], normal[1], normal[2]) || 1
+  const n: Vec3 = [normal[0] / len, normal[1] / len, normal[2] / len]
+  const h = pickMargin(p)
+  return {
+    origin: [p[0] + n[0] * h, p[1] + n[1] * h, p[2] + n[2] * h],
+    direction: [-n[0], -n[1], -n[2]],
+  }
+}
+
 /** A ray that looks straight at the plane of `ring` from its normal side,
  *  through an interior point — to find the same profile again by handle-free
  *  picking (an undo re-keys handles, a retype must not trust old ones). */
 export function rayAtProfile(ring: readonly Vec3[], normal: Vec3): Ray {
-  const p = interiorPoint(ring, normal)
-  const len = Math.hypot(normal[0], normal[1], normal[2]) || 1
-  const n: Vec3 = [normal[0] / len, normal[1] / len, normal[2] / len]
-  return {
-    origin: [p[0] + n[0] * 0.25, p[1] + n[1] * 0.25, p[2] + n[2] * 0.25],
-    direction: [-n[0], -n[1], -n[2]],
-  }
+  return rayOntoPlaneAt(interiorPoint(ring, normal), normal)
 }

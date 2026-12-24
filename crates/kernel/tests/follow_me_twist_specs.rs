@@ -313,6 +313,31 @@ fn closed_path_refused() {
 }
 
 #[test]
+fn closed_path_with_a_partial_stop_is_refused() {
+    let yz = Profile::new(
+        Plane::from_point_normal(Point3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)).unwrap(),
+        vec![
+            Point3::new(1.0, -0.2, -0.2),
+            Point3::new(1.0, 0.2, -0.2),
+            Point3::new(1.0, 0.2, 0.2),
+            Point3::new(1.0, -0.2, 0.2),
+        ],
+        vec![],
+    )
+    .unwrap();
+    let ring = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(2.0, 2.0, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+    ];
+    for o in [opts(0.3, 1.0), opts(0.0, 0.5)] {
+        let err = Object::from_follow_me_with(&yz, &ring, true, &[], Some(2.5), o).unwrap_err();
+        assert_eq!(err, FollowMeError::TwistNeedsOpenPath);
+    }
+}
+
+#[test]
 fn bad_options_refused() {
     let profile = rect(-0.05, -0.05, 0.05, 0.05);
     let path = [Point3::ORIGIN, Point3::new(0.0, 0.0, 1.0)];

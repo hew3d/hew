@@ -968,7 +968,7 @@ impl Document {
     }
 
     /// Paints every face of `face`'s logical face (WP08 §6) as one undo
-    /// step.
+    /// step. When all of them already have `material` nothing is recorded.
     ///
     /// # Errors
     /// `UnknownObject`, `UnknownFace`, `UnknownMaterial`.
@@ -992,6 +992,13 @@ impl Document {
             return Err(DocumentError::UnknownFace);
         }
         let faces = rec.object.logical_face(face);
+        if faces
+            .iter()
+            .all(|&f| rec.object.faces[f].material == material)
+        {
+            // Already that material: no undo step, and Redo is kept.
+            return Ok(DocChange::default());
+        }
         let mut actions = Vec::with_capacity(faces.len());
         for f in faces {
             let face_ref = super::FaceRef::of(&rec.object, f);

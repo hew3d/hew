@@ -39,7 +39,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap } from './types'
+import type { Tool, Snap, EditContext } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { V3 } from '../viewport/geoHelpers'
@@ -56,7 +56,7 @@ import {
 } from '../text/flatten'
 import type { GlyphRunContour } from '../text/glyphRun'
 import { axisDrawPlane, groundDrawPlane, type DrawPlane } from './drawPlane'
-import { defaultFaceEligible, FacePickCache, type FaceEligible } from './faceDraw'
+import { defaultFaceEligible, FacePickCache, worldFacePlane, type FaceEligible } from './faceDraw'
 import { nextIdlePlaneLock, axisLockColorName } from './moveInput'
 
 export type OnPlaced = (instanceId: bigint) => void
@@ -409,10 +409,13 @@ export class TextPlaceTool implements Tool {
   private placement: TextPlacement
   private onPlaced: OnPlaced
   private onToast: OnToast
+  private onExit: (() => void) | undefined
 
   private _activeGroup: bigint | null = null
   private _componentContext: bigint | null = null
   private _activeContext: bigint | null = null
+  /** The entered component instance, whose pose places its faces. */
+  private _activeInstance: bigint | null = null
   private _faceEligible: FaceEligible | null = null
   private readonly _pickCache = new FacePickCache()
 
@@ -427,30 +430,30 @@ export class TextPlaceTool implements Tool {
     placement: TextPlacement,
     onPlaced: OnPlaced,
     onToast: OnToast,
+    onExit?: () => void,
   ) {
     this.wasmScene = wasmScene
     this.preview = previewGroup
     this.placement = placement
     this.onPlaced = onPlaced
     this.onToast = onToast
+    this.onExit = onExit
   }
 
-  /** Group-context placement (Follow Me precedent): the instance born
-   *  while editing this group lands inside it; `null` births top-level —
-   *  also the fallback while editing a component DEFINITION (no
-   *  component-nesting surface exists yet), matched by `statusHint`. */
-  setActiveGroup(id: bigint | null): void {
-    this._activeGroup = id
+  /** End the armed placement and hand the tool back. */
+  end(): void {
+    this.cancel()
+    this.onExit?.()
   }
 
-  /** Display-only: the component definition being edited, if any (drives
-   *  `statusHint`'s note that placement still lands at the top level). */
-  setComponentContext(id: bigint | null): void {
-    this._componentContext = id
-  }
-
-  setActiveContext(id: bigint | null): void {
-    this._activeContext = id
+  /** Follows the editing context for as long as the tool is armed. In a
+   *  group the placed instance is born a member of it (Follow Me precedent);
+   *  in a component the status hint says it lands at the top level. */
+  setEditContext(ctx: EditContext): void {
+    this._activeGroup = ctx.kind === 'group' ? ctx.id : null
+    this._activeContext = ctx.kind === 'object' ? ctx.id : null
+    this._activeInstance = ctx.kind === 'instance' ? ctx.id : null
+    this._componentContext = ctx.kind === 'instance' ? ctx.component : null
   }
 
   setFaceEligibility(pred: FaceEligible | null): void {
@@ -493,9 +496,17 @@ export class TextPlaceTool implements Tool {
     }
     const eligible = this._pickCache.pickFor(this.wasmScene, ray, (o, i) => this._isEligible(o, i))
     if (eligible !== null) {
-      const a = this.wasmScene.face_plane(eligible.object, eligible.face)
-      const point: V3 = [a[0], a[1], a[2]]
-      const normal: V3 = [a[3], a[4], a[5]]
+      let point: V3
+      let normal: V3
+      if (this._activeInstance === null) {
+        const a = this.wasmScene.face_plane(eligible.object, eligible.face)
+        point = [a[0], a[1], a[2]]
+        normal = [a[3], a[4], a[5]]
+      } else {
+        const posed = worldFacePlane(this.wasmScene, eligible.object, eligible.face, this._activeInstance)
+        if (posed === null) return null
+        ;({ point, normal } = posed)
+      }
       const basis = facePlaneBasis(normal)
       if (basis === null) return null
       const hit = rayPlaneIntersect(ray.origin, ray.direction, point, normal)
@@ -753,7 +764,7 @@ export class TextPlaceTool implements Tool {
         this.idlePlaneLock = null
         return
       }
-      this.cancel()
+      this.end()
       return
     }
     if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {

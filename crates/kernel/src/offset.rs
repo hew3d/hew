@@ -51,8 +51,8 @@
 //! — and offsets it in the face plane, producing the loop a face imprint
 //! (`Object::split_face_inner_with_curve`) then commits.
 
-use crate::geom2d::plane_axes;
-use crate::ids::FaceId;
+use crate::geom2d::{plane_axes, point_near_segment};
+use crate::ids::{FaceId, HalfEdgeId};
 use crate::math::{Point3, Vec3};
 use crate::sketch::{CurveGeom, Profile};
 use crate::tol;
@@ -150,21 +150,91 @@ impl std::error::Error for FaceOffsetError {}
 /// profile (see the variant docs). Pure function — no state to leave
 /// untouched.
 pub fn offset_profile(profile: &Profile, distance: f64) -> Result<ProfileOffset, OffsetError> {
+    let drawn = offset_profile_with(
+        profile,
+        distance,
+        |k| profile.outer_curve(k),
+        |i, k| profile.hole_curve(i, k),
+    );
+    // A round wall's rim reaches a drafting profile as straight facets, each
+    // naming its wall's circle apart. A distance the facets absorb offsets
+    // them as they are; past that, the facet beside a straight side shrinks
+    // to nothing although the shape has room, and the rim offsets as the
+    // circle it is a facet of.
+    if drawn == Err(OffsetError::OffsetCollapsed) && profile.has_wall_circles() {
+        let circles = Circles::of(profile);
+        return offset_profile_with(
+            profile,
+            distance,
+            |k| circles.one(profile.outer_curve(k).or(profile.outer_wall_circle(k))),
+            |i, k| circles.one(profile.hole_curve(i, k).or(profile.hole_wall_circle(i, k))),
+        );
+    }
+    drawn
+}
+
+/// A profile's distinct circles, one value each. A rim's facets name their
+/// circle from different sources (a drawn chain, the edge's own claim, the
+/// wall's cylinder where it meets the plane), equal only to rounding, while
+/// [`offset_loop`] takes facets of one circle as one arc by exact equality.
+struct Circles(Vec<CurveGeom>);
+
+impl Circles {
+    fn of(profile: &Profile) -> Circles {
+        let outer = 0..profile.outer().len();
+        let holes = || {
+            let sizes = profile.holes().iter().map(Vec::len).enumerate();
+            sizes.flat_map(|(i, n)| (0..n).map(move |k| (i, k)))
+        };
+        let mut circles = Circles(Vec::new());
+        // The drawn ones first: theirs is the value an offset keeps.
+        let all = outer
+            .clone()
+            .map(|k| profile.outer_curve(k))
+            .chain(holes().map(|(i, k)| profile.hole_curve(i, k)))
+            .chain(outer.map(|k| profile.outer_wall_circle(k)))
+            .chain(holes().map(|(i, k)| profile.hole_wall_circle(i, k)));
+        for g in all.flatten() {
+            if circles.find(g).is_none() {
+                circles.0.push(g);
+            }
+        }
+        circles
+    }
+
+    fn find(&self, g: CurveGeom) -> Option<CurveGeom> {
+        self.0.iter().copied().find(|c| {
+            c.center.approx_eq(g.center, tol::PLANE_DIST)
+                && (c.radius - g.radius).abs() <= tol::PLANE_DIST
+        })
+    }
+
+    /// The one value of the circle `g` names.
+    fn one(&self, g: Option<CurveGeom>) -> Option<CurveGeom> {
+        g.map(|g| self.find(g).unwrap_or(g))
+    }
+}
+
+/// [`offset_profile`] with the circle of each boundary edge given: `outer_of`
+/// by outer edge, `hole_of` by hole and edge.
+fn offset_profile_with(
+    profile: &Profile,
+    distance: f64,
+    outer_of: impl Fn(usize) -> Option<CurveGeom>,
+    hole_of: impl Fn(usize, usize) -> Option<CurveGeom>,
+) -> Result<ProfileOffset, OffsetError> {
     let normal = profile.plane().normal();
 
     // As stored, both loop kinds have the material on the LEFT of their
     // traversal direction (outer CCW, holes CW, seen from the normal side),
     // so one signed offset rule covers every loop: move each boundary point
     // `distance` along the local outward direction `dir × normal`.
-    let outer_curves: Vec<Option<CurveGeom>> = (0..profile.outer().len())
-        .map(|k| profile.outer_curve(k))
-        .collect();
+    let outer_curves: Vec<Option<CurveGeom>> = (0..profile.outer().len()).map(outer_of).collect();
     let outer = offset_loop(profile.outer(), &outer_curves, normal, distance)?;
 
     let mut holes: Vec<OffsetLoop> = Vec::with_capacity(profile.holes().len());
     for (i, hole) in profile.holes().iter().enumerate() {
-        let hole_curves: Vec<Option<CurveGeom>> =
-            (0..hole.len()).map(|k| profile.hole_curve(i, k)).collect();
+        let hole_curves: Vec<Option<CurveGeom>> = (0..hole.len()).map(|k| hole_of(i, k)).collect();
         holes.push(offset_loop(hole, &hole_curves, normal, distance)?);
     }
 
@@ -212,48 +282,12 @@ pub fn offset_face_boundary(
         .ok_or(FaceOffsetError::UnknownFace)?;
     let normal = f.plane.normal();
     let pts: Vec<Point3> = object.loop_positions(f.outer_loop).collect();
-    let n = pts.len();
 
     // Per-edge analytic attribution. `loop_half_edges` walks in the same
     // order as `loop_positions`, so half-edge k spans pts[k] → pts[k+1].
-    let half_edges: Vec<_> = object.loop_half_edges(f.outer_loop).collect();
-    let curves: Vec<Option<CurveGeom>> = half_edges
-        .iter()
-        .enumerate()
-        .map(|(k, &h)| {
-            let he = object.half_edges()[h];
-            // An imprinted circle's own edge claim is authoritative.
-            if let Some(g) = object.edges()[he.edge].curve {
-                return Some(g);
-            }
-            // A cap rim edge: the neighboring wall carries the cylinder.
-            let twin = he.twin?;
-            let neighbor = object.loops()[object.half_edges()[twin].loop_id].face;
-            let Some(SurfaceRef::Cylinder {
-                axis_point,
-                axis,
-                radius,
-            }) = object.faces()[neighbor].surface
-            else {
-                return None;
-            };
-            // The cap circle only exists where the axis meets this plane
-            // perpendicularly.
-            let along = axis.dot(normal);
-            if along.abs() < 1.0 - tol::NORMAL_DIRECTION {
-                return None;
-            }
-            let center = axis_point + axis * (-f.plane.signed_distance(axis_point) / along);
-            // The claim must describe this edge (both endpoints on the
-            // circle) — a slant-cut rim is not a facet of the cap circle.
-            let claim_tol = object.planarity_tol;
-            let on_circle = |p: Point3| ((p - center).length() - radius).abs() <= claim_tol;
-            if on_circle(pts[k]) && on_circle(pts[(k + 1) % n]) {
-                Some(CurveGeom { center, radius })
-            } else {
-                None
-            }
-        })
+    let curves: Vec<Option<CurveGeom>> = object
+        .loop_half_edges(f.outer_loop)
+        .map(|h| rim_circle(object, face, h))
         .collect();
 
     let lp = offset_loop(&pts, &curves, normal, distance).map_err(FaceOffsetError::Offset)?;
@@ -263,6 +297,82 @@ pub fn offset_face_boundary(
     Profile::new(f.plane, lp.points.clone(), Vec::new())
         .map_err(|_| FaceOffsetError::Offset(OffsetError::OffsetCollapsed))?;
     Ok(lp)
+}
+
+/// The circle in `face`'s plane that boundary half-edge `h` of `face` is a
+/// facet of: the edge's own claim, else the neighboring wall's cylinder where
+/// it meets the plane squarely (see [`offset_face_boundary`]). `None` for a
+/// straight edge.
+fn rim_circle(object: &Object, face: FaceId, h: HalfEdgeId) -> Option<CurveGeom> {
+    let edge = object.half_edges().get(h)?.edge;
+    // An imprinted circle's own edge claim is authoritative.
+    if let Some(g) = object.edges()[edge].curve {
+        return Some(g);
+    }
+    // The claim must describe this edge (both endpoints on the circle) — a
+    // slant-cut rim is not a facet of the cap circle.
+    let (_, g) = wall_circle(object, face, h)?;
+    let (a, b) = object.edge_endpoints(edge)?;
+    (on_circle(object, g, a) && on_circle(object, g, b)).then_some(g)
+}
+
+/// [`rim_circle`], or the circle of the whole facet when `h` is a piece of
+/// one: a line drawn to the middle of a rim facet leaves two edges that no
+/// longer end on the circle, along the one facet its wall still has.
+pub(crate) fn rim_circle_of_piece(
+    object: &Object,
+    face: FaceId,
+    h: HalfEdgeId,
+) -> Option<CurveGeom> {
+    rim_circle(object, face, h).or_else(|| {
+        let (wall, g) = wall_circle(object, face, h)?;
+        let (a, b) = object.edge_endpoints(object.half_edges()[h].edge)?;
+        let plane = object.faces()[face].plane;
+        // The wall's own corners on the rim: the facet's two ends.
+        let ends: Vec<Point3> = object
+            .loop_positions(object.faces()[wall].outer_loop)
+            .filter(|&p| {
+                plane.signed_distance(p).abs() <= object.planarity_tol && on_circle(object, g, p)
+            })
+            .collect();
+        let along = |c: Point3, d: Point3| {
+            point_near_segment(a, c, d, tol::POINT_MERGE)
+                && point_near_segment(b, c, d, tol::POINT_MERGE)
+        };
+        ends.iter()
+            .enumerate()
+            .any(|(i, &c)| ends[i + 1..].iter().any(|&d| along(c, d)))
+            .then_some(g)
+    })
+}
+
+/// The face across half-edge `h` of `face` when it is a facet of a cylinder
+/// standing squarely on `face`'s plane, with that cylinder's circle there.
+fn wall_circle(object: &Object, face: FaceId, h: HalfEdgeId) -> Option<(FaceId, CurveGeom)> {
+    let twin = object.half_edges().get(h)?.twin?;
+    let wall = object.loops()[object.half_edges()[twin].loop_id].face;
+    let Some(SurfaceRef::Cylinder {
+        axis_point,
+        axis,
+        radius,
+    }) = object.faces()[wall].surface
+    else {
+        return None;
+    };
+    // The cap circle only exists where the axis meets this plane
+    // perpendicularly.
+    let plane = object.faces().get(face)?.plane;
+    let along = axis.dot(plane.normal());
+    if along.abs() < 1.0 - tol::NORMAL_DIRECTION {
+        return None;
+    }
+    let center = axis_point + axis * (-plane.signed_distance(axis_point) / along);
+    Some((wall, CurveGeom { center, radius }))
+}
+
+/// Whether `p` lies on circle `g` within `object`'s own flatness.
+fn on_circle(object: &Object, g: CurveGeom, p: Point3) -> bool {
+    ((p - g.center).length() - g.radius).abs() <= object.planarity_tol
 }
 
 /// The offset primitive an edge belongs to.
@@ -437,7 +547,13 @@ pub(crate) fn offset_loop(
                 for j in 1..len {
                     let vi = (e0 + j) % n;
                     let a = progress(angle_of(out_pts[vi], center), th0, s);
-                    if a <= 0.0 || a >= span {
+                    // A station that lands on a junction is that junction:
+                    // kept (the angles agree only to rounding), it would
+                    // leave an edge of no length.
+                    let on_junction = [e0, (e0 + len) % n]
+                        .iter()
+                        .any(|&t| out_pts[vi].approx_eq(out_pts[t], tol::POINT_MERGE));
+                    if a <= 0.0 || a >= span || on_junction {
                         keep[vi] = false;
                     }
                 }

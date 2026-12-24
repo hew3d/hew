@@ -38,19 +38,36 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, OnMeasurement } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement } from './types'
+import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { formatLength } from '../settings/units'
 import { displayedLength, isFreePick } from './displayedValue'
 import { runDraft } from './draftCommit'
-import { ctxOfFace, ctxOfSketchUnits, planeOfCtxIn, readPlaneUnits, type PlaneUnitsScene } from './planeUnits'
+import {
+  ctxOfFace,
+  ctxOfSketch,
+  ctxOfSketchUnits,
+  planeOfCtx,
+  planeOfCtxIn,
+  readPlaneUnits,
+  sketchOfCtx,
+  type PlaneUnitsScene,
+} from './planeUnits'
+import { parsePlaneUnits, readAllListings } from './planeUnitsCore'
+import { lockHintFor, lockHintForPick, type LockHint } from '../lock/lockModel'
 import { sketchPickRadius } from './pickPolicy'
 
 /** Fraction of the pick depth within which the ray counts as ON a vertex
  *  (about eight pixels at the default view). */
 const VERTEX_PICK_FRACTION = 0.01
+/** The wider reach (radians) of the kernel's sketch-point pick, used when a
+ *  visible face point stands in for a hidden sketch point. */
+const SKETCH_POINT_CONE = 0.02
+/** How much nearer (meters) a face must be than a point to hide it. */
+const HIDDEN_DEPTH = 1e-4
 
 export type OnVertexMoveCommit = () => void
 export type OnToast = (message: string, code?: string) => void
@@ -75,6 +92,15 @@ type Stage =
       plane: { point: [number, number, number]; normal: [number, number, number] }
     }
 
+/** A picked drawing vertex: its context, position, and whose it is (the
+ *  Object holding the drawing, or the placement it is edited through). */
+interface VertexHit {
+  ctx: string
+  base: [number, number, number]
+  object: bigint | null
+  instance: bigint | null
+}
+
 function approxEqual(a: [number, number, number], b: [number, number, number]): boolean {
   const dx = a[0] - b[0]
   const dy = a[1] - b[1]
@@ -93,6 +119,10 @@ export class EditVertexTool implements Tool {
   }
 
   private stage: Stage = { kind: 'idle' }
+  /** The ray of the last idle hover and the lock hint of the point under it. */
+  private _hoverRay: Ray | null = null
+  private _hoverLock: LockHint | null = null
+  private _editContext: EditContext = { kind: 'top' }
   private preview: THREE.Group
   private wasmScene: WasmScene
   private onCommit: OnVertexMoveCommit
@@ -128,8 +158,33 @@ export class EditVertexTool implements Tool {
     return { constraintPlane: this.stage.plane }
   }
 
-  onPointerMove(snap: Snap | null, _ray: Ray): void {
-    if (this.stage.kind !== 'base' || snap === null) return
+  /** A locked point cannot be picked up; the line beside the cursor says so. */
+  hoverHint(): string | null {
+    return this.stage.kind === 'idle' ? (this._hoverLock?.message ?? null) : null
+  }
+
+  onPointerLeave(): void {
+    this._hoverRay = null
+    this._hoverLock = null
+  }
+
+  /** A lock or unlock changes what the resting cursor is over. */
+  onDocumentChanged(): void {
+    if (this.stage.kind === 'idle' && this._hoverRay !== null) this._hover(this._hoverRay)
+  }
+
+  private _hover(ray: Ray): void {
+    this._hoverRay = ray
+    const hit = this._pickVertex(ray)
+    this._hoverLock = hit === null ? null : this._lockOf(hit)
+  }
+
+  onPointerMove(snap: Snap | null, ray: Ray): void {
+    if (this.stage.kind === 'idle') {
+      this._hover(ray)
+      return
+    }
+    if (snap === null) return
     const cursor: [number, number, number] = [snap.x, snap.y, snap.z]
     this._updateGhost(cursor)
     this._reportMeasurement(this.stage.base, cursor)
@@ -140,9 +195,14 @@ export class EditVertexTool implements Tool {
       const hit = this._pickVertex(ray)
       if (hit === null) return // miss — stay idle
       const { ctx, base } = hit
+      const locked = this._lockOf(hit)
+      if (locked !== null) {
+        this.onToast(locked.message, locked.code)
+        return
+      }
       // A picked vertex's plane is live by construction, but resolve it
       // defensively: a stale context is a miss, not a silent ground fallback.
-      const pl = planeOfCtxIn(this.wasmScene, ctx)
+      const pl = this._planeOf(ctx)
       if (pl === null) return
       const plane = { point: pl.point, normal: pl.normal }
       const incidentOthers = this._findIncidentOthers(ctx, base)
@@ -205,34 +265,83 @@ export class EditVertexTool implements Tool {
     this._resetToIdle()
   }
 
+  /** A picked-up point is a gesture: Escape drops it before it leaves an
+   *  editing context. */
+  hasArmedGesture(): boolean {
+    return this.stage.kind === 'base'
+  }
+
+  setEditContext(ctx: EditContext): void {
+    if (editContextEq(ctx, this._editContext)) return
+    this._editContext = ctx
+    this.cancel()
+  }
+
+  /** Undo and redo may move or remove the picked point. */
+  onHistoryChanged(): void {
+    this.cancel()
+  }
+
+  onDocumentReset(): void {
+    this.cancel()
+  }
+
   // ── Private helpers ─────────────────────────────────────────────────────
 
   /**
    * The drawing vertex under `ray`, with the context it lives in. A free
    * sketch's vertex first (`pick_sketch_vertex` — ground sketches and any
    * plane), else the nearest vertex of the drawing on the face under the
-   * cursor, within a pixel-sized world tolerance of the ray. A face's own
-   * corners are not in the listing, so they never pick.
+   * cursor, within a pixel-sized world tolerance of the ray. A sketch point
+   * hidden behind a solid yields to a point of the face that hides it. A
+   * face's own corners are not in the listing, so they never pick.
    */
-  private _pickVertex(ray: Ray): { ctx: string; base: [number, number, number] } | null {
+  private _pickVertex(ray: Ray): VertexHit | null {
     const pick = this.wasmScene.pick_sketch_vertex(
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
       sketchPickRadius(),
     )
-    if (pick !== undefined) {
-      let sketch: bigint
-      let base: [number, number, number]
-      try {
-        sketch = pick.sketch()
-        base = [pick.x(), pick.y(), pick.z()]
-      } finally {
-        pick.free()
-      }
-      const ctx = ctxOfSketchUnits(this.wasmScene, sketch, null)
-      return ctx === null ? null : { ctx, base }
-    }
+    if (pick === undefined) return this._pickFaceVertex(ray, VERTEX_PICK_FRACTION)
 
+    let sketch: bigint
+    let base: [number, number, number]
+    try {
+      sketch = pick.sketch()
+      base = [pick.x(), pick.y(), pick.z()]
+    } finally {
+      pick.free()
+    }
+    // A drawing outside the open group is shown dimmed and is not editable:
+    // its points miss. (The drawing tools use the same kernel pick for their
+    // alignment lines, so it cannot filter these itself.)
+    if (this._isOutsideSession(sketch)) {
+      const visible = this._pickFaceVertex(ray, VERTEX_PICK_FRACTION)
+      if (visible !== null) return visible
+      // A locked drawing is listed the same way. Its point is still returned
+      // so the lock can answer; a locked hit is never picked up.
+      const locked = { ctx: '', base, object: this._ownerOf(sketch), instance: this._instanceOfSketch(sketch) }
+      return this._lockOf(locked) !== null && !this._isHidden(ray, base) ? locked : null
+    }
+    if (this._isHidden(ray, base)) {
+      const visible = this._pickFaceVertex(ray, SKETCH_POINT_CONE)
+      if (visible !== null) return visible
+    }
+    const instance = this._instanceOfSketch(sketch)
+    const ctx = ctxOfSketchUnits(this.wasmScene, sketch, instance)
+    if (ctx === null) return null
+    return { ctx, base, object: this._ownerOf(sketch), instance }
+  }
+
+  /** The Object holding `sketch`, or null for a free drawing. */
+  private _ownerOf(sketch: bigint): bigint | null {
+    if (typeof this.wasmScene.sketch_owner_object !== 'function') return null
+    return this.wasmScene.sketch_owner_object(sketch) ?? null
+  }
+
+  /** The nearest drawing vertex on the face under the cursor, within
+   *  `fraction` of the pick depth of the ray. */
+  private _pickFaceVertex(ray: Ray, fraction: number): VertexHit | null {
     const face = this.wasmScene.pick_face(
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
@@ -253,7 +362,7 @@ export class EditVertexTool implements Tool {
     if (ctx === null) return null
     const pu = readPlaneUnits(this.wasmScene as unknown as PlaneUnitsScene, ctx)
     if (pu === null) return null
-    const tol = VERTEX_PICK_FRACTION * Math.max(depth, 0)
+    const tol = fraction * Math.max(depth, 0)
     const dir = ray.direction
     const dlen = Math.hypot(dir[0], dir[1], dir[2])
     if (!(dlen > 0)) return null
@@ -269,7 +378,63 @@ export class EditVertexTool implements Tool {
         }
       }
     }
-    return best === null ? null : { ctx, base: best.p }
+    return best === null ? null : { ctx, base: best.p, object, instance: null }
+  }
+
+  /** Whether a face stands between the eye and `point`. */
+  private _isHidden(ray: Ray, point: [number, number, number]): boolean {
+    const o = ray.origin
+    const v = [point[0] - o[0], point[1] - o[1], point[2] - o[2]]
+    const dist = Math.hypot(v[0], v[1], v[2])
+    if (!(dist > 0)) return false
+    const face = this.wasmScene.pick_face(o[0], o[1], o[2], v[0] / dist, v[1] / dist, v[2] / dist)
+    if (face === undefined) return false
+    try {
+      return face.depth() < dist - HIDDEN_DEPTH
+    } finally {
+      face.free()
+    }
+  }
+
+  /** Whether `sketch` is listed only as drawing outside the open group. */
+  private _isOutsideSession(sketch: bigint): boolean {
+    let outside = false
+    for (const entry of readAllListings(this.wasmScene)) {
+      const listed =
+        (typeof entry.sketch === 'number' && BigInt(entry.sketch) === sketch) ||
+        parsePlaneUnits('', JSON.stringify(entry.units)).units.some((u) =>
+          u.edges.some((e) => e.store.kind !== 'topology' && e.store.sketch === sketch))
+      if (!listed) continue
+      if (entry.context !== true) return false
+      outside = true
+    }
+    return outside
+  }
+
+  /** The placement being edited, when `sketch` is part of its component. */
+  private _instanceOfSketch(sketch: bigint): bigint | null {
+    const context = this._editContext
+    if (context.kind !== 'instance') return null
+    const members = this.wasmScene.component_member_sketches(context.component)
+    return Array.from(members).includes(sketch) ? context.id : null
+  }
+
+  /** Why the picked point's drawing cannot change, or null when it can. */
+  private _lockOf(hit: VertexHit): LockHint | null {
+    if (hit.instance !== null) {
+      return lockHintFor(this.wasmScene, { kind: 'instance', id: hit.instance }, { shape: true })
+    }
+    return hit.object === null ? null : lockHintForPick(this.wasmScene, hit.object, undefined, { shape: true })
+  }
+
+  private _planeOf(ctx: string): { point: [number, number, number]; normal: [number, number, number] } | null {
+    const plane = planeOfCtxIn(this.wasmScene, ctx)
+    if (plane !== null) return plane
+    // A detached shape inside a placed component: its plane posed to world.
+    const of = sketchOfCtx(ctx)
+    if (of === null || of.instance === null) return null
+    const posed = ctxOfSketch(this.wasmScene, of.sketch, of.instance)
+    return posed === null ? null : planeOfCtx(posed)
   }
 
   /**

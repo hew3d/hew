@@ -231,7 +231,7 @@ import {
   repointLinkSource,
   type LinkSource,
 } from './clipboard/modelClipboard'
-import { resolveLinkSource, pasteLinked, planPaste, independentPasteOrigin } from './clipboard/linkedPaste'
+import { resolveLinkSource, pasteLinkedCopies, linkedPastePreview, planPaste, independentPasteOrigin } from './clipboard/linkedPaste'
 import { getCopiesLinked, subscribeCopiesLinked } from './settings/editing'
 import { routeBooleanMany } from './viewport/placementBoolean'
 import { CutScopeStrip } from './panels/CutScopeStrip'
@@ -904,7 +904,11 @@ export default function App() {
       return
     }
     setActiveTool(name)
-    if (CAMERA_HANDOFF_TOOL_NAMES.has(name)) setToolActivationSeq((s) => s + 1)
+    // An armed placement leaves `activeTool` as it was, so choosing that
+    // same tool has to be forced through to end the placement.
+    if (CAMERA_HANDOFF_TOOL_NAMES.has(name) || viewportApi.current?.placementArmed?.() === true) {
+      setToolActivationSeq((s) => s + 1)
+    }
   }, [])
   /** The truthful source `activeTool` is built from for every INTERNAL tool
    * transition — Viewport's switchToolRef reports the tool that just
@@ -2348,21 +2352,28 @@ export default function App() {
     screenY: number
     initialText: string
     placeholder: string
+    /** Which opening this is: a new one must not inherit the last field. */
+    openSeq: number
   } | null>(null)
+  const annotationOpenSeqRef = useRef(0)
 
   const handleOpenAnnotationEditor = useCallback(
     (info: { id: bigint | null; screenX: number; screenY: number; initialText: string; placeholder: string }) => {
-      setAnnotationEditor(info)
+      setAnnotationEditor({ ...info, openSeq: ++annotationOpenSeqRef.current })
     },
     [],
   )
 
   const handleCommitAnnotationEditor = useCallback((text: string) => {
-    if (pulseIfHeld()) return
+    // Held: answer false so the editor stays open with the typed text.
+    if (pulseIfHeld()) return false
     viewportApi.current?.commitAnnotationEditorText(text)
     setAnnotationEditor(null)
     setDocRev((r) => r + 1)
+    return true
   }, [])
+
+  const handleCloseAnnotationEditor = useCallback(() => setAnnotationEditor(null), [])
 
   const handleCancelAnnotationEditor = useCallback(() => {
     viewportApi.current?.cancelAnnotationEditor()
@@ -4055,6 +4066,8 @@ export default function App() {
     setWelcomeOpen(false)
     setSelection([])
     setActiveContext([])
+    // A material id names a palette entry of the outgoing document.
+    setCurrentMaterialId(MATERIAL_SENTINEL)
     // The wasm handle is reused and mutated in place across New/Open, so
     // the Scenes controller must be told explicitly that this is a new
     // document (docs/design/scenes.md §5): no active Scene, no drift, no
@@ -6343,6 +6356,11 @@ export default function App() {
   }, [selectedIds, docRev])
 
   const [promoteTarget, setPromoteTarget] = useState<{ instance: bigint; defaultName: string } | null>(null)
+  // The prompt goes with its copy (Undo, a plugin, another document).
+  useEffect(() => {
+    setPromoteTarget((target) =>
+      target !== null && sceneRef.current?.node_is_live(2, target.instance) === false ? null : target)
+  }, [docRev])
 
   /** Lightweight per-item summary for the command palette's dynamic 'Library'
    * group (frame 1e) — NOT the full `LibraryItem` the dialog builds (no
@@ -8041,6 +8059,13 @@ export default function App() {
   // dispatch through `menuActionRef.current('edit-delete')` so this always
   // sees the current `selectedIds` (the ref is reassigned fresh every render;
   // see the Fast-Refresh note above `menuActionRef`).
+  /** Whether `n` is still a node in the model. `false` for what has no node
+   *  of its own (drawn things). */
+  const isStillLive = (n: NodeRef): boolean => {
+    const kind = nodeKindToNumber(n.kind)
+    return kind >= 0 && sceneRef.current?.node_is_live(kind, n.id) === true
+  }
+
   const deleteSelection = () => {
     if (pulseIfHeld() || selection.length === 0) return
     // Locked items are left behind: the delete runs on the rest (OW-1).
@@ -8052,7 +8077,8 @@ export default function App() {
       : (leaveBehind(scene, selectedIds, handleToast, { descendants: true, deleting: true }) ?? [])
     if (go.length === 0 && selectedGuides.length === 0 && selectedAnnotations.length === 0) return
     viewportApi.current?.runDelete(go, selectedGuides, selectedAnnotations)
-    setSelection(selectedIds.filter((n) => !go.some((c) => nodeEq(c, n))))
+    // A node the delete failed on stays selected.
+    setSelection(selectedIds.filter((n) => !go.some((c) => nodeEq(c, n)) || isStillLive(n)))
     setDocRev((r) => r + 1)
   }
 
@@ -8278,7 +8304,7 @@ export default function App() {
       if (inPlace) {
         if (linkNodes !== null) {
           try {
-            const { result, sources } = pasteLinked(scene, linkNodes, content.placementAffine, new Float64Array(content.placementAffine ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]))
+            const { result, sources } = pasteLinkedCopies(scene, linkNodes, content.placementAffine, new Float64Array(content.placementAffine ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]))
             repointLinkSource(content, sources)
             viewportApi.current?.refreshScene()
             setSelection(result.rootIds.map((id) => ({ kind: 'instance' as const, id })))
@@ -8330,17 +8356,25 @@ export default function App() {
       // Cursor placement: arm the same one-shot LibraryPlaceTool the Library
       // browser uses, with a ghost built straight from the clipboard bytes.
       //
-      // A linked paste places the LIVE definition, which may have been
-      // edited since Copy, so the ghost (and the bounds the snap and the
-      // origin cue use) come from the kernel's preview of what the paste
-      // will place. No preview (nothing links, or it cannot be built)
-      // means the copy-time bytes already are the paste.
+      // A linked paste places the LIVE nodes, which may have been edited
+      // since Copy, so the ghost (and the bounds the snap and the origin
+      // cue use) come from a fresh copy of them. A plain paste can still
+      // place live definitions, which the kernel's preview shows. No
+      // preview (nothing links, or it cannot be built) means the copy-time
+      // bytes already are the paste.
       let previewBytes = content.bytes
-      try {
-        const live = pasteOrigin === undefined ? undefined : scene.clipboard_paste_preview(content.bytes, pasteOrigin)
-        if (live !== undefined) previewBytes = live
-      } catch {
-        // Fall back to the copy-time bytes; the placement itself decides.
+      let orientation = content.placementAffine
+      const linkedNow = linkNodes === null ? null : linkedPastePreview(scene, linkNodes, clipboardSourceIdRef.current)
+      if (linkedNow !== null) {
+        previewBytes = linkedNow.bytes
+        orientation = linkedNow.placement
+      } else {
+        try {
+          const live = pasteOrigin === undefined ? undefined : scene.clipboard_paste_preview(content.bytes, pasteOrigin)
+          if (live !== undefined) previewBytes = live
+        } catch {
+          // Fall back to the copy-time bytes; the placement itself decides.
+        }
       }
       let ghost: Awaited<ReturnType<typeof buildItemGhost>>
       try {
@@ -8350,13 +8384,16 @@ export default function App() {
         return
       }
       viewportApi.current?.armLibraryPlacement({
-        bytes: content.bytes,
+        // A linked paste that can no longer link inserts these, turned by
+        // `orientation`: they must be the pair the ghost was built from.
+        bytes: linkedNow?.bytes ?? content.bytes,
         sourceId: content.sourceId,
         contentHash: content.contentHash,
         // The paste half of the clipboard link (see doCopy): the same
         // window nonce, so an instance copied from THIS document places
         // its original definition rather than an unlinked copy.
         origin: pasteOrigin,
+        orientation,
         displayName: content.kinds.length === 1 && content.kinds[0] === 'drawing' ? t`Pasted shapes` : t`Pasted objects`,
         ghost: ghost.group,
         bboxMin: ghost.bboxMin,
@@ -8368,7 +8405,7 @@ export default function App() {
                 // The source may have gone while the ghost was up.
                 const nodes = resolveLinkSource(scene, content.linkSource, clipboardSourceIdRef.current, docGenerationRef.current)
                 if (nodes === null) return null
-                const { result, sources } = pasteLinked(scene, nodes, content.placementAffine, affine)
+                const { result, sources } = pasteLinkedCopies(scene, nodes, content.placementAffine, affine)
                 // Recorded on the clipboard this ghost came from, which may
                 // no longer be the current one.
                 repointLinkSource(content, sources)
@@ -10308,7 +10345,7 @@ export default function App() {
       const scene = sceneRef.current
       if (scene !== null && refuseIfLocked(scene, selectedIds, handleToast, { descendants: true })) return
       viewportApi.current?.runUngroup(selectedIds.map((n) => n.id))
-      setSelection((cur) => withNodes(cur, []))
+      setSelection((cur) => withNodes(cur, selectedIds.filter(isStillLive)))
       setDocRev((r) => r + 1)
     }
   }
@@ -10434,12 +10471,16 @@ export default function App() {
     if (selectedIds.length >= 1 && selectedIds.every((n) => n.kind === 'instance')) {
       const scene = sceneRef.current
       if (scene !== null && refuseIfLocked(scene, selectedIds, handleToast, { descendants: true })) return
+      // The explode reports its solids only; the nested components it
+      // surfaces are the placements that were not there before.
+      const before = new Set(scene?.instance_ids())
       const objectIds = viewportApi.current?.runExplodeInstance(selectedIds.map((n) => n.id))
-      if (objectIds != null && objectIds.length > 0) {
-        setSelection((cur) => withNodes(cur, objectIds.map((id) => ({ kind: 'object' as const, id }))))
-        setDocRev((r) => r + 1)
-      } else if (objectIds != null) {
-        setSelection((cur) => withNodes(cur, []))
+      if (objectIds != null) {
+        const surfaced = [...(scene?.instance_ids() ?? [])].filter((id) => !before.has(id))
+        setSelection((cur) => withNodes(cur, [
+          ...objectIds.map((id) => ({ kind: 'object' as const, id })),
+          ...surfaced.map((id) => ({ kind: 'instance' as const, id })),
+        ]))
         setDocRev((r) => r + 1)
       }
     }
@@ -10914,6 +10955,7 @@ export default function App() {
             onSelectAnnotation={handleSelectAnnotation}
             selectedAnnotations={selectedAnnotations}
             onOpenAnnotationEditor={handleOpenAnnotationEditor}
+            onCloseAnnotationEditor={handleCloseAnnotationEditor}
             onEnterContext={handleEnterContext}
             onExitContext={handleExitContext}
             onIsolationChange={handleIsolationChange}
@@ -10948,6 +10990,7 @@ export default function App() {
               leader, or the Text tool's second click wording a new leader. */}
           {annotationEditor !== null && (
             <AnnotationEditor
+              key={annotationEditor.openSeq}
               screenX={annotationEditor.screenX}
               screenY={annotationEditor.screenY}
               initialText={annotationEditor.initialText}

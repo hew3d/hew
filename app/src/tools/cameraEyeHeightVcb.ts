@@ -54,7 +54,9 @@ export interface EyeHeightKeyResult {
  * unrecognized key is a no-op that returns `typed` unchanged. */
 export function eyeHeightHandleKey(typed: string, key: string, format: LengthFormat): EyeHeightKeyResult {
   if (key === 'Enter') {
-    const meters = parseLengthToMeters(typed)
+    // A very long number overflows to Infinity: it cannot be read as a height.
+    const parsed = parseLengthToMeters(typed)
+    const meters = parsed !== null && Number.isFinite(parsed) ? parsed : null
     if (meters !== null && meters > 0) return { typed: '', committed: meters, refusal: null, readout: '' }
     const refusal = meters === null ? refusalFor(typed) : notPositive(typed)
     // A refused entry stays, so that Backspace corrects it rather than

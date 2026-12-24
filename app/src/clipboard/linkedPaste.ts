@@ -20,6 +20,7 @@ import { invertAffine3x4 } from '../viewport/geoHelpers'
 type PasteScene = Pick<
   WasmScene,
   | 'ensure_document_id'
+  | 'extract_clipboard'
   | 'extract_item_placement'
   | 'node_is_live'
   | 'wrap_linked'
@@ -28,6 +29,13 @@ type PasteScene = Pick<
   | 'place_instance'
   | 'instance_appearance_material'
   | 'set_instance_material'
+  | 'instance_name'
+  | 'set_node_name'
+  | 'node_tags'
+  | 'add_node_tag'
+  | 'node_locked'
+  | 'node_parent'
+  | 'reparent_nodes'
   | 'history_bracket_open'
   | 'history_bracket_commit'
   | 'history_bracket_abort'
@@ -146,6 +154,94 @@ export function pasteLinked(
       sources,
     }
   })
+}
+
+/**
+ * `pasteLinked`, with each copy also taking its source placement's own name
+ * and tags, as Move with the copy modifier does. All one undo step.
+ *
+ * A placement of a locked component cannot be renamed or tagged, not even a
+ * new one, so its copy goes without.
+ */
+export function pasteLinkedCopies(
+  scene: PasteScene,
+  nodes: LinkSource['nodes'],
+  copyAffine: readonly number[] | null,
+  pasteAffine: ArrayLike<number>,
+): { result: LibraryInsertResult; sources: LinkSource['nodes'] } {
+  return inHistoryBracket(scene as WasmScene, t`Paste`, () => {
+    const pasted = pasteLinked(scene, nodes, copyAffine, pasteAffine)
+    pasted.sources.forEach((source, i) => {
+      const copy = pasted.result.rootIds[i]
+      if (scene.node_locked(KIND_NUMBER.instance, copy)) return
+      copyNameAndTags(scene, source.id, copy)
+    })
+    return pasted
+  })
+}
+
+function copyNameAndTags(scene: PasteScene, from: bigint, to: bigint): void {
+  const name = scene.instance_name(from)
+  if (name !== undefined) scene.set_node_name(KIND_NUMBER.instance, to, name)
+  for (const tag of scene.node_tags(KIND_NUMBER.instance, from)) {
+    scene.add_node_tag(KIND_NUMBER.instance, to, tag.split('/'))
+  }
+}
+
+/**
+ * Object ▸ Place Copy: another placement of `from`'s component, `offset`
+ * meters along X and Y from it, turned the same way and with its material,
+ * name, tags and group. One undo step. `null` when `from` is gone.
+ *
+ * A locked component's placement cannot be painted, renamed, tagged or
+ * moved, so its copy is placed bare at the top level; a locked group takes
+ * no new member, so the copy stays outside it.
+ */
+export function placeCopyBeside(scene: PasteScene, from: bigint, offset: number): bigint | null {
+  const def = scene.instance_def(from)
+  const pose = scene.instance_pose(from)
+  if (def === undefined || pose === undefined) return null
+  pose[3] += offset
+  pose[7] += offset
+  return inHistoryBracket(scene as WasmScene, t`Place Copy`, () => {
+    const copy = scene.place_instance(def, pose)
+    if (scene.node_locked(KIND_NUMBER.instance, copy)) return copy
+    const material = scene.instance_appearance_material(from)
+    if (material !== NO_MATERIAL) scene.set_instance_material(copy, material)
+    copyNameAndTags(scene, from, copy)
+    const group = scene.node_parent(KIND_NUMBER.instance, from)
+    if (group !== undefined && !scene.node_locked(KIND_NUMBER.group, group)) {
+      try {
+        scene.reparent_nodes(Uint8Array.of(KIND_NUMBER.instance), BigUint64Array.of(copy), group)
+      } catch {
+        // A lock higher up refuses the move before changing anything; the
+        // copy is placed all the same.
+      }
+    }
+    return copy
+  })
+}
+
+/**
+ * What a linked paste of `nodes` would place right now, for the ghost: a
+ * fresh copy of the live nodes, and where that copy sits in the document.
+ * The copy-time bytes would show the shape as it was at Copy. `null` when
+ * the nodes cannot be read (inside an open component).
+ */
+export function linkedPastePreview(
+  scene: PasteScene,
+  nodes: LinkSource['nodes'],
+  nonce: string,
+): { bytes: Uint8Array; placement: number[] } | null {
+  const kinds = Uint8Array.from(nodes.map((n) => KIND_NUMBER[n.kind]))
+  const ids = BigUint64Array.from(nodes.map((n) => n.id))
+  try {
+    const placement = scene.extract_item_placement(kinds, ids)
+    if (placement === undefined) return null
+    return { bytes: scene.extract_clipboard(kinds, ids, '[]', nonce), placement: Array.from(placement) }
+  } catch {
+    return null
+  }
 }
 
 export type PasteMode = 'default' | 'independent' | 'linked'

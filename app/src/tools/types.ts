@@ -598,6 +598,13 @@ export interface Tool {
   onPointerScreenMove?(xPx: number, yPx: number): void
 
   /**
+   * (optional) The buttons held on a real pointer move, called before
+   * `onPointerMove`. A tool that previews while pressed learns here that the
+   * release was lost (window switch, release over another surface).
+   */
+  onPointerButtons?(buttons: number): void
+
+  /**
    * (optional) Raw canvas-relative CSS-pixel pointer position at a genuine
    * left-button pointerDOWN, called alongside `onPointerDown` (both fire).
    * Pairs with `onPointerRawMove` for a screen-space drag gesture that needs
@@ -627,13 +634,22 @@ export interface Tool {
    * coincidence check) must drop that cached state here — an undo can
    * remove the very segments it describes, leaving a phantom that no
    * longer corresponds to real geometry and can misfire against a
-   * perfectly legitimate later action. This does NOT reset the gesture
-   * itself (`planeStage`/`faceStage` stay anchored) — only stale
-   * descriptions of committed geometry are invalidated; unlike
-   * `onDocumentReset`, the tool is not rewound to idle. Feature-detected
-   * with `'onHistoryChanged' in tool`.
+   * perfectly legitimate later action. A tool whose gesture stands on
+   * geometry the undo or redo removed or moved (the face, drawing or path it
+   * started on) also ends that gesture here, since its next click could only
+   * be refused. A gesture whose anchor still stands goes on; unlike
+   * `onDocumentReset`, this never rewinds a tool that can continue.
+   * Feature-detected with `'onHistoryChanged' in tool`.
    */
   onHistoryChanged?(): void
+
+  /**
+   * (optional) The browser cancelled the pointer whose press reached this
+   * tool (a system gesture took the touch or pen), so no release will come.
+   * A tool that commits on release drops its drag here. Feature-detected
+   * with `'onPointerCancel' in tool`.
+   */
+  onPointerCancel?(): void
 
   /**
    * (optional) The app selection changed while this tool is active. Tools

@@ -531,6 +531,41 @@ fn an_explode_close_names_the_annotations_it_detaches() {
     );
 }
 
+/// Closing a component edit detaches an annotation on one of its parts,
+/// which a save writes, so the close and its undo both name it, although
+/// the definition survives.
+#[test]
+fn an_explode_close_names_the_annotation_it_detaches_on_a_part() {
+    let mut doc = Document::new();
+    let m = boxed(&mut doc, 0.0);
+    let (_, instance, _) = doc.make_component(&[NodeId::Object(m)]).unwrap();
+    doc.open_explode_session(instance).unwrap();
+    let note = doc
+        .add_leader_text(
+            kernel::Anchor {
+                node: Some(NodeId::Object(m)),
+                point: Point3::new(1.0, 1.0, 0.5),
+            },
+            Vec3::new(0.0, 0.0, 1.0),
+            "part note".into(),
+        )
+        .unwrap();
+    doc.close_explode_session().unwrap();
+    assert_eq!(doc.annotation_detached(note), Some(true));
+    let closed = last(&doc);
+    assert!(closed.bookkeeping);
+    assert_eq!(
+        names(&closed.changes.modified),
+        vec![EntityRef::Annotation(note)]
+    );
+    assert!(closed.changes.removed.is_empty());
+    doc.undo().unwrap();
+    assert_eq!(
+        names(&last(&doc).changes.modified),
+        vec![EntityRef::Annotation(note)]
+    );
+}
+
 /// Exploding an instance inside a group rewrites the group's member list,
 /// so the group is modified.
 #[test]

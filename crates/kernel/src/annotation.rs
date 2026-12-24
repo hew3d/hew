@@ -51,6 +51,7 @@
 use crate::document::NodeId;
 use crate::math::{Plane, Point3, Vec3};
 use crate::tol;
+use crate::transform::Transform;
 
 /// Where an annotation attaches: the node whose geometry re-anchoring tracks
 /// (`None` for a free-floating anchor, which is never re-anchored and never
@@ -198,23 +199,24 @@ impl Annotation {
         without_display_text(self.clone()) == without_display_text(other.clone())
     }
 
-    /// Carries this annotation's anchors through the exact world-space map
-    /// `t` for every anchor whose node is in `touched` — see
-    /// `Document::reanchor_touched` for the full contract. Returns `None`
-    /// when nothing here references a touched node (the caller leaves
+    /// Carries each of this annotation's anchors through the exact
+    /// world-space map `map_of` gives for its node, or leaves it where it is
+    /// when that is `None` — see `Document::reanchor_by` for the full
+    /// contract. Both ends of a dimension move in one step, so nothing is
+    /// ever judged against a place an end is about to leave. Returns `None`
+    /// when no anchor's node moves (the caller leaves
     /// `detached` alone); otherwise `Some(ok)`, where `ok` is `false` when
-    /// this annotation's record cannot be carried through `t` coherently —
+    /// this annotation's record cannot be carried coherently —
     /// a [`Annotation::RadialDimension`] whose captured circle cannot
-    /// survive a non-similarity `t`, or a [`Annotation::LinearDimension`]
+    /// survive a non-similarity map, or a [`Annotation::LinearDimension`]
     /// whose dimension-line placement cannot be re-derived (see below). In
     /// every `Some(false)` case the whole record is left at its
     /// pre-transform values — "frozen but coherent", never a partial write.
     pub(crate) fn reanchor(
         &mut self,
-        touched: &[NodeId],
-        t: &crate::transform::Transform,
+        map_of: impl Fn(NodeId) -> Option<Transform>,
     ) -> Option<bool> {
-        let on = |n: Option<NodeId>| n.is_some_and(|n| touched.contains(&n));
+        let map = |anchor: &Anchor| anchor.node.and_then(&map_of);
         match self {
             Annotation::LinearDimension {
                 a,
@@ -223,46 +225,30 @@ impl Annotation {
                 plane,
                 ..
             } => {
-                let (ta, tb) = (on(a.node), on(b.node));
-                if !ta && !tb {
+                let (ta, tb) = (map(a), map(b));
+                if ta.is_none() && tb.is_none() {
                     return None;
                 }
-                if ta && tb {
-                    // Both anchors ride the SAME touched transform under
-                    // one `t` — the rigid-assembly case. `offset`/`plane`
-                    // describe the dimension line's placement relative to
-                    // `a`/`b`; a single rigid/affine map applied to the
-                    // whole assembly preserves that relationship exactly,
-                    // so carrying the whole record through `t` verbatim
-                    // stays exact.
-                    a.point = t.apply_point(a.point);
-                    b.point = t.apply_point(b.point);
-                    *offset = t.apply_vector(*offset);
-                    // A free-standing plane with no loop of its own: it
-                    // keeps its side, like a sketch plane does. The sign of
-                    // a stored linear-dimension plane's normal carries no
-                    // meaning (consumers take the side from `offset`, and
-                    // skp-export re-derives it), so this rigid path and the
-                    // one-anchor path below (normal along the a-b line
-                    // crossed with the offset) may disagree in sign.
-                    *plane = t
-                        .apply_plane_keeping_side(plane)
-                        .expect("t was already validated invertible before this call");
-                    return Some(true);
+                if let (Some(ta), Some(tb)) = (&ta, &tb)
+                    && ta == tb
+                {
+                    // Both anchors ride the SAME map — the rigid-assembly
+                    // case.
+                    return Some(self.carry(ta));
                 }
-                // Exactly one anchor moved. Carrying `offset`/`plane`
-                // through `t` here would rotate the dimension-line
-                // placement even when the OTHER anchor sits still and the
-                // touched one only rotated about its own point (both
-                // endpoints numerically unchanged) — a placement change
-                // with no geometric cause. Instead: map the moved anchor's
-                // point through `t`, keep the other anchor exactly, and
+                // One anchor moved, or each by its own map. Carrying
+                // `offset`/`plane` through either map here would rotate the
+                // dimension-line placement even when the OTHER anchor sits
+                // still and the moved one only rotated about its own point
+                // (both endpoints numerically unchanged) — a placement
+                // change with no geometric cause. Instead: map each moved
+                // anchor's point, keep an unmoved one exactly, and
                 // re-derive `offset`/`plane` from the two (possibly new)
                 // points plus the OLD offset projected perpendicular to
                 // the new a-b line (what a placement vector must be).
                 let old_offset = *offset;
-                let new_a = if ta { t.apply_point(a.point) } else { a.point };
-                let new_b = if tb { t.apply_point(b.point) } else { b.point };
+                let new_a = ta.map_or(a.point, |t| t.apply_point(a.point));
+                let new_b = tb.map_or(b.point, |t| t.apply_point(b.point));
                 let derived = (new_b - new_a).normalized().ok().and_then(|dir| {
                     // Anchors this close are a zero-length dimension to
                     // `add_linear_dimension` and to the file loader. Far
@@ -296,47 +282,98 @@ impl Annotation {
                     None => Some(false),
                 }
             }
+            Annotation::RadialDimension { anchor, .. } | Annotation::LeaderText { anchor, .. } => {
+                map(anchor).map(|t| self.carry(&t))
+            }
+        }
+    }
+
+    /// Carries the WHOLE record through `t`, whatever its anchors name:
+    /// every point, offset and captured shape moves as one. Returns `false`,
+    /// with the record left as it was, for a [`Annotation::RadialDimension`]
+    /// whose captured circle cannot survive a non-similarity `t`, and for a
+    /// dimension whose plane has no image under `t` ([`carry_plane`]).
+    pub(crate) fn carry(&mut self, t: &Transform) -> bool {
+        match self {
+            Annotation::LinearDimension {
+                a,
+                b,
+                offset,
+                plane,
+                ..
+            } => {
+                // `offset`/`plane` describe the dimension line's placement
+                // relative to `a`/`b`; a single rigid/affine map applied to
+                // the whole assembly preserves that relationship exactly,
+                // so carrying the whole record through `t` verbatim stays
+                // exact.
+                let Some(new_plane) = carry_plane(t, plane) else {
+                    return false;
+                };
+                a.point = t.apply_point(a.point);
+                b.point = t.apply_point(b.point);
+                *offset = t.apply_vector(*offset);
+                // A free-standing plane with no loop of its own: it keeps
+                // its side, like a sketch plane does. The sign of a stored
+                // linear-dimension plane's normal carries no meaning
+                // (consumers take the side from `offset`, and skp-export
+                // re-derives it), so this rigid path and `reanchor`'s
+                // one-anchor path (normal along the a-b line crossed with
+                // the offset) may disagree in sign.
+                *plane = new_plane;
+                true
+            }
             Annotation::RadialDimension {
                 anchor,
                 curve,
                 leader_dir,
                 ..
             } => {
-                if !on(anchor.node) {
-                    return None;
-                }
-                match t.similarity_scale() {
-                    Some(scale) => {
-                        anchor.point = t.apply_point(anchor.point);
-                        *leader_dir = t.apply_vector(*leader_dir);
-                        curve.center = t.apply_point(curve.center);
-                        curve.radius *= scale;
-                        // Side-keeping, like the sketch plane the circle
-                        // was captured from.
-                        curve.plane = t
-                            .apply_plane_keeping_side(&curve.plane)
-                            .expect("t was already validated invertible before this call");
-                        Some(true)
-                    }
-                    // A non-similarity map (squash/shear) would turn the
-                    // circle into an ellipse, which `CapturedCurve` cannot
-                    // represent. Freeze the WHOLE annotation coherently —
-                    // `anchor`, `leader_dir`, AND `curve` all keep their
-                    // pre-transform values — rather than moving the leader
-                    // to point at a stale circle from a new, unrelated
-                    // position (an internally inconsistent record).
-                    // `detached` is the signal; nothing here moves.
-                    None => Some(false),
-                }
+                // A non-similarity map (squash/shear) would turn the circle
+                // into an ellipse, which `CapturedCurve` cannot represent.
+                // Freeze the WHOLE annotation coherently — `anchor`,
+                // `leader_dir`, AND `curve` all keep their pre-transform
+                // values — rather than moving the leader to point at a
+                // stale circle from a new, unrelated position (an
+                // internally inconsistent record). `detached` is the
+                // signal; nothing here moves.
+                let Some(scale) = t.similarity_scale() else {
+                    return false;
+                };
+                // Side-keeping, like the sketch plane the circle was
+                // captured from.
+                let Some(new_plane) = carry_plane(t, &curve.plane) else {
+                    return false;
+                };
+                anchor.point = t.apply_point(anchor.point);
+                *leader_dir = t.apply_vector(*leader_dir);
+                curve.center = t.apply_point(curve.center);
+                curve.radius *= scale;
+                curve.plane = new_plane;
+                true
             }
             Annotation::LeaderText { anchor, offset, .. } => {
-                if !on(anchor.node) {
-                    return None;
-                }
                 anchor.point = t.apply_point(anchor.point);
                 *offset = t.apply_vector(*offset);
-                Some(true)
+                true
             }
         }
     }
+}
+
+/// `plane` carried through `t` with its normal on the same side, or `None`
+/// when it has no image a plane can hold.
+///
+/// [`Transform::apply_plane_keeping_side`] refuses any map whose determinant
+/// is tiny, because in general the mapped normal cannot be trusted there. A
+/// uniform shrink has a tiny determinant too, but it does not tilt a plane at
+/// all: under a similarity the normal only turns with the rotation, so it
+/// maps as a direction does, at every scale.
+fn carry_plane(t: &Transform, plane: &Plane) -> Option<Plane> {
+    if let Ok(mapped) = t.apply_plane_keeping_side(plane) {
+        return Some(mapped);
+    }
+    let scale = t.similarity_scale()?;
+    let normal = t.apply_vector(plane.normal()) / scale;
+    Plane::from_point_normal(t.apply_point(plane.point()), normal).ok()
 }
