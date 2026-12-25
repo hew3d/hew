@@ -741,6 +741,7 @@ fn check(
     after: &kernel::topo::Object,
     before: &kernel::topo::Object,
     size: f64,
+    radius: Option<f64>,
     outward: Option<bool>,
 ) -> Option<String> {
     if let Err(e) = after.validate() {
@@ -774,7 +775,7 @@ fn check(
         Some(false) if moved > 0.0 => return Some("volume grew at an outside corner".into()),
         _ => {}
     }
-    check_edge_classes(after, Some(before))
+    check_edge_classes(after, Some(before), radius)
 }
 
 /// Makes one blend call on `object`, with the edge named by `locator`.
@@ -837,7 +838,9 @@ fn blend(
             let Some(after) = s.doc.object(object) else {
                 return Ok(("wrong:the object is gone".into(), String::new()));
             };
-            match check(after, &before, call.size, outward) {
+            let radius =
+                (call.method == "hew.solid.fillet" && call.sweep == "radius").then_some(call.size);
+            match check(after, &before, call.size, radius, outward) {
                 Some(why) => (format!("wrong:{why}"), why),
                 None => ("built".into(), String::new()),
             }

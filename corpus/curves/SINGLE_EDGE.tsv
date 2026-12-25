@@ -1,5 +1,5 @@
 # The single-edge table. Written by scripts/single-edge-table.sh; do not edit.
-# 40856 rows: 26052 built, 8636 refused, 72 refused at the first of a pair, 288 wrong, 5808 with no second call.
+# 40856 rows: 26340 built, 8636 refused, 72 refused at the first of a pair, 0 wrong, 5808 with no second call.
 model	picked	propagation	profile	size	result
 box	edge (0,0,0)-(0,0,40)	tangent	round	0.2mm	built
 box	edge (0,0,0)-(0,0,40)	tangent	round	0.5mm	built
@@ -15901,39 +15901,39 @@ faceted-plinth-seam	edge (-19.0085,3.3417,4)-(-18.6798,5.0052,4)	none	round	1mm	
 faceted-plinth-seam	edge (-19.0085,3.3417,4)-(-18.6798,5.0052,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-19.0085,3.3417,4)-(-18.6798,5.0052,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-19.0085,3.3417,4)-(-18.6798,5.0052,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8493,2.4816,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.9957,0,5.4)-(-18.8334,-2.4795,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.8493,2.4816,5.4)-(-18.3671,4.9214,5.4)	none	chamfer	1mm	built
@@ -15949,15 +15949,15 @@ faceted-plinth-seam	edge (-18.8339,-4.1836,4)-(-18.6688,-5.0023,4)	none	round	1m
 faceted-plinth-seam	edge (-18.8339,-4.1836,4)-(-18.6688,-5.0023,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-18.8339,-4.1836,4)-(-18.6688,-5.0023,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-18.8339,-4.1836,4)-(-18.6688,-5.0023,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.8334,-2.4795,5.4)-(-18.3373,-4.9135,5.4)	none	chamfer	1mm	built
@@ -15997,27 +15997,27 @@ faceted-plinth-seam	edge (-18.4189,5.7977,4)-(-17.8714,7.4026,4)	none	round	1mm	
 faceted-plinth-seam	edge (-18.4189,5.7977,4)-(-17.8714,7.4026,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-18.4189,5.7977,4)-(-17.8714,7.4026,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-18.4189,5.7977,4)-(-17.8714,7.4026,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.3671,4.9214,5.4)-(-17.5641,7.2753,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-18.3373,-4.9135,5.4)-(-17.5587,-7.273,5.4)	none	chamfer	1mm	built
@@ -16057,27 +16057,27 @@ faceted-plinth-seam	edge (-17.8632,-7.3992,4)-(-17.1,-8.9116,4)	none	round	1mm	b
 faceted-plinth-seam	edge (-17.8632,-7.3992,4)-(-17.1,-8.9116,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-17.8632,-7.3992,4)-(-17.1,-8.9116,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-17.8632,-7.3992,4)-(-17.1,-8.9116,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-17.5641,7.2753,5.4)-(-16.4683,9.508,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-17.5587,-7.273,5.4)-(-16.4393,-9.4912,5.4)	none	chamfer	1mm	built
@@ -16129,27 +16129,27 @@ faceted-plinth-seam	edge (-16.7322,-9.6603,4)-(-15.7918,-11.0681,4)	none	round	1
 faceted-plinth-seam	edge (-16.7322,-9.6603,4)-(-15.7918,-11.0681,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-16.7322,-9.6603,4)-(-15.7918,-11.0681,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-16.7322,-9.6603,4)-(-15.7918,-11.0681,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-16.4683,9.508,5.4)-(-15.0596,11.5556,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-16.4393,-9.4912,5.4)-(-15.06,-11.5559,5.4)	none	chamfer	1mm	built
@@ -16201,27 +16201,27 @@ faceted-plinth-seam	edge (-15.3311,-11.764,4)-(-14.2176,-13.0396,4)	none	round	1
 faceted-plinth-seam	edge (-15.3311,-11.764,4)-(-14.2176,-13.0396,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-15.3311,-11.764,4)-(-14.2176,-13.0396,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-15.3311,-11.764,4)-(-14.2176,-13.0396,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-15.06,-11.5559,5.4)-(-13.4268,-13.4268,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-15.0596,11.5556,5.4)-(-13.44,13.44,5.4)	none	chamfer	1mm	built
@@ -16273,27 +16273,27 @@ faceted-plinth-seam	edge (-13.6614,-13.6614,4)-(-12.3873,-14.7769,4)	none	round	
 faceted-plinth-seam	edge (-13.6614,-13.6614,4)-(-12.3873,-14.7769,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-13.6614,-13.6614,4)-(-12.3873,-14.7769,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-13.6614,-13.6614,4)-(-12.3873,-14.7769,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-13.44,13.44,5.4)-(-11.5693,15.0774,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-13.4268,-13.4268,5.4)-(-11.5582,-15.063,5.4)	none	chamfer	1mm	built
@@ -16345,27 +16345,27 @@ faceted-plinth-seam	edge (-11.7639,-15.3311,4)-(-10.3584,-16.276,4)	none	round	1
 faceted-plinth-seam	edge (-11.7639,-15.3311,4)-(-10.3584,-16.276,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-11.7639,-15.3311,4)-(-10.3584,-16.276,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-11.7639,-15.3311,4)-(-10.3584,-16.276,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-11.5693,15.0774,5.4)-(-9.5003,16.455,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-11.5582,-15.063,5.4)-(-9.4968,-16.4489,5.4)	none	chamfer	1mm	built
@@ -16417,27 +16417,27 @@ faceted-plinth-seam	edge (-9.6628,-16.7364,4)-(-8.1405,-17.4784,4)	none	round	1m
 faceted-plinth-seam	edge (-9.6628,-16.7364,4)-(-8.1405,-17.4784,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-9.6628,-16.7364,4)-(-8.1405,-17.4784,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-9.6628,-16.7364,4)-(-8.1405,-17.4784,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-9.5003,16.455,5.4)-(-7.2739,17.5608,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-9.4968,-16.4489,5.4)-(-7.2641,-17.5372,5.4)	none	chamfer	1mm	built
@@ -16489,27 +16489,27 @@ faceted-plinth-seam	edge (-7.3923,-17.8466,4)-(-5.7888,-18.3894,4)	none	round	1m
 faceted-plinth-seam	edge (-7.3923,-17.8466,4)-(-5.7888,-18.3894,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-7.3923,-17.8466,4)-(-5.7888,-18.3894,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-7.3923,-17.8466,4)-(-5.7888,-18.3894,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-7.2739,17.5608,5.4)-(-4.9223,18.3701,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-7.2641,-17.5372,5.4)-(-4.9124,-18.3333,5.4)	none	chamfer	1mm	built
@@ -16561,27 +16561,27 @@ faceted-plinth-seam	edge (-4.9991,-18.6567,4)-(-3.3394,-18.991,4)	none	round	1mm
 faceted-plinth-seam	edge (-4.9991,-18.6567,4)-(-3.3394,-18.991,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-4.9991,-18.6567,4)-(-3.3394,-18.991,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-4.9991,-18.6567,4)-(-3.3394,-18.991,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-4.9223,18.3701,5.4)-(-2.4803,18.8401,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-4.9124,-18.3333,5.4)-(-2.4782,-18.8236,5.4)	none	chamfer	1mm	built
@@ -16633,27 +16633,27 @@ faceted-plinth-seam	edge (-2.5228,-19.1626,4)-(-0.8331,-19.272,4)	none	round	1mm
 faceted-plinth-seam	edge (-2.5228,-19.1626,4)-(-0.8331,-19.272,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-2.5228,-19.1626,4)-(-0.8331,-19.272,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-2.5228,-19.1626,4)-(-0.8331,-19.272,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-2.4803,18.8401,5.4)-(0,18.9948,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (-2.4782,-18.8236,5.4)-(0,-18.9841,5.4)	none	chamfer	1mm	built
@@ -16681,15 +16681,15 @@ faceted-plinth-seam	edge (-0.8331,-19.272,4)-(0,-19.3185,4)	none	round	1mm	built
 faceted-plinth-seam	edge (-0.8331,-19.272,4)-(0,-19.3185,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-0.8331,-19.272,4)-(0,-19.3185,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (-0.8331,-19.272,4)-(0,-19.3185,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (0,-18.9841,5.4)-(2.4793,-18.832,5.4)	none	chamfer	1mm	built
@@ -16705,15 +16705,15 @@ faceted-plinth-seam	edge (0,-19.3185,4)-(1.6904,-19.2149,4)	none	round	1mm	built
 faceted-plinth-seam	edge (0,-19.3185,4)-(1.6904,-19.2149,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (0,-19.3185,4)-(1.6904,-19.2149,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (0,-19.3185,4)-(1.6904,-19.2149,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (0,18.9948,5.4)-(2.4796,18.8342,5.4)	none	chamfer	1mm	built
@@ -16753,27 +16753,27 @@ faceted-plinth-seam	edge (1.6904,-19.2149,4)-(2.5227,-19.1618,4)	none	round	1mm	
 faceted-plinth-seam	edge (1.6904,-19.2149,4)-(2.5227,-19.1618,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (1.6904,-19.2149,4)-(2.5227,-19.1618,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (1.6904,-19.2149,4)-(2.5227,-19.1618,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (2.4793,-18.832,5.4)-(4.9126,-18.3343,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (2.4796,18.8342,5.4)-(4.9124,18.3334,5.4)	none	chamfer	1mm	built
@@ -16825,27 +16825,27 @@ faceted-plinth-seam	edge (4.1818,-18.8224,4)-(5.0003,-18.6615,4)	none	round	1mm	
 faceted-plinth-seam	edge (4.1818,-18.8224,4)-(5.0003,-18.6615,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (4.1818,-18.8224,4)-(5.0003,-18.6615,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (4.1818,-18.8224,4)-(5.0003,-18.6615,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (4.9124,18.3334,5.4)-(7.2674,17.5449,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (4.9126,-18.3343,5.4)-(7.2767,-17.5675,5.4)	none	chamfer	1mm	built
@@ -16897,27 +16897,27 @@ faceted-plinth-seam	edge (6.6122,-18.1387,4)-(7.4046,-17.8762,4)	none	round	1mm	
 faceted-plinth-seam	edge (6.6122,-18.1387,4)-(7.4046,-17.8762,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (6.6122,-18.1387,4)-(7.4046,-17.8762,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (6.6122,-18.1387,4)-(7.4046,-17.8762,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (7.2674,17.5449,5.4)-(9.5018,16.4576,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (7.2767,-17.5675,5.4)-(9.5023,-16.4584,5.4)	none	chamfer	1mm	built
@@ -16969,27 +16969,27 @@ faceted-plinth-seam	edge (8.922,-17.12,4)-(9.6659,-16.7419,4)	none	round	1mm	bui
 faceted-plinth-seam	edge (8.922,-17.12,4)-(9.6659,-16.7419,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (8.922,-17.12,4)-(9.6659,-16.7419,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (8.922,-17.12,4)-(9.6659,-16.7419,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (9.5018,16.4576,5.4)-(11.5661,15.0732,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (9.5023,-16.4584,5.4)-(11.5579,-15.0626,5.4)	none	chamfer	1mm	built
@@ -17041,27 +17041,27 @@ faceted-plinth-seam	edge (11.0675,-15.7902,4)-(11.7636,-15.3306,4)	none	round	1m
 faceted-plinth-seam	edge (11.0675,-15.7902,4)-(11.7636,-15.3306,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (11.0675,-15.7902,4)-(11.7636,-15.3306,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (11.0675,-15.7902,4)-(11.7636,-15.3306,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (11.5579,-15.0626,5.4)-(13.428,-13.428,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (11.5661,15.0732,5.4)-(13.4275,13.4275,5.4)	none	chamfer	1mm	built
@@ -17101,27 +17101,27 @@ faceted-plinth-seam	edge (13.0387,-14.2162,4)-(13.6669,-13.6669,4)	none	round	1m
 faceted-plinth-seam	edge (13.0387,-14.2162,4)-(13.6669,-13.6669,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (13.0387,-14.2162,4)-(13.6669,-13.6669,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (13.0387,-14.2162,4)-(13.6669,-13.6669,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (13.4275,13.4275,5.4)-(15.0652,11.5599,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (13.428,-13.428,5.4)-(15.0689,-11.5628,5.4)	none	chamfer	1mm	built
@@ -17209,27 +17209,27 @@ faceted-plinth-seam	edge (14.7857,-12.3952,4)-(15.3393,-11.7703,4)	none	round	1m
 faceted-plinth-seam	edge (14.7857,-12.3952,4)-(15.3393,-11.7703,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (14.7857,-12.3952,4)-(15.3393,-11.7703,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (14.7857,-12.3952,4)-(15.3393,-11.7703,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (15.0652,11.5599,5.4)-(16.4433,9.4935,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (15.0689,-11.5628,5.4)-(16.4498,-9.4973,5.4)	none	chamfer	1mm	built
@@ -17281,27 +17281,27 @@ faceted-plinth-seam	edge (16.2809,-10.362,4)-(16.7441,-9.6672,4)	none	round	1mm	
 faceted-plinth-seam	edge (16.2809,-10.362,4)-(16.7441,-9.6672,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (16.2809,-10.362,4)-(16.7441,-9.6672,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (16.2809,-10.362,4)-(16.7441,-9.6672,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (16.4433,9.4935,5.4)-(17.5408,7.2656,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (16.4498,-9.4973,5.4)-(17.5398,-7.2652,5.4)	none	chamfer	1mm	built
@@ -17353,27 +17353,27 @@ faceted-plinth-seam	edge (17.4873,-8.1454,4)-(17.8571,-7.3967,4)	none	round	1mm	
 faceted-plinth-seam	edge (17.4873,-8.1454,4)-(17.8571,-7.3967,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (17.4873,-8.1454,4)-(17.8571,-7.3967,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (17.4873,-8.1454,4)-(17.8571,-7.3967,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (17.5398,-7.2652,5.4)-(18.3661,-4.9212,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (17.5408,7.2656,5.4)-(18.3703,4.9223,5.4)	none	chamfer	1mm	built
@@ -17413,27 +17413,27 @@ faceted-plinth-seam	edge (18.1277,6.6066,4)-(18.6933,5.0088,4)	none	round	1mm	bu
 faceted-plinth-seam	edge (18.1277,6.6066,4)-(18.6933,5.0088,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (18.1277,6.6066,4)-(18.6933,5.0088,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (18.1277,6.6066,4)-(18.6933,5.0088,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (18.3661,-4.9212,5.4)-(18.857,-2.4826,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (18.3703,4.9223,5.4)-(18.8527,2.482,5.4)	none	chamfer	1mm	built
@@ -17485,27 +17485,27 @@ faceted-plinth-seam	edge (18.8475,4.1885,4)-(19.1764,2.5246,4)	none	round	1mm	bu
 faceted-plinth-seam	edge (18.8475,4.1885,4)-(19.1764,2.5246,4)	none	chamfer	0.2mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (18.8475,4.1885,4)-(19.1764,2.5246,4)	none	chamfer	0.5mm	refused:unsupported_vertex:-
 faceted-plinth-seam	edge (18.8475,4.1885,4)-(19.1764,2.5246,4)	none	chamfer	1mm	refused:unsupported_vertex:-
-faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (18.8527,2.482,5.4)-(18.9944,0,5.4)	none	chamfer	1mm	built
-faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	round	0.2mm	built
+faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	round	0.5mm	built
+faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	round	1mm	built
 faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	chamfer	0.2mm	built
 faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	chamfer	0.5mm	built
 faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	tangent	chamfer	1mm	built
-faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	round	0.2mm	wrong:3 edges read wrong; first, edge at (13.5, 13.4, 5.27)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.25 apart, the strip turns 0.208 inside)
-faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	round	0.5mm	wrong:3 edges read wrong; first, edge at (13.6, 13.3, 5.06)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.384 apart, the strip turns 0.217 inside)
-faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	round	1mm	wrong:4 edges read wrong; first, edge at (13.8, 13.3, 4.79)mm: strip facet neither on its rail's tangent, ending square nor riding a seam (normals 0.207 apart, the strip turns 0.205 inside)
+faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	round	0.2mm	built
+faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	round	0.5mm	built
+faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	round	1mm	built
 faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	chamfer	0.2mm	built
 faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	chamfer	0.5mm	built
 faceted-plinth-seam	edge (18.857,-2.4826,5.4)-(18.9944,0,5.4)	none	chamfer	1mm	built

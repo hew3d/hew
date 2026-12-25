@@ -92,6 +92,7 @@ fn check_result(
     id: ObjectId,
     before: Option<(Shape, &kernel::topo::Object)>,
     size: f64,
+    radius: Option<f64>,
     volume: Option<&str>,
 ) -> Option<String> {
     let Some(obj) = doc.object(id) else {
@@ -135,7 +136,7 @@ fn check_result(
         Some("more") if moved < 0.0 => return Some("volume shrank".into()),
         _ => {}
     }
-    check_edge_classes(obj, Some(solid))
+    check_edge_classes(obj, Some(solid), radius)
 }
 
 // --------------------------------------------------------------- classes
@@ -301,7 +302,7 @@ fn run_model(name: &str, model: &Model, rows: &mut Vec<Row>) {
         if let Some(why) = session
             .doc
             .object(id)
-            .and_then(|o| check_edge_classes(o, None))
+            .and_then(|o| check_edge_classes(o, None, None))
         {
             panic!("{name}: the built model's {why}");
         }
@@ -504,6 +505,7 @@ fn run_case(
                 id,
                 before.get(&id).map(|(shape, solid)| (*shape, solid)),
                 size,
+                (case.method == "hew.solid.fillet" && sweep == "radius").then_some(size),
                 case.volume.as_deref(),
             ) {
                 Some(why) => (Class::Wrong, why, None),
@@ -922,7 +924,7 @@ fn a_clean_swept_round_reads_its_rails_as_tangent() {
         let after = joined
             .blend_swept_result_for_test(&spec)
             .unwrap_or_else(|| panic!("{r}: the swept round refused"));
-        assert_eq!(check_edge_classes(&after, None), None, "{r}");
+        assert_eq!(check_edge_classes(&after, None, None), None, "{r}");
         let rails = rails_of(&after);
         assert!(!rails.is_empty(), "{r}: the round has rails");
         for (e, f, w) in rails {
@@ -1064,7 +1066,7 @@ fn a_strip_of_triangles_reads_its_rails_through_the_next_facet() {
         let after = joined
             .blend_swept_result_for_test(&round_spec(seam.clone(), r))
             .unwrap_or_else(|| panic!("{r}: the swept round refused"));
-        assert_eq!(check_edge_classes(&after, None), None, "{r}");
+        assert_eq!(check_edge_classes(&after, None, None), None, "{r}");
         let rails = rails_of(&after);
         let mut hops = 0;
         for &(e, f, w) in &rails {
@@ -1194,7 +1196,7 @@ fn rounds_read_clean(obj: &kernel::Object, seam: &[kernel::ids::EdgeId], sizes: 
         let after = obj
             .blend_swept_result_for_test(&spec)
             .unwrap_or_else(|| panic!("{r}: the swept round refused"));
-        assert_eq!(check_edge_classes(&after, Some(obj)), None, "{r}");
+        assert_eq!(check_edge_classes(&after, Some(obj), None), None, "{r}");
     }
 }
 
@@ -1611,12 +1613,13 @@ fn a_hard_rail_on_no_seam_of_the_solid_it_was_cut_from_is_wrong() {
     // The same result read against a solid with no edge where its creased
     // rail runs: that rail is a crease of nothing, and reads wrong.
     let (obj, after) = seam_ride_round();
-    assert_eq!(check_edge_classes(&after, Some(&obj)), None);
+    assert_eq!(check_edge_classes(&after, Some(&obj), None), None);
     let (elsewhere, _) = boss_on_plate(
         &[(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (-10.0, 10.0)],
         0.85,
     );
-    let why = check_edge_classes(&after, Some(&elsewhere)).expect("the creased rail reads wrong");
+    let why =
+        check_edge_classes(&after, Some(&elsewhere), None).expect("the creased rail reads wrong");
     assert!(why.contains("neither on its rail's tangent"), "{why}");
 }
 
@@ -1652,8 +1655,8 @@ fn a_seam_ride_rail_whose_strip_leaves_outside_the_seams_fan_is_wrong() {
     let (p, q) = after.edge_endpoints(rail).expect("its ends");
     let n = after.faces()[f].plane.normal();
     let (t, _, _) = rail_turn(&after, f, n, rail).expect("the strip's turn");
-    assert!(rides_a_seam(&obj, [p, q], n, t));
-    assert!(!rides_a_seam(&obj, [p, q], -n, t));
+    assert!(rides_a_seam(&obj, [p, q], n, t, false));
+    assert!(!rides_a_seam(&obj, [p, q], -n, t, false));
     let wall = &after.faces()[across_rail(&after, f, rail).expect("the wall")];
     // Read as the scoreboard reads it, with the solid the round was cut
     // from: the strip's own normal is the seam's crease; the strip flipped
@@ -1998,11 +2001,6 @@ fn spread(devs: &[(f64, Point3)]) -> (f64, f64, f64, Point3) {
 const ENVELOPE_MEDIAN_MAX: f64 = 1.11;
 const ENVELOPE_P90_MAX: f64 = 1.82;
 const ENVELOPE_MAX: f64 = 15.5;
-/// The deepest a bridge's fill may lie past its ball, over the radius:
-/// measured 0.149 (the upright valley's valley seam, 0.5745 mm from a 0.5 mm
-/// ball's center) and 0.061 (the plinth's seam beside its x = y seam), with
-/// a tenth over.
-const BRIDGE_FILL_MAX: f64 = 0.165;
 
 #[test]
 fn a_swept_round_lies_on_the_envelope_of_its_balls() {
@@ -2091,25 +2089,45 @@ fn a_seam_ride_reading_keeps_to_convex_seams_within_their_ends_and_their_fan() {
     // On the front top edge, its strip normal between the wall's and the
     // top's: a ride.
     let top = [mm(-5.0, -10.0, 9.0), mm(5.0, -10.0, 9.0)];
-    assert!(rides_a_seam(&obj, top, tilt(45.0), t));
+    assert!(rides_a_seam(&obj, top, tilt(45.0), t, false));
     // The same along the front foot edge, a concave seam: none.
     let foot = [mm(-5.0, -10.0, 4.0), mm(5.0, -10.0, 4.0)];
-    assert!(!rides_a_seam(&obj, foot, tilt(-45.0), t));
-    assert!(!rides_a_seam(&obj, foot, tilt(45.0), t));
+    assert!(!rides_a_seam(&obj, foot, tilt(-45.0), t, false));
+    assert!(!rides_a_seam(&obj, foot, tilt(45.0), t, false));
     // On the top edge's line past its end: none.
     let past = [mm(10.5, -10.0, 9.0), mm(12.0, -10.0, 9.0)];
-    assert!(!rides_a_seam(&obj, past, tilt(45.0), t));
+    assert!(!rides_a_seam(&obj, past, tilt(45.0), t, false));
     // Beside the top edge, parallel to it and off its line by twice the
     // slack: none.
     let beside = [
         Point3::new(-0.005, -0.01 - 2.0 * ON_SEAM, 0.009),
         Point3::new(0.005, -0.01 - 2.0 * ON_SEAM, 0.009),
     ];
-    assert!(!rides_a_seam(&obj, beside, tilt(45.0), t));
+    assert!(!rides_a_seam(&obj, beside, tilt(45.0), t, false));
     // Past the wall's end of the fan by more than `t` (10°, a chord of
     // 0.174): none; by less (4°, a chord of 0.070): a ride.
-    assert!(!rides_a_seam(&obj, top, tilt(-10.0), t));
-    assert!(rides_a_seam(&obj, top, tilt(-4.0), t));
+    assert!(!rides_a_seam(&obj, top, tilt(-10.0), t, false));
+    assert!(rides_a_seam(&obj, top, tilt(-4.0), t, false));
+    // A convex round's ball is inside the solid: the concave foot edge is a
+    // ridge to it, ridden inside its ends and its fan only. The fan runs
+    // from the wall's normal (0, -1, 0) to the plate's (0, 0, 1).
+    assert!(rides_a_seam(&obj, foot, tilt(45.0), t, true));
+    // Outside the fan, past its wall end.
+    assert!(!rides_a_seam(&obj, foot, tilt(-45.0), t, true));
+    assert!(!rides_a_seam(&obj, foot, tilt(-10.0), t, true));
+    assert!(rides_a_seam(&obj, foot, tilt(-4.0), t, true));
+    // On the foot edge's line past its end.
+    let past_foot = [mm(10.5, -10.0, 4.0), mm(12.0, -10.0, 4.0)];
+    assert!(!rides_a_seam(&obj, past_foot, tilt(45.0), t, true));
+    // Beside the foot edge, off its line by twice the slack.
+    let beside_foot = [
+        Point3::new(-0.005, -0.01 - 2.0 * ON_SEAM, 0.004),
+        Point3::new(0.005, -0.01 - 2.0 * ON_SEAM, 0.004),
+    ];
+    assert!(!rides_a_seam(&obj, beside_foot, tilt(45.0), t, true));
+    // A convex seam under a convex round reads as before.
+    assert!(rides_a_seam(&obj, top, tilt(45.0), t, true));
+    assert!(!rides_a_seam(&obj, top, tilt(-10.0), t, true));
 }
 
 /// The angle (degrees) a chord between two unit normals spans.
@@ -2287,7 +2305,7 @@ fn a_seam_ride_reads_as_one_only_while_its_strip_stays_in_the_seams_fan() {
                 let s = (x - a).dot(d) / d.dot(d);
                 (x - (a + d * s)).length() <= ON_SEAM
             });
-            if on { seam_fan(&obj, e) } else { None }
+            if on { seam_fan(&obj, e, false) } else { None }
         })
         .expect("the seam the rail rides");
     let axis = n1.cross(n2).normalized().expect("a seam with a fan");
@@ -2306,7 +2324,7 @@ fn a_seam_ride_reads_as_one_only_while_its_strip_stays_in_the_seams_fan() {
     for (k, rides) in [(0.5, true), (1.5, false)] {
         let v = rotate(n1, away * k * line);
         assert_eq!(
-            rides_a_seam(&obj, [p, q], v, t),
+            rides_a_seam(&obj, [p, q], v, t, false),
             rides,
             "{k} of the strip's turn past the fan (a chord of {} against {t})",
             fan_gap(v, n1, n2)

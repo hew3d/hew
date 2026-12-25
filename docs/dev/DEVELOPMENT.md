@@ -1204,6 +1204,41 @@ with nothing to judge it by fails too: a soft rail, a facet with no strip
 facet in from it, or one that turns 60° or more to it. A rail more than
 60° off its tangent passes as an end.
 
+`check_edge_classes` takes the result, the solid as it was before the
+blend, and the radius the test asked for. The last two are optional, and
+a test passes the radius only when the blend is a round. They exist for
+two rails that are hard edges on a correct round and that the turn rule
+alone fails. Both readings find the strip's facets from the faces' blend
+tags and the soft marks on its edges. Neither reads the kernel's station
+record, its arcs or its build steps.
+
+A seam ride is a rail that lies along an edge of the solid before the
+blend: a round that uses up a whole wall facet lands on the seam at that
+facet's far side. The rail passes when both its ends are on the seam,
+within the seam's own ends, and the strip facet's normal lies between the
+normals of the seam's two faces, or outside them by no more than the
+strip's own turn from that facet to the next one in. A concave round may ride only a seam
+that is convex on the solid. A convex round may also ride a concave one.
+The checker reads which kind the round is from the edge of the earlier
+solid that the strip replaced. Without the earlier solid no rail reads as
+a ride.
+
+A bridge is where a convex round crosses a valley between two wall
+facets. The ball rests on both walls and on the face across the rounded
+edge at once. Its rail runs from the ball's contact on one wall to the
+point of the valley's seam nearest the ball's center, and on to its
+contact on the other wall, and the strip fills the gap between the ball
+and the seam. The checker works that ball out from the three planes of
+the earlier solid and the asked radius. A rail passes as a bridge when
+its ends are the seam point and a contact to 0.001 mm, the seam point is
+within the seam's ends and the contact inside its wall face, every other
+corner of the strip facet is on the ball to 0.001 mm, and the seam point
+is no farther past the ball than 0.165 of the radius (`BRIDGE_FILL_MAX`).
+A rail with a bridge's ends that fails one of the other conditions is
+wrong, whatever the turn rule says of it. A sound bridge that the turn
+rule already reads as a tangent joint keeps that reading. Without the
+radius no rail reads as a bridge.
+
 Which refusals name a cause is decided in one place, `class_of_refusal` in
 `crates/api/tests/curves_scoreboard.rs`. A refusal it does not list is
 `generic`, so a new one that names its cause is added there, in the same

@@ -3,6 +3,9 @@
 
 use kernel::Point3;
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
 // -------------------------------------------------------- edge classes
 
@@ -54,6 +57,20 @@ const CREASE_MIN: f64 = 0.0175;
 /// strip facet against a face of no blend reads as the strip's end, a
 /// crease, rather than its rail.
 const STRIP_END_MIN: f64 = 1.0;
+
+/// The deepest a bridge's fill may lie past its ball, over the radius:
+/// measured 0.149 (the upright valley's valley seam, 0.5745 mm from a 0.5 mm
+/// ball's center) and 0.061 (the plinth's seam beside its x = y seam), with
+/// a tenth over.
+pub const BRIDGE_FILL_MAX: f64 = 0.165;
+
+/// How far off the corner ball's own points a bridge rail's ends may lie:
+/// what the kernel's specs compare vertex sets at.
+const BRIDGE_POINT: f64 = 1e-6;
+
+/// How far apart two planes' unit normals (a chord) and offsets may be for
+/// them to be one face's plane before and after a blend cut it.
+const SAME_PLANE: f64 = 1e-7;
 
 /// The face across `rail` from `f`.
 pub fn across_rail(
@@ -144,9 +161,49 @@ pub fn rail_reading(
     ends: [Point3; 2],
     before: Option<&kernel::topo::Object>,
 ) -> Result<Option<EdgeReads>, String> {
-    let read = side_rail_reading(obj, f, n, wall, rail, ends, before);
-    // Only a facet taken as it stands can be on a cut of the solid.
+    rail_reading_of(
+        obj,
+        f,
+        n,
+        wall,
+        rail,
+        ends,
+        before,
+        None,
+        &Strips::default(),
+    )
+}
+
+/// [`rail_reading`] of a blend asked for at `radius`, where it is a round.
+#[allow(clippy::too_many_arguments)]
+fn rail_reading_of(
+    obj: &kernel::topo::Object,
+    f: kernel::ids::FaceId,
+    n: kernel::Vec3,
+    wall: &kernel::topo::Face,
+    rail: kernel::ids::EdgeId,
+    ends: [Point3; 2],
+    before: Option<&kernel::topo::Object>,
+    radius: Option<f64>,
+    strips: &Strips,
+) -> Result<Option<EdgeReads>, String> {
+    let mut unsound = false;
+    let read = side_rail_reading(
+        obj,
+        f,
+        n,
+        wall,
+        rail,
+        ends,
+        before,
+        radius,
+        strips,
+        &mut unsound,
+    );
+    // Only a facet taken as it stands can be on a cut of the solid. An
+    // unsound bridge is wrong whatever else its edge could be read as.
     if read.is_err()
+        && !unsound
         && !obj.edges()[rail].soft
         && n == obj.faces()[f].plane.normal()
         && let Some(cut) = plane_cut_reading(obj, f, wall, rail)
@@ -157,7 +214,8 @@ pub fn rail_reading(
 }
 
 /// [`rail_reading`] of an edge taken as a rail along one of the strip's
-/// side faces.
+/// side faces. Sets `unsound` where the edge is an unsound bridge's.
+#[allow(clippy::too_many_arguments)]
 fn side_rail_reading(
     obj: &kernel::topo::Object,
     f: kernel::ids::FaceId,
@@ -166,6 +224,9 @@ fn side_rail_reading(
     rail: kernel::ids::EdgeId,
     ends: [Point3; 2],
     before: Option<&kernel::topo::Object>,
+    radius: Option<f64>,
+    strips: &Strips,
+    unsound: &mut bool,
 ) -> Result<Option<EdgeReads>, String> {
     if obj.edges()[rail].soft {
         return Err("a soft rail between a strip facet and a face of no blend".into());
@@ -176,6 +237,15 @@ fn side_rail_reading(
     if !std::ptr::eq(&obj.faces()[w], wall) {
         return Err("a rail judged against a face it does not border".into());
     }
+    // An edge that runs from a corner ball's seam point to its contact is a
+    // bridge's, and is judged as one before the readings below, which would
+    // otherwise pass it whatever its facet does: an unsound one is wrong,
+    // and a sound one reads as they say, or as the crease of the fill where
+    // none of them does.
+    let bridge = before
+        .zip(radius)
+        .and_then(|(b, r)| bridge_at(b, obj, f, wall, ends, r, strips));
+    *unsound = bridge == Some(false);
     let Some(gap) = obj.swept_rail_gap(f, n, rail, w) else {
         return Err("a strip facet with no neighbor across the strip to judge its rail by".into());
     };
@@ -190,9 +260,18 @@ fn side_rail_reading(
         return Err("a strip facet with no turn to judge its rail by".into());
     }
     let g = gap.lean;
-    if gap.tangent() {
+    let neither = |inner: f64| {
+        format!(
+            "strip facet neither on its rail's tangent, ending square nor riding a seam (normals {} apart, the strip turns {} inside)",
+            sig(g, ""),
+            sig(inner, "")
+        )
+    };
+    if bridge == Some(false) {
+        Err(neither(interior_turn(obj, f, gap.next).unwrap_or(t)))
+    } else if gap.tangent() {
         Ok(Some(EdgeReads::Tangent))
-    } else if g >= STRIP_END_MIN {
+    } else if g >= STRIP_END_MIN || bridge == Some(true) {
         Ok(Some(EdgeReads::Hard))
     } else if let Some(b) = before {
         // The ball rode a convex seam of the solid it was cut from: the
@@ -203,14 +282,15 @@ fn side_rail_reading(
         let Some(inner) = interior_turn(obj, f, gap.next) else {
             return Err("no interior turn to judge a seam ride by".into());
         };
-        if rides_a_seam(b, ends, n, inner) {
+        // A concave seam is ridden, and a bridge spans a convex one, only
+        // under a convex round, whose ball is inside the solid.
+        if rides_a_seam(b, ends, n, inner, false)
+            || (round_is_convex(&blended_edges(b, obj, f, strips), ends)
+                && rides_a_seam(b, ends, n, inner, true))
+        {
             Ok(Some(EdgeReads::Hard))
         } else {
-            Err(format!(
-                "strip facet neither on its rail's tangent, ending square nor riding a seam (normals {} apart, the strip turns {} inside)",
-                sig(g, ""),
-                sig(inner, "")
-            ))
+            Err(neither(inner))
         }
     } else {
         Err(format!(
@@ -552,7 +632,7 @@ pub fn interior_turn(
 pub const ON_SEAM: f64 = 1e-9;
 
 /// Whether the rail from `ends[0]` to `ends[1]` lies on a convex edge of
-/// `before` (both ends on the edge's line, to [`ON_SEAM`], and within its
+/// `before`, or under a convex round (`convex_round`) a concave one (both ends on the edge's line, to [`ON_SEAM`], and within its
 /// extent), and the strip facet's normal `n` lies within that edge's
 /// normal fan, the arc of normals between its two faces' planes, to within
 /// `t` (a chord: the turn the tangency check allows).
@@ -561,41 +641,376 @@ pub fn rides_a_seam(
     ends: [Point3; 2],
     n: kernel::Vec3,
     t: f64,
+    convex_round: bool,
 ) -> bool {
     before.edges().keys().any(|e| {
         let Some((a, b)) = before.edge_endpoints(e) else {
             return false;
         };
-        let d = b - a;
-        let len = d.length();
-        if len <= ON_SEAM {
+        if (b - a).length() <= ON_SEAM {
             return false;
         }
-        let u = d / len;
-        let on = ends.iter().all(|&x| {
-            let s = (x - a).dot(u);
-            let off = (x - a) - u * s;
-            off.length() <= ON_SEAM && s >= -ON_SEAM && s <= len + ON_SEAM
-        });
-        on && seam_fan(before, e).is_some_and(|(n1, n2)| fan_gap(n, n1, n2) <= t)
+        let on = ends
+            .iter()
+            .all(|&x| off_line(a, b, x) <= ON_SEAM && within_seam(a, b, x));
+        on && seam_fan(before, e, convex_round).is_some_and(|(n1, n2)| fan_gap(n, n1, n2) <= t)
     })
 }
 
 /// The plane normals of `e`'s two faces where `e` is a convex edge of
-/// `obj` (the second face's far corners lie behind the first face's plane).
+/// `obj` ([`convex_edge`]),
+/// or under a convex round (`convex_round`) a concave one too: the ball is
+/// inside the solid and rides it as a ridge.
 pub fn seam_fan(
     obj: &kernel::topo::Object,
     e: kernel::ids::EdgeId,
+    convex_round: bool,
 ) -> Option<(kernel::Vec3, kernel::Vec3)> {
     let edge = &obj.edges()[e];
     let face_of = |h: kernel::ids::HalfEdgeId| obj.loops()[obj.half_edges()[h].loop_id].face;
     let (f1, f2) = (face_of(edge.half_edge), face_of(edge.twin_half_edge?));
     let (p1, p2) = (obj.faces()[f1].plane, obj.faces()[f2].plane);
-    let far = obj
-        .loop_positions(obj.faces()[f2].outer_loop)
-        .map(|x| p1.signed_distance(x))
-        .fold(0.0_f64, |m, d| if d.abs() > m.abs() { d } else { m });
-    (far < -ON_SEAM).then(|| (p1.normal(), p2.normal()))
+    let ridden = match convex_edge(obj, e) {
+        Some(convex) => convex || convex_round,
+        None => false,
+    };
+    ridden.then(|| (p1.normal(), p2.normal()))
+}
+
+/// Whether the solid is convex at edge `e`, by its two faces' normals and
+/// the way the edge runs in the first one's loop, so a soft edge is signed
+/// as a hard one is. `None` where the two planes are one.
+fn convex_edge(obj: &kernel::topo::Object, e: kernel::ids::EdgeId) -> Option<bool> {
+    let edge = &obj.edges()[e];
+    let face_of = |h: kernel::ids::HalfEdgeId| obj.loops()[obj.half_edges()[h].loop_id].face;
+    let normal = |h| obj.faces()[face_of(h)].plane.normal();
+    let (a, b) = obj.edge_endpoints(e)?;
+    let lean = normal(edge.half_edge).cross(normal(edge.twin_half_edge?));
+    let along = lean.dot((b - a).normalized().ok()?);
+    let start = obj.vertices()[obj.half_edges()[edge.half_edge].origin].position;
+    // `edge_endpoints` may name the ends either way round.
+    let along = if start == a { along } else { -along };
+    (along.abs() > ON_SEAM).then_some(along > 0.0)
+}
+
+// ------------------------------------------- the solid's side of a blend
+
+/// An edge of the solid before a blend that the blend's strip replaced.
+struct Blended {
+    ends: [kernel::ids::VertexId; 2],
+    points: [Point3; 2],
+    faces: [kernel::ids::FaceId; 2],
+    convex: bool,
+}
+
+/// Whether `a` and `b` are one face's plane.
+fn same_plane(a: kernel::Plane, b: kernel::Plane) -> bool {
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    (a.normal() - b.normal()).length() <= SAME_PLANE
+        && (a.signed_distance(origin) - b.signed_distance(origin)).abs() <= SAME_PLANE
+}
+
+/// The facets of facet `f`'s strip, and the planes of the faces each of its
+/// rails lies on, one list to a rail. The strip is the facets reached from `f` across soft edges
+/// between strip facets of its blend: a command gives all its chains one
+/// blend id, and they are not one strip. A rail is a connected run of its
+/// edges onto faces of no blend; an edge where a facet meets such a face
+/// square ([`STRIP_END_MIN`]) is the strip's end, not part of a rail.
+fn strip_rails(
+    obj: &kernel::topo::Object,
+    f: kernel::ids::FaceId,
+) -> (BTreeSet<kernel::ids::FaceId>, Vec<Vec<kernel::Plane>>) {
+    let Some(tag) = obj.faces()[f].blend else {
+        return Default::default();
+    };
+    let strip = |g: kernel::ids::FaceId| {
+        obj.faces()[g]
+            .blend
+            .is_some_and(|b| b.id == tag.id && b.role == kernel::topo::BlendRole::Strip)
+    };
+    let face_of = |h: kernel::ids::HalfEdgeId| obj.loops()[obj.half_edges()[h].loop_id].face;
+    let mut facets = BTreeSet::from([f]);
+    let mut stack = vec![f];
+    // Each rail edge: its two vertices and the face it lies on.
+    let mut edges: Vec<([kernel::ids::VertexId; 2], kernel::ids::FaceId)> = Vec::new();
+    while let Some(x) = stack.pop() {
+        for h in obj.loop_half_edges(obj.faces()[x].outer_loop) {
+            let half = &obj.half_edges()[h];
+            let Some(twin) = half.twin else {
+                continue;
+            };
+            let g = face_of(twin);
+            if strip(g) {
+                if obj.edges()[half.edge].soft && facets.insert(g) {
+                    stack.push(g);
+                }
+            } else if obj.faces()[g].blend.is_none()
+                && (obj.faces()[x].plane.normal() - obj.faces()[g].plane.normal()).length()
+                    < STRIP_END_MIN
+                && let Some(ends) = edge_verts(obj, half.edge)
+            {
+                edges.push((ends, g));
+            }
+        }
+    }
+    let mut rails = Vec::new();
+    while let Some(first) = edges.pop() {
+        let mut run = vec![first];
+        let mut i = 0;
+        while let Some(&(ends, _)) = run.get(i) {
+            i += 1;
+            let (joined, rest): (Vec<_>, Vec<_>) = edges
+                .into_iter()
+                .partition(|(other, _)| other.iter().any(|v| ends.contains(v)));
+            run.extend(joined);
+            edges = rest;
+        }
+        rails.push(run.iter().map(|&(_, g)| obj.faces()[g].plane).collect());
+    }
+    (facets, rails)
+}
+
+/// The blended edges of each strip read so far, by the strip's facets: the
+/// same for every facet of a strip, and costly to find on a large solid. For
+/// one solid and the one it was made from.
+#[derive(Default)]
+struct Strips(RefCell<Vec<Strip>>);
+
+/// The facets of a strip and the edges it replaced.
+type Strip = (BTreeSet<kernel::ids::FaceId>, Rc<[Blended]>);
+
+/// The edges of `before` that the strip of facet `f` of `after` replaced,
+/// found once per strip.
+fn blended_edges(
+    before: &kernel::topo::Object,
+    after: &kernel::topo::Object,
+    f: kernel::ids::FaceId,
+    strips: &Strips,
+) -> Rc<[Blended]> {
+    // Only from a strip facet is the walk the same from every facet reached.
+    let strip = after.faces()[f]
+        .blend
+        .is_some_and(|b| b.role == kernel::topo::BlendRole::Strip);
+    if strip && let Some((_, found)) = strips.0.borrow().iter().find(|(s, _)| s.contains(&f)) {
+        return found.clone();
+    }
+    let (facets, rails) = strip_rails(after, f);
+    let found: Rc<[Blended]> = edges_replaced(before, after, &rails).into();
+    if strip {
+        strips.0.borrow_mut().push((facets, found.clone()));
+    }
+    found
+}
+
+/// The edges of `before` that the strip with `rails` replaced:
+/// those whose two faces carry the strip's two rails, one each (by their
+/// planes), and neither of whose ends is left.
+fn edges_replaced(
+    before: &kernel::topo::Object,
+    after: &kernel::topo::Object,
+    rails: &[Vec<kernel::Plane>],
+) -> Vec<Blended> {
+    // Which rails a face of `before` carries.
+    let carries = |g: kernel::ids::FaceId| -> Vec<usize> {
+        let plane = before.faces()[g].plane;
+        (0..rails.len())
+            .filter(|&i| rails[i].iter().any(|&c| same_plane(c, plane)))
+            .collect()
+    };
+    let left = |x: Point3| {
+        after
+            .vertices()
+            .values()
+            .any(|v| (v.position - x).length() <= ON_SEAM)
+    };
+    before
+        .edges()
+        .keys()
+        .filter_map(|e| {
+            let ends = edge_verts(before, e)?;
+            let (a, b) = before.edge_endpoints(e)?;
+            let (p, q) = before.edge_faces_for_test(e)?;
+            let (on_p, on_q) = (carries(p), carries(q));
+            if on_p.is_empty()
+                || on_q.is_empty()
+                || on_p.iter().any(|i| on_q.contains(i))
+                || left(a)
+                || left(b)
+            {
+                return None;
+            }
+            Some(Blended {
+                ends,
+                points: [a, b],
+                faces: [p, q],
+                convex: convex_edge(before, e)?,
+            })
+        })
+        .collect()
+}
+
+/// Whether the round is convex at the rail from `ends[0]` to `ends[1]`: the
+/// blended edge nearest the rail's middle is. `false` with none to read.
+fn round_is_convex(blended: &[Blended], ends: [Point3; 2]) -> bool {
+    let mid = ends[0] + (ends[1] - ends[0]) * 0.5;
+    let distance = |e: &Blended| {
+        let [a, b] = e.points;
+        let d = b - a;
+        let s = ((mid - a).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+        (mid - (a + d * s)).length()
+    };
+    blended
+        .iter()
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .is_some_and(|e| e.convex)
+}
+
+/// Whether the rail of strip facet `f` from `ends[0]` to `ends[1]`
+/// and lying in face `wall`, is a bridge of a convex round of `radius`, and
+/// a sound one. `None` where it is no bridge's edge: its ends are not the
+/// seam point and the contact on the face it lies in of the ball resting in
+/// a convex seam of `before` that reaches a blended edge and the third face
+/// there. `Some(true)` where, further, the seam point is within the seam's
+/// ends, the contact within that wall face of `before`, every other corner
+/// of `f` lies on the ball, and the fill the bridge spans is no deeper than
+/// [`BRIDGE_FILL_MAX`].
+fn bridge_at(
+    before: &kernel::topo::Object,
+    after: &kernel::topo::Object,
+    f: kernel::ids::FaceId,
+    wall: &kernel::topo::Face,
+    ends: [Point3; 2],
+    radius: f64,
+    strips: &Strips,
+) -> Option<bool> {
+    let mut blended = None;
+    let mut found = None;
+    for seam in before.edges().keys() {
+        let (Some(verts), Some((p, q)), Some((a, b))) = (
+            edge_verts(before, seam),
+            before.edge_endpoints(seam),
+            before.edge_faces_for_test(seam),
+        ) else {
+            continue;
+        };
+        // Cheap first: the seam's face is the rail's, and the rail reaches
+        // the seam's line.
+        let walls = [before.faces()[a].plane, before.faces()[b].plane];
+        let Some(lies_in) = walls.iter().position(|&w| same_plane(w, wall.plane)) else {
+            continue;
+        };
+        if !ends.iter().any(|&x| off_line(p, q, x) <= BRIDGE_POINT)
+            || convex_edge(before, seam) != Some(true)
+        {
+            continue;
+        }
+        let blended = blended.get_or_insert_with(|| blended_edges(before, after, f, strips));
+        if !round_is_convex(blended, ends) {
+            return None;
+        }
+        for end in verts {
+            // The third face: the one every blended edge at this end of the
+            // seam shares, other than the seam's own two.
+            let mut at = blended.iter().filter(|e| e.ends.contains(&end));
+            let Some(first) = at.next() else {
+                continue;
+            };
+            let mut shared = first.faces.to_vec();
+            for e in at {
+                shared.retain(|g| e.faces.contains(g));
+            }
+            shared.retain(|&g| g != a && g != b);
+            let &[third] = shared.as_slice() else {
+                continue;
+            };
+            let planes = [walls[0], walls[1], before.faces()[third].plane];
+            let Some(ball) = corner_ball(planes, radius) else {
+                continue;
+            };
+            let near = |x: Point3, y: Point3| (x - y).length() <= BRIDGE_POINT;
+            let contact = ball.contacts[lies_in];
+            if ![(ends[0], ends[1]), (ends[1], ends[0])]
+                .into_iter()
+                .any(|(x, y)| near(x, ball.seam_point) && near(y, contact))
+            {
+                continue;
+            }
+            let on_ball = after
+                .loop_positions(after.faces()[f].outer_loop)
+                .filter(|&x| !near(x, ball.seam_point))
+                .all(|x| ((x - ball.center).length() - radius).abs() <= BRIDGE_POINT);
+            let sound = on_ball
+                && ball.fill <= BRIDGE_FILL_MAX
+                && within_seam(p, q, ball.seam_point)
+                && within_face(before, [a, b][lies_in], contact);
+            if sound {
+                return Some(true);
+            }
+            found = Some(false);
+        }
+    }
+    found
+}
+
+/// How far `x` lies from the line through `a` and `b`.
+fn off_line(a: Point3, b: Point3, x: Point3) -> f64 {
+    let d = b - a;
+    ((x - a) - d * ((x - a).dot(d) / d.dot(d))).length()
+}
+
+/// Whether `x` projects within the ends of the segment from `a` to `b`, to
+/// [`ON_SEAM`] as [`rides_a_seam`] takes a seam's extent; `x` need not lie
+/// on the line.
+pub fn within_seam(a: Point3, b: Point3, x: Point3) -> bool {
+    let Ok(u) = (b - a).normalized() else {
+        return false;
+    };
+    let s = (x - a).dot(u);
+    s >= -ON_SEAM && s <= (b - a).length() + ON_SEAM
+}
+
+/// Whether `x` lies inside face `f`'s outer loop and outside its holes, the
+/// boundary included to 1e-6 m.
+pub fn within_face(obj: &kernel::topo::Object, f: kernel::ids::FaceId, x: Point3) -> bool {
+    let n = obj.faces()[f].plane.normal();
+    let helper = if n.x.abs() < 0.9 {
+        kernel::Vec3::new(1.0, 0.0, 0.0)
+    } else {
+        kernel::Vec3::new(0.0, 1.0, 0.0)
+    };
+    let Ok(u) = n.cross(helper).normalized() else {
+        return false;
+    };
+    let v = n.cross(u);
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let flat = |p: Point3| ((p - origin).dot(u), (p - origin).dot(v));
+    let (px, py) = flat(x);
+    // Even-odd over every loop at once: a hole's crossing takes its inside
+    // back out.
+    let mut inside = false;
+    let face = &obj.faces()[f];
+    for &l in std::iter::once(&face.outer_loop).chain(&face.inner_loops) {
+        let ring: Vec<Point3> = obj.loop_positions(l).collect();
+        for (i, &a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            let ((ax, ay), (bx, by)) = (flat(a), flat(b));
+            let (dx, dy) = (bx - ax, by - ay);
+            let len = dx * dx + dy * dy;
+            let t = if len > 0.0 {
+                (((px - ax) * dx + (py - ay) * dy) / len).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (ox, oy) = (px - ax - dx * t, py - ay - dy * t);
+            if ox * ox + oy * oy <= BRIDGE_POINT * BRIDGE_POINT {
+                return true;
+            }
+            if (ay > py) != (by > py) && px < ax + dx * (py - ay) / dy {
+                inside = !inside;
+            }
+        }
+    }
+    inside
 }
 
 /// How far (a chord) unit normal `n` lies from the arc of unit normals
@@ -725,6 +1140,18 @@ pub fn expected_reading(
     edge: kernel::ids::EdgeId,
     before: Option<&kernel::topo::Object>,
 ) -> Result<Option<EdgeReads>, String> {
+    expected_reading_of(obj, edge, before, None, &Strips::default())
+}
+
+/// [`expected_reading`] of a blend asked for at `radius`, where it is a
+/// round.
+fn expected_reading_of(
+    obj: &kernel::topo::Object,
+    edge: kernel::ids::EdgeId,
+    before: Option<&kernel::topo::Object>,
+    radius: Option<f64>,
+    strips: &Strips,
+) -> Result<Option<EdgeReads>, String> {
     let e = &obj.edges()[edge];
     let Some(twin) = e.twin_half_edge else {
         return Ok(None);
@@ -761,7 +1188,9 @@ pub fn expected_reading(
                     if tag.role != kernel::topo::BlendRole::Strip {
                         return Err("an unclaimed fillet facet against a face of no blend".into());
                     }
-                    return swept_rail_reading(obj, face_id(strip_h), wall, edge, [p, q], before);
+                    let f = face_id(strip_h);
+                    let n = obj.faces()[f].plane.normal();
+                    return rail_reading_of(obj, f, n, wall, edge, [p, q], before, radius, strips);
                 }
             }
             return Ok(Some(if e.soft {
@@ -819,37 +1248,108 @@ pub fn reading_problem(got: EdgeReads, want: Result<Option<EdgeReads>, String>) 
 }
 
 /// Checks every interior edge of `obj`, made from `before` where that is
-/// known. `None` is a pass; `Some` names the first edge that reads wrong,
+/// known. `radius` is the radius asked for, when the blend under test is a
+/// round. `None` is a pass; `Some` names the first edge that reads wrong,
 /// and how many do.
 pub fn check_edge_classes(
     obj: &kernel::topo::Object,
     before: Option<&kernel::topo::Object>,
+    radius: Option<f64>,
 ) -> Option<String> {
-    let mut first = None;
-    let mut count = 0usize;
-    for edge in obj.edges().keys() {
-        let got = match obj.edge_smoothness(edge) {
-            kernel::EdgeSmoothness::Hard => EdgeReads::Hard,
-            kernel::EdgeSmoothness::Seam => EdgeReads::Seam,
-            kernel::EdgeSmoothness::Tangent => EdgeReads::Tangent,
-        };
-        let problem = reading_problem(got, expected_reading(obj, edge, before));
-        if let Some(problem) = problem {
-            count += 1;
-            if first.is_none() {
-                let at = obj
-                    .edge_endpoints(edge)
-                    .map(|(p, q)| {
-                        let mid = p + (q - p) * 0.5;
-                        point(&json!([mid.x, mid.y, mid.z]))
-                    })
-                    .unwrap_or_default();
-                first = Some(format!("edge at {at}: {problem}"));
-            }
-        }
-    }
-    first.map(|f| format!("{count} edges read wrong; first, {f}"))
+    let all = edge_problems(obj, before, radius);
+    let count = all.len();
+    all.first()
+        .map(|f| format!("{count} edges read wrong; first, {f}"))
 }
+
+/// [`edge_problem`] of every edge of `obj` that reads wrong, in the order the
+/// object holds its edges.
+pub fn edge_problems(
+    obj: &kernel::topo::Object,
+    before: Option<&kernel::topo::Object>,
+    radius: Option<f64>,
+) -> Vec<String> {
+    let strips = Strips::default();
+    obj.edges()
+        .keys()
+        .filter_map(|edge| edge_problem_of(obj, edge, before, radius, &strips))
+        .collect()
+}
+
+/// [`check_edge_classes`] of the one edge `edge`: `None` when it reads as
+/// its geometry says, else where it is and what is wrong with it.
+pub fn edge_problem(
+    obj: &kernel::topo::Object,
+    edge: kernel::ids::EdgeId,
+    before: Option<&kernel::topo::Object>,
+    radius: Option<f64>,
+) -> Option<String> {
+    edge_problem_of(obj, edge, before, radius, &Strips::default())
+}
+
+/// [`edge_problem`] with the strips already read of the same two solids.
+fn edge_problem_of(
+    obj: &kernel::topo::Object,
+    edge: kernel::ids::EdgeId,
+    before: Option<&kernel::topo::Object>,
+    radius: Option<f64>,
+    strips: &Strips,
+) -> Option<String> {
+    let got = match obj.edge_smoothness(edge) {
+        kernel::EdgeSmoothness::Hard => EdgeReads::Hard,
+        kernel::EdgeSmoothness::Seam => EdgeReads::Seam,
+        kernel::EdgeSmoothness::Tangent => EdgeReads::Tangent,
+    };
+    let problem = reading_problem(got, expected_reading_of(obj, edge, before, radius, strips))?;
+    let at = obj
+        .edge_endpoints(edge)
+        .map(|(p, q)| {
+            let mid = p + (q - p) * 0.5;
+            point(&json!([mid.x, mid.y, mid.z]))
+        })
+        .unwrap_or_default();
+    Some(format!("edge at {at}: {problem}"))
+}
+
+// ------------------------------------------------------------ corner ball
+
+/// A ball resting inside three planes: two walls that share a seam, and a
+/// third face.
+#[derive(Clone, Copy, Debug)]
+pub struct CornerBall {
+    pub center: Point3,
+    /// Where the ball touches each plane, in the order the planes were given.
+    pub contacts: [Point3; 3],
+    /// The point of the two walls' seam nearest the center.
+    pub seam_point: Point3,
+    /// How far the seam point lies past the ball, over the radius.
+    pub fill: f64,
+}
+
+/// The ball of `radius` inside all of `planes` (wall A, wall B, third face;
+/// outward normals as on the solid's faces) and touching each. `None` where
+/// the planes do not meet in a point.
+pub fn corner_ball(planes: [kernel::Plane; 3], radius: f64) -> Option<CornerBall> {
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let [n1, n2, n3] = planes.map(|p| p.normal());
+    // The center `c` lies `radius` behind each plane: n · c = k.
+    let [k1, k2, k3] = planes.map(|p| -p.signed_distance(origin) - radius);
+    let det = n1.dot(n2.cross(n3));
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let center = origin + (n2.cross(n3) * k1 + n3.cross(n1) * k2 + n1.cross(n2) * k3) / det;
+    // The seam's nearest point is off the center across the seam, `radius`
+    // out along both walls' normals.
+    let seam_point = center + (n1 + n2) * (radius / (1.0 + n1.dot(n2)));
+    Some(CornerBall {
+        center,
+        contacts: [n1, n2, n3].map(|n| center + n * radius),
+        seam_point,
+        fill: (seam_point - center).length() / radius - 1.0,
+    })
+}
+
 /// Three significant digits: enough to read, and steady across platforms.
 // `log10` only counts the digits to print. The platform's rounding of it can
 // differ only where `v` is within an ulp of a power of ten, and there the one

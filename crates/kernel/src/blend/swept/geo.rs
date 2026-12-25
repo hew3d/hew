@@ -796,6 +796,7 @@ pub(super) fn jump(
                 ..a.sec.clone()
             },
             feet,
+            even: false,
         });
     }
     Ok(out)
@@ -1081,6 +1082,7 @@ fn link(
                 ..a.sec.clone()
             },
             feet,
+            even: false,
         });
     }
     Ok(out)

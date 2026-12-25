@@ -192,101 +192,6 @@ fn the_check_reads_a_real_crease_across_a_facet_with_no_claim() {
     }
 }
 
-/// `obj` built again from its polygons, with the vertex at `from` put at
-/// `to`; every face keeps its claim and blend tag and every edge its soft
-/// mark. Positions in millimeters.
-fn rebuilt(obj: &kernel::topo::Object, from: [f64; 3], to: [f64; 3]) -> kernel::topo::Object {
-    let ids: Vec<_> = obj.vertices().keys().collect();
-    let at = |v: kernel::ids::VertexId| ids.iter().position(|&x| x == v).expect("a vertex");
-    let mut moved = 0;
-    let positions: Vec<Point3> = ids
-        .iter()
-        .map(|&v| {
-            let p = obj.vertices()[v].position;
-            let near = (p - Point3::new(from[0] * 1e-3, from[1] * 1e-3, from[2] * 1e-3)).length();
-            if near < 1e-8 {
-                moved += 1;
-                Point3::new(to[0] * 1e-3, to[1] * 1e-3, to[2] * 1e-3)
-            } else {
-                p
-            }
-        })
-        .collect();
-    assert_eq!(moved, 1, "one vertex at {from:?}");
-    let ring = |l| -> Vec<usize> {
-        obj.loop_half_edges(l)
-            .map(|h| at(obj.half_edges()[h].origin))
-            .collect()
-    };
-    let faces: Vec<_> = obj.faces().keys().collect();
-    let outers: Vec<_> = faces
-        .iter()
-        .map(|&f| ring(obj.faces()[f].outer_loop))
-        .collect();
-    let holes: Vec<Vec<Vec<usize>>> = faces
-        .iter()
-        .map(|&f| {
-            obj.faces()[f]
-                .inner_loops
-                .iter()
-                .map(|&l| ring(l))
-                .collect()
-        })
-        .collect();
-    let mut out =
-        kernel::topo::Object::from_polygons_with_holes_import_for_test(&positions, &outers, &holes)
-            .expect("the same polygons");
-    // The new object's face on the same vertices, by their indices.
-    let sorted = |mut r: Vec<usize>| {
-        r.sort_unstable();
-        r
-    };
-    let index = |p: Point3| {
-        positions
-            .iter()
-            .position(|&x| (x - p).length() < 1e-12)
-            .expect("a position")
-    };
-    let new_faces: Vec<_> = out
-        .faces()
-        .iter()
-        .map(|(id, f)| {
-            (
-                sorted(out.loop_positions(f.outer_loop).map(index).collect()),
-                id,
-            )
-        })
-        .collect();
-    let new_edges: Vec<_> = out
-        .edges()
-        .keys()
-        .map(|e| {
-            let (p, q) = out.edge_endpoints(e).expect("a live edge");
-            (sorted(vec![index(p), index(q)]), e)
-        })
-        .collect();
-    for (i, &f) in faces.iter().enumerate() {
-        let key = sorted(outers[i].clone());
-        let to = new_faces.iter().find(|x| x.0 == key).expect("the face").1;
-        out.set_face_surface_for_test(to, obj.faces()[f].surface);
-        out.set_face_blend_for_test(to, obj.faces()[f].blend);
-    }
-    for e in obj.edges().keys() {
-        let (p, q) = obj.edge_endpoints(e).expect("a live edge");
-        let key = sorted(vec![index_of(&ids, obj, p), index_of(&ids, obj, q)]);
-        let to = new_edges.iter().find(|x| x.0 == key).expect("the edge").1;
-        out.set_edge_soft_for_test(to, obj.edges()[e].soft);
-    }
-    out
-}
-
-/// The index in `ids` of the vertex of `obj` at `p`.
-fn index_of(ids: &[kernel::ids::VertexId], obj: &kernel::topo::Object, p: Point3) -> usize {
-    ids.iter()
-        .position(|&v| (obj.vertices()[v].position - p).length() < 1e-12)
-        .expect("a vertex")
-}
-
 /// A solid whose lowest facet beside the rail is tipped well past the
 /// strip's own turn is wrong, and is not passed: the two surfaces the check
 /// reads by are still tangent there, and the facet is a visible crease.
@@ -323,5 +228,5 @@ fn a_solid_with_the_lowest_rail_facet_tipped_is_still_rejected() {
         "the tipped facet's rail passes: {:?}",
         expected_reading(&wrong, e, None)
     );
-    assert!(common::edge_reading::check_edge_classes(&wrong, None).is_some());
+    assert!(common::edge_reading::check_edge_classes(&wrong, None, None).is_some());
 }

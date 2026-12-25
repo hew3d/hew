@@ -7,7 +7,7 @@
 pub mod edge_reading;
 
 use api::{Connection, DispatchOutcome, Grant, NoHost, Request, RequestId, Response};
-use kernel::{Document, EntityRef, ObjectId};
+use kernel::{Document, EntityRef, ObjectId, Point3};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -271,5 +271,113 @@ impl Session {
             Some(EntityRef::Object(id)) => Some(id),
             _ => None,
         }
+    }
+}
+
+// --------------------------------------------------------------- rebuild
+
+/// `obj` built again from its polygons, with the vertex at `from` put at
+/// `to`; every face keeps its claim and blend tag and every edge its soft
+/// mark. Positions in millimeters.
+pub fn rebuilt(obj: &kernel::topo::Object, from: [f64; 3], to: [f64; 3]) -> kernel::topo::Object {
+    let ids: Vec<_> = obj.vertices().keys().collect();
+    let numbers: BTreeMap<_, _> = ids.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+    let at = |v: kernel::ids::VertexId| *numbers.get(&v).expect("a vertex");
+    let mut moved = 0;
+    let positions: Vec<Point3> = ids
+        .iter()
+        .map(|&v| {
+            let p = obj.vertices()[v].position;
+            let near = (p - Point3::new(from[0] * 1e-3, from[1] * 1e-3, from[2] * 1e-3)).length();
+            if near < 1e-8 {
+                moved += 1;
+                Point3::new(to[0] * 1e-3, to[1] * 1e-3, to[2] * 1e-3)
+            } else {
+                p
+            }
+        })
+        .collect();
+    assert_eq!(moved, 1, "one vertex at {from:?}");
+    let ring = |l| -> Vec<usize> {
+        obj.loop_half_edges(l)
+            .map(|h| at(obj.half_edges()[h].origin))
+            .collect()
+    };
+    let faces: Vec<_> = obj.faces().keys().collect();
+    let outers: Vec<_> = faces
+        .iter()
+        .map(|&f| ring(obj.faces()[f].outer_loop))
+        .collect();
+    let holes: Vec<Vec<Vec<usize>>> = faces
+        .iter()
+        .map(|&f| {
+            obj.faces()[f]
+                .inner_loops
+                .iter()
+                .map(|&l| ring(l))
+                .collect()
+        })
+        .collect();
+    let mut out =
+        kernel::topo::Object::from_polygons_with_holes_import_for_test(&positions, &outers, &holes)
+            .expect("the same polygons");
+    // The new object's face on the same vertices, by their indices.
+    let sorted = |mut r: Vec<usize>| {
+        r.sort_unstable();
+        r
+    };
+    let placed = Places::new(&positions);
+    let index = |p: Point3| placed.first(p).expect("a position");
+    // The first face, and edge, of the new object on each set of vertices.
+    let mut new_faces = BTreeMap::new();
+    for (id, f) in out.faces().iter() {
+        let key = sorted(out.loop_positions(f.outer_loop).map(index).collect());
+        new_faces.entry(key).or_insert(id);
+    }
+    let mut new_edges = BTreeMap::new();
+    for e in out.edges().keys() {
+        let (p, q) = out.edge_endpoints(e).expect("a live edge");
+        new_edges
+            .entry(sorted(vec![index(p), index(q)]))
+            .or_insert(e);
+    }
+    for (i, &f) in faces.iter().enumerate() {
+        let key = sorted(outers[i].clone());
+        let to = *new_faces.get(&key).expect("the face");
+        out.set_face_surface_for_test(to, obj.faces()[f].surface);
+        out.set_face_blend_for_test(to, obj.faces()[f].blend);
+    }
+    let old: Vec<Point3> = ids.iter().map(|&v| obj.vertices()[v].position).collect();
+    let old = Places::new(&old);
+    let index_of = |p: Point3| old.first(p).expect("a vertex");
+    for e in obj.edges().keys() {
+        let (p, q) = obj.edge_endpoints(e).expect("a live edge");
+        let key = sorted(vec![index_of(p), index_of(q)]);
+        let to = *new_edges.get(&key).expect("the edge");
+        out.set_edge_soft_for_test(to, obj.edges()[e].soft);
+    }
+    out
+}
+
+/// Positions ordered along x, to find one without reading them all.
+struct Places(Vec<(Point3, usize)>);
+
+impl Places {
+    fn new(positions: &[Point3]) -> Places {
+        let mut all: Vec<_> = positions.iter().copied().zip(0..).collect();
+        all.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        Places(all)
+    }
+
+    /// The index of the first position within 1e-12 m of `p`.
+    fn first(&self, p: Point3) -> Option<usize> {
+        // Twice the reach, so rounding here drops none that is within it.
+        let from = self.0.partition_point(|a| a.0.x < p.x - 2e-12);
+        self.0[from..]
+            .iter()
+            .take_while(|a| a.0.x <= p.x + 2e-12)
+            .filter(|a| (a.0 - p).length() < 1e-12)
+            .map(|a| a.1)
+            .min()
     }
 }

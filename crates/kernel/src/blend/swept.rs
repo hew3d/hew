@@ -523,6 +523,10 @@ struct Station {
     q: Point3,
     sec: Section,
     feet: [Foot; 2],
+    /// Whether it stands at an even node of the solve against the side
+    /// surfaces ([`even_nodes`]), where nothing on the geometry puts it, and
+    /// not where a foot changes ([`refine_surface`]).
+    even: bool,
 }
 
 /// The inputs every station solve shares.
@@ -2476,7 +2480,12 @@ fn unfold(sv: &Solver, mut stations: Vec<Station>, closed: bool) -> Vec<Station>
                 pin[xa] = Some(Foot::Seam(ea));
                 pin[xb] = Some(Foot::Seam(eb));
                 if let Ok((sec, feet)) = sv.solve(q, t, a.feet, pin) {
-                    stations[j] = Station { q, sec, feet };
+                    stations[j] = Station {
+                        q,
+                        sec,
+                        feet,
+                        even: false,
+                    };
                     stations.remove(k);
                     fixed = true;
                     break;
@@ -2595,6 +2604,7 @@ fn corner_station(
                 ..st.sec.clone()
             },
             feet,
+            even: false,
         }
     };
     Ok([on_seam(before), on_seam(after)])
@@ -2886,7 +2896,12 @@ fn chain_stations_body(
         let (q, [fa, fb]) = nodes[i];
         let start = [Foot::Face(fa), Foot::Face(fb)];
         let (sec, feet) = solver.solve(q, t, start, [None, None])?;
-        Ok(Station { q, sec, feet })
+        Ok(Station {
+            q,
+            sec,
+            feet,
+            even: solver.geo.is_some(),
+        })
     };
     // A drawn corner's station: the sections square to its two edges, each
     // carried along its edge into the plane square to their bisector, where
@@ -2968,6 +2983,7 @@ fn chain_stations_body(
                 ..s_in
             },
             feet,
+            even: false,
         })
     };
     // A round's end section is its ball's, carried along the chain into
@@ -3020,7 +3036,12 @@ fn chain_stations_body(
                     }
                 }
             }
-            return Ok(vec![Station { q, sec, feet }]);
+            return Ok(vec![Station {
+                q,
+                sec,
+                feet,
+                even: false,
+            }]);
         }
         let end_face = ends.map(|e| e.faces[if i == 0 { 0 } else { 1 }]);
         solver.extend_past.set([end_face, None]);
@@ -3142,6 +3163,7 @@ fn chain_stations_body(
             q,
             sec: sec.clone(),
             feet,
+            even: false,
         }];
         for &u in &fractions {
             let mut offsets = Vec::with_capacity(n + 1);
@@ -3200,6 +3222,7 @@ fn chain_stations_body(
                     ..sec.clone()
                 },
                 feet: st_feet,
+                even: false,
             });
         }
         // A point of the ball's own station or a crossing's past the plane
@@ -3304,7 +3327,12 @@ fn chain_stations_body(
                 .map_err(|_| unsupported(q))?;
             let st = start.unwrap_or([Foot::Face(fa), Foot::Face(fb)]);
             let (sec, feet) = solver.solve(q, t, st, pin)?;
-            Ok(Station { q, sec, feet })
+            Ok(Station {
+                q,
+                sec,
+                feet,
+                even: false,
+            })
         };
         let v0 = vertex_stations[i][vertex_stations[i].len() - 1].clone();
         stations.extend(vertex_stations[i].iter().cloned());
@@ -3715,8 +3743,32 @@ fn build_swept_strip(
     // it shares no facet with that foot) keeps the earlier point instead,
     // the later station taking it. Where every point of the two sections
     // lies within the slack of the other's, the two stations are one: the
-    // earlier goes, so no facet between them is left without area.
+    // earlier goes, so no facet between them is left without area. In a
+    // pivot or such a pair a station placed where a foot changes keeps its
+    // points, which are the ball's own contacts there: an even node after it
+    // (with the even nodes already on that node's rail point) moves onto it,
+    // or goes, where the station past them shares a facet with its foot.
     let rail_k = |x: usize| if x == 0 { 0 } else { n };
+    // Whether the stations `a` (placed) and `i` share a facet on side `x`;
+    // past the last station is a loop's first.
+    let reaches = |stations: &[Station], a: usize, i: usize, x: usize| {
+        let next = stations.get(i).or(stations.first().filter(|_| closed));
+        next.is_none_or(|next| share(obj, stations[a].feet[x], next.feet[x]))
+    };
+    // The end of the run of stations from `j` on that lie on its rail point
+    // on side `x`; `None` where a loop's run goes on at its first station,
+    // which this pass has yet to reach: moving only the run's tail would
+    // leave a rail edge too short for a direction where the loop closes.
+    let run_end = |stations: &[Station], j: usize, x: usize| {
+        let on = |st: &Station| st.q + st.sec.offsets[rail_k(x)];
+        let at = on(&stations[j]);
+        let off = |st: &Station| !on(st).approx_eq(at, tol::POINT_MERGE);
+        match (j + 1..stations.len()).find(|&i| off(&stations[i])) {
+            Some(end) => Some(end),
+            None if closed && !off(&stations[0]) => None,
+            None => Some(stations.len()),
+        }
+    };
     // An open chain's first station is its end section, in the end face's
     // plane: a fan run starting there keeps that point, not the run's last.
     let first_rails = (!closed).then(|| {
@@ -3745,6 +3797,17 @@ fn build_swept_strip(
             && fans.iter().all(|&(turn, pivots)| turn || pivots)
             && fans.iter().any(|f| f.1)
         {
+            if stations[j].even
+                && !stations[j - 1].even
+                && (0..2).all(|x| {
+                    reaches(&stations, j - 1, j + 1, x) && run_end(&stations, j, x).is_some()
+                })
+            {
+                stations.remove(j);
+                // The placed station against the one now after it.
+                j = (j + 1).min(stations.len());
+                continue;
+            }
             if j >= 2 && !(0..2).all(|x| share(obj, stations[j - 2].feet[x], stations[j].feet[x])) {
                 return Err(unsupported(stations[j].q));
             }
@@ -3754,7 +3817,22 @@ fn build_swept_strip(
         for (x, &(turn, pivots)) in fans.iter().enumerate() {
             let k = rail_k(x);
             let later_fits = j < 2 || share(obj, stations[j - 2].feet[x], stations[j].feet[x]);
-            if turn || (pivots && later_fits) {
+            // The run on the later one's rail point that moves onto the
+            // earlier one's, if it does.
+            let moves = (pivots && !turn && !stations[j - 1].even)
+                .then(|| run_end(&stations, j, x))
+                .flatten()
+                .filter(|&end| {
+                    stations[j..end].iter().all(|st| st.even) && reaches(&stations, j - 1, end, x)
+                });
+            if let Some(end) = moves {
+                let a = &stations[j - 1];
+                let (p, foot) = (a.q + a.sec.offsets[k], a.feet[x]);
+                for st in &mut stations[j..end] {
+                    st.sec.offsets[k] = p - st.q;
+                    st.feet[x] = foot;
+                }
+            } else if turn || (pivots && later_fits) {
                 let p = stations[j].q + stations[j].sec.offsets[k];
                 let q = stations[j - 1].q;
                 stations[j - 1].sec.offsets[k] = p - q;
@@ -4289,11 +4367,11 @@ fn build_swept_strip(
 /// `theta`, the section's arc over its segment count. Where
 /// `l · sin(theta) < SWEPT_SLACK` the rail edge's direction is less certain
 /// than one segment's turn, and the strip facet on it has no determined
-/// normal: it is built as a fan about one rail point. With `theta` near 0.2
-/// rad that is a rail edge under about 5 µm: across the curves scoreboard
-/// and the swept shape specs a pivot moves a rail point at most 4.5 µm. A
-/// ball of radius under the slack never pivots: its whole section lies
-/// within the slack of one point.
+/// normal: it is built as a fan about one rail point. So a pivot moves a
+/// rail point by less than `SWEPT_SLACK / sin(theta)`, `theta` the larger of
+/// the two stations': a length that does not scale with the radius, 4.6 µm
+/// at 0.22 rad and 6.5 µm at 0.155 rad. A ball of radius under the slack
+/// never pivots: its whole section lies within the slack of one point.
 fn pivot(a: &Station, b: &Station, x: usize) -> bool {
     // A ball smaller than the slack has no rail direction to lose.
     if [a, b]

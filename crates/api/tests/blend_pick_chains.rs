@@ -245,7 +245,7 @@ fn pair(s: &mut Session, first: (Point3, Point3), second: (Point3, Point3)) -> O
     if after.watertight() != WatertightState::Watertight {
         return Some("not watertight".into());
     }
-    check_edge_classes(after, Some(&before))
+    check_edge_classes(after, Some(&before), None)
 }
 
 #[test]
