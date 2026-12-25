@@ -597,6 +597,43 @@ describe('createSurfaceFrame', () => {
       expect(document.activeElement).toBe(w.field)
     })
 
+    it('a focus two frames hand back and forth, each before the other gives it back, is taken from typing each time, and goes back to the field (F1)', async () => {
+      vi.useFakeTimers()
+      const w = await ready()
+      const second = make()
+      vi.spyOn(second.frame.contentWindow!, 'postMessage').mockImplementation(() => {})
+      answer(second.frame)
+      const other = await second.made
+      const otherEntries: string[] = []
+      other.onFocusEnter((why) => otherEntries.push(why))
+      // Chromium fires no focusin or focusout on a frame element in Hew's
+      // page when the focus moves into, out of or between frames.
+      const mute = (ev: Event): void => {
+        if (ev.target instanceof HTMLIFrameElement) ev.stopImmediatePropagation()
+      }
+      window.addEventListener('focusin', mute, true)
+      window.addEventListener('focusout', mute, true)
+      try {
+        w.field.focus()
+        HTMLElement.prototype.focus.call(w.frame)
+        window.dispatchEvent(new FocusEvent('blur'))
+        expect(w.entries).toEqual(['typing'])
+        // The second page takes it from the first, then the first takes it
+        // back before the second gives it back.
+        HTMLElement.prototype.focus.call(second.frame)
+        vi.advanceTimersToNextTimer()
+        expect(otherEntries).toEqual(['typing'])
+        HTMLElement.prototype.focus.call(w.frame)
+        vi.advanceTimersToNextTimer()
+        expect(w.entries).toEqual(['typing', 'typing'])
+        vi.runOnlyPendingTimers()
+        expect(document.activeElement).toBe(w.field)
+      } finally {
+        window.removeEventListener('focusin', mute, true)
+        window.removeEventListener('focusout', mute, true)
+      }
+    })
+
     it('a focus the page takes from Hew’s field is taken from typing on WebKit’s path, where the stale field is blurred inside the window’s blur (F1)', async () => {
       vi.useFakeTimers()
       const w = await ready()

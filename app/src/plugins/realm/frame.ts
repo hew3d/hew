@@ -794,6 +794,10 @@ export function createSurfaceFrame(mount: HTMLElement, opts: SurfaceFrameOptions
     // Hew's window does not see (it has no focus left to lose): that is a
     // page taking it from Hew's typing too, and goes back the same way.
     if (a instanceof HTMLIFrameElement && a !== frame) {
+      // Nor does Hew's page hear the focus leave this frame (Chromium fires
+      // no focusin or focusout on a frame element for a move between
+      // frames): it is out, so a take back from the other is an entry.
+      left()
       const other = inputGate.gatedFor(a)
       if (other !== null && inputGate.typingHeld()) other.takenFrom(before)
       before = null

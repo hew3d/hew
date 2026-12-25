@@ -468,6 +468,11 @@ export async function crashInfo(page: Page, pkg: Pkg): Promise<{ reason: string;
 /** The number of realm frames in the page. */
 export const frameCount = (page: Page): Promise<number> => page.evaluate(() => document.querySelectorAll('iframe[sandbox]').length)
 
+/** The toast that says `pkg`'s plugin stopped. */
+export function stoppedToast(pkg: Pkg): string {
+  return `${pkg.name} stopped working.`
+}
+
 /**
  * Waits for the plugin to be stopped, then checks everything a stop must
  * leave: the state, the error line, the notice, and a frame removed.
@@ -475,7 +480,7 @@ export const frameCount = (page: Page): Promise<number> => page.evaluate(() => d
 export async function expectStopped(
   page: Page,
   pkg: Pkg,
-  want: { reason: string; detail?: string | RegExp; framesLeft?: number },
+  want: { reason: string; detail?: string | RegExp; framesLeft?: number; toastSeen?: boolean },
   timeout = 30_000,
 ): Promise<{ reason: string; detail: string }> {
   await waitForState(page, pkg.id, 'crashed', timeout)
@@ -485,7 +490,9 @@ export async function expectStopped(
   expect(info?.reason).toBe(want.reason)
   if (typeof want.detail === 'string') expect(info?.detail).toContain(want.detail)
   else if (want.detail !== undefined) expect(info?.detail).toMatch(want.detail)
-  await expect(page.getByText(`${pkg.name} stopped working.`).first()).toBeVisible()
+  // A toast lasts 8 s: a spec that kept typing after the stop saw it then
+  // (`toastSeen`, from `stoppedToast`).
+  if (want.toastSeen !== true) await expect(page.getByText(stoppedToast(pkg)).first()).toBeVisible()
   await expect.poll(() => frameCount(page)).toBe(want.framesLeft ?? 0)
   return { reason: info?.reason ?? '', detail: info?.detail ?? '' }
 }

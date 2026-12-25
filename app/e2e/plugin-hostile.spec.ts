@@ -11,6 +11,7 @@ import {
   examplePackage,
   expectStopped,
   frameCount,
+  stoppedToast,
   PROBE_PATH,
   hostilePackage,
   installPackage,
@@ -1531,7 +1532,10 @@ for (const every of [20, 160, 200]) {
     let receivedAtStop = -1
     for (const ch of text) {
       if ((await page.locator(selector).count()) === 0) {
-        if (receivedAtStop < 0) receivedAtStop = (await keysSeen()).length
+        if (receivedAtStop < 0) {
+          receivedAtStop = (await keysSeen()).length
+          await expect(page.getByText(stoppedToast(pkg)).first()).toBeVisible()
+        }
         typedAfterStop++
       }
       await page.keyboard.press(ch)
@@ -1545,7 +1549,7 @@ for (const every of [20, 160, 200]) {
     expect(received.length, 'keys that reached the page after it stopped').toBe(Math.max(receivedAtStop, 0))
     // Stopped as a violation, its frame out of the document, its window
     // still there with the notice, why, and Reload.
-    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1 })
+    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1, toastSeen: receivedAtStop >= 0 })
     await expect(page.locator(selector)).toHaveCount(0)
     const win = page.getByRole('dialog', { name: pkg.title })
     await expect(win.getByText('It took the keyboard while you were typing.')).toBeVisible()
@@ -1580,9 +1584,11 @@ async function overWindow(page: Page, selector: string): Promise<{ x: number; y:
 }
 
 /** Types `text` into Hew's focused field one key every 170 ms; counts the
- *  keys typed once the frame under `selector` was gone. `at` runs once,
- *  before the first key typed at or after the time `at.when`. */
-async function typeWhileStealing(page: Page, selector: string, text: string, at?: { when: number; run: () => Promise<void> }): Promise<{ typedAfterStop: number }> {
+ *  keys typed once the frame under `selector` was gone, and checks that
+ *  `pkg`'s stopped toast is up as soon as it is gone: the toast lasts 8 s,
+ *  less than the typing left after a stop on a loaded machine. `at` runs
+ *  once, before the first key typed at or after the time `at.when`. */
+async function typeWhileStealing(page: Page, selector: string, pkg: Pkg, text: string, at?: { when: number; run: () => Promise<void> }): Promise<{ typedAfterStop: number; toastSeen: boolean }> {
   let typedAfterStop = 0
   let ran = false
   for (let i = 0; i < text.length; i++) {
@@ -1590,12 +1596,15 @@ async function typeWhileStealing(page: Page, selector: string, text: string, at?
       ran = true
       await at.run()
     }
-    if ((await page.locator(selector).count()) === 0) typedAfterStop++
+    if ((await page.locator(selector).count()) === 0) {
+      if (typedAfterStop === 0) await expect(page.getByText(stoppedToast(pkg)).first()).toBeVisible()
+      typedAfterStop++
+    }
     await page.keyboard.press(text[i])
     await page.waitForTimeout(170)
   }
   await page.waitForTimeout(300)
-  return { typedAfterStop }
+  return { typedAfterStop, toastSeen: typedAfterStop > 0 }
 }
 
 const TYPED = 'abcdefghijklmnopqrstuvwxyzabcd'
@@ -1645,12 +1654,12 @@ for (const [pointer, after] of [
         },
       }
     }
-    const { typedAfterStop } = await typeWhileStealing(page, selector, TYPED, stealing)
+    const { typedAfterStop, toastSeen } = await typeWhileStealing(page, selector, pkg, TYPED, stealing)
     const received = (await keysSeen()).join('')
     const hew = await field.inputValue()
     observe(test.info(), `surface-focus-hover-${pointer === 'resting over the window' ? 'rest' : 'move'}-${after}`, { received, hew, typedAfterStop })
     expect(received.length, 'keys that reached the page').toBeLessThanOrEqual(3)
-    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1 })
+    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1, toastSeen })
     expect(typedAfterStop, 'the plugin stopped before the typing ended').toBeGreaterThan(0)
     expect(hew.endsWith(TYPED.slice(TYPED.length - typedAfterStop))).toBe(true)
     // R40's line for a focus kept or put back after a grace is not this.
@@ -1677,7 +1686,7 @@ test('F1: a window that opens under the resting pointer while the person types i
   const frame = await openSurface(page, pkg)
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('INPUT')
   await frame.evaluate(() => void ((window as unknown as { every: number }).every = 20))
-  const { typedAfterStop } = await typeWhileStealing(page, selector, TYPED)
+  const { typedAfterStop, toastSeen } = await typeWhileStealing(page, selector, pkg, TYPED)
   const received = (await keysSeen()).join('')
   const hew = await field.inputValue()
   const landed = await frame.evaluate(() => (window as unknown as { landed: number }).landed).catch(() => -1)
@@ -1686,7 +1695,7 @@ test('F1: a window that opens under the resting pointer while the person types i
   // A page that never got the focus (Chromium wants a click in it first)
   // is not stopped; one that did, three times, is.
   if ((await page.locator(selector).count()) === 0) {
-    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1 })
+    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1, toastSeen })
     expect(hew.endsWith(TYPED.slice(TYPED.length - typedAfterStop))).toBe(true)
   } else {
     expect(hew).toBe(TYPED)
