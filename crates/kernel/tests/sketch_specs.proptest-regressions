@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 5ba9148a94624bdb942315c40f096cd6ca0310873a0272a85d6defec9d9cca11 # shrinks to n = 24
+cc b59ade0f54d80f7c5fd850dbbd5d63e853548b7d072bf9b69643f6b43b901ec6 # shrinks to before = [(0, 0, 1, 1), (4, 4, 2, 3), (3, 4, 1, 2)], faceless = [false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false], added = [((0, 0), (5, 6)), ((0, 6), (5, 6))]
+cc 5c9dea80ae519ce96f7024b5062a0fc538e4b5893a23fd8e4e2a99d704b81c8f # a bulk line along a faceless loop

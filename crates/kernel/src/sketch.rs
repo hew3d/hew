@@ -4400,12 +4400,34 @@ impl Sketch {
                 // adds a vertex off the chord, which can shrink the
                 // concave side), not a piece the insertion cut out of it.
                 old.region.holes == new_r.holes
-                    && cycle_extends(&old.region.outer, &new_r.outer, |p, q| {
-                        self.edges
-                            .values()
-                            .any(|e| (e.from == p && e.to == q) || (e.from == q && e.to == p))
+                    && cycle_extends(&old.region.outer, &new_r.outer, |p, q, between| {
+                        self.bypasses(p, q, between)
                     })
             })
+    }
+
+    /// Whether a loop that runs from `p` to `q` through `between` goes
+    /// around a side that is still drawn: `between` leaves the line `p–q`
+    /// while edges still cover that line from end to end, in one piece or
+    /// split at points along it. The answer is the same however many
+    /// insertions led to the drawing, so a bulk add and the same segments
+    /// one by one agree on it.
+    fn bypasses(&self, p: SketchVertexId, q: SketchVertexId, between: &[SketchVertexId]) -> bool {
+        let (a, b) = (self.vertices[p].position, self.vertices[q].position);
+        let on_side = |v: SketchVertexId| {
+            crate::geom2d::point_near_segment(self.vertices[v].position, a, b, tol::POINT_MERGE)
+        };
+        if between.iter().all(|&v| on_side(v)) {
+            return false;
+        }
+        let mut run: Vec<SketchVertexId> = self.vertices.keys().filter(|&v| on_side(v)).collect();
+        let along = |v: SketchVertexId| (self.vertices[v].position - a).dot(b - a);
+        run.sort_by(|&x, &y| along(x).total_cmp(&along(y)));
+        run.windows(2).all(|w| {
+            self.edges
+                .values()
+                .any(|e| (e.from == w[0] && e.to == w[1]) || (e.from == w[1] && e.to == w[0]))
+        })
     }
 
     /// Compute all regions (CCW outer cycles + their CW hole cycles) from the
@@ -5359,14 +5381,13 @@ fn profile_check_simple(pts: &[Point3]) -> Result<(), ProfileError> {
 
 /// True when every vertex of `old` appears in `new` in the same cyclic
 /// order (and orientation), `new` possibly having more between them, and
-/// every old edge that gained vertices is gone (`has_edge` says whether
-/// an edge joins two vertices): it was split. An old edge that survives
-/// beside the added vertices was bypassed, which cuts a notch out of
-/// the loop.
+/// no old edge that gained vertices was bypassed by them (`bypasses` is
+/// asked with its two ends and the vertices gained): that would cut a
+/// notch out of the loop rather than bend or split the edge.
 fn cycle_extends(
     old: &[SketchVertexId],
     new: &[SketchVertexId],
-    has_edge: impl Fn(SketchVertexId, SketchVertexId) -> bool,
+    bypasses: impl Fn(SketchVertexId, SketchVertexId, &[SketchVertexId]) -> bool,
 ) -> bool {
     if old.is_empty() || new.len() < old.len() {
         return false;
@@ -5391,11 +5412,13 @@ fn cycle_extends(
         } else {
             new.len()
         };
-        if end - at[i] > 1
-            && old[i] != old[(i + 1) % old.len()]
-            && has_edge(old[i], old[(i + 1) % old.len()])
-        {
-            return false;
+        if end - at[i] > 1 && old[i] != old[(i + 1) % old.len()] {
+            let between: Vec<SketchVertexId> = (at[i] + 1..end)
+                .map(|k| new[(start + k) % new.len()])
+                .collect();
+            if bypasses(old[i], old[(i + 1) % old.len()], &between) {
+                return false;
+            }
         }
     }
     true

@@ -2495,6 +2495,52 @@ fn a_bulk_segment_over_a_faceless_loop_gives_it_its_face() {
     assert!(bulk.regions().values().all(|r| r.faceless));
 }
 
+#[test]
+fn a_bulk_line_along_a_faceless_loop_matches_one_by_one() {
+    let mut start = xy_sketch();
+    for (a, b) in rect_segments(4.0, 3.0, 7.0, 6.0) {
+        start.add_segment(a, b).unwrap();
+    }
+    start.make_regions_faceless();
+    let segs = [
+        (pt(6.0, 3.0), pt(0.0, 0.0)),
+        (pt(6.0, 4.0), pt(0.0, 0.0)),
+        (pt(6.0, 3.0), pt(5.0, 4.0)),
+    ];
+    let mut one = start.clone();
+    for (a, b) in segs {
+        one.add_segment(a, b).unwrap();
+    }
+    let mut bulk = start;
+    bulk.add_segments_for_test(&segs).unwrap();
+    assert_eq!(drawn(&bulk), drawn(&one));
+}
+
+/// A line that splits a side of a faceless loop and cuts a corner off it
+/// closes a loop: both sides of the cut have a face, the larger one too,
+/// though the side is no longer a single edge.
+#[test]
+fn a_notch_cut_from_a_split_side_gives_the_loop_its_face() {
+    let mut start = xy_sketch();
+    for (a, b) in rect_segments(0.0, 0.0, 4.0, 4.0) {
+        start.add_segment(a, b).unwrap();
+    }
+    start.make_regions_faceless();
+    let segs = [
+        (pt(4.0, 0.0), pt(3.0, 1.0)), // a spur from a corner
+        (pt(2.0, 0.0), pt(3.0, 1.0)), // splits the side and closes a triangle
+    ];
+    let mut one = start.clone();
+    for (a, b) in segs {
+        one.add_segment(a, b).unwrap();
+    }
+    let mut bulk = start;
+    bulk.add_segments_for_test(&segs).unwrap();
+    assert_eq!(one.regions().len(), 2);
+    assert!(one.regions().values().all(|r| !r.faceless));
+    assert_eq!(drawn(&bulk), drawn(&one));
+}
+
 proptest! {
     /// Any drawing added at once to a sketch, its loops with or without
     /// faces, is what adding it one by one builds: the same edges, the same
