@@ -45,9 +45,9 @@ function segments(scene: WasmScene): number[][][] {
 
 // On a slope whose normal has X, Y and Z parts neither side is level.
 describe('RectangleTool on a sloped face', () => {
-  // Skipped: on a face sloped in two directions neither side is level. Changing
+  // Expected to fail: on a face sloped in two directions neither side is level. Changing
   // it alters what a working draw does, so it waits for the maintainer.
-  it.skip('draws one pair of sides level', () => {
+  it.fails('draws one pair of sides level', () => {
     const l = Math.hypot(0.5, 0.35, 0.79)
     const n: [number, number, number] = [0.5 / l, 0.35 / l, 0.79 / l]
     const scene = makeScene({ face: true, normal: n })

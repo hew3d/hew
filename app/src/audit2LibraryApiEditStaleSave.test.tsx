@@ -166,7 +166,7 @@ const save = async (): Promise<void> => {
 describe('saving a Library item that another writer changed meanwhile', () => {
   // Finding A-12:
   // Held: finding A-12.
-  it.skip('does not silently replace the newer item', async () => {
+  it.fails('does not silently replace the newer item', async () => {
     await editingWindow()
     const newer = itemBytes('2026-06-01T00:00:00.000Z')
     probe.library.set(ITEM, newer)

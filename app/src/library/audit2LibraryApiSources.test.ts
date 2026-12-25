@@ -60,7 +60,7 @@ describe('library sources keep what the person has', () => {
 
   // Finding A-31: an item this build cannot read is added a second time after a rename at the source.
   // Held: finding A-31.
-  it.skip('Add all does not add a second copy of an item written by a newer Hew', async () => {
+  it.fails('Add all does not add a second copy of an item written by a newer Hew', async () => {
     await env.addSource(SRC, { name: 'Shop Hardware', items: parts(1) })
     await env.sources.addAll(SRC)
     env.store.items.set(FILE, enc.encode('a newer container version'))
@@ -71,7 +71,7 @@ describe('library sources keep what the person has', () => {
 
   // Finding A-05: a damaged .sources.json surfaces as a "could not save, check the folder" failure.
   // Held: finding A-05.
-  it.skip('adding a source over a damaged sources file does not blame saving to the folder', async () => {
+  it.fails('adding a source over a damaged sources file does not blame saving to the folder', async () => {
     env.store.readSources = async () => enc.encode('{ "hew": 1, "sources": [')
     // As both real stores do: a damaged file is never written over.
     env.store.writeSources = async () => {

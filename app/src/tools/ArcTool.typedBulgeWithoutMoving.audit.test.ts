@@ -46,9 +46,9 @@ function segments(scene: WasmScene): number[][][] {
 // Right after B is placed the cursor lies on the chord, no side is known and
 // a typed bulge commits nothing.
 describe('ArcTool typed bulge right after the chord', () => {
-  // Skipped: a bulge typed with no side shown does nothing. ArcTool.test.ts pins
+  // Expected to fail: a bulge typed with no side shown does nothing. ArcTool.test.ts pins
   // that refusal, so choosing a default side waits for the maintainer.
-  it.skip.each([['ground', false], ['face', true]])('commits the arc (%s)', (_n, face) => {
+  it.fails.each([['ground', false], ['face', true]])('commits the arc (%s)', (_n, face) => {
     const scene = makeScene({ face })
     const { tool } = makeTool(scene)
     const kind = face ? 'face' : 'ground'

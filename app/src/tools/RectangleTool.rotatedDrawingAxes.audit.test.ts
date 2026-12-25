@@ -45,9 +45,9 @@ function segments(scene: WasmScene): number[][][] {
 
 // The sides stay on world X/Y although the drawing axes are rotated.
 describe('RectangleTool with rotated drawing axes', () => {
-  // Skipped: rectangle sides ignore rotated drawing axes. Changing them alters
+  // Expected to fail: rectangle sides ignore rotated drawing axes. Changing them alters
   // what a working draw does, so it waits for the maintainer.
-  it.skip('draws a ground rectangle whose sides follow the red and green axes', () => {
+  it.fails('draws a ground rectangle whose sides follow the red and green axes', () => {
     const c = Math.cos(Math.PI / 6)
     const s = Math.sin(Math.PI / 6)
     const scene = makeScene()

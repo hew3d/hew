@@ -35,9 +35,9 @@ function undo(scene: Scene, tool: LineTool): void {
 }
 
 describe('Line, a length typed after an undo mid-chain', () => {
-  // Skipped: after Undo mid-chain a typed length says the line is finished.
+  // Expected to fail: after Undo mid-chain a typed length says the line is finished.
   // Viewport.undoEnds pins that message, so it waits for the maintainer.
-  it.skip('draws the next segment instead of saying the line is finished', () => {
+  it.fails('draws the next segment instead of saying the line is finished', () => {
     const scene = new Scene()
     const measurement = vi.fn()
     const tool = new LineTool(scene as unknown as WasmScene, new THREE.Group(), vi.fn(), vi.fn(), vi.fn(), measurement)

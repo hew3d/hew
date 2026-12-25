@@ -43,7 +43,7 @@ afterEach(() => {
 describe('browser library store', () => {
   // Finding A-03: binding a folder reports plain success although items were not copied.
   // Held: finding A-03.
-  it.skip('choosing a folder does not switch silently away from items it could not copy', async () => {
+  it.fails('choosing a folder does not switch silently away from items it could not copy', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const folder = new FullDir('Full Folder')
     const store = makeWebLibraryStore(deps(new FakeDir('opfs'), { pickDirectory: async () => folder as unknown as FileSystemDirectoryHandle }))
