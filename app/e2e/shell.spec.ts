@@ -75,13 +75,16 @@ test('Shell: entering from Move shows the same ghost as entering from Select', a
   await setup(page, CAMERA)
   const box = await page.evaluate(() => window.__hew_test!.drawBox([0, 0, 0], [1, 1, 0], 1))
   await page.evaluate((id) => window.__hew_test!.selectObjects([id]), box)
-  // The dock floats over the canvas and its Shell chip is mid-highlight
-  // when the second shot lands, so it is masked out: the comparison is the
-  // ghost in the canvas, not the chrome.
+  // The dock floats over the canvas. It is hidden for the shots, not masked:
+  // a mask covers its box and leaves its blurred shadow, which the browser
+  // does not paint bit for bit the same after repainting part of the dock.
+  // The comparison is the ghost in the canvas, not the chrome.
   const canvasShot = async (): Promise<Buffer> => {
     await page.mouse.move(5, 5)
     await page.waitForTimeout(250)
-    return page.locator('canvas').first().screenshot({ mask: [page.getByTestId('contextual-dock')] })
+    return page.locator('canvas').first().screenshot({
+      style: '[data-testid="contextual-dock"] { visibility: hidden !important; }',
+    })
   }
 
   await activateFromToolsMenu(page, 'Shell')

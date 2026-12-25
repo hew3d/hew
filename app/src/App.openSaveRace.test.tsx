@@ -342,11 +342,17 @@ const askForSave = {
   'the live API': () => void probe.runOp!('save', {}),
 }
 
+/** Waits for the load that `probe.onLoad` was set up for. How long an open
+ *  takes depends on the machine, so no fixed wait will do. */
+const landed = () => waitFor(() => expect(probe.onLoad, 'the load ran').toBeNull(), { timeout: 15_000 })
+
 /** The window holds /x/a.hew; a second open then replaces it in place (an
  *  older shell cannot make a window for it). */
 async function holdingA() {
   await app()
+  probe.onLoad = () => {}
   outsideOpen('/x/a.hew')
+  await landed()
   await settle(200)
   probe.noNewWindow = true
 }
@@ -375,8 +381,10 @@ describe('a Save asked for while an open lands never writes the earlier file', (
       await holdingA()
       probe.onLoad = ask
       open()
+      await landed()
+      await waitFor(() => expect(writes()).not.toEqual([]), { timeout: 15_000 })
+      // Long enough for a second, wrong write to show.
       await settle(600)
-      expect(probe.onLoad, 'the Save was asked for').toBeNull()
       expect(writes()).toEqual([`write_file_bytes ${path}`])
     })
   })
@@ -388,8 +396,8 @@ describe('a Save asked for while an open lands never writes the earlier file', (
     outsideOpen('/x/b.stl')
     const units = await screen.findByRole('dialog', { name: /stl/i })
     fireEvent.click(within(units).getByRole('button', { name: /import|ok|continue/i }))
+    await landed()
     await settle(600)
-    expect(probe.onLoad, 'the Save was asked for').toBeNull()
     expect(writes()).toEqual([])
   })
 })
@@ -405,7 +413,6 @@ describe('Open Recent lists the file just opened', () => {
     if (path.endsWith('.skp')) probe.files.set(path, probe.skpBytes)
     probe.picked = path
     act(() => void probe.listeners.get('menu-action')!({ payload: 'open' }))
-    await settle(600)
-    expect(probe.menu.recentFiles).toEqual([path, '/x/a.hew'])
+    await waitFor(() => expect(probe.menu.recentFiles).toEqual([path, '/x/a.hew']), { timeout: 15_000 })
   })
 })

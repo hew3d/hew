@@ -420,3 +420,47 @@ fn rim_edge_beside_an_edge_on_wall_facet_is_not_hidden() {
     // The oracle then judges the whole drawing.
     check_scene(&boxes, cyl, eye_dir, false).unwrap();
 }
+
+/// Three scenes the property found, each with a piece drawn Hidden that
+/// nothing covers. Pinned because a random run meets such a scene rarely.
+#[test]
+fn pieces_nothing_covers_are_not_drawn_hidden() {
+    check_scene(
+        &[(
+            0.2,
+            1.4994174979654014,
+            0.2,
+            1.8125917307721966,
+            -0.12407914615769063,
+            -0.22569796549772048,
+        )],
+        Some((
+            0.5175830304169404,
+            0.4878435079201882,
+            1.1536081845313835,
+            1.2642735598717347,
+        )),
+        (4.194512510947628, 0.15),
+        false,
+    )
+    .unwrap();
+    check_scene(
+        &[(0.2, 0.2, 0.2, 0.0, 0.0, 0.0)],
+        Some((0.2, 0.3, 0.0, 1.2997815385761966)),
+        (5.62851717679948, 0.15),
+        false,
+    )
+    .unwrap();
+    check_scene(
+        &[(0.2, 0.2, 0.2, 0.0, 0.7860947583168454, 0.0)],
+        Some((
+            0.22951696065075236,
+            1.1476199771100672,
+            -0.6624156576715309,
+            -0.14112493776493332,
+        )),
+        (2.635337911372578, 0.6159965682157985),
+        true,
+    )
+    .unwrap();
+}

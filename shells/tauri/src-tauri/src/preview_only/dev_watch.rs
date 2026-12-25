@@ -552,7 +552,10 @@ mod tests {
     const FAST: Timing = Timing {
         poll: Duration::from_millis(20),
         quiet: Duration::from_millis(120),
-        budget: Duration::from_millis(200),
+        // Far above any walk of these few files: a short budget reports a
+        // loaded machine's slow walk as a missing folder. The tests of a
+        // folder that stops answering set their own.
+        budget: Duration::from_secs(10),
         join: Duration::from_millis(400),
     };
 
@@ -602,29 +605,26 @@ mod tests {
     fn a_burst_of_saves_is_one_event_after_the_quiet() {
         let temp = Temp::new("burst");
         let src = plugin_folder(&temp);
-        // A quiet well above the gap between saves: a busy machine that
-        // stalls the loop below for a moment must not end the burst early.
-        let timing = Timing {
-            quiet: Duration::from_millis(400),
-            ..FAST
-        };
-        let (w, rx) = watcher_with(DevWatch::new(timing), true);
+        // The saves are made by the listing itself, one before each of the
+        // eight passes after the entry. Every one of those passes then finds
+        // a change, however the machine schedules the watcher: a test that
+        // saves on a clock of its own has a stalled loop end the burst early.
+        let passes = std::sync::atomic::AtomicUsize::new(0);
+        let last_save = Arc::new(Mutex::new(None::<Instant>));
+        let saved = last_save.clone();
+        let saving: Lister = Arc::new(move |root: &Path, keep_going: &dyn Fn() -> bool| {
+            let pass = passes.fetch_add(1, Ordering::AcqRel);
+            if (1..=8).contains(&pass) {
+                *lock(&saved) = Some(Instant::now());
+                // Each save changes the size, so it shows whatever the
+                // clock's resolution.
+                std::fs::write(root.join("lib/main.js"), "/".repeat(pass + 2)).unwrap();
+            }
+            plugin_host::store::folder_snapshot_until(root, keep_going)
+        });
+        let (w, rx) = watcher_with(DevWatch::with_lister(FAST, saving), true);
         w.watch(one("com.example.a", &src));
         entered(&rx, "com.example.a");
-        settle();
-        assert!(rx.try_recv().is_err(), "the first listing is reported once");
-        let mut last = Instant::now();
-        for n in 0..8 {
-            // Each save changes the size, so it shows whatever the clock's
-            // resolution. Saves come faster than the quiet, so none is
-            // reported during the burst (a report there would be followed
-            // by a second one, which the check below refuses).
-            // The quiet is measured from the save itself, not from the
-            // pause after it: the watcher can see the last save at once.
-            last = Instant::now();
-            std::fs::write(src.join("lib/main.js"), "/".repeat(n + 3)).unwrap();
-            std::thread::sleep(Duration::from_millis(30));
-        }
         let event = rx.recv_timeout(Duration::from_secs(5)).expect("an event");
         assert_eq!(
             event,
@@ -632,12 +632,18 @@ mod tests {
                 id: "com.example.a".into()
             }
         );
+        let last = lock(&last_save).expect("a save");
         assert!(
-            last.elapsed() + timing.poll >= timing.quiet,
-            "reported about the quiet after the last save"
+            last.elapsed() >= FAST.quiet,
+            "reported the quiet after the last save"
+        );
+        assert_eq!(
+            std::fs::read(src.join("lib/main.js")).unwrap().len(),
+            10,
+            "reported after all eight saves"
         );
         assert!(
-            rx.recv_timeout(timing.quiet * 4).is_err(),
+            rx.recv_timeout(FAST.quiet * 4).is_err(),
             "one event for the burst"
         );
         // A later save is a new event.
@@ -769,11 +775,18 @@ mod tests {
         assert!(!w.is_running());
     }
 
+    /// The budget where one folder is made to stop answering: long enough
+    /// for the healthy folder's walk on a loaded machine.
+    const STALL: Timing = Timing {
+        budget: Duration::from_secs(5),
+        ..FAST
+    };
+
     /// A lister that never answers for folders named `stuck` until the
     /// gate is dropped, and lists every other folder as the app does.
     fn stalling(gate: Arc<Mutex<mpsc::Receiver<()>>>) -> DevWatch {
         DevWatch::with_lister(
-            FAST,
+            STALL,
             Arc::new(
                 move |root: &std::path::Path, keep_going: &dyn Fn() -> bool| {
                     if root.ends_with("stuck") {
@@ -799,7 +812,7 @@ mod tests {
         w.watch(both);
         let mut seen = Vec::new();
         let start = Instant::now();
-        while seen.len() < 2 && start.elapsed() < Duration::from_secs(5) {
+        while seen.len() < 2 && start.elapsed() < Duration::from_secs(30) {
             if let Ok(e) = rx.recv_timeout(Duration::from_millis(50)) {
                 seen.push(e);
             }
@@ -821,7 +834,7 @@ mod tests {
             }
         );
         assert!(
-            rx.recv_timeout(FAST.budget * 3).is_err(),
+            rx.recv_timeout(FAST.quiet * 4).is_err(),
             "the stuck folder is reported once"
         );
         // Stopping does not wait for the stuck walk.

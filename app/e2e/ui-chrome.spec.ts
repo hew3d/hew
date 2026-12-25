@@ -117,11 +117,38 @@ test('dock: only the ACTUAL active tool is highlighted — never the first verb 
   )
 })
 
-test('dock: clicking a verb dispatches the tool action (same path as menus)', async ({ page }) => {
+test('dock: clicking a verb dispatches the tool action (same path as menus)', async ({ page }, testInfo) => {
+  // Where the press and the release land, for a failure's log: a click that
+  // activates nothing is otherwise silent. No log left means a page reload.
+  await page.evaluate(() => {
+    const log: string[] = []
+    Object.assign(window, { __pointerLog: log })
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      window.addEventListener(type, (event) => {
+        const { target, clientX, clientY } = event as MouseEvent
+        const verb = (target as Element).closest('[data-dock-verb]')?.getAttribute('data-dock-verb')
+        log.push(`${type} ${verb ?? (target as Element).outerHTML.slice(0, 80)} at ${clientX},${clientY}`)
+      }, true)
+    }
+  })
   await dock(page).getByRole('button', { name: 'Circle' }).click()
-  await expect(
-    page.getByRole('radiogroup', { name: 'Tools' }).getByRole('radio', { name: 'Circle' }),
-  ).toHaveAttribute('aria-checked', 'true')
+  try {
+    await expect(
+      page.getByRole('radiogroup', { name: 'Tools' }).getByRole('radio', { name: 'Circle' }),
+    ).toHaveAttribute('aria-checked', 'true')
+  } catch (error) {
+    // Collecting the evidence must never replace the failure being reported.
+    const unread = (e: unknown) => String(e)
+    const evidence = JSON.stringify({
+      pointer: await page
+        .evaluate(() => (window as { __pointerLog?: string[] }).__pointerLog ?? null)
+        .catch(unread),
+      button: await dock(page).getByRole('button', { name: 'Circle' }).boundingBox().catch(unread),
+    })
+    console.log(`dock click evidence: ${evidence}`)
+    await testInfo.attach('dock-click.json', { body: evidence, contentType: 'application/json' })
+    throw error
+  }
   await expect(dock(page).getByRole('button', { name: 'Circle' })).toHaveAttribute(
     'aria-pressed',
     'true',

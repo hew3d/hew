@@ -73,7 +73,9 @@ describe('CommandPalette while the document is held (D13)', () => {
     expect(rows().filter((r) => !greyed(r.row)).length).toBeGreaterThan(20)
   })
 
-  it('Enter and a click do nothing on a blocked row, and run a live one', () => {
+  // Synchronous CPU: each hover renders all of the rows again, about 140 of
+  // them. 3.5 s on an idle machine, 29 s on a fifth of a core.
+  it('Enter and a click do nothing on a blocked row, and run a live one', { timeout: 60_000 }, () => {
     draw()
     hold()
     let x = 0

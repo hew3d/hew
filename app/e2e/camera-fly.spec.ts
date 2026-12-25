@@ -77,6 +77,20 @@ async function poseLookingAlongX(page: Page): Promise<void> {
 
 const flyHint = (page: Page) => page.getByTestId('fly-hint')
 
+/** Resolves once two animation frames have left the eye where it was: the
+ * glide after a key release has come to rest, however slow the frames are. */
+async function eyeAtRest(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(async () => {
+    const eye = () => window.__hew_test!.getCameraState().eye.join()
+    const frame = () => new Promise((done) => requestAnimationFrame(done))
+    await frame()
+    const before = eye()
+    await frame()
+    await frame()
+    return eye() === before
+  }), { timeout: 20_000 }).toBe(true)
+}
+
 test.describe('Fly ▸ hold the right mouse button (docs/design/fly-navigation.md §3)', () => {
   test('W flies the eye forward along the view direction; releasing the button ends the flight', async ({ page }) => {
     await setupUnlocked(page)
@@ -89,10 +103,18 @@ test.describe('Fly ▸ hold the right mouse button (docs/design/fly-navigation.m
     await page.mouse.down({ button: 'right' })
     // The hint appears on the press itself, before any key (§4).
     await expect(flyHint(page)).toBeVisible()
+    // Held until the camera has gone far enough, not for a fixed time:
+    // software-GL frame rates vary, and the per-frame step is clamped, so a
+    // fixed hold covers less ground on a slow runner.
+    const pressed = Date.now()
     await page.keyboard.down('w')
-    await page.waitForTimeout(1000)
+    await expect.poll(async () => (await readCameraState(page)).eye[0]).toBeGreaterThan(before.eye[0] + 0.3)
+    // And for a second at least: over a short hold the ramp takes so much off
+    // that the speed limit below would pass a camera flying too fast.
+    await page.waitForTimeout(Math.max(0, 1000 - (Date.now() - pressed)))
     await page.keyboard.up('w')
     await page.mouse.up({ button: 'right' })
+    const heldSeconds = (Date.now() - pressed) / 1000
     await expect(flyHint(page)).toHaveCount(0)
     // Release ends the flight at once (§3.1): the pose read right after
     // release is final.
@@ -101,11 +123,9 @@ test.describe('Fly ▸ hold the right mouse button (docs/design/fly-navigation.m
 
     const moved = sub(flown.eye, before.eye)
     const dist = Math.hypot(...moved)
-    // ~1 s at 2 m/s minus the ramp: a clear move, not a nudge. The floor is
-    // generous because headless software-GL frames run at ~4 fps and the
-    // per-frame delta is clamped (FLY_MAX_DT_MS).
+    // A clear move, not a nudge, and never faster than the 2 m/s base speed.
     expect(dist).toBeGreaterThan(0.3)
-    expect(dist).toBeLessThan(2.5)
+    expect(dist).toBeLessThanOrEqual(2 * heldSeconds)
     // Along the view direction (+X here), not sideways or up.
     expect(dot([moved[0] / dist, moved[1] / dist, moved[2] / dist], lookDir(before))).toBeGreaterThan(0.99)
     // The look direction itself did not change — the mouse never moved.
@@ -135,7 +155,7 @@ test.describe('Fly ▸ hold the right mouse button (docs/design/fly-navigation.m
     await page.mouse.move(x, y)
     await page.mouse.down({ button: 'right' })
     await page.keyboard.down('e')
-    await page.waitForTimeout(1000)
+    await expect.poll(async () => (await readCameraState(page)).eye[2]).toBeGreaterThan(before.eye[2] + 0.25)
     await page.keyboard.up('e')
     await page.mouse.up({ button: 'right' })
     await page.waitForTimeout(100)
@@ -191,7 +211,7 @@ test.describe('Fly ▸ hold the right mouse button (docs/design/fly-navigation.m
     // The faster speed is real: the same hold covers more ground.
     const before = await readCameraState(page)
     await page.keyboard.down('w')
-    await page.waitForTimeout(1000)
+    await expect.poll(async () => (await readCameraState(page)).eye[0]).toBeGreaterThan(before.eye[0] + 0.4)
     await page.keyboard.up('w')
     await page.mouse.up({ button: 'right' })
     await page.waitForTimeout(100)
@@ -357,12 +377,10 @@ test.describe('Fly ▸ latched from Camera ▸ Fly, for trackpads (docs/design/f
     // No button held: W moves.
     await page.mouse.move(x, y)
     await page.keyboard.down('w')
-    await page.waitForTimeout(1000)
+    await expect.poll(async () => (await readCameraState(page)).eye[0]).toBeGreaterThan(before.eye[0] + 0.15)
     await page.keyboard.up('w')
-    // Let the glide mostly rest before the look checks compare eyes (at
-    // headless frame rates the tail is long; the checks below tolerate the
-    // last millimeters of it).
-    await page.waitForTimeout(1500)
+    // The glide rests before the look checks compare eyes.
+    await eyeAtRest(page)
     const flown = await readCameraState(page)
     const moved = sub(flown.eye, before.eye)
     expect(Math.hypot(...moved)).toBeGreaterThan(0.15)
@@ -430,6 +448,8 @@ async function stubPointerLock(page: Page, opts: { denyFirst?: boolean; denyAll?
     let locked: Element | null = null
     const stub = {
       requests: 0,
+      /** Requests whose grant or denial has been delivered. */
+      answered: 0,
       exits: 0,
       pointerId: -1,
       grant() {
@@ -448,6 +468,7 @@ async function stubPointerLock(page: Page, opts: { denyFirst?: boolean; denyAll?
       setTimeout(() => {
         if (deny) document.dispatchEvent(new Event('pointerlockerror'))
         else stub.grant()
+        stub.answered++
       }, 0)
       return Promise.resolve()
     } as typeof canvas.requestPointerLock
@@ -462,8 +483,8 @@ async function stubPointerLock(page: Page, opts: { denyFirst?: boolean; denyAll?
 
 async function plock(page: Page) {
   return page.evaluate(() => {
-    const s = (window as unknown as { __plock: { requests: number; exits: number; pointerId: number } }).__plock
-    return { requests: s.requests, exits: s.exits, pointerId: s.pointerId }
+    const s = (window as unknown as { __plock: { requests: number; answered: number; exits: number; pointerId: number } }).__plock
+    return { requests: s.requests, answered: s.answered, exits: s.exits, pointerId: s.pointerId }
   })
 }
 
@@ -565,7 +586,10 @@ test.describe('Fly ▸ cursor lock (docs/design/fly-navigation.md §10 "Cursor l
     await page.getByText('Fly', { exact: true }).click()
     await expect(flyHint(page)).toBeVisible()
     await expect(page.getByText(/click the view to look with the mouse/)).toBeVisible()
-    await expect.poll(async () => (await plock(page)).requests).toBe(1)
+    // The denial must have arrived before the lock click: a click while the
+    // first request is still pending asks for nothing.
+    await expect.poll(async () => (await plock(page)).answered).toBe(1)
+    expect((await plock(page)).requests).toBe(1)
     expect((await flyState(page)).locked).toBe(false)
 
     // Rectangle armed, then the lock click: it locks and is consumed —

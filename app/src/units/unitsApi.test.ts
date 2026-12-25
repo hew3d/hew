@@ -19,7 +19,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { i18n } from '@lingui/core'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SHIPPED_LOCALES } from '../i18n/locales'
 import { intlLocale } from '../i18n/format'
 import {
@@ -92,6 +92,11 @@ function tolerance(format: LengthFormat, precision: Precision): number {
 const unmarked = (text: string): string => text.replace(/^~/, '')
 
 const state = (format: LengthFormat, precision: Precision, locale: string): UnitsState => ({ format, precision, locale })
+
+// The comparisons with the old code are synchronous CPU over thousands of
+// values: about 1.5 s each on an idle machine, and past the 5 s default when
+// the machine gives the run a fifth of a core.
+vi.setConfig({ testTimeout: 30_000 })
 
 describe('parseUnits(formatUnits(x)) over every format, precision and shipped locale', () => {
   it('covers German, whose decimal separator is a comma', () => {
@@ -279,18 +284,25 @@ describe('the moved functions', () => {
   })
 
   it('formatAreaWith and formatVolumeWith write what the app wrote, a missing or foreign precision meaning the default', () => {
+    // Collected, then asserted once: an expect() per value is most of the
+    // time this test takes, and it is over the time limit on a loaded machine.
+    const wrong: string[] = []
     const values = [...lengths(SEED + 3, 400), 0.0999999999, 999.999e-4, 144 * INCH * INCH, 1728 * INCH ** 3, NaN, Infinity, -Infinity]
+    const check = (what: string, got: string, was: string, args: unknown[]) => {
+      if (got !== was) wrong.push(`${what}(${args.join(', ')}): ${got}, was ${was}`)
+    }
     for (const locale of LOCALES) {
       for (const format of FORMATS) {
         for (const precision of [...PRECISION_OPTIONS[format], undefined, 99 as Precision]) {
           const effective = precision !== undefined && PRECISION_OPTIONS[format].includes(precision) ? precision : DEFAULT_PRECISION[format]
           for (const x of values) {
-            expect(formatAreaWith(x, format, precision, locale)).toBe(formatAreaBefore(x, format, effective, locale))
-            expect(formatVolumeWith(x, format, precision, locale)).toBe(formatVolumeBefore(x, format, effective, locale))
+            check('formatAreaWith', formatAreaWith(x, format, precision, locale), formatAreaBefore(x, format, effective, locale), [x, format, precision, locale])
+            check('formatVolumeWith', formatVolumeWith(x, format, precision, locale), formatVolumeBefore(x, format, effective, locale), [x, format, precision, locale])
           }
         }
       }
     }
+    expect(wrong).toEqual([])
   })
 })
 
