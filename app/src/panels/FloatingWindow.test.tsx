@@ -4,7 +4,7 @@
  * resizing by the grip, the ✕, the remembered rect, storage that throws, the
  * covered-side report, and bringing it forward.
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   FloatingWindow,
@@ -176,6 +176,23 @@ describe('FloatingWindow', () => {
     localStorage.setItem(KEY, JSON.stringify({ x: 5000, y: 5000, width: 340, height: 560 }))
     mount()
     expect(place()).toMatchObject({ x: 660, y: 140 })
+  })
+
+  // A release can arrive before React has rendered the moves before it (a
+  // fast drag, a busy machine): one act() holds the render back the same way.
+  it('remembers where the drag ended when the release comes before the last moves are drawn', () => {
+    const settled = vi.fn()
+    mount({ onRectSettled: settled })
+    fireEvent.pointerDown(titleBar(), { clientX: 700, clientY: 60, pointerId: 1 })
+    fireEvent.pointerMove(titleBar(), { clientX: 620, clientY: 80, pointerId: 1 })
+    act(() => {
+      fireEvent.pointerMove(titleBar(), { clientX: 500, clientY: 100, pointerId: 1 })
+      fireEvent.pointerUp(titleBar(), { pointerId: 1 })
+    })
+    const end = { x: 448, y: 94, width: 340, height: 560 }
+    expect(place()).toMatchObject({ x: end.x, y: end.y })
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(end)
+    expect(settled).toHaveBeenCalledWith(end)
   })
 
   it('ignores a bad stored value', () => {

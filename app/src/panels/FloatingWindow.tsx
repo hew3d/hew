@@ -219,7 +219,15 @@ export interface FloatingWindowProps {
 
 const ellipsis = { minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } as const
 
-type Gesture = { kind: 'move' | 'resize'; pointerId: number; startX: number; startY: number; from: Rect }
+type Gesture = {
+  kind: 'move' | 'resize'
+  pointerId: number
+  startX: number
+  startY: number
+  from: Rect
+  /** Where the latest move put the window, which may not be drawn yet. */
+  to?: Rect
+}
 
 export function FloatingWindow({
   title,
@@ -375,13 +383,19 @@ export function FloatingWindow({
             width: Math.min(g.from.width + dx, room.width > 0 ? room.width - reservedRef.current - g.from.x : Infinity),
             height: Math.min(g.from.height + dy, room.height > 0 ? room.height - g.from.y : Infinity),
           }
-    setRect(clampRect(next, sizeRef.current, reservedRef.current, minRef.current))
+    g.to = clampRect(next, sizeRef.current, reservedRef.current, minRef.current)
+    setRect(g.to)
   }
   const onGestureEnd = (e: React.PointerEvent): void => {
     const g = gesture.current
     if (g === null || e.pointerId !== g.pointerId) return
     gesture.current = null
-    const end = rectRef.current
+    // Not `rectRef`, which is the last rect drawn: a release can arrive before
+    // the moves ahead of it are. Clamped again in case the container changed.
+    const end =
+      g.to === undefined
+        ? rectRef.current
+        : clampRect(g.to, sizeRef.current, reservedRef.current, minRef.current)
     if (end === null) return
     writeStoredRect(storageKey, end)
     const { from } = g
