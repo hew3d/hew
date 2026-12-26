@@ -443,7 +443,7 @@ msgstr "{eventCount, plural, one {# событие записано} few {# со
 
 #: src/health/healthCopy.ts
 msgid "{faces, plural, one {# face wasn’t flat, so Hew split it into flat pieces. Its corners didn’t move.} other {# faces weren’t flat, so Hew split them into flat pieces. Their corners didn’t move.}}"
-msgstr ""
+msgstr "{faces, plural, one {# грань была не плоской, поэтому Hew разбил её на плоские части. Её углы не сдвинулись.} few {# грани были не плоскими, поэтому Hew разбил их на плоские части. Их углы не сдвинулись.} many {# граней были не плоскими, поэтому Hew разбил их на плоские части. Их углы не сдвинулись.} other {# грани были не плоскими, поэтому Hew разбил их на плоские части. Их углы не сдвинулись.}}"
 
 #: src/health/healthCopy.ts
 msgid "{failed, plural, one {# couldn't be cleaned; see the list.} other {# couldn't be cleaned; see the list.}}"
@@ -705,7 +705,7 @@ msgstr "{n, plural, one {# зазор останется открытым.} few 
 
 #: src/newer/loadNotes.ts
 msgid "{n, plural, one {# group was nested inside itself, so Hew moved it to the top level. Nothing was deleted.} other {# groups were nested inside themselves, so Hew moved them to the top level. Nothing was deleted.}}"
-msgstr ""
+msgstr "{n, plural, one {# группа была вложена в саму себя, поэтому Hew переместил её на верхний уровень. Ничего не удалено.} few {# группы были вложены в самих себя, поэтому Hew переместил их на верхний уровень. Ничего не удалено.} many {# групп были вложены в самих себя, поэтому Hew переместил их на верхний уровень. Ничего не удалено.} other {# группы были вложены в самих себя, поэтому Hew переместил их на верхний уровень. Ничего не удалено.}}"
 
 #: src/panels/selectionCounts.ts
 msgid "{n, plural, one {# group} other {# groups}}"
@@ -725,7 +725,7 @@ msgstr "{n, plural, one {# элемент имеет более новую ве�
 
 #: src/newer/loadNotes.ts
 msgid "{n, plural, one {# item was listed more than once in the file’s groups, so Hew kept it in one place. Nothing was deleted.} other {# items were listed more than once in the file’s groups, so Hew kept each in one place. Nothing was deleted.}}"
-msgstr ""
+msgstr "{n, plural, one {# элемент был указан более одного раза в группах файла, поэтому Hew оставил его в одном месте. Ничего не удалено.} few {# элемента были указаны более одного раза в группах файла, поэтому Hew оставил каждый в одном месте. Ничего не удалено.} many {# элементов были указаны более одного раза в группах файла, поэтому Hew оставил каждый в одном месте. Ничего не удалено.} other {# элемента были указаны более одного раза в группах файла, поэтому Hew оставил каждый в одном месте. Ничего не удалено.}}"
 
 #: src/panels/LibraryDialog.tsx
 msgid "{n, plural, one {# item} other {# items}}"
@@ -1725,7 +1725,7 @@ msgstr "Точка остановки или радиусная точка до�
 
 #: src/tools/followMeStart.ts
 msgid "A sweep along the whole path will be refused: the last leg is too short for the profile to turn onto it. Make the last leg longer or the profile smaller, or drag to stop the sweep before the last corner."
-msgstr ""
+msgstr "Ведение по всему пути будет отклонено: последний участок слишком короток, чтобы профиль мог повернуть на него. Сделайте последний участок длиннее или профиль меньше, либо перетащите, чтобы остановить ведение до последнего угла."
 
 #: src/kernelErrors.ts
 msgid "A tag with that name already exists. Choose a different name."
@@ -3061,7 +3061,7 @@ msgstr "Щёлкните, чтобы измерить от места, где р
 
 #: src/tools/MoveTool.ts
 msgid "Click to pick up this point — its lines follow."
-msgstr ""
+msgstr "Щёлкните, чтобы подхватить эту точку — её линии следуют за ней."
 
 #: src/tools/TextPlaceTool.ts
 msgid "Click to place — 3D Text places at the top level while editing a component."
@@ -4914,7 +4914,7 @@ msgstr "Формат файла"
 
 #: src/panels/OpenNoticeBar.tsx
 msgid "File notice"
-msgstr ""
+msgstr "Уведомление о файле"
 
 #: src/panels/ReportBugDialog.tsx
 msgid "File that didn’t open"
@@ -5866,7 +5866,7 @@ msgstr "Hew не смог отклонить запрос. Попробуйте 
 
 #: src/kernelErrors.ts
 msgid "Hew couldn't finish that drawing on the face, and nothing was changed. If this keeps happening, use Report Bug."
-msgstr ""
+msgstr "Hew не удалось завершить этот чертёж на грани, и ничего не изменилось. Если это повторяется, воспользуйтесь командой «Сообщить об ошибке»."
 
 #: src/tools/FollowMeTool.ts
 msgid "Hew couldn't join the sweep to the solid where they meet — left as a separate object."
@@ -6056,7 +6056,7 @@ msgstr "Hew не будет сохранять поверх исходного �
 
 #: src/panels/ImportReportDialog.tsx
 msgid "Hew won’t save over the original file. Use Save a copy to keep this document."
-msgstr ""
+msgstr "Hew не будет сохранять поверх исходного файла. Чтобы сохранить этот документ, используйте «Сохранить копию»."
 
 #: src/App.tsx
 msgid "hew-cli, a command-line program that comes with the Hew desktop app, isn't held to that limit and can convert this file to a .hew file to open here."
@@ -6851,7 +6851,7 @@ msgstr "Элементы в {headName}"
 
 #: src/health/healthCopy.ts
 msgid "Its faces don’t close up into a solid."
-msgstr ""
+msgstr "Его грани не замыкаются в тело."
 
 #: src/plugins/folderState.ts
 msgid "Its hew-plugin.json now names a different plugin."
@@ -8725,11 +8725,11 @@ msgstr "Инструмент «Смещение» уже завершил раб
 
 #: src/tools/OffsetTool.ts
 msgid "Offset can’t be used on a face where a hole touches the outer edge at a point. Move the hole away first."
-msgstr ""
+msgstr "Смещение нельзя применить к грани, где отверстие касается внешнего ребра в одной точке. Сначала отодвиньте отверстие."
 
 #: src/tools/OffsetTool.ts
 msgid "Offset can’t be used on a face where two holes touch at a point. Move one hole away first."
-msgstr ""
+msgstr "Смещение нельзя применить к грани, где два отверстия касаются в одной точке. Сначала отодвиньте одно отверстие."
 
 #: src/tools/OffsetTool.ts
 msgid "Offset can’t cut a component’s member face yet — try a sketch region instead, or explode the instance."
@@ -8842,11 +8842,11 @@ msgstr "Одна из его команд теперь называется та
 
 #: src/health/healthCopy.ts
 msgid "One of its faces is too complex to split into flat pieces."
-msgstr ""
+msgstr "Одна из его граней слишком сложна, чтобы разбить её на плоские части."
 
 #: src/health/healthCopy.ts
 msgid "One of its faces isn’t flat."
-msgstr ""
+msgstr "Одна из его граней не плоская."
 
 #: src/kernelErrorCopy/removeDegenerateFaces.ts
 msgid "One of these objects has a face that isn't flat enough to combine."
@@ -9330,7 +9330,7 @@ msgstr "Параллельная проекция"
 
 #: src/viewport/InferenceTooltip.tsx
 msgid "Parallel to Edge"
-msgstr ""
+msgstr "Параллельно ребру"
 
 #: src/print/printJob.ts
 msgid "Parallel view"
@@ -9475,7 +9475,7 @@ msgstr "Здесь нельзя изменить разрешения."
 
 #: src/viewport/InferenceTooltip.tsx
 msgid "Perpendicular to Edge"
-msgstr ""
+msgstr "Перпендикулярно ребру"
 
 #: src/palette/registry.ts
 msgid "perspective"
@@ -9930,7 +9930,7 @@ msgstr "Выдавить насквозь"
 
 #: src/kernelErrors.ts
 msgid "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness."
-msgstr ""
+msgstr "Выдавливание насквозь в этом месте оставило бы стенки, которые соприкасаются по одной линии, чего у тела быть не может. Выдавите на расстояние меньше полной толщины."
 
 #: src/kernelErrors.ts
 msgid "Pushing that far would remove the whole object. Push a shorter distance, or delete the object instead."
@@ -9942,7 +9942,7 @@ msgstr "При таком выдавливании изогнутая стена
 
 #: src/kernelErrors.ts
 msgid "Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them."
-msgstr ""
+msgstr "Выдавливание этой фигуры оставило бы узкую полоску, соединённую с телом только по рёбрам. Выдавите заодно соседнюю маленькую фигуру или сотрите линию между ними."
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "QR code to open this model on your phone"
@@ -11919,7 +11919,7 @@ msgstr "Сглаживание: выкл."
 
 #: src/viewport/Viewport.tsx
 msgid "Snaps parallel to the magenta reference edge — rest on another edge for a second to replace it."
-msgstr ""
+msgstr "Привязка идёт параллельно пурпурному опорному ребру — задержите указатель на другом ребре на секунду, чтобы заменить его."
 
 #: src/palette/curveEntries.ts
 msgid "soften"
@@ -12219,7 +12219,7 @@ msgstr "Проведите профиль по пути, чтобы получи
 
 #: src/tools/FollowMeTool.ts
 msgid "Sweep ended at the corner."
-msgstr ""
+msgstr "Ведение завершилось в углу."
 
 #: src/palette/registry.ts
 msgid "sweep sections"
@@ -12438,7 +12438,7 @@ msgstr "Срок действия кода истёк — запросите н�
 
 #: src/tools/FollowMeTool.ts
 msgid "That component changed after you picked the face. Pick the face again."
-msgstr ""
+msgstr "Компонент изменился после того, как вы выбрали грань. Выберите грань снова."
 
 #: src/kernelErrors.ts
 msgid "That component instance is no longer there — the model changed since it was picked. Click it again."
@@ -13082,7 +13082,7 @@ msgstr "Плагин сообщает:\n"
 
 #: src/kernelErrors.ts
 msgid "The pointer can’t set a length along this lock from here. Type one, point at something to match it, or use Orbit to change the view."
-msgstr ""
+msgstr "Отсюда указатель не может задать длину вдоль этой зафиксированной оси. Введите длину, укажите на что-нибудь, чтобы взять такую же длину, или воспользуйтесь инструментом «Вращение вида», чтобы сменить вид."
 
 #: src/kernelErrors.ts
 msgid "The profile is too wide to fit inside this corner, so the sweep would run into itself. Draw the profile at a corner of the path, square to the edge it starts along, and narrower than half the shortest side."
@@ -13473,7 +13473,7 @@ msgstr "Этот код предназначен для <0>{foreignHost}</0>, а
 
 #: src/tools/FollowMeTool.ts
 msgid "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Click the profile to sweep the whole path instead."
-msgstr ""
+msgstr "Масштаб этого экземпляра компонента неравномерен, поэтому частичное ведение по пути внутри него невозможно. Щёлкните профиль, чтобы провести его по всему пути."
 
 #: src/kernelErrors.ts
 msgid "This component is already open for editing further out. Step back out to it (Escape) instead of opening it again — and close the editor before saving."
@@ -14419,7 +14419,7 @@ msgstr "Превратите открытые формы в тела, чтобы
 
 #: src/palette/registry.ts
 msgid "Turn realistic reflective materials on or off."
-msgstr ""
+msgstr "Включите или выключите реалистичные отражающие материалы."
 
 #: src/palette/curveEntries.ts
 msgid "Turn Smooth off for the selected objects."
