@@ -61,7 +61,7 @@
 
 import { appVersionString } from '../buildInfo'
 import { compareVersions } from '../io/followPolicy'
-import { readFileIn, subdir, writeFileIn } from '../io/opfs'
+import { originRoot, readFileIn, subdir, writeFileIn } from '../io/opfs'
 import { sha256Hex } from '../library/itemFiles'
 import { RemoteFetchError, type RemoteFetcher } from '../library/remoteFetcher'
 import { PluginError, toPluginError } from './pluginError'
@@ -134,7 +134,7 @@ export interface PluginWasm {
 export interface WebPluginDeps {
   /** The kernel's exports (production: the loaded module). */
   wasm: () => Promise<PluginWasm>
-  /** OPFS root provider (production: `navigator.storage.getDirectory()`). */
+  /** OPFS root provider (production: `originRoot`). */
   opfsRoot?: () => Promise<FileSystemDirectoryHandle>
   /** Change notices to other tabs, or null where unsupported. */
   channel?: BroadcastChannel | null
@@ -879,7 +879,7 @@ export function folderSourceName(dir: FileSystemDirectoryHandle): string {
 }
 
 export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
-  const opfsRoot = deps.opfsRoot ?? (() => navigator.storage.getDirectory())
+  const opfsRoot = deps.opfsRoot ?? originRoot
   const channel =
     deps.channel !== undefined ? deps.channel : typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL) : null
   const storage = deps.storage !== undefined ? deps.storage : typeof localStorage !== 'undefined' ? localStorage : null

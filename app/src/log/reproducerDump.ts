@@ -248,12 +248,25 @@ function isMutedError(event: ErrorEvent): boolean {
 }
 
 /**
+ * True for an `import()` whose file never arrived: the network dropped, a
+ * newer deploy removed it, or the page was reloaded or left while it was in
+ * flight (WebKit rejects it then, during start-up too). Nothing is wrong
+ * with the document or the command stream, and on web a dump is a download,
+ * which takes the place of the reload that caused it.
+ */
+function isModuleLoadError(message: string): boolean {
+  // The wording of WebKit, Chromium and Firefox, in that order.
+  return /importing a module script failed|(failed to fetch|error loading) dynamically imported module/i.test(message)
+}
+
+/**
  * Install `window.addEventListener('error'/'unhandledrejection', ...)`
  * handlers that auto-dump a reproducer bundle on uncaught errors/rejections
  * (incl. uncaught wasm panics/traps surfaced as JS errors) — without needing
  * an App/ErrorBoundary edit. Idempotent (installs at most once per session).
  *
- * Muted cross-origin errors are logged but never dumped — see `isMutedError`.
+ * Muted cross-origin errors and failed module loads are logged but never
+ * dumped — see `isMutedError` and `isModuleLoadError`.
  */
 export function installFailureHandlers(): void {
   if (failureHandlersInstalled) return
@@ -279,6 +292,15 @@ export function installFailureHandlers(): void {
 
   window.addEventListener('unhandledrejection', (event) => {
     const reason = event.reason instanceof Error ? event.reason.message : String(event.reason)
+    if (isModuleLoadError(reason)) {
+      try {
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- log level identifier
+        diagnosticLog.logUi('reproducer', 'WARN', { message: reason })
+      } catch {
+        // Best-effort — never throw out of the failure handler.
+      }
+      return
+    }
     void dumpReproducer(`unhandledrejection: ${reason}`)
   })
 }

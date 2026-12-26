@@ -4,6 +4,8 @@
  * handle API).
  */
 
+import { memoryDirectory } from './memoryDirectory'
+
 export async function subdir(
   root: FileSystemDirectoryHandle,
   name: string,
@@ -14,6 +16,59 @@ export async function subdir(
   } catch {
     return null
   }
+}
+
+let privateRoot: FileSystemDirectoryHandle | null = null
+
+/**
+ * The origin-private file system, or in a private window a directory held in
+ * memory: there WebKit refuses every call, and the window's other storage is
+ * gone when it closes anyway. The memory root lasts until the page does.
+ * Any other failure is the caller's: a person's kept files must never be
+ * swapped for an empty directory because one call failed.
+ */
+export async function originRoot(): Promise<FileSystemDirectoryHandle> {
+  if (privateRoot !== null) return privateRoot
+  try {
+    return await navigator.storage.getDirectory()
+  } catch (err) {
+    if ((err as { name?: unknown }).name !== 'UnknownError' || !(await refusesBlobs())) throw err
+    privateRoot ??= memoryDirectory('')
+    return privateRoot
+  }
+}
+
+/** The second sign of a WebKit private window, beside the refused directory:
+ * its IndexedDB takes a string and no Blob. A full or failing disk refuses
+ * both, and that is not a private window. */
+async function refusesBlobs(): Promise<boolean> {
+  const name = 'hew-private-window-probe'
+  const db = await new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const open = indexedDB.open(name, 1)
+      open.onupgradeneeded = () => open.result.createObjectStore('probe')
+      open.onerror = () => resolve(null)
+      open.onsuccess = () => resolve(open.result)
+    } catch {
+      resolve(null)
+    }
+  })
+  if (db === null) return false
+  const takes = (value: unknown) =>
+    new Promise<boolean>((resolve) => {
+      try {
+        const tx = db.transaction('probe', 'readwrite')
+        tx.objectStore('probe').put(value, 'probe')
+        tx.oncomplete = () => resolve(true)
+        tx.onerror = tx.onabort = () => resolve(false)
+      } catch {
+        resolve(false)
+      }
+    })
+  const refused = (await takes('x')) && !(await takes(new Blob(['x'])))
+  db.close()
+  indexedDB.deleteDatabase(name)
+  return refused
 }
 
 /** How many times `readFileIn` opens a file that keeps changing under it. */

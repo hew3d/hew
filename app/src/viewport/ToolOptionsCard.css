@@ -74,4 +74,6 @@
 }
 .tool-options-rows, .fillet-options, .fillet-shapes { flex: 1 1 auto; }
 .fillet-options > :not(.fillet-shapes), .fillet-shapes > :not(.fillet-profile-expansion) { flex-shrink: 0; }
-.fillet-main-settings { display: flex; flex-direction: column; gap: 10px; }
+/* WebKit's scroll extent is a whole number of pixels: the pixel of padding
+   takes the fraction, so the last row scrolls fully into view. */
+.fillet-main-settings { display: flex; flex-direction: column; gap: 10px; padding-bottom: 1px; }

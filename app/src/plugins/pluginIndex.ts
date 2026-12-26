@@ -17,7 +17,7 @@ import { appVersionString } from '../buildInfo'
 import { sha256Hex } from '../library/itemFiles'
 import { RemoteFetchError, webFetcher, type RemoteFetcher } from '../library/remoteFetcher'
 import { parseSourceRef, sourceUrls } from '../library/sourcesWasm'
-import { readFileIn, subdir, writeFileIn } from '../io/opfs'
+import { originRoot, readFileIn, subdir, writeFileIn } from '../io/opfs'
 import { PluginError, toPluginError } from './pluginError'
 import { blockedLine, cleanText, MAX_BLOCK_REASON_CHARS } from './pluginText'
 import { blockOf, isDeveloperFolder, type Blocked, type IndexView, type Listed } from './types'
@@ -224,7 +224,7 @@ const emptyView = (state: IndexView['state'], stale: boolean): IndexView => ({
 })
 
 export function makePluginIndex(deps: PluginIndexDeps): PluginIndex {
-  const opfsRoot = deps.opfsRoot ?? (() => navigator.storage.getDirectory())
+  const opfsRoot = deps.opfsRoot ?? originRoot
   const now = deps.now ?? (() => Date.now())
   const hewVersion = deps.hewVersion ?? appVersionString
   const { fetcher, url, off } = listSource(deps)

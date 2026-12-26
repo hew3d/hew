@@ -42,7 +42,7 @@
 import { t } from '@lingui/core/macro'
 import type { LibraryFileEntry } from '../library/types'
 import type { LibraryStore } from './libraryStore'
-import { readFileIn, subdir, writeFileIn } from './opfs'
+import { originRoot, readFileIn, subdir, writeFileIn } from './opfs'
 
 /* oxlint-disable lingui/no-unlocalized-strings -- on-disk folder names and storage keys, identifiers */
 /** The category subfolders, identical to the desktop store's. */
@@ -284,7 +284,7 @@ async function listHewIn(
 /** Injectable dependencies — production defaults; tests hand in fakes. */
 export interface WebLibraryDeps {
   idb?: IDBFactory
-  /** OPFS root provider (production: `navigator.storage.getDirectory()`). */
+  /** OPFS root provider (production: `originRoot`). */
   opfsRoot?: () => Promise<FileSystemDirectoryHandle>
   /** Folder picker (production: `showDirectoryPicker`), or null when the
    * browser has none — capabilities().canChooseFolder follows this. */
@@ -301,7 +301,7 @@ type ResolvedDeps = Omit<Required<WebLibraryDeps>, 'idb'> & { idb: IDBFactory | 
 function defaultDeps(): ResolvedDeps {
   return {
     idb: safeIndexedDB(),
-    opfsRoot: () => navigator.storage.getDirectory(),
+    opfsRoot: originRoot,
     pickDirectory:
       typeof showDirectoryPicker === 'function'
         ? () => showDirectoryPicker({ id: 'hew-library', mode: 'readwrite' })

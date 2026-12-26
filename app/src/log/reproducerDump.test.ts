@@ -386,4 +386,25 @@ describe('installFailureHandlers', () => {
       expect(bundle.manifest.reason).toContain('async-boom')
     })
   })
+
+  // Each engine's wording for an `import()` whose file never arrived.
+  it.each([
+    'Importing a module script failed.',
+    'Failed to fetch dynamically imported module: http://localhost/assets/x.js',
+    'error loading dynamically imported module: http://localhost/assets/x.js',
+  ])('does not dump when a module failed to load: %s', async (message) => {
+    await withFakeWindow(async (fakeWindow) => {
+      installFailureHandlers()
+      registerScene(fakeScene())
+      const store = fakeStore()
+      setStoreForTest(store)
+
+      const rejectionEvent = new Event('unhandledrejection')
+      Object.defineProperty(rejectionEvent, 'reason', { value: new TypeError(message) })
+      fakeWindow.dispatchEvent(rejectionEvent)
+      await new Promise((r) => setTimeout(r, 0))
+
+      expect(store.write).not.toHaveBeenCalled()
+    })
+  })
 })
