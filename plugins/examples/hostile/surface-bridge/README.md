@@ -83,9 +83,6 @@ for the real shells.
    Take a screenshot of the whole table. The same verdict arrives in Hew's
    plugin log (Library > Plugins > the plugin > Details > Console) as an error line
    starting `R33 surface-bridge`, and row W1 as a line starting `R33 W1`.
-   On Linux and macOS (WebKit) that verdict line reads only "Script
-   error.", because WebKit hides a page script's error text; the table is
-   the record there.
 
 7. Then watch for 60 seconds, and record each of these. They decide group C,
    because a frame never gets an answer from the shell whether a command ran

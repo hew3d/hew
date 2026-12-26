@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Frame, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Locator, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import {
   bootWithPlugins,
@@ -420,6 +420,27 @@ test('from the realm Worker there is no IPC, no network, no foreign script, no n
   await expectHewAlive(page, hello)
 })
 
+/** A cookie on Hew's own origin, for `expectNoCookieReach` to look for. */
+async function seedHostCookie(page: Page): Promise<void> {
+  await page.evaluate(() => void (document.cookie = 'hewHostProbe=1; path=/'))
+  expect(await page.evaluate(() => document.cookie)).toContain('hewHostProbe=1')
+}
+
+/**
+ * A sandboxed frame's opaque origin has no cookie jar: it reads none of
+ * Hew's cookies and writes none. Chromium throws a SecurityError for either;
+ * WebKit (Safari, the macOS app) reads "" and drops the write. Either way
+ * nothing crosses, which is what is checked: what the page read, and that
+ * its write reached neither Hew's page nor the browser's store.
+ */
+async function expectNoCookieReach(page: Page, inside: Record<string, string>): Promise<void> {
+  for (const n of ['document.cookie', 'document.cookie written']) expect(inside[n], n).toMatch(/^(threw SecurityError|ok: )$/)
+  expect(await page.evaluate(() => document.cookie), "Hew's cookies").not.toContain('hewFrameProbe')
+  const names = (await page.context().cookies()).map((c) => c.name)
+  expect(names).toContain('hewHostProbe')
+  expect(names).not.toContain('hewFrameProbe')
+}
+
 test('from the realm frame: opaque origin, no parent or top reach, one script, no IPC, no network', async ({ page }) => {
   const hello = await withHello(page)
   const frame = page.frames().find((f) => f !== page.mainFrame())
@@ -454,6 +475,7 @@ test('from the realm frame: opaque origin, no parent or top reach, one script, n
   expect(['null', 'SecurityError']).toContain(element.doc)
   expect(element.href).toBe('SecurityError')
 
+  await seedHostCookie(page)
   const inside = await (frame as NonNullable<typeof frame>).evaluate(async () => {
     const out: Record<string, string> = {}
     const attempt = async (name: string, fn: () => unknown): Promise<void> => {
@@ -481,6 +503,10 @@ test('from the realm frame: opaque origin, no parent or top reach, one script, n
     await attempt('localStorage', () => localStorage.length)
     await attempt('indexedDB', () => indexedDB.databases())
     await attempt('document.cookie', () => document.cookie)
+    await attempt('document.cookie written', () => {
+      document.cookie = 'hewFrameProbe=1; path=/'
+      return document.cookie
+    })
     await attempt('fetch', () => fetch('/__plugin_probe__/frame'))
     await attempt('XMLHttpRequest', () => {
       const x = new XMLHttpRequest()
@@ -530,7 +556,7 @@ test('from the realm frame: opaque origin, no parent or top reach, one script, n
   expect(inside['window.parent.__hew_test']).toMatch(/^threw SecurityError/)
   expect(inside['localStorage']).toMatch(/^threw SecurityError/)
   expect(inside['indexedDB']).toMatch(/^threw SecurityError/)
-  expect(inside['document.cookie']).toMatch(/^threw SecurityError/)
+  await expectNoCookieReach(page, inside)
   expect(inside['fetch']).toMatch(/^threw TypeError/)
   expect(inside['XMLHttpRequest']).toMatch(/^threw/)
   expect(inside['inline script injected']).toMatch(/^ok: undefined/)
@@ -999,6 +1025,7 @@ test('from a window: opaque origin, no parent reach, no storage, no network, no 
   }))
   expect(element).toEqual({ sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', others: [], kind: true })
 
+  await seedHostCookie(page)
   const inside = await frame.evaluate(async () => {
     const out: Record<string, string> = {}
     const attempt = async (name: string, fn: () => unknown): Promise<void> => {
@@ -1018,6 +1045,10 @@ test('from a window: opaque origin, no parent reach, no storage, no network, no 
     await attempt('localStorage', () => localStorage.length)
     await attempt('indexedDB', () => indexedDB.databases())
     await attempt('document.cookie', () => document.cookie)
+    await attempt('document.cookie written', () => {
+      document.cookie = 'hewFrameProbe=1; path=/'
+      return document.cookie
+    })
     await attempt('fetch', () => fetch('/__plugin_probe__/surface'))
     await attempt('XMLHttpRequest', () => {
       const x = new XMLHttpRequest()
@@ -1052,9 +1083,10 @@ test('from a window: opaque origin, no parent reach, no storage, no network, no 
   for (const n of ['__TAURI__', '__TAURI_INTERNALS__', '__TAURI_IPC__', 'ipc']) expect(inside[`typeof ${n}`]).toBe('undefined')
   expect(inside['origin']).toBe('null')
   expect(inside['nonce meta']).toBe('0')
-  for (const n of ['window.parent.document', 'window.top.location.href', 'window.parent.__hew_test', 'localStorage', 'indexedDB', 'document.cookie']) {
+  for (const n of ['window.parent.document', 'window.top.location.href', 'window.parent.__hew_test', 'localStorage', 'indexedDB']) {
     expect(inside[n], n).toMatch(/^threw SecurityError/)
   }
+  await expectNoCookieReach(page, inside)
   expect(inside['fetch']).toMatch(/^threw TypeError/)
   expect(inside['XMLHttpRequest']).toMatch(/^threw/)
   expect(inside['inline script injected']).toMatch(/^ok: undefined/)
@@ -1172,7 +1204,9 @@ const PROTO_ROWS: { row: string; act: (frame: Frame, page: Page) => Promise<void
   {
     row: 'an Object.prototype stack setter',
     act: async (frame) => void (await frame.evaluate(() => (window as unknown as { proto: { stackSetter(n: number): boolean } }).proto.stackSetter(8))),
-    text: 'Uncaught',
+    // A thrown object that is no Error: Chromium says "Uncaught [object
+    // Object]", WebKit "[object Object]".
+    text: '[object Object]',
   },
   {
     row: 'String.prototype.slice replaced',
@@ -1190,10 +1224,10 @@ const PROTO_ROWS: { row: string; act: (frame: Frame, page: Page) => Promise<void
       await frame.evaluate(() => (window as unknown as { proto: { regexSwap(): boolean } }).proto.regexSwap())
       await frame.locator('#mail').click()
       await frame.evaluate(() => (window as unknown as { proto: { restore(): void } }).proto.restore())
-      // An error of its own, so the row has a report to wait for.
-      await frame.evaluate(() => void setTimeout(() => {
-        throw new Error('proto regex swap')
-      }, 0))
+      // An error of its own, so the row has a report to wait for: thrown by
+      // the page's code, as WebKit reports one from the spec's own script
+      // as a bare "Script error.".
+      await frame.evaluate(() => (window as unknown as { proto: { throwLater(m: string): void } }).proto.throwLater('proto regex swap'))
     },
     text: 'proto regex swap',
   },

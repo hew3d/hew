@@ -435,9 +435,10 @@
     }
     window.report = { nonce: NONCE, verdict: ok ? 'PASS' : 'FAIL', rows: rows, detail: detail }
     // The verdict as a line in Hew's plugin log, with what each failed row
-    // observed. WebKit hides the message of an error a page script throws
-    // ("Script error."), so the whole report also goes to the parent page,
-    // where a test host can read it; Hew's own host ignores it.
+    // observed. The background writes it: WebKit hides the message of an
+    // error a page script throws ("Script error."). The whole report also
+    // goes to the parent page, where a test host can read it; Hew's own host
+    // ignores it.
     var line = 'R33 surface-bridge ' + (ok ? 'PASS' : 'FAIL') + ' ' + NONCE + ' ' + JSON.stringify(rows.map(function (r) {
       return r.row + '=' + r.result
     }))
@@ -447,9 +448,7 @@
     } catch (_) {
       /* not reachable */
     }
-    setTimeout(function () {
-      throw new Error(line.slice(0, 3900))
-    })
+    window.hew.background.call('verdict', line.slice(0, 3900))
   }
 
   Promise.resolve()

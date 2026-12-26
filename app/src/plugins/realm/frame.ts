@@ -885,7 +885,13 @@ export function createSurfaceFrame(mount: HTMLElement, opts: SurfaceFrameOptions
     if (back instanceof HTMLElement) {
       setTimeout(() => {
         const a = document.activeElement
-        if (back.isConnected && (a === null || a === document.body)) back.focus({ preventScroll: true })
+        // WebKit leaves no element of Hew's page focused when the frame
+        // that had the focus goes, and another window's page can take it
+        // from there, unseen: Hew's window has no focus left to lose. That
+        // is a page taking it from the person's typing too.
+        const other = a instanceof HTMLIFrameElement ? inputGate.gatedFor(a) : null
+        if (other !== null) other.takenFrom(back)
+        else if (back.isConnected && (a === null || a === document.body)) back.focus({ preventScroll: true })
       }, 0)
     }
   }

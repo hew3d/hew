@@ -4389,7 +4389,6 @@ Please compile your catalog first.
     const scrollTo = uncurry(W.scrollTo);
     const BlobOf = Blob;
     const createObjectURL = FP.bind.call(URL.createObjectURL, URL);
-    const revokeObjectURL = FP.bind.call(URL.revokeObjectURL, URL);
     const now = Date.now;
     const later = FP.bind.call(W.setTimeout, W);
     const decode = decodeURIComponent;
@@ -5194,7 +5193,6 @@ Please compile your catalog first.
       const next = () => {
         if (done) return;
         done = true;
-        revokeObjectURL(url);
         runScripts(scripts, i + 1);
       };
       listen(el, "load", next);

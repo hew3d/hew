@@ -205,7 +205,6 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
   const scrollTo = uncurry(W.scrollTo as Fn)
   const BlobOf = Blob
   const createObjectURL = FP.bind.call(URL.createObjectURL, URL) as (b: Blob) => string
-  const revokeObjectURL = FP.bind.call(URL.revokeObjectURL, URL) as (u: string) => void
   const now = Date.now
   const later = FP.bind.call(W.setTimeout, W) as (fn: () => void, ms: number) => number
   const decode = decodeURIComponent
@@ -1203,12 +1202,14 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
     const s = scripts[i]
     const el = createElement(D, 'script') as HTMLScriptElement
     if (s.module) setAttribute(el, 'type', 'module')
+    // The URL lives as long as the page does, and goes with it: WebKit
+    // reports an error thrown later by code from a revoked blob: script as
+    // a bare "Script error.", with no message and no stack.
     const url = createObjectURL(new BlobOf([s.text], { type: 'text/javascript' }))
     let done = false
     const next = (): void => {
       if (done) return
       done = true
-      revokeObjectURL(url)
       runScripts(scripts, i + 1)
     }
     listen(el, 'load', next)

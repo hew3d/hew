@@ -90,5 +90,11 @@ window.proto = {
     }
     return true
   },
+  // An error thrown by the page's own code, in a task of its own.
+  throwLater: function (message) {
+    setTimeout(function () {
+      throw new Error(message)
+    }, 0)
+  },
 }
 window.report = { loaded: true }
