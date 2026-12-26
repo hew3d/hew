@@ -55,6 +55,8 @@ files altogether says so under **Changed**.
 
 ### Fixed
 
+- A length typed while `Shift` holds a direction is entered. The number row, decimal point, and minus used to arrive as shifted characters, such as `@` for 2, and nothing happened. The fraction slash, the foot mark from the US quote key, and the French comma are read too.
+- `Shift` holds the direction shown toward whatever the cursor has snapped to (a point, edge, guide, or tangent) instead of jumping to the nearest axis. Rectangle, Circle, Polygon, and Arc hold it too, and Rotate and Protractor hold the angle.
 - Importing a glTF or GLB file keeps its colors. They came in much darker than the file said, including from a GLB Hew had exported itself. A model already saved with the darker colors keeps them; import the file again to get the right ones.
 - A Save pressed while a file was still loading, or just as its name appeared, no longer writes the new document over the file that was open before it. The same holds for `hew.doc.save` with no path sent right after an open. Affects 1.5.2 and earlier.
 - A file with a very large face no longer freezes the window for over a minute on Open. A face with a 100,000-point outline and a 100,000-point hole opens in seconds. Faces with thousands of holes open faster too.

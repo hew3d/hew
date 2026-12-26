@@ -175,6 +175,7 @@ import { getCopiesLinked } from '../settings/editing'
 import { parseLinkedResult, type LinkedWrapRef } from '../viewport/linkedWraps'
 import { DashedLink } from './dashedLink'
 import { parallelAngle, type ReferenceEdge, type ReferenceEdgeGesture } from './referenceEdge'
+import { isFreeSnap } from './shiftHold'
 
 /** A rotation or copy landed on `nodes`, and on `guides` when guides were
  *  carried (the rotated ones, or their copies); both become the selection. */
@@ -209,6 +210,9 @@ type Stage =
        * point projected into the rotation plane. */
       refPoint: Vec3
       previewMesh: THREE.Object3D | null
+      /** The cursor of the last move was on a snap, not free: a Shift press
+       * holds the angle there. */
+      onPoint?: boolean
       /** Last computed delta (radians, snapped) — held steady when the cursor
        * ray is parallel to the rotation plane. */
       lastDelta: number
@@ -326,14 +330,41 @@ export class RotateTool implements Tool {
   /** The reference edge caught during this rotation (`referenceEdge.ts`):
    *  the sweep snaps where the turned arm runs parallel to it. */
   private refEdge: ReferenceEdge | null = null
-  /** The parallel angle Shift is holding, or null. */
+  /** The sweep angle Shift is holding, or null. */
   private heldAngle: number | null = null
+  /** Whether `lockedNormal` was set by Shift rather than an arrow. */
+  private shiftLocked = false
+  /** Shift is down: only its first keydown may latch an angle, not the
+   *  autorepeats of a press that toggled the axis lock. */
+  private shiftDown = false
 
-  /** Shift pressed over the reference edge's parallel angle holds it until
-   *  released (`onKey` leaves the axis lock alone for that press). */
+  typedEntry(): string {
+    return this.typed
+  }
+
+  shiftLockEngaged(): boolean {
+    return this.stage.kind === 'ref' && (this.heldAngle !== null || (this.shiftLocked && this.lockedNormal !== null) || this._releasedByShift())
+  }
+
+  /** Whether the Shift press now down released a lock, which typing under it
+   *  puts back (`_relockForTypedKey`). */
+  private _releasedByShift(): boolean {
+    return this.shiftDown && this.lockedNormal === null && this.lockBeforeShift != null
+  }
+
+  /** Shift pressed over the reference edge's parallel angle, or with the
+   *  cursor on a snap, holds the angle shown until released (`onKey` leaves
+   *  the axis lock alone for that press). */
   setShiftHeld(held: boolean): void {
+    const pressed = held && !this.shiftDown
+    this.shiftDown = held
     if (!held) this.heldAngle = null
-    else if (this.stage.kind === 'ref' && this.stage.parallel === true) this.heldAngle ??= this.stage.lastDelta
+    else if (pressed && this._showsAngle()) this.heldAngle ??= (this.stage as { lastDelta: number }).lastDelta
+  }
+
+  /** Whether the sweep shows an angle of its own for Shift to hold. */
+  private _showsAngle(): boolean {
+    return this.stage.kind === 'ref' && (this.stage.parallel === true || this.stage.onPoint === true)
   }
 
   /** A rotation under way can catch a reference edge; it snaps the angle
@@ -774,6 +805,7 @@ export class RotateTool implements Tool {
       const delta = parallel ?? snapAngleDeg(raw, SNAP_DEG)
       this.stage.lastDelta = delta
       this.stage.parallel = parallel !== null
+      this.stage.onPoint = snap !== null && !isFreeSnap(snap.kind)
 
       if (previewMesh !== null) this._applyPreviewRotation(previewMesh, pivot, axis, delta)
       this._refreshDisk()
@@ -975,12 +1007,13 @@ export class RotateTool implements Tool {
     // not hold, matching Slice/Protractor). Guard autorepeat so a held Shift
     // doesn't flicker the lock on and off.
     if (ev.key === 'Shift') {
-      if (this.stage.kind === 'ref' && (this.heldAngle !== null || this.stage.parallel === true)) return
+      if (this.heldAngle !== null || this._showsAngle()) return
       if (!ev.repeat) {
         this.lockBeforeShift = this.lockedNormal
         this.lockedNormal = this.lockedNormal === null
           ? (normalize3(this._effectiveAxis()) ?? WORLD_UP)
           : null
+        this.shiftLocked = this.lockedNormal !== null
         this._afterAxisChange()
       }
       return
@@ -993,6 +1026,8 @@ export class RotateTool implements Tool {
       ev.preventDefault()
       const idx = arrowToAxis(ev.key) // → 0/X, ← 1/Y, ↑ 2/Z, ↓ null
       this.lockedNormal = idx === null ? null : this.axisDir(idx)
+      this.shiftLocked = false
+      this.heldAngle = null // measured about the old axis
       this.lockBeforeShift = undefined // an arrow's lock is deliberate
       this._afterAxisChange()
       return
@@ -1066,6 +1101,7 @@ export class RotateTool implements Tool {
     }
 
     if (isEntryKey(this.typed, ev.key, isNumericInputKey)) {
+      this._relockForTypedKey(ev)
       this.typed = typeInto(this.typed, ev.key, editNumericBuffer)
       this._reportTyped()
     }
@@ -1078,6 +1114,14 @@ export class RotateTool implements Tool {
     this.lockedNormal = this.lockBeforeShift
     this.lockBeforeShift = undefined
     this._afterAxisChange()
+  }
+
+  /** Mid-sweep, a Shift press that released a lock and then typed was for
+   *  the entry: the lock goes back. A lock it set stays. */
+  private _relockForTypedKey(ev: KeyboardEvent): void {
+    if (!ev.shiftKey || ev.key.length !== 1 || this.lockedNormal !== null || this.lockBeforeShift == null) return
+    this._undoShiftForTypedKey(ev)
+    this.shiftLocked = true
   }
 
   cancel(): void {
@@ -1848,6 +1892,7 @@ export class RotateTool implements Tool {
 
   private _resetToIdle(): void {
     this.heldAngle = null
+    this.shiftDown = false
     this.retype.close()
     this.endedArray.reset()
     this.endedAsArray = false

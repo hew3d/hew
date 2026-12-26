@@ -114,7 +114,7 @@ import { PlanePin } from './planePin'
 import { heldFaceStands, heldPlaneStands, onlyFaceGone, withoutStaleSketch } from './gestureAnchor'
 import { isCoarsePointer } from '../platform'
 import type { ReferenceEdge, ReferenceEdgeGesture } from './referenceEdge'
-import { ShiftHold } from './shiftHold'
+import { ShiftHold, offAxis } from './shiftHold'
 
 export type OnLineCommit = (sketchHandle: bigint) => void
 export type OnFaceImprint = (objectId: bigint) => void
@@ -533,7 +533,7 @@ export class LineTool implements Tool {
   /** Re-judge the end-on state for a pointer event: blocked only while a
    *  lock holds the resolved `cursor` on the segment's start `from`. */
   private _judgeEndOn(snap: Snap | null, ray: Ray, from: V3, cursor: V3): boolean {
-    const held = this.lockAxis !== null && segmentLength(cursor, from) <= DEGENERATE_SEGMENT_EPS
+    const held = this._locked() && segmentLength(cursor, from) <= DEGENERATE_SEGMENT_EPS
     return this.endOn.judge(held, snap, from, ray)
   }
 
@@ -1400,7 +1400,7 @@ export class LineTool implements Tool {
     this.lastSnap = this._namedForHold(effectiveSnap)
     this._lastPlaneCursor = cursor
     this._clearPreview()
-    this.shiftHold.observe(anchor, this.lastSnap)
+    this.shiftHold.observe(anchor, cursor, this.lastSnap)
     this._drawRubberBandSegment(anchor, cursor, this._previewStyle(effectiveSnap, false))
     if (this._judgeEndOn(snap, ray, anchor, cursor)) this.endOn.show(this.preview, anchor)
     this._reportMeasurement(anchor, cursor)
@@ -1430,7 +1430,7 @@ export class LineTool implements Tool {
     this.lastSnap = this._faceReferenceSnap ?? (this.lockDir !== null ? shown : null)
     const { points } = this.faceStage
     const last = points[points.length - 1]
-    this.shiftHold.observe(last, shown)
+    this.shiftHold.observe(last, cursor, shown)
     this._clearPreview()
     this._drawRubberBandSegment(last, cursor, this._previewStyle(shown, !faceDrawsDetached(this.wasmScene, this.faceStage.object)))
     if (this._judgeEndOn(snap, ray, last, cursor)) this.endOn.show(this.preview, last)
@@ -1587,6 +1587,7 @@ export class LineTool implements Tool {
     this._planeTracker.clearCandidate()
     // After a dragged line every press starts a new one.
     this._dropDragDone()
+    if (!this.capturingInput()) this.shiftHold.reset()
     this._lastRayDir = ray.direction
     this._lastPointerRay = ray
     this._closedByClick = false
@@ -1856,6 +1857,14 @@ export class LineTool implements Tool {
     this._lastFaceCursor = null
   }
 
+  typedEntry(): string {
+    return this.typed
+  }
+
+  shiftLockEngaged(): boolean {
+    return this.capturingInput() && this.shiftAxisLock
+  }
+
   /**
    * Shift-held axis lock (mirrors MoveTool's behavior): pressing Shift
    * while a chain is anchored and the live rubber-band direction has a
@@ -1882,8 +1891,9 @@ export class LineTool implements Tool {
       if (this._locked()) return
       const anchor = this._currentAnchor()
       const shown = anchor === null ? null : this.shiftHold.shownFrom(anchor)
-      if (shown !== null) {
-        this.lockDir = shown.dir
+      const slant = shown === null ? null : offAxis(shown.dir, getDrawingAxes(this.wasmScene))
+      if (shown !== null && slant !== null) {
+        this.lockDir = slant
         this.lockDirKind = shown.kind
       } else {
         const axis = this._dominantAxis()
@@ -1907,7 +1917,9 @@ export class LineTool implements Tool {
   /** The engine calls a point on any locked line "on axis"; on a held
    *  direction that is no axis, the cue says what showed the direction. */
   private _namedForHold(snap: Snap | null): Snap | null {
-    return this.lockDir !== null && snap?.kind === 'on-axis' ? { ...snap, kind: this.lockDirKind } : snap
+    if (this.lockDir === null || snap?.kind !== 'on-axis') return snap
+    const reference = this.lockDirKind === 'parallel' || this.lockDirKind === 'perpendicular'
+    return { ...snap, kind: reference ? this.lockDirKind : 'plane' }
   }
 
   /** The locked direction, or null. */

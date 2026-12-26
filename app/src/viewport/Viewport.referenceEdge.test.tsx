@@ -195,3 +195,48 @@ describe('the reference edge in the viewport', () => {
     expect(m.caught()).toBe(false)
   })
 })
+
+/** A keydown on the window, as the browser sends it. */
+function press(key: string, code: string, shiftKey: boolean): void {
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, code, shiftKey, bubbles: true, cancelable: true }))
+  })
+}
+
+describe('a typed value while Shift holds a direction', () => {
+  function typed(shift: boolean, keys: Array<[string, string]>): number[][] {
+    const m = mount('Line')
+    start(m)
+    pointer(m, 'pointermove', project(2.5, 0.5, 0), 0)
+    const added = vi.spyOn(Scene.prototype, 'draft_add_segment')
+    if (shift) press('Shift', 'ShiftLeft', true)
+    for (const [key, code] of keys) press(key, code, shift)
+    press('Enter', 'Enter', shift)
+    const out = added.mock.calls.map((c) => c.slice(1) as number[])
+    added.mockRestore()
+    return out
+  }
+  const length = (s: number[]) => Math.hypot(s[3] - s[0], s[4] - s[1], s[5] - s[2])
+
+  it('digits, the decimal point and a comma layout arrive by their keys', () => {
+    // US Shift+1, Shift+period, Shift+5.
+    const [seg] = typed(true, [['!', 'Digit1'], ['>', 'Period'], ['%', 'Digit5']])
+    expect(length(seg)).toBeCloseTo(1.5, 9)
+  })
+
+  it('the keypad enters its digit', () => {
+    const [seg] = typed(true, [['2', 'Numpad2']])
+    expect(length(seg)).toBeCloseTo(2, 9)
+  })
+
+  it('with no lock a shifted character stays as typed', () => {
+    const m = mount('Line')
+    start(m)
+    pointer(m, 'pointermove', project(2.5, 0.5, 0), 0)
+    const added = vi.spyOn(Scene.prototype, 'draft_add_segment')
+    press('@', 'Digit2', true)
+    press('Enter', 'Enter', false)
+    expect(added).not.toHaveBeenCalled()
+    added.mockRestore()
+  })
+})

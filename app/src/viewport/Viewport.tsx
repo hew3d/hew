@@ -165,6 +165,7 @@ import { rayPlaneIntersect, subV3, addV3, perpComponentV3, type V3 } from './geo
 import { readAnnotation, commitAnnotationText, initialEditorText, type AnnotationSnapshot } from './annotationEdit'
 import { collectLeafIds, isDraftKind, nodeEq, nodeKey, nodeRefFromJs, placementLabel, resolveLabel, selKey, structuralSelection, treeIndexOf, type NodeRef, type SelItem, type SelectMode } from '../panels/treeModel'
 import { selectModeFor, isModifiedSelectPress } from './selectModifiers'
+import { keyForLockedGesture } from './shiftEntryKey'
 import { deleteStepLabel } from './deleteLabel'
 import { baseBindingFor, desiredDragState, switchDragTo, orbitDragState, setPreciseOrbit, forceBaseAfterPress, type SwitchableDrag } from './orbitDragSwitch'
 import { MarqueeProjector, WINDOW_COVERAGE_MIN, boundsCoverage, emptyScreenBounds, normalizedRect, type MarqueeMode, type MarqueeRect, type ScreenBounds } from './marquee'
@@ -12791,12 +12792,13 @@ export default function Viewport({
       const fieldOrDialogOwnsKeys = keyboardBelongsToFieldOrDialog(ev.target)
       if (!isMod && ev.key !== 'Escape' && !fieldOrDialogOwnsKeys) {
         const activeTool = toolController.activeTool
+        const toolEv = keyForLockedGesture(ev, activeTool)
         const captures = 'capturesKey' in activeTool
-          ? (activeTool as { capturesKey(key: string): boolean }).capturesKey(ev.key)
+          ? (activeTool as { capturesKey(key: string): boolean }).capturesKey(toolEv.key)
           : 'capturingInput' in activeTool &&
             (activeTool as { capturingInput(): boolean }).capturingInput()
         if (captures) {
-          activeTool.onKey(ev)
+          activeTool.onKey(toolEv)
           ev.preventDefault()
           scheduleRender()
 

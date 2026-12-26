@@ -210,6 +210,7 @@ import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { displayedLength, isFreePick } from './displayedValue'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { planeFromSketch, axisDrawPlane, isPointOnDrawPlane, SketchPickCache, GROUND_PLANE_EPS, type DrawPlane } from './drawPlane'
+import { ShiftHold, offAxis } from './shiftHold'
 import { getDrawingAxes } from './drawingAxes'
 import type { V3 } from '../viewport/geoHelpers'
 import { crossV3, normalizeV3, dotV3, subV3 } from '../viewport/geoHelpers'
@@ -569,6 +570,14 @@ export class TapeMeasureTool implements Tool {
     this.createGuides = !held
   }
 
+  typedEntry(): string {
+    return this.typed
+  }
+
+  shiftLockEngaged(): boolean {
+    return (this.stage.kind === 'parallel' || this.stage.kind === 'measure') && this._shiftAxisLock
+  }
+
   /**
    * Shift held/released (WP-7 item 2 — mirrors `MoveTool.setShiftHeld`'s
    * toggle/release convention, with an added LATCH-PENDING retry this file's
@@ -598,7 +607,7 @@ export class TapeMeasureTool implements Tool {
     if (this.stage.kind !== 'parallel' && this.stage.kind !== 'measure') return
 
     if (held) {
-      const cur = this.stage.kind === 'parallel' ? this.offsetLock : this.lockAxis
+      const cur = this.stage.kind === 'parallel' ? this.offsetLock ?? this.offsetHold : this._measureLock()
       if (cur !== null) return
       if (!this._tryShiftLatch()) {
         this._shiftLatchPending = true
@@ -610,8 +619,10 @@ export class TapeMeasureTool implements Tool {
     if (this._shiftAxisLock) {
       if (this.stage.kind === 'parallel') {
         this.offsetLock = null
+        this.offsetHold = null
       } else {
         this.lockAxis = null
+        this.lockDir = null
       }
       this._shiftAxisLock = false
       this._offsetAxisRejectedHint = null
@@ -625,7 +636,7 @@ export class TapeMeasureTool implements Tool {
   /** The end-on lock's blocked state while measuring under a lock: the
    *  reason, else null (`viewport/lockEndOn.ts`). */
   blockedReason(): string | null {
-    return this.stage.kind === 'measure' && this.lockAxis !== null ? this.endOn.reason() : null
+    return this.stage.kind === 'measure' && this._measureLock() !== null ? this.endOn.reason() : null
   }
 
   /** The cursor hint: the blocked reason while it holds (see Tool.hoverHint). */
@@ -642,7 +653,7 @@ export class TapeMeasureTool implements Tool {
   /** Judge the end-on blocked state for this pointer event and show or hide
    *  its X at the first point. True while blocked. */
   private _judgeEndOn(snap: Snap | null, ray: Ray): boolean {
-    if (this.stage.kind !== 'measure' || this.lockAxis === null) {
+    if (this.stage.kind !== 'measure' || this._measureLock() === null) {
       this.endOn.clear(this.preview)
       return false
     }
@@ -802,6 +813,22 @@ export class TapeMeasureTool implements Tool {
    *  `offsetLock` — reset to null by `_resetToIdle()`, never survives past
    *  it. */
   private lockAxis: 0 | 1 | 2 | null = null
+  /** The offset plane Shift is holding when the offset shown runs along no
+   *  axis, or null. */
+  private offsetHold: { origin: V3; normal: V3; u: V3 } | null = null
+
+  /** A direction held by Shift that is no drawing axis (`shiftHold.ts`),
+   *  `measure` stage only. Never set with `lockAxis`. */
+  private lockDir: V3 | null = null
+  /** The direction the measurement shows, for a Shift press. */
+  private readonly shiftHold = new ShiftHold()
+
+  /** The direction the measurement is locked to, or null. */
+  private _measureLock(): V3 | null {
+    if (this.lockAxis === null) return this.lockDir
+    const frame = getDrawingAxes(this.wasmScene)
+    return [frame.x, frame.y, frame.z][this.lockAxis]
+  }
 
   /** See `Tool.snapProjected`. Set by `_measureTarget` in the `measure`
    *  stage (WP-5, a snap's position replaced by a plane projection), and by
@@ -1143,6 +1170,7 @@ export class TapeMeasureTool implements Tool {
         // (`viewport/lockEndOn.ts`).
         return { anchor: this.stage.p0, lockAxis: this.lockAxis }
       }
+      if (this.lockDir !== null) return { anchor: this.stage.p0, lockDirection: this.lockDir }
       const constraint: SnapConstraint = { anchor: this.stage.p0 }
       if (this._gesturePlane !== null) {
         constraint.constraintPlane = { point: this._gesturePlane.origin, normal: this._gesturePlane.normal }
@@ -1214,7 +1242,8 @@ export class TapeMeasureTool implements Tool {
 
     if (this.stage.kind === 'measure') {
       this.stage.p1 = this._measurePoint(snap, ray)
-      this.stage.onGeometry = snapOnGeometry(snap, this.lockAxis !== null ? this.stage.p0 : undefined)
+      this.shiftHold.observe(this.stage.p0, this.stage.p1, snap)
+      this.stage.onGeometry = snapOnGeometry(snap, this._measureLock() !== null ? this.stage.p0 : undefined)
       this.stage.p1Attribution = attributionOf(snap)
       this._updatePreviewLine()
       this._reportDistanceOrTyped(this.stage.p0, this.stage.p1)
@@ -1250,6 +1279,7 @@ export class TapeMeasureTool implements Tool {
       this._clearEnded()
       this.typed = ''
       this._lastCommitted = null
+      this.shiftHold.reset()
 
       // Freeze the gesture's plane (design §6 bullet 2), BEFORE branching
       // into parallel/measure mode, so it constrains snapping for either.
@@ -1274,6 +1304,7 @@ export class TapeMeasureTool implements Tool {
         // derivation itself degenerates. `offsetLock` always starts clear at
         // the top of a new gesture.
         this.offsetLock = null
+        this.offsetHold = null
         this._offsetAxisRejectedHint = null
         this._parallelCursorFree = false
         this.stage = {
@@ -1298,6 +1329,7 @@ export class TapeMeasureTool implements Tool {
       const p0OnGeometry = snapOnGeometry(snap)
       const p0Attribution = attributionOf(snap)
       this.lockAxis = null
+      this.lockDir = null
       this._snapProjected = false
       this.stage = {
         kind: 'measure', p0, p0OnGeometry, p0Attribution,
@@ -1333,7 +1365,7 @@ export class TapeMeasureTool implements Tool {
       // A click on the first point itself under a held lock (the kernel
       // answers the anchor when the ray is over it) is a zero-length
       // measurement: ignored, with no guide, no history entry and no toast.
-      if (this.lockAxis !== null && isLockLinePoint(snap, this.stage.p0)) {
+      if (this._measureLock() !== null && isLockLinePoint(snap, this.stage.p0)) {
         const { p0: from } = this.stage
         if (snap.x === from[0] && snap.y === from[1] && snap.z === from[2]) return
       }
@@ -1345,7 +1377,7 @@ export class TapeMeasureTool implements Tool {
       // click always commits to exactly the point the preview was showing.
       const { p0, p0OnGeometry, p0Attribution } = this.stage
       let p1 = this._measurePoint(snap, ray)
-      const p1OnGeometry = snapOnGeometry(snap, this.lockAxis !== null ? p0 : undefined)
+      const p1OnGeometry = snapOnGeometry(snap, this._measureLock() !== null ? p0 : undefined)
       // A free-space endpoint (where a guide is dropped) lands at the
       // DISPLAYED distance along p0 -> p1, exactly as a typed distance does
       // (`_commitFromTyped`). A point on real geometry is a measurement of
@@ -1495,6 +1527,7 @@ export class TapeMeasureTool implements Tool {
       if (requested === null) {
         // ArrowDown → clear, same as MoveTool.
         this.offsetLock = null
+        this.offsetHold = null
         this._offsetAxisRejectedHint = null
         // WP-7 item 2: an explicit arrow always supersedes/clears Shift
         // provenance — this is a real lock change, not the rejection no-op
@@ -1524,6 +1557,7 @@ export class TapeMeasureTool implements Tool {
       }
 
       this.offsetLock = this.offsetLock === requested ? null : requested
+      this.offsetHold = null
       this._offsetAxisRejectedHint = null
       // WP-7 item 2: see the ArrowDown branch's comment above.
       this._shiftAxisLock = false
@@ -1542,6 +1576,7 @@ export class TapeMeasureTool implements Tool {
     ) {
       const requested = arrowToAxis(ev.key)
       this.lockAxis = requested === null || requested === this.lockAxis ? null : requested
+      this.lockDir = null
       // The next pointer event judges the new lock.
       this.endOn.clear(this.preview)
       // WP-7 item 2: an explicit arrow always supersedes/clears Shift
@@ -1637,6 +1672,7 @@ export class TapeMeasureTool implements Tool {
     this._lastCommitted = null
     this._gesturePlane = null
     this.lockAxis = null
+    this.lockDir = null
     this._snapProjected = false
     this.stage = {
       kind: 'measure',
@@ -1859,6 +1895,7 @@ export class TapeMeasureTool implements Tool {
     faceAnchor: OffsetFaceAnchor | null,
     ray: Ray,
   ): { origin: V3; normal: V3; u: V3 } | null {
+    if (this.offsetHold !== null) return this.offsetHold
     if (this.offsetLock !== null) {
       const frame = getDrawingAxes(this.wasmScene)
       const a = [frame.x, frame.y, frame.z][this.offsetLock]
@@ -2075,6 +2112,17 @@ export class TapeMeasureTool implements Tool {
       if (uEff === null) return false
 
       const frame = getDrawingAxes(this.wasmScene)
+      // On a snap, an offset that runs along no axis is held as it is.
+      const slant = this._parallelCursorFree ? null : offAxis(uEff, frame)
+      const normal = slant === null ? null : normalizeV3(crossV3(edgeDir, slant))
+      if (slant !== null && normal !== null) {
+        this.offsetHold = { origin: edgePoint, normal, u: slant }
+        this._shiftAxisLock = true
+        this._shiftLatchPending = false
+        this._offsetAxisRejectedHint = null
+        this._updateParallelOrigin(this.stage.lastCursor)
+        return true
+      }
       const viable = viableOffsetAxes(edgeDir, frame)
       const axes: readonly V3[] = [frame.x, frame.y, frame.z]
       let best: 0 | 1 | 2 | null = null
@@ -2104,6 +2152,13 @@ export class TapeMeasureTool implements Tool {
     if (this.stage.kind === 'measure') {
       const rel = subV3(this.stage.p1, this.stage.p0)
       const frame = getDrawingAxes(this.wasmScene)
+      const slant = offAxis(this.shiftHold.shownFrom(this.stage.p0)?.dir ?? null, frame)
+      if (slant !== null) {
+        this.lockDir = slant
+        this._shiftAxisLock = true
+        this._shiftLatchPending = false
+        return true
+      }
       const axes: readonly V3[] = [frame.x, frame.y, frame.z]
       let best: 0 | 1 | 2 = 0
       let bestAbsDot = -1
@@ -2414,12 +2469,7 @@ export class TapeMeasureTool implements Tool {
         // which would silently commit along the wrong axis whenever a Y or Z
         // lock is held. With no lock, the existing [1,0,0] default is
         // unchanged.
-        if (this.lockAxis !== null) {
-          const frame = getDrawingAxes(this.wasmScene)
-          dir = [frame.x, frame.y, frame.z][this.lockAxis]
-        } else {
-          dir = getDrawingAxes(this.wasmScene).x
-        }
+        dir = this._measureLock() ?? getDrawingAxes(this.wasmScene).x
       } else {
         dir = [rel[0] / relLen, rel[1] / relLen, rel[2] / relLen]
       }
@@ -2619,9 +2669,11 @@ export class TapeMeasureTool implements Tool {
     // `idlePlaneLock`) — always cleared here, whether the gesture committed
     // or was aborted.
     this.offsetLock = null
+    this.offsetHold = null
     this._offsetAxisRejectedHint = null
     // Same scoping as `offsetLock`, for the `measure` stage's own lock (WP-5).
     this.lockAxis = null
+    this.lockDir = null
     // Scoped to ONE gesture too (WP-7 item 2) — a Shift latch/pending state
     // never survives past the gesture it applied to.
     this._shiftAxisLock = false
@@ -2663,7 +2715,7 @@ export class TapeMeasureTool implements Tool {
     // produced, so projecting it onto `_gesturePlane` here would reproduce
     // the same plane-vs-lock conflict that precedence change exists to
     // avoid (`_measurePoint` projects it onto the locked axis instead).
-    if (this.lockAxis !== null || this._gesturePlane === null || isPointOnDrawPlane(raw, this._gesturePlane)) {
+    if (this._measureLock() !== null || this._gesturePlane === null || isPointOnDrawPlane(raw, this._gesturePlane)) {
       this._snapProjected = false
       return raw
     }
@@ -2701,11 +2753,10 @@ export class TapeMeasureTool implements Tool {
    */
   private _measurePoint(snap: Snap, ray: Ray): [number, number, number] {
     const free = this._measureTarget(snap)
-    if (this.lockAxis === null || this.stage.kind !== 'measure') return free
+    const axis = this._measureLock()
+    if (axis === null || this.stage.kind !== 'measure') return free
 
     const { p0 } = this.stage
-    const frame = getDrawingAxes(this.wasmScene)
-    const axis = [frame.x, frame.y, frame.z][this.lockAxis]
     const t = snap.kind === 'ground' || snap.kind === 'plane'
       ? stationOnAxisFromRay(p0, axis, ray.origin, ray.direction)
       : dotV3(subV3(free, p0), axis)
@@ -2798,11 +2849,10 @@ export class TapeMeasureTool implements Tool {
       const pts = new Float32Array([p0[0], p0[1], p0[2], p1[0], p1[1], p1[2]])
       this.previewLine = this._makePreviewSegment(pts, color)
 
-      if (this.lockAxis !== null) {
+      const axis = this._measureLock()
+      if (axis !== null) {
         // The kernel no longer draws this (see this method's doc) — an
         // ADDITIONAL segment through p0, not a replacement for the one above.
-        const frame = getDrawingAxes(this.wasmScene)
-        const axis = [frame.x, frame.y, frame.z][this.lockAxis]
         const nx = axis[0] * AXIS_LEADER_HALF_LENGTH
         const ny = axis[1] * AXIS_LEADER_HALF_LENGTH
         const nz = axis[2] * AXIS_LEADER_HALF_LENGTH

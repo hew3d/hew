@@ -441,6 +441,15 @@ export interface Tool {
   snapConstraint?(ray?: Ray): SnapConstraint | null
 
   /**
+   * (optional) Whether Shift is holding this gesture to a direction, so that
+   * a shifted digit is read by its physical key (`viewport/shiftEntryKey.ts`).
+   */
+  shiftLockEngaged?(): boolean
+
+  /** (optional) The value typed so far, which says what a shifted mark can
+   *  mean (`viewport/shiftEntryKey.ts`). */
+  typedEntry?(): string
+  /**
    * (optional) The reference edge (`referenceEdge.ts`): non-null while a
    * gesture is under way that can snap parallel to an edge the cursor rests
    * on for a second. With an `anchor`, the Viewport offers the cursor the

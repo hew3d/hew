@@ -191,6 +191,28 @@ export class ProtractorTool implements Tool {
   }
 
   private stage: Stage = { kind: 'idle' }
+  /** The angle (radians) the readout showed last in a sweep. */
+  private sweepReadout = 0
+  /** Whether Shift is holding the sweep where it is. */
+  private held = false
+  private shiftDown = false
+
+  typedEntry(): string {
+    return this.typed
+  }
+
+  shiftLockEngaged(): boolean {
+    return this.stage.kind === 'sweeping' && this.held
+  }
+
+  /** Shift holds the angle the sweep shows until released. While idle it
+   *  toggles the plane lock instead (`onKey`). */
+  setShiftHeld(held: boolean): void {
+    const pressed = held && !this.shiftDown
+    this.shiftDown = held
+    if (!held) this.held = false
+    else if (pressed && this.stage.kind === 'sweeping') this.held = true
+  }
   private preview: THREE.Group
   private wasmScene: WasmScene
   private onGuideCreated: OnGuideCreated
@@ -412,6 +434,10 @@ export class ProtractorTool implements Tool {
     if (snap === null) return
 
     if (this.stage.kind === 'sweeping') {
+      if (this.held) {
+        this._reportAngleOrTyped(this.sweepReadout)
+        return
+      }
       const cursor: [number, number, number] = [snap.x, snap.y, snap.z]
       const rel: [number, number, number] = [
         cursor[0] - this.stage.apex[0],
@@ -449,6 +475,7 @@ export class ProtractorTool implements Tool {
       this.stage.quantize = match === null && isFreePick(snap, this.stage.apex)
       this.stage.sweptDir = sweptDir
       this._updatePreviewLine(this.stage.apex, sweptDir, previewColor)
+      this.sweepReadout = reportedAngle
       this._reportAngleOrTyped(reportedAngle)
       return
     }
@@ -500,6 +527,7 @@ export class ProtractorTool implements Tool {
         quantize: false,
         sweptDir: baselineDir,
       }
+      this.sweepReadout = 0
       return
     }
 
@@ -765,6 +793,8 @@ export class ProtractorTool implements Tool {
    */
   private _resetToIdle(): void {
     this.stage = { kind: 'idle' }
+    this.held = false
+    this.shiftDown = false
     this.typed = ''
     this._endedText = ''
     this._clearPreviewLine()

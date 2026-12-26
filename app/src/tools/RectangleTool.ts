@@ -505,7 +505,7 @@ export class RectangleTool implements Tool {
       projected: this._snapProjected,
     })
     if (out.reference) this._snapProjected = false
-    const held = this.shiftHold.resolve(anchor, out.point, out.snap)
+    const held = this.shiftHold.resolve(anchor, out.point, out.snap, (d) => !rectangleEdgeUnusable(d, plane.normal))
     if (held.held) this._snapProjected = false
     return { point: held.point, snap: held.snap }
   }
@@ -795,6 +795,14 @@ export class RectangleTool implements Tool {
     this._idleInferred = null
   }
 
+  typedEntry(): string {
+    return this.typed
+  }
+
+  shiftLockEngaged(): boolean {
+    return this.capturingInput() && this.shiftHold.engaged
+  }
+
   /**
    * Shift pressed/released while IDLE toggles the plane pin (planePin.ts;
    * GitHub issue 14 — "press Shift to lock the plane does nothing"): the
@@ -950,7 +958,10 @@ export class RectangleTool implements Tool {
     // Any pointer action ends the retype window — the next rectangle has
     // begun, and typed dimensions now belong to it.
     this.disarmRetype()
-    if (this.planeStage.kind === 'idle' && this.faceStage.kind === 'idle') this._gestureView = this._view
+    if (this.planeStage.kind === 'idle' && this.faceStage.kind === 'idle') {
+      this._gestureView = this._view
+      this.shiftHold.reset()
+    }
     if (this._currentMode(ray, snap) === 'face') {
       this._onPointerDownFace(snap, ray)
     } else {
@@ -1197,6 +1208,7 @@ export class RectangleTool implements Tool {
         const next = nextGestureLockPlane(null, ev.key, anchor, natural, getDrawingAxes(this.wasmScene), this._editContext)
         if (next.lock === null) return // Down with no lock: nothing to release
         this.idlePlaneLock = next.lock
+        this.shiftHold.replane(next.plane.normal, (d) => !rectangleEdgeUnusable(d, next.plane.normal))
         // A lock displaces a Shift pin mid-gesture too (the idle rule), so
         // after the commit or an Escape only one plane choice is left.
         if (next.lock !== null) this.pin.clear()
@@ -1214,6 +1226,7 @@ export class RectangleTool implements Tool {
           this.idlePlaneLock, ev.key, anchor, natural, getDrawingAxes(this.wasmScene), this._editContext,
         )
         this.idlePlaneLock = next.lock
+        this.shiftHold.replane(next.plane.normal, (d) => !rectangleEdgeUnusable(d, next.plane.normal))
         // A lock displaces a Shift pin mid-gesture too (the idle rule), so
         // after the commit or an Escape only one plane choice is left.
         if (next.lock !== null) this.pin.clear()
@@ -1786,8 +1799,8 @@ export class RectangleTool implements Tool {
       projected: at.projected,
       frame: () => drawingFrame(this.wasmScene),
     })
-    const held = this.shiftHold.resolve(this.faceStage.anchor, hit?.point ?? at.point, hit?.snap ?? null)
-    this._faceReferenceSnap = held.snap
+    const held = this.shiftHold.resolve(this.faceStage.anchor, hit?.point ?? at.point, hit?.snap ?? snap, (d) => !rectangleEdgeUnusable(d, normal))
+    this._faceReferenceSnap = held.held ? held.snap : hit?.snap ?? null
     this.lastSnap = this._faceReferenceSnap
     if (hit === null && !held.held) return at.point
     this._snapProjected = false

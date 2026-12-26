@@ -56,8 +56,15 @@ export function isFreePick(
   anchor?: readonly [number, number, number],
 ): boolean {
   if (snap === null || snap === undefined) return false
+  // Dropped onto a line from a real point: the length is that point's.
+  if (snap.projectedFrom !== undefined) return false
   if (FREE_KINDS.has(snap.kind)) return true
-  if (snap.kind !== 'on-axis' || snap.projectedFrom !== undefined) return false
+  return snap.kind === 'on-axis' && axisThrough(snap, anchor)
+}
+
+/** Whether the line an axis pick names runs through `anchor` (true where the
+ *  snap or the caller names no line). */
+export function axisThrough(snap: Snap, anchor?: readonly [number, number, number]): boolean {
   const d = snap.direction
   if (anchor === undefined || d === undefined) return true
   const len = Math.hypot(d[0], d[1], d[2])

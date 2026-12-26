@@ -43,7 +43,7 @@ Move, Rotate, and Scale also take a drag: press on the first point (Move's base 
 
 **Exact distance:** after the base point, type a length (`1.5m`, `8"`) and press `Enter` — the selection moves exactly that far in the direction you were dragging (or along the locked axis).
 
-**Axis locking:** hold `Shift` to lock to the dominant axis of your drag, or press `→` for X, `←` for Y, `↑` for Z (`↓` clears). The preview line takes the axis color.
+**Axis locking:** hold `Shift` to lock to the dominant axis of your drag, or press `→` for X, `←` for Y, `↑` for Z (`↓` clears). The preview line takes the axis color. With the cursor snapped to something (a point, an edge, a guide), `Shift` holds the direction toward it instead, on an axis or not.
 
 **Parallel to an edge:** after the base point, rest the cursor on any edge for a second. It turns magenta and becomes the reference edge, and the status bar says so. Bring the cursor near the line through the base point along that edge and it snaps there; the chip reads "Parallel to Edge". Hold `Shift` there to lock the move to that line, and a typed distance runs along it. There is one reference edge at a time: rest on another edge for a second to replace it. It goes away when the move or copy ends. A real point or edge under the cursor still wins over the parallel line.
 

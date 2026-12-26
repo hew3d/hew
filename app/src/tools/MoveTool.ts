@@ -94,6 +94,7 @@ import { allFree, isDraftRef, planeOfCtx } from './planeUnits'
 import { worldFacePlane } from './faceDraw'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
+import { offAxis, shownDirection } from './shiftHold'
 import { getDrawingAxes } from './drawingAxes'
 import { LockEndOnCue } from '../viewport/lockEndOn'
 import { REFERENCE_EDGE_COLOR } from '../viewport/CueLayer'
@@ -336,7 +337,7 @@ export class MoveTool implements Tool {
   private refLockDir: [number, number, number] | null = null
   /** The reference edge's direction while the cursor rides its parallel
    *  line, for Shift to lock to. */
-  private parallelDir: [number, number, number] | null = null
+  private shownDir: [number, number, number] | null = null
   /** Durable copy toggle (tap Option on macOS, Ctrl elsewhere — see
    *  `toggleCopyMode`) — while true, commits duplicate. */
   private copyState: CopyState = 'off'
@@ -912,6 +913,14 @@ export class MoveTool implements Tool {
     this.onMeasurementCb('')
   }
 
+  typedEntry(): string {
+    return this.typed
+  }
+
+  shiftLockEngaged(): boolean {
+    return this.stage.kind === 'base' && this.shiftAxisLock
+  }
+
   /**
    * Shift-held axis lock: pressing Shift while the drag is already
    * moving along a dominant axis locks to it; releasing Shift clears that lock.
@@ -921,9 +930,9 @@ export class MoveTool implements Tool {
     if (this.stage.kind !== 'base') return
     if (held) {
       if (this.lockAxis !== null || this.refLockDir !== null) return
-      if (this.parallelDir !== null) {
-        // On a reference edge's parallel line: lock along the edge.
-        this.refLockDir = this.parallelDir
+      if (this.shownDir !== null) {
+        // Off the axes: lock along the direction shown.
+        this.refLockDir = this.shownDir
         this.shiftAxisLock = true
         this._updateGuideLine()
         this._reportMeasurement(this.stage.base, this.stage.dest)
@@ -988,7 +997,7 @@ export class MoveTool implements Tool {
     }
     if (snap === null) return
     const { base, previewMesh, vertex, stretch } = this.stage
-    this.parallelDir = snap.kind === 'parallel' && snap.direction !== undefined ? snap.direction : null
+    this.shownDir = offAxis(shownDirection(snap, base, [snap.x, snap.y, snap.z]), getDrawingAxes(this.wasmScene))
     if (this.endOn.judge(this._lockDir() !== null, snap, base, ray)) this.endOn.show(this.preview, base)
     else this.endOn.hide(this.preview)
 
@@ -1241,7 +1250,7 @@ export class MoveTool implements Tool {
       // An explicit arrow lock supersedes any Shift-held lock.
       this.shiftAxisLock = false
       this.refLockDir = null
-      this.parallelDir = null
+      this.shownDir = null
       // A changed lock is judged again at the next pointer event.
       this.endOn.clear(this.preview)
       this.heldReason = null
@@ -1414,7 +1423,7 @@ export class MoveTool implements Tool {
     this.lockAxis = null
     this.shiftAxisLock = false
     this.refLockDir = null
-    this.parallelDir = null
+    this.shownDir = null
     this.typed = ''
     this.arrayHot = null
     this.arrayTyped = ''

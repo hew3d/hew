@@ -65,7 +65,7 @@ Arrow keys also lock the guide or measurement's own direction while you're drawi
 
 - **Parallel guide:** `→`/`←`/`↑` locks the offset to red/green/blue (`↓` releases). An axis that runs along the source edge itself is refused, with a status-bar note explaining why.
 - **Plain measurement:** every axis is fair game, since there's no edge to run along.
-- **`Shift`** does the same job without committing to it. Held mid-gesture, it latches onto whichever axis the guide or measurement is *currently* running closest to, and lets go the moment you release it. An arrow-key lock, once set, survives a `Shift` tap the same way.
+- **`Shift`** does the same job without committing to it. Held mid-gesture, it holds the direction toward whatever the cursor has snapped to, or else latches onto whichever axis the guide or measurement is *currently* running closest to, and lets go the moment you release it. An arrow-key lock, once set, survives a `Shift` tap the same way.
 
 Whichever axis is active, the measurement preview colors to match it — and for a parallel guide, so does the connector line back to the source edge (the guide line itself stays neutral, since it always runs parallel to the edge rather than to the locked axis). The lock reads at a glance instead of off the numbers.
 
@@ -81,7 +81,7 @@ If a group or component is open for editing when you confirm that resize, it res
 
 The Protractor (Tools ▸ Protractor) measures an angle and drops an **angular guide line** through a point:
 
-1. Position the on-screen disk. It lies on the face under your cursor, or the ground plane. Hold `Shift` to lock the current plane, or press an arrow key to force the plane's axis (`→` X, `←` Y, `↑`/`↓` Z).
+1. Position the on-screen disk. It lies on the face under your cursor, or the ground plane. Hold `Shift` to lock the current plane, or press an arrow key to force the plane's axis (`→` X, `←` Y, `↑`/`↓` Z). During the sweep, holding `Shift` keeps the angle shown.
 2. Click the **apex** (where the angle's corner sits).
 3. Click along a **baseline** (the zero direction).
 4. Sweep to the angle (it snaps near the axes) and click, or type degrees and press `Enter`. A typed angle is taken exactly, with no snapping.

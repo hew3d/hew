@@ -69,9 +69,10 @@ function makeWasmScene(opts: {
   /** The picked face's RAW local-space normal, for `face_normal` — only
    *  consulted when `facePick` is set. */
   faceNormal?: [number, number, number]
+  tiltedPlane?: Float64Array
 } = {}) {
   const guidePoints: number[][] = []
-  const planes = new Map<bigint, Float64Array>([[TILTED_SKETCH, TILTED_PLANE]])
+  const planes = new Map<bigint, Float64Array>([[TILTED_SKETCH, opts.tiltedPlane ?? TILTED_PLANE]])
   const scene = {
     // World-identity drawing axes (tool-parity §4) — this suite pins the
     // legacy world-axis fast paths; see drawPlane.test.ts for moved-frame
@@ -1319,20 +1320,44 @@ describe('TapeMeasureTool — Shift-held axis lock, parallel stage (WP-7 item 2)
   })
 })
 
+describe('TapeMeasureTool — Shift on a point snap, parallel stage', () => {
+  it('holds an off-axis offset direction, until release', () => {
+    const slope = new Float64Array([0, 0, 0, 0, -0.6, 0.8])
+    const { scene } = makeWasmScene({ sketchPick: TILTED_SKETCH, tiltedPlane: slope })
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(
+      makeSnap({ x: 1, y: 0, z: 0, kind: 'on-edge', elementKind: 'edge', object: 7n, element: 3n }),
+      RAY,
+    )
+    tool.onPointerMove(makeSnap({ x: 1, y: 1.6, z: 1.2, kind: 'endpoint' }), RAY)
+    tool.setShiftHeld(true)
+    expect(offsetLockOf(tool)).toBeNull()
+    expect(shiftAxisLockOf(tool)).toBe(true)
+    tool.onPointerMove(makeSnap({ x: 1, y: 3, z: 0, kind: 'plane' }), RAY)
+    const origin = parallelStage(tool).origin
+    expect(origin[1] * 0.6 - origin[2] * 0.8).toBeCloseTo(0, 9)
+    tool.setShiftHeld(false)
+    expect(shiftAxisLockOf(tool)).toBe(false)
+  })
+})
+
 describe('TapeMeasureTool — Shift-held axis lock, measure stage (WP-7 item 2)', () => {
-  it('a Shift latch picks the dominant axis of p1-p0, and snapConstraint() sends that lock', () => {
+  it('a Shift latch on a point snap holds the line to it, and snapConstraint() sends that lock', () => {
     const { scene } = makeWasmScene()
     const { tool } = makeTool(scene)
 
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
-    tool.onPointerMove(makeSnap({ x: 1, y: 5, z: 2, kind: 'endpoint' }), RAY) // dominant axis: green/Y
+    tool.onPointerMove(makeSnap({ x: 1, y: 5, z: 2, kind: 'endpoint' }), RAY)
 
     tool.setShiftHeld(true)
-    expect(lockAxisOf(tool)).toBe(1)
+    expect(lockAxisOf(tool)).toBeNull()
     expect(shiftAxisLockOf(tool)).toBe(true)
-    // A Shift-latched lock is indistinguishable from an arrow-set one here:
-    // snapConstraint() sends the anchor and the lock either way.
-    expect(tool.snapConstraint(RAY)).toEqual({ anchor: [0, 0, 0], lockAxis: 1 })
+    const n = Math.hypot(1, 5, 2)
+    const lock = tool.snapConstraint(RAY)
+    expect(lock?.anchor).toEqual([0, 0, 0])
+    expect(lock?.lockDirection?.[0]).toBeCloseTo(1 / n, 12)
+    expect(lock?.lockDirection?.[1]).toBeCloseTo(5 / n, 12)
+    expect(lock?.lockDirection?.[2]).toBeCloseTo(2 / n, 12)
   })
 
   it('a degenerate p1 === p0 press sets pending, not an immediate latch', () => {
@@ -1366,7 +1391,7 @@ describe('TapeMeasureTool — Shift-held axis lock, measure stage (WP-7 item 2)'
     const { scene } = makeWasmScene()
     const { tool } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
-    tool.onPointerMove(makeSnap({ x: 1, y: 5, z: 0.3, kind: 'endpoint' }), RAY)
+    tool.onPointerMove(makeSnap({ x: 1, y: 5, z: 0.3, kind: 'plane' }), RAY)
     const before = measureStage(tool)
     const beforeP0 = before.p0
     const beforeP1 = before.p1
@@ -1385,7 +1410,7 @@ describe('TapeMeasureTool — Shift-held axis lock, measure stage (WP-7 item 2)'
     const { scene } = makeWasmScene()
     const { tool } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
-    tool.onPointerMove(makeSnap({ x: 1, y: 5, z: 0, kind: 'endpoint' }), RAY)
+    tool.onPointerMove(makeSnap({ x: 1, y: 5, z: 0, kind: 'plane' }), RAY)
 
     tool.setShiftHeld(true)
     expect(tool.statusHint()).toContain('Measurement locked to green')

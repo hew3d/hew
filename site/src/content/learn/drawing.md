@@ -38,7 +38,7 @@ Press on the first point, drag, and let go on the second instead, and you get a 
 
 Type a length right after a segment commits, before moving the cursor, and it resizes *that* segment instead, along the direction it was already drawn — the chain then continues from the new end point. Move the cursor first and a typed length goes back to drawing the next segment, as above (see "Typing exact values" below).
 
-**Axis locking:** hold `Shift` to lock the segment to whichever axis it's already leaning toward, or press an arrow key for an explicit lock: `→` locks to X (red), `←` to Y (green), `↑` to Z (blue). Press `↓` (or the same arrow again) to unlock. A lock covers one segment: when a click commits it the lock lets go, and the next segment takes its own arrow press (or `Shift`).
+**Axis locking:** hold `Shift` to lock the segment to whichever axis it's already leaning toward, or press an arrow key for an explicit lock: `→` locks to X (red), `←` to Y (green), `↑` to Z (blue). With the cursor snapped to something (a point, an edge, a guide, a tangent), `Shift` holds the direction toward it instead, on an axis or not. Press `↓` (or the same arrow again) to unlock. A lock covers one segment: when a click commits it the lock lets go, and the next segment takes its own arrow press (or `Shift`).
 
 **Axis inference:** you usually don't need the lock at all. Move roughly along an axis and the segment snaps onto it by itself, the rubber band turning that axis's color and the tooltip naming it. Move away and it lets go — it's a suggestion, not a commitment. A held lock draws a heavier line, so you can always tell which one you have. A point you snap to always wins over an inferred axis, and so does a construction guide you placed yourself.
 
