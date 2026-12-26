@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from './helpers/test'
 import { isProductionShape, WALL_SKIP } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, EXAMPLES_DIR, installPackage, logLines, observe } from './helpers/pluginRealm'
 import {

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { isMac } from './helpers/platform'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { answerFileInput } from './helpers/filePicker'
 
 /**
  * STL import E2E — the real pipeline in a real browser with the real WASM
@@ -271,6 +272,7 @@ for (const name of [
  * File System Access path (chromium has it) calls this; a `.stl` name routes to
  * the STL importer. Must be called from a test (page already `goto`'d once). */
 async function armFilePicker(page: Page, name: string, bytes: number[]): Promise<void> {
+  answerFileInput(page, name, bytes)
   await page.addInitScript(
     ([n, b]) => {
       const buf = new Uint8Array(b as number[])

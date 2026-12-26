@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { answerFileInput } from './helpers/filePicker'
 
 /**
  * View-only isolation ("Showing N objects · Show everything") — the real UI,
@@ -23,6 +24,7 @@ const fixture = (name: string): number[] =>
   Array.from(readFileSync(resolve(process.cwd(), `e2e/fixtures/stl/${name}`)))
 
 async function armFilePicker(page: Page, name: string, bytes: number[]): Promise<void> {
+  answerFileInput(page, name, bytes)
   await page.addInitScript(
     ([n, b]) => {
       const buf = new Uint8Array(b as number[])

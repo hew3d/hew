@@ -14,7 +14,7 @@
  *     planner: it splits every face it crosses, keeps its circle (one
  *     "Arc" curve unit of three runs), one undo step.
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/pointer'
 
 declare global {
   interface Window {

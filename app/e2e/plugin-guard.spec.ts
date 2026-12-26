@@ -4,7 +4,7 @@
  * drop, and pages that did nothing wrong. What it keeps out, route by route,
  * is in plugin-realm/guard.spec.ts and plugin-hostile.spec.ts.
  */
-import { expect, test, type Frame, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Page } from './helpers/test'
 import {
   askToOpenWindow,
   bootWithPlugins,

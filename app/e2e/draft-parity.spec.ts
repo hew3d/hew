@@ -9,7 +9,7 @@
  * the harness only builds the box, pins the camera and reads state back.
  * Each case boots a fresh page per surface, so cases are independent.
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/pointer'
 
 declare global {
   interface Window {

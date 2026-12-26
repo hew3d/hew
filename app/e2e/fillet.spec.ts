@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { test, expect, type Locator, type Page, type TestInfo } from './helpers/test'
 import { settleFrame } from './helpers/render'
 import { MULTI_CLICK_MS } from '../src/viewport/multiClick'
 import { requiresPreview } from './helpers/preview'
@@ -1478,8 +1478,10 @@ test('More Shapes falls back to one column with a reserved scrollbar and Tab rea
   await trigger.press('ArrowDown')
   const menu = card.getByRole('menu', { name: 'Additional edge profiles' })
   await expect(menu.getByRole('menuitemradio')).toHaveCount(7)
-  // Represent a platform that reserves scrollbar width instead of overlaying it.
-  await menu.evaluate(el => { (el as HTMLElement).style.scrollbarGutter = 'stable' })
+  // Represent a platform that reserves scrollbar width instead of overlaying
+  // it. A border, not `scrollbar-gutter`: overlay scrollbars reserve no gutter.
+  // Like a scrollbar, and unlike padding, a border is outside `clientWidth`.
+  await menu.evaluate(el => { (el as HTMLElement).style.borderRight = '15px solid transparent' })
   await expect.poll(() => card.locator('.fillet-profile-expansion').evaluate(el => el.getAnimations().length)).toBe(0)
   expect(await menu.locator('.fillet-profile-choices').first().evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1)
   expect(await menu.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)

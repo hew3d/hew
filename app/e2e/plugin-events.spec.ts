@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, examplePackage, installPackage, methodOf, observe, states, waitForState } from './helpers/pluginRealm'
 import { hooksOf, variantPackage } from './helpers/pluginStage'

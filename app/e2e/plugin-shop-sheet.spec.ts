@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
+import { expect, test, type BrowserContext, type Locator, type Page } from './helpers/test'
 import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, installPackage, observe } from './helpers/pluginRealm'
 import {

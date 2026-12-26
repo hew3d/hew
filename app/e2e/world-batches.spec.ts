@@ -77,7 +77,8 @@ async function difference(a: Page, b: Page, tolerance: number): Promise<number> 
 
 test('a model drawn in merged buffers looks like the same model drawn object by object', async ({ browser }) => {
   test.setTimeout(180_000)
-  const pages = await Promise.all([0, 1].map(async () => (await browser.newContext({ viewport: { width: 1000, height: 700 } })).newPage()))
+  // One device pixel per CSS pixel: PIXELS counts device pixels.
+  const pages = await Promise.all([0, 1].map(async () => (await browser.newContext({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 1 })).newPage()))
   const [merged, single] = pages
   const [ids, same] = [await open(merged, 1), await open(single, null)]
   expect(same).toEqual(ids)

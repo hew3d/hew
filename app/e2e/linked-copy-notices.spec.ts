@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { watchNotices } from './helpers/evidence'
+import { test, expect, type Page } from './helpers/test'
 
 /**
  * Linked-copy notices: a rename, a paint or a shape edit that lands on more
@@ -15,6 +16,10 @@ declare global {
 }
 
 type Vec3 = [number, number, number]
+
+// Has failed once in many runs with nothing to show why, and the retry that
+// Playwright traces by default passes. Keep the trace of the attempt that failed.
+test.use({ trace: 'retain-on-failure' })
 
 const KEY = 'hew.settings.linkedCopyNotices'
 const SWITCH = 'Tell me when a change reaches linked copies'
@@ -538,8 +543,9 @@ test.describe('shape notice', () => {
     await expect(toast(page, 'This also changed 3 copies, 3 of them a different size.')).toBeVisible()
   })
 
-  test('retyping_the_distance_keeps_the_notice_and_counts_once', async ({ page }) => {
+  test('retyping_the_distance_keeps_the_notice_and_counts_once', async ({ page }, testInfo) => {
     await fourCopies(page)
+    const notices = await watchNotices(page, testInfo)
     await scaleCopy(page, 3, [1.5, 1.5, 1.5])
     const before = await hash(page)
     await pushTop(page, top(1))
@@ -552,7 +558,8 @@ test.describe('shape notice', () => {
     }
     expect(await heightAt(page, top(1))).toBeCloseTo(2, 5)
     expect((await counts(page)).shape).toBe(1)
-    await action(page, SHAPED, 'Undo').click()
+    notices.note('clicking Undo')
+    await notices.guard(() => action(page, SHAPED, 'Undo').click({ timeout: 10_000 }))
     expect(await hash(page)).toBe(before)
   })
 

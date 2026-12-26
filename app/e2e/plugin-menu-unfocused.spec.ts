@@ -1,4 +1,4 @@
-import { expect, test, type Frame, type Page } from '@playwright/test'
+import { CLIPBOARD_ACCESS, expect, test, type Frame, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, drawBox, installPackage, objectCount, openSurface, surfacePackage, surfaceSelector, type SurfacePkg } from './helpers/pluginRealm'
 
@@ -13,7 +13,7 @@ import { bootWithPlugins, closeLibrary, drawBox, installPackage, objectCount, op
 
 requiresPreview('plugins')
 test.setTimeout(120_000)
-test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
+test.use(CLIPBOARD_ACCESS)
 
 const HEW_FIELD = 'input[placeholder^="Filter outliner"]'
 /** How long a key that should do nothing is given to do something. */

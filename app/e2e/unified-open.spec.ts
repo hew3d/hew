@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { answerFileInput } from './helpers/filePicker'
 
 /**
  * Unified Open dialog E2E — the real pipeline in a real browser with the
@@ -23,6 +24,7 @@ const fixture = (relPath: string): number[] =>
  * under the given name, then reload so the init script is live before the
  * app boots (mirrors stl-import.spec.ts's armFilePicker). */
 async function armFilePicker(page: Page, name: string, bytes: number[]): Promise<void> {
+  answerFileInput(page, name, bytes)
   await page.addInitScript(
     ([n, b]) => {
       const buf = new Uint8Array(b as number[])

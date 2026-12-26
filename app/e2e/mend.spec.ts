@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { answerFileInput } from './helpers/filePicker'
 
 /**
  * Model Health's Mend, end to end with the real UI and the real wasm
@@ -62,6 +63,7 @@ function warpedBottleStl(): number[] {
 
 /** A stub File System Access picker (the same arming as model-health.spec.ts). */
 async function armFilePicker(page: Page, name: string, bytes: number[]): Promise<void> {
+  answerFileInput(page, name, bytes)
   await page.addInitScript(
     ([n, b]) => {
       const buf = new Uint8Array(b as number[])

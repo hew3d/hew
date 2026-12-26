@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './helpers/test'
 import { storedZipOf as storedZip } from '../src/plugins/storedZip'
 import { openPlugins } from './helpers/pluginRealm'
 import { requiresPreview } from './helpers/preview'

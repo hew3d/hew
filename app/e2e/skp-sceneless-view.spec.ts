@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { offerSavePicker } from './helpers/filePicker'
 
 /**
  * A `.skp` with no scenes keeps its view on open: the active section plane
@@ -24,6 +25,7 @@ const SECTION_2026 = '../crates/skp-import/tests/fixtures/2026/section-plane.skp
 const BOX = 'e2e/fixtures/skp/box.skp'
 
 async function boot(page: Page): Promise<void> {
+  await offerSavePicker(page)
   await page.addInitScript(() => {
     const state = { openName: '', openBytes: [] as number[], written: [] as number[][] }
     window.__sv = state

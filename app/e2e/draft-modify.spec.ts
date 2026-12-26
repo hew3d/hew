@@ -10,7 +10,7 @@
  *  - Push/Pull the free part of a straddling rectangle (a new object) and its
  *    face part (the box grows), in either order.
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/pointer'
 
 declare global {
   interface Window {

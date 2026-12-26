@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Locator } from '@playwright/test'
+import { test, expect, type Page, type Locator } from './helpers/test'
 import { buildViewProjection, worldToPagePixel, type CameraParams } from './helpers/projectWorldToScreen'
 import {
   CATALOG_URL,

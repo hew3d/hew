@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { boot, bootWithPlugins, closeLibrary, installPackage, openPlugins, openPluginList, switchOn, type Pkg } from './helpers/pluginRealm'
 import { IndexWeb, LIST_URL, restart } from './helpers/pluginIndexFixture'

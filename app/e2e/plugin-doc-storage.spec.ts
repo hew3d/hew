@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, drawBox, examplePackage, installPackage, methodOf, observe, openPlugins, waitForState } from './helpers/pluginRealm'
 import { callIn, documentFiles, installFileStore, newViaMenu, openViaMenu, pluginDataExists, saveAsViaMenu } from './helpers/pluginStage'

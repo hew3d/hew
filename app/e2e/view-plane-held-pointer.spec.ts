@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/pointer'
 
 /**
  * The inferred drawing plane follows the camera and the idle keys under a
@@ -151,6 +151,9 @@ test('after a wheel zoom, a Shift pin and release redraw the patch for the zoome
 })
 
 test('an orbit coasting to rest under a still cursor ends with the patch for the camera where it stopped', async ({ page }) => {
+  // The coast is a count of drawn frames (about 80), and a software-rendered
+  // viewport draws ten to twenty a second.
+  test.slow()
   const canvas = await setup(page)
   const px = canvas.x + canvas.width * 0.6
   const py = canvas.y + canvas.height * 0.3
@@ -170,7 +173,7 @@ test('an orbit coasting to rest under a still cursor ends with the patch for the
   // the middle of the coast.
   let last = atRelease
   let still = 0
-  for (let i = 0; i < 80 && still < 4; i++) {
+  for (let i = 0; i < 400 && still < 4; i++) {
     await page.waitForTimeout(100)
     const now = await camera(page)
     const moved = Math.hypot(now.eye[0] - last.eye[0], now.eye[1] - last.eye[1], now.eye[2] - last.eye[2])

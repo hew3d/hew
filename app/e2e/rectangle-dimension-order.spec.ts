@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/pointer'
 import { inferenceChip } from './helpers/inferenceChip'
 
 /**

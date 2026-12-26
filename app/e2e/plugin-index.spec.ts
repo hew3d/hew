@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, closeLibrary, closeSettings, installPackage, logLines, observe, openInstalled, openPlugins, openPluginList, waitForState, type Pkg } from './helpers/pluginRealm'
 import { ledgerClasses, toastsSeen, watchToasts } from './helpers/partLabels'

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { answerFileInput, offerSavePicker } from './helpers/filePicker'
 
 /**
  * File ▸ Revert to Saved, end to end with the real kernel: open a file
@@ -18,6 +19,7 @@ declare global {
 const bytes = Array.from(readFileSync(resolve(process.cwd(), 'public/samples/wall-clock.hew')))
 
 async function armFilePicker(page: Page): Promise<void> {
+  await offerSavePicker(page)
   await page.addInitScript((b) => {
     const buf = new Uint8Array(b as number[])
     // @ts-expect-error test override of the File System Access API
@@ -79,8 +81,34 @@ test('Revert to Saved puts the saved file back, clean, with no undo or redo', as
   await expect(dialog).toHaveCount(0)
 })
 
+test('a browser with no file pickers opens a file with Revert to Saved greyed out', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as { showOpenFilePicker?: unknown; showSaveFilePicker?: unknown }
+    delete w.showOpenFilePicker
+    delete w.showSaveFilePicker
+  })
+  answerFileInput(page, 'wall-clock.hew', bytes)
+  await page.goto('/')
+  await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 20_000 })
+
+  const file = page.getByTestId('menu-bar').getByRole('button', { name: 'File' })
+  await file.click()
+  await page.getByText('Open…', { exact: true }).click()
+  await expect(page).toHaveTitle(/^wall-clock\.hew — Hew$/, { timeout: 15_000 })
+  await page.evaluate(() => window.__hew_test!.drawBox([40, 40, 0], [41, 41, 0], 1))
+  await expect(page).toHaveTitle(/^• wall-clock\.hew — Hew$/)
+
+  await file.click()
+  // A greyed row: the plain cursor, and a click that asks nothing.
+  const row = page.getByText('Revert to Saved', { exact: true })
+  await expect(row).toHaveCSS('cursor', 'default')
+  await row.click()
+  await expect(page.getByRole('dialog', { name: 'Revert to Saved?' })).toHaveCount(0)
+})
+
 test('reverting a SketchUp file keeps the camera and does not reopen the report', async ({ page }) => {
   const skp = Array.from(readFileSync(resolve(process.cwd(), 'e2e/fixtures/skp/2026/box.skp')))
+  await offerSavePicker(page)
   await page.addInitScript((b) => {
     const buf = new Uint8Array(b as number[])
     // @ts-expect-error test override of the File System Access API

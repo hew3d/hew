@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Frame, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import {
   askToOpenWindow,

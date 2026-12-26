@@ -1,10 +1,14 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/test'
 
 declare global {
   interface Window {
     __hew_test?: import('../src/test/harness').HewTestHarness
   }
 }
+
+// Has failed once in many runs with nothing to show why, and the retry that
+// Playwright traces by default passes. Keep the trace of the attempt that failed.
+test.use({ trace: 'retain-on-failure' })
 
 async function ready(page: Page) {
   await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, {

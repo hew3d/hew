@@ -518,7 +518,7 @@ jobs:
           path: app/playwright-report
           if-no-files-found: ignore
 
-  # The WebKit run of the E2E suite is not here: it is non-blocking and takes
+  # The WebKit run of the E2E suite is not here: it blocks nothing and takes
   # four runners for over an hour, so it runs nightly, in its own workflow
   # (.github/workflows/e2e-webkit.yml).
 

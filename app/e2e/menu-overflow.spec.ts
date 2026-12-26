@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './helpers/test'
 import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
 import { boot, bootWithPlugins, closeLibrary, installPackage, observe, waitForState } from './helpers/pluginRealm'
 import { PLUGIN_ID, PLUGIN_NAME, makeNamedParts, partLabelsPackage, toastsSeen, watchToasts } from './helpers/partLabels'

@@ -1,4 +1,4 @@
-import { expect, test, type Frame, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { isMac } from './helpers/platform'
 import { askToOpenWindow, bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePackage, surfaceSelector, type SurfacePkg } from './helpers/pluginRealm'

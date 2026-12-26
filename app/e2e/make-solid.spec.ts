@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { answerFileInput } from './helpers/filePicker'
 
 /**
  * The Make Solid wizard — the real UI, real wasm kernel, real file import.
@@ -25,6 +26,7 @@ const fixture = (rel: string): number[] => Array.from(readFileSync(resolve(proce
 
 /** The stub File System Access picker the other import specs use. */
 async function armFilePicker(page: Page, name: string, bytes: number[]): Promise<void> {
+  answerFileInput(page, name, bytes)
   await page.addInitScript(
     ([n, b]) => {
       const buf = new Uint8Array(b as number[])

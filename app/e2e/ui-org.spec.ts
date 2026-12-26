@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/test'
 import type { CameraParams } from './helpers/projectWorldToScreen'
 import { menus } from './helpers/offset'
 import { aim, clickAt, moveTo, shot } from './helpers/shapes'

@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { raiseFormatVersion } from './helpers/raiseFormatVersion'
 import { settleFrame } from './helpers/render'

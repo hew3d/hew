@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type Frame, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import {
   boot,

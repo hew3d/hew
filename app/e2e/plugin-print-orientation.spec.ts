@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type BrowserContext, type Locator, type Page, type TestInfo } from './helpers/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -319,17 +319,17 @@ test.describe('Shop Mode', () => {
    * Shop's print sheet shows the 30-character label whole; with the 40-character
    * one its select keeps that width and the whole label is in its `title`.
    */
-  test('row 15: long Columns labels in the dialog and in Shop\'s print sheet', async ({ browser, page, context }, info) => {
+  test('row 15: long Columns labels in the dialog and in Shop\'s print sheet', async ({ profileContext, page, context }, info) => {
     test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
     await page.setViewportSize({ width: 1280, height: 800 })
-    const thirty = '2 Wide Columns (A4 Warehouses)'
+    const thirty = '2 WIDE COLUMNS (MM WAREHOUSES)'
     const long = 'Two columns, for the longest part names.'
     expect(thirty.length, 'Tiny\'s case is 30 characters').toBe(30)
     expect(long.length, 'the label is 40 characters').toBe(40)
 
     // The dialog with the 30-character label, in a context of its own so the
     // second install below is a first install.
-    const thirtyContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true })
+    const thirtyContext = await profileContext({ viewport: { width: 1280, height: 800 }, hasTouch: true })
     const thirtyPage = await thirtyContext.newPage()
     const short = { ...exampleEn(), 'columns.2': thirty }
     const thirtyStore = await setUp(thirtyPage, partLabelsPackage({ 'locales/en.json': JSON.stringify(short, null, 2) }))

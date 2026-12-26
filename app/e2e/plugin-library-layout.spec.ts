@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, closeLibrary, examplePackage, installPackage, methodOf, openInstalled, openPlugins, openPluginList, waitForState, type Pkg } from './helpers/pluginRealm'
 import { IndexWeb, LIST_URL } from './helpers/pluginIndexFixture'
@@ -389,6 +389,11 @@ test('the pane of a stopped plugin keeps the switch word on one line', async ({ 
 })
 
 test('the Install menu lies inside the column when its button has wrapped', async ({ page }) => {
+  // The button opens a menu only where there is a second way to install. On
+  // the web that takes a folder picker, which WebKit does not have.
+  await page.addInitScript(() => {
+    ;(window as unknown as { showDirectoryPicker: () => Promise<never> }).showDirectoryPicker = () => new Promise<never>(() => {})
+  })
   await start(page)
   await installPackage(page, alpha)
   await resize(page, 236)

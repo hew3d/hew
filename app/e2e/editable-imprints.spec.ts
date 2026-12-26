@@ -5,7 +5,7 @@
  * REAL pointer events over a pinned top-down camera, asserting the
  * harness's own view of the document (`getImprints`, `getSelection`).
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/pointer'
 
 declare global {
   interface Window {

@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/test'
+import { watchReload } from './helpers/evidence'
 import { futureFixtureBytes } from './helpers/futureFixtures'
 import { VIEW, boxesByX, clickWorld, openApp, pushPullTop, toastWith } from './helpers/futureFiles'
 
@@ -15,6 +16,10 @@ test.skip(({ browserName }) => browserName !== 'chromium', 'pointer-driven spec,
 
 // Each test drives real pointer events through a software-GL canvas: the default timeout is too short.
 test.slow()
+
+// Has failed once in many runs with nothing to show why, and the retry that
+// Playwright traces by default passes. Keep the trace of the attempt that failed.
+test.use({ trace: 'retain-on-failure' })
 
 const NAME = 'Tied Item'
 const TIED_WARNING = /features from Hew 9\.9 that this version can.t update/
@@ -41,7 +46,7 @@ test.beforeEach(async ({ page }) => {
   await openApp(page)
 })
 
-test('step 26: a Library item saved from tied.hew is a normal tile, and inserted boxes edit with no warning', async ({ page }) => {
+test('step 26: a Library item saved from tied.hew is a normal tile, and inserted boxes edit with no warning', async ({ page, baseURL }, testInfo) => {
   // A plain model, saved to the Library so that there is a stored file to rewrite.
   await page.evaluate(() => {
     window.__hew_test!.drawBox([0, 0, 0], [1, 1, 0], 1)
@@ -68,7 +73,16 @@ test('step 26: a Library item saved from tied.hew is a normal tile, and inserted
     },
     [fileName, tiedBytes] as [string, number[]],
   )
-  await page.reload()
+  // A time limit of its own, so a stuck reload is told apart from a slow test,
+  // and the server is asked directly whether it is the one not answering.
+  const reload = watchReload(page, testInfo)
+  await reload.guard(
+    () => page.reload({ timeout: 45_000 }),
+    async () => {
+      const answer = await fetch(baseURL!, { signal: AbortSignal.timeout(10_000) })
+      return `the server answers a direct request with ${answer.status}`
+    },
+  )
   await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 15_000 })
   await page.evaluate((cam) => window.__hew_test!.setCamera(cam), VIEW)
 

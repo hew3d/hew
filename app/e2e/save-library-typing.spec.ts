@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/test'
 
 /**
  * GitHub #36 through the REAL viewport key handler: digits typed into the

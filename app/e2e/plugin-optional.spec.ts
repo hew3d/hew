@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, closeLibrary, examplePackage, installPackage, methodOf, observe, states, waitForState } from './helpers/pluginRealm'
 import { activateIn, callIn } from './helpers/pluginStage'

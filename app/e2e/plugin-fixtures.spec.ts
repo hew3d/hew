@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './helpers/test'
 import { storedZipOf } from '../src/plugins/storedZip'
 import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, closeLibrary, HOSTILE_DIR, installPackage, openWindows, observe, states, type Pkg } from './helpers/pluginRealm'

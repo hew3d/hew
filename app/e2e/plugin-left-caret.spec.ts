@@ -1,4 +1,4 @@
-import { expect, test, type Frame, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Page } from './helpers/test'
 import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePackage, surfaceSelector, type SurfacePkg } from './helpers/pluginRealm'
 
@@ -260,7 +260,10 @@ test('a Space sent to Hew is prevented only with a caret in a field that is not 
   ])
 })
 
-test('a range selected in rich text survives Tab to a button and a key', async ({ page }) => {
+// What an engine does on its own, with no Hew in the page, differs: WebKit
+// types a key pressed on a button into the range still selected in rich text,
+// and its Tab from a range that lost the focus starts at the first control.
+test('a range selected in rich text survives Tab to a button and a key', async ({ page, browserName }) => {
   const { frame } = await open(page, 'tab-range')
   await controls(frame, 'region')
   await frame.locator('#start').click()
@@ -269,11 +272,15 @@ test('a range selected in rich text survives Tab to a button and a key', async (
   await page.keyboard.press('Shift+ArrowLeft')
   await page.keyboard.press('Tab')
   await expect.poll(() => active(frame)).toBe('b1')
+  const state = () => frame.evaluate(() => [getSelection()!.toString(), document.getElementById('start')!.textContent])
+  expect(await state()).toEqual(['ef', 'abcdef'])
+  await listen(frame)
   await page.keyboard.press('5')
-  expect(await frame.evaluate(() => [getSelection()!.toString(), document.getElementById('start')!.textContent])).toEqual(['ef', 'abcdef'])
+  expect(await keys(frame)).toEqual([['5', false]])
+  expect(await state()).toEqual(browserName === 'webkit' ? ['', 'abcd5'] : ['ef', 'abcdef'])
 })
 
-test('a range selected in rich text is still there when Hew has had the keyboard, and keys leave it alone', async ({ page }) => {
+test('a range selected in rich text is still there when Hew has had the keyboard, and keys leave it alone', async ({ page, browserName }) => {
   // What the window sends Hew, heard beside the host's own listener.
   await page.addInitScript(() => {
     if (window !== window.top) return
@@ -298,7 +305,7 @@ test('a range selected in rich text is still there when Hew has had the keyboard
     after.textContent = 'after the region'
     const w = window as unknown as { pressed: number }
     w.pressed = 0
-    after.addEventListener('click', () => w.pressed++)
+    for (const button of [after, document.getElementById('go')!]) button.addEventListener('click', () => w.pressed++)
     document.getElementById('region')!.after(after)
   })
   await region.click()
@@ -323,8 +330,11 @@ test('a range selected in rich text is still there when Hew has had the keyboard
   ])
   await expect.poll(() => page.evaluate(() => (window as unknown as { toHew: string[] }).toHew)).toEqual(['Backspace', 'Backspace'])
   // Tab and a button's own keys still work, and the range stays.
+  // The control Tab reaches: the one after the range, and in WebKit the first
+  // of the window's page.
+  const next = browserName === 'webkit' ? 'go' : 'after'
   await page.keyboard.press('Tab')
-  await expect.poll(() => active(frame)).toBe('after')
+  await expect.poll(() => active(frame)).toBe(next)
   await page.keyboard.press('Enter')
   await expect.poll(() => pressed(frame)).toBe(1)
   await page.keyboard.press('5')

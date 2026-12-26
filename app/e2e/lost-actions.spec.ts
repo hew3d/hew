@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './helpers/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { requiresPreview } from './helpers/preview'

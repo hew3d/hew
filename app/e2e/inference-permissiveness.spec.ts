@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './helpers/pointer'
 import { inferenceChip } from './helpers/inferenceChip'
 
 /**
@@ -137,7 +137,10 @@ test('Rectangle: Shift over a face pins its plane, so a rectangle clicked over t
 test('Line: dragging along the red axis from one vertical edge reaches the opposite edge as an axis crossing', async ({ page }) => {
   const ctx = await boot(page)
   await page.keyboard.press('l')
-  await click(page, ctx, [0, 0, 0.3])
+  // One pixel inside the south face. This edge is the box's outline and lies
+  // on the blue axis, so a click exactly on it is a coin toss between the
+  // face and the ground behind.
+  await click(page, ctx, [0, 0, 0.3], 1)
   await hover(page, ctx, [1, 0, 0.3])
   // The crossing of the red axis through the anchor with the far edge —
   // previously "On Axis" beat "On Edge" and the edge was unreachable.

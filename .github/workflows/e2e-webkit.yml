@@ -4,16 +4,10 @@
 # under Xvfb because headless WebKitGTK needs a display + system GL
 # (llvmpipe) to bring up the WebGL2 viewport.
 #
-# It is NON-BLOCKING, and it is NOT green: a recent run had dozens of
-# failures (and ~70 minutes of retries). It depends on the runner image's
-# WebKitGTK, its system GL, and Xvfb, none of which this repository pins.
-# Nothing waits on its result, so it does not run on every push: four
-# runners for over an hour bought no signal a push could act on. Nightly, a
-# regression still shows up the next morning. Triage the failures before
-# promoting it back to CI.
-#
-# continue-on-error stays on the test STEP, so read the step, not the job:
-# the job reports success either way.
+# It blocks nothing: no other workflow waits on it, so it does not run on
+# every push. A failing test does fail the job, so a regression shows up the
+# next morning as a red run. It depends on the runner image's WebKitGTK, its
+# system GL and Xvfb, none of which this repository pins.
 #
 # Every action is pinned to a commit SHA, as in ci.yml.
 
@@ -79,8 +73,7 @@ jobs:
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps webkit
 
-      - name: Web E2E smoke (webkit, shard ${{ matrix.shard }}/4) [validating — non-blocking]
-        continue-on-error: true
+      - name: Web E2E smoke (webkit, shard ${{ matrix.shard }}/4)
         env:
           CI: '1'
           HEW_PREVIEW: '1'
