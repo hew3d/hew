@@ -1,19 +1,25 @@
 // @vitest-environment node
 /**
  * SPEC(D19): the page's one owner of the skp kernel. The glue module is a
- * fixture file written beside the source for the length of this file, so the
- * real `import()` of a sibling URL, with and without a query suffix, is what
- * runs. `WebAssembly.compileStreaming`, `compile` and `fetch` are stubbed.
+ * fixture file written beside a copy of the source in a temporary folder, so
+ * the real `import()` of a sibling URL, with and without a query suffix, is
+ * what runs. Nothing is written into the source tree: other tests read every
+ * file there while this one runs. `WebAssembly.compileStreaming`, `compile` and `fetch` are stubbed.
  *
  * Commits to: the export is `skpKernelSource` from './skpKernelSource', and
  * the glue's entry is `createSkpKernel(module)` (D9). The first import has no
  * query; a later one ends in `?r=<n>`.
  */
-import { rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkpKernelSource } from './ModelViewer'
 
-const GLUE = new URL('hew-viewer-skp.js', import.meta.url)
+const DIR = mkdtempSync(join(tmpdir(), 'hew-skp-source-'))
+const SOURCE = join(DIR, 'skpKernelSource.ts')
+const GLUE = join(DIR, 'hew-viewer-skp.js')
 
 const FIXTURE = `
 const g = globalThis
@@ -44,8 +50,11 @@ let fetched: string[]
 let streaming: ReturnType<typeof vi.fn>
 let compile: ReturnType<typeof vi.fn>
 
-beforeAll(() => writeFileSync(GLUE, FIXTURE))
-afterAll(() => rmSync(GLUE, { force: true }))
+beforeAll(() => {
+  copyFileSync(fileURLToPath(new URL('skpKernelSource.ts', import.meta.url)), SOURCE)
+  writeFileSync(GLUE, FIXTURE)
+})
+afterAll(() => rmSync(DIR, { recursive: true, force: true }))
 
 beforeEach(async () => {
   g.__skpEvals = []
@@ -62,7 +71,8 @@ beforeEach(async () => {
   streaming = vi.spyOn(WebAssembly, 'compileStreaming').mockImplementation((async () => MODULE_STREAMED) as never)
   compile = vi.spyOn(WebAssembly, 'compile').mockImplementation((async () => MODULE_COMPILED) as never)
   vi.resetModules()
-  source = (await import('./skpKernelSource')).skpKernelSource
+  const copy = (await import(/* @vite-ignore */ pathToFileURL(SOURCE).href)) as typeof import('./skpKernelSource')
+  source = copy.skpKernelSource
 })
 
 afterEach(() => {
