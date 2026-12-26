@@ -131,9 +131,10 @@ export function facetsOf(spec: string): number | '' {
  *  proportions, the corners, the facet count override. */
 export function limitKey(t: SolidTarget, sized: Sized, profile: FilletProfile): string {
   const settings = getFilletSettings()
-  const ratio = sized.kind === 'chamfer' ? `${sized.b / sized.a}:${sized.asymmetric ? String(t.primaryFace ?? t.anchor.faceA) : ''}` : ''
+  const ratio = sized.kind === 'chamfer' ? `${sized.b / sized.a}` : ''
+  const side = String(sideOf(t, sized) ?? '')
   const shape = profile.kind === 'shape' ? profile.id : ''
-  return [sized.kind, ratio, shape, settings.corners, settings.segmentsOverride ?? ''].join('|')
+  return [sized.kind, ratio, side, shape, settings.corners, settings.segmentsOverride ?? ''].join('|')
 }
 
 /** The spec's `pick`: what the person picked, which the kernel records and
@@ -170,6 +171,14 @@ export interface SpecTarget {
   anchor: { theta: number; faceA: bigint }
 }
 
+/** The side a spec names for `sized`: the face under the pointer at the
+ *  pick, for a profile whose two sides differ. Null names none, and the
+ *  kernel decides. */
+function sideOf(t: SpecTarget, sized: Sized): bigint | null {
+  const sided = sized.kind === 'shape' || (sized.kind === 'chamfer' && sized.asymmetric)
+  return sided ? t.primaryFace : null
+}
+
 /** The kernel `BlendSpec` JSON for `target` at `sized`, with the size
  *  multiplied by `k` (1/scale for a preview inside an instance) and the
  *  grips converted to the same units. The automatic facet count follows
@@ -189,7 +198,7 @@ export function specJson(
   const seg = (r: number): number =>
     clampBlendSegments(settings.segmentsOverride ?? arcSegments(r, Math.PI - theta))
   const facetSize = sizeOf(facetsFor) ?? 0
-  let primary: bigint | null = null
+  const primary = sideOf(target, sized)
   let profileJson: Record<string, unknown>
   switch (sized.kind) {
     case 'round':
@@ -200,7 +209,6 @@ export function specJson(
       break
     case 'chamfer':
       profileJson = { kind: 'chamfer', setback_a: sized.a * k, setback_b: sized.b * k }
-      if (sized.asymmetric) primary = target.primaryFace ?? target.anchor.faceA
       break
     case 'bullnose':
       profileJson = { kind: 'bullnose', segments: clampBlendSegments(settings.segmentsOverride ?? 12) }

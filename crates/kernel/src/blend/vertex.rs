@@ -1438,6 +1438,10 @@ fn clip_vertex(
                                     tb.filter(|_| Some(face) == ta)
                                         .and_then(|b| ctx.edge_between_faces(v, b, g))
                                 })
+                                .or_else(|| {
+                                    tb.filter(|_| Some(g) == ta)
+                                        .and_then(|b| ctx.edge_between_faces(v, face, b))
+                                })
                                 .ok_or(unsupported)?;
                             if ctx.picked.contains(&e) {
                                 return Err(unsupported);

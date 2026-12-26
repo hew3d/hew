@@ -1,7 +1,6 @@
 //! A blend on a swept chain answers the same however its object is
-//! stored, apart from the two open defects marked ignored below: a refusal
-//! that names another vertex by numbering, and a resize on a Follow sweep
-//! that refuses by numbering. The solid is a union that was then
+//! stored, apart from the open defect marked ignored below: a refusal
+//! that names another vertex by numbering. The solid is a union that was then
 //! deformed (`golden/blend_numbering/`), whose upright edge runs in four
 //! stretches that turn slightly from one to the next, so a blend on it
 //! rolls as one swept chain. Each copy here has its edges and faces
@@ -193,9 +192,9 @@ fn a_swept_chamfer_builds_whichever_half_edge_each_vertex_lists() {
 }
 
 /// A 1 x 1 x 0.5 box, its top face swept along a path of two stretches (down
-/// 2.44, then 0.62 along the face's first edge), then one of its edges
-/// given one uneven chamfer (below).
-fn follow_sweep_with_chamfer() -> (Document, ObjectId) {
+/// 2.44, then 0.62 along the face's first edge), sharp all over, with the
+/// edge the specs below blend and the size of their chamfer.
+fn follow_sweep() -> (Document, ObjectId, EdgeId, f64) {
     let mut doc = Document::new();
     let plane = Plane::from_point_normal(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0))
         .expect("unit normal");
@@ -245,7 +244,7 @@ fn follow_sweep_with_chamfer() -> (Document, ObjectId) {
     let path = FollowMePath::SketchEdges { sketch: sid, edges };
     let (swept, _) = doc.follow_me_face(profile_obj, face, &path, None).unwrap();
 
-    // The 1633844455921684647-th sharp edge, an uneven chamfer 0.015 x 0.0045.
+    // The 1633844455921684647-th sharp edge, a chamfer of 0.015.
     let obj = doc.object(swept).unwrap();
     let sharp = obj.sharp_edges();
     let edge = sharp[1633844455921684647 % sharp.len()];
@@ -262,33 +261,233 @@ fn follow_sweep_with_chamfer() -> (Document, ObjectId) {
         .map(|(p, q)| (q - p).length())
         .fold(f64::INFINITY, f64::min);
     let size = 0.05 * 0.3 * shortest;
-    let spec = BlendSpec {
+    (doc, swept, edge, size)
+}
+
+/// A blend on one edge, no face named.
+fn one_edge(edge: EdgeId, profile: BlendProfile) -> BlendSpec {
+    BlendSpec {
         pick: None,
         edges: vec![edge],
-        profile: BlendProfile::Chamfer {
-            setback_a: size,
-            setback_b: size * 0.3,
-        },
+        profile,
         primary: None,
         corners: CornerStyle::Default,
         stops: None,
         handles: Vec::new(),
+    }
+}
+
+/// [`follow_sweep`] with its edge given one uneven chamfer, 0.015 x 0.0045.
+fn follow_sweep_with_chamfer() -> (Document, ObjectId) {
+    let (mut doc, swept, edge, size) = follow_sweep();
+    let chamfer = BlendProfile::Chamfer {
+        setback_a: size,
+        setback_b: size * 0.3,
     };
-    doc.blend_edges(swept, &spec).expect("the chamfer builds");
+    doc.blend_edges(swept, &one_edge(edge, chamfer))
+        .expect("the chamfer builds");
     (doc, swept)
 }
 
-/// A chamfer on a Follow sweep, resized (here to a round; a smaller chamfer
-/// answers alike): the original object refuses `UnsupportedVertex` where
-/// renumbered copies of it and the reopened document build. It is separate
-/// from the start-wall defect, which the vertex-listing spec above covers:
-/// it does not depend on which half-edge a vertex lists, and the original and
-/// its renumbered copies, which keep every vertex's listing, differ. It
-/// begins on main: the same sweep refuses the same way on the original there
-/// and on the single-edge branch, and builds once reopened. Nothing in the
-/// blend work on top of main started it.
+/// The object with the same stable id once `doc` is saved and opened again.
+fn reopened_copy(doc: &Document, o: ObjectId) -> (Document, ObjectId) {
+    let reopened = Document::load(&doc.save()).expect("reopens");
+    let sid = doc.sid_of(&EntityRef::Object(o)).expect("a stable id");
+    let again = reopened
+        .sids()
+        .find_map(|(e, s)| match e {
+            EntityRef::Object(x) if s == sid => Some(*x),
+            _ => None,
+        })
+        .expect("the object is there");
+    (reopened, again)
+}
+
+/// The edge between two positions.
+fn edge_at(doc: &Document, o: ObjectId, (a, b): (Point3, Point3)) -> EdgeId {
+    let obj = doc.object(o).unwrap();
+    obj.edges()
+        .keys()
+        .find(|&e| {
+            obj.edge_endpoints(e).is_some_and(|(p, q)| {
+                (p.approx_eq(a, 1e-9) && q.approx_eq(b, 1e-9))
+                    || (p.approx_eq(b, 1e-9) && q.approx_eq(a, 1e-9))
+            })
+        })
+        .expect("the edge is there")
+}
+
+/// Every edge that meets an end of `picked` and has both its faces in one
+/// plane, as (that end, the far end).
+fn flat_lines(doc: &Document, o: ObjectId, picked: (Point3, Point3)) -> Vec<(Point3, Point3)> {
+    let obj = doc.object(o).unwrap();
+    let plane = |h: kernel::HalfEdgeId| {
+        let l = obj.half_edges()[h].loop_id;
+        obj.faces()[obj.loops()[l].face].plane
+    };
+    let mut found = Vec::new();
+    for (e, edge) in obj.edges() {
+        let (Some(twin), Some((p, q))) = (edge.twin_half_edge, obj.edge_endpoints(e)) else {
+            continue;
+        };
+        let (m, n) = (plane(edge.half_edge), plane(twin));
+        if (m.normal() - n.normal()).length() > 1e-9
+            || [p, q].iter().any(|&x| m.signed_distance(x).abs() > 1e-9)
+            || [p, q].iter().any(|&x| n.signed_distance(x).abs() > 1e-9)
+        {
+            continue;
+        }
+        for corner in [picked.0, picked.1] {
+            if p.approx_eq(corner, 1e-9) {
+                found.push((p, q));
+            } else if q.approx_eq(corner, 1e-9) {
+                found.push((q, p));
+            }
+        }
+    }
+    found
+}
+
+/// Whether the flat line's stored half-edge starts at the corner.
+fn runs_from_corner(doc: &Document, o: ObjectId, line: (Point3, Point3)) -> bool {
+    let obj = doc.object(o).unwrap();
+    let h = obj.edges()[edge_at(doc, o, line)].half_edge;
+    obj.vertices()[obj.half_edges()[h].origin]
+        .position
+        .approx_eq(line.0, 1e-9)
+}
+
+/// Both solids have their vertices in the same places, within 1e-6 m.
+fn same_vertices(a: &kernel::Object, b: &kernel::Object) -> bool {
+    let within = |a: &kernel::Object, b: &kernel::Object| {
+        a.vertices().values().all(|v| {
+            b.vertices()
+                .values()
+                .any(|w| v.position.approx_eq(w.position, 1e-6))
+        })
+    };
+    a.vertices().len() == b.vertices().len() && within(a, b) && within(b, a)
+}
+
+/// A first round or chamfer on the sharp Follow sweep, on an edge whose end
+/// is a corner that a flat line between two coplanar faces also reaches.
+/// Which way that line is stored is numbering, and the corner must build the
+/// same either way.
 #[test]
-#[ignore = "open defect: resizing a blend on a Follow sweep refuses by numbering"]
+fn a_blend_beside_a_flat_line_builds_however_the_object_is_numbered() {
+    let (doc, o, edge, size) = follow_sweep();
+    assert!(doc.blend_features(o).unwrap().is_empty());
+    let picked = doc.object(o).unwrap().edge_endpoints(edge).unwrap();
+    let lines = flat_lines(&doc, o, picked);
+    assert_eq!(lines.len(), 1, "one flat line at the picked edge's ends");
+    let line = lines[0];
+
+    let mut copies = vec![("original".to_string(), doc.clone(), o)];
+    for seed in 1..=16 {
+        let mut d = doc.clone();
+        d.renumber_object_for_test(o, seed);
+        copies.push((format!("renumbered {seed}"), d, o));
+    }
+    let (reopened, again) = reopened_copy(&doc, o);
+    copies.push(("reopened".to_string(), reopened, again));
+
+    let from: Vec<bool> = copies
+        .iter()
+        .map(|(_, d, o)| runs_from_corner(d, *o, line))
+        .collect();
+    assert!(
+        from.contains(&true) && from.contains(&false),
+        "the copies must store the flat line both ways: {from:?}"
+    );
+
+    let cases = [
+        (
+            "round",
+            BlendProfile::Round {
+                radius: 0.01125,
+                segments: 6,
+            },
+        ),
+        (
+            "uneven chamfer",
+            BlendProfile::Chamfer {
+                setback_a: size,
+                setback_b: size * 0.3,
+            },
+        ),
+        (
+            "even chamfer",
+            BlendProfile::Chamfer {
+                setback_a: size,
+                setback_b: size,
+            },
+        ),
+    ];
+    let mut faults = Vec::new();
+    for (case, profile) in cases {
+        let mut first: Option<kernel::Object> = None;
+        for ((name, d, o), from) in copies.iter().zip(&from) {
+            let what = format!(
+                "{case}, {name} (flat line {} the corner)",
+                if *from { "from" } else { "to" }
+            );
+            let mut d = d.clone();
+            let mut spec = one_edge(edge_at(&d, *o, picked), profile.clone());
+            if case == "uneven chamfer" {
+                // The face on the picked edge with the lowest normal, so the
+                // same face is named on every copy whatever its numbering.
+                let obj = d.object(*o).unwrap();
+                let (face, _) = obj
+                    .faces()
+                    .iter()
+                    .filter(|(_, f)| {
+                        obj.loop_positions(f.outer_loop)
+                            .any(|p| p.approx_eq(picked.0, 1e-9))
+                            && obj
+                                .loop_positions(f.outer_loop)
+                                .any(|p| p.approx_eq(picked.1, 1e-9))
+                    })
+                    .min_by(|(_, a), (_, b)| {
+                        let (na, nb) = (a.plane.normal(), b.plane.normal());
+                        na.x.total_cmp(&nb.x)
+                            .then(na.y.total_cmp(&nb.y))
+                            .then(na.z.total_cmp(&nb.z))
+                    })
+                    .expect("a face on the picked edge");
+                spec.primary = Some(face);
+            }
+            if let Err(e) = d.blend_edges(*o, &spec) {
+                faults.push(format!("{what}: {e:?}"));
+                continue;
+            }
+            let built = d.object(*o).unwrap();
+            if let Err(e) = built.validate() {
+                faults.push(format!("{what}: invalid: {e:?}"));
+            }
+            if built.watertight() != kernel::WatertightState::Watertight {
+                faults.push(format!("{what}: not watertight"));
+            }
+            match &first {
+                None => first = Some(built.clone()),
+                Some(first) if !same_vertices(first, built) => {
+                    faults.push(format!("{what}: another solid"));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// A chamfer on a Follow sweep, resized (here to a round): the original
+/// object refused `UnsupportedVertex` where renumbered copies, copy 1
+/// included, and the reopened document built. The cause is a corner with a
+/// flat line between two coplanar faces, which the planner clips with the
+/// stand-in face for those two; whether the line is stored running to or
+/// from the corner is numbering. It is the same defect as the fresh blend
+/// beside a flat line above, and it is not specific to Follow sweeps or to
+/// resizing.
+#[test]
 fn a_blend_on_a_follow_sweep_resizes_however_the_object_is_numbered() {
     let (doc, o) = follow_sweep_with_chamfer();
     let id = doc.blend_features(o).unwrap()[0].id;
@@ -298,6 +497,7 @@ fn a_blend_on_a_follow_sweep_resizes_however_the_object_is_numbered() {
     };
     let resize = |mut d: Document, o: ObjectId| d.resize_blend(o, id, &round).map(|_| ());
     let first = resize(doc.clone(), o);
+    assert!(first.is_ok(), "the original resize refused: {first:?}");
     let mut differing: Vec<String> = SEEDS
         .filter_map(|seed| {
             let mut d = doc.clone();

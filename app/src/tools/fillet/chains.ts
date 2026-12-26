@@ -167,10 +167,18 @@ function pickKey(picks: readonly Pick[]): string {
   return JSON.stringify(blendPickOf(picks) ?? null)
 }
 
-/** What `ChainPlans.builds` keeps its answer under. */
+/** The face a commit of `picks` names as the blend's side: the last one's,
+ *  as `PickStage.buildSolidTarget` takes it. */
+function sideFace(picks: readonly Pick[]): bigint | null {
+  return picks[picks.length - 1].hitFace
+}
+
+/** What `ChainPlans.builds` keeps its answer under. A custom profile's
+ *  answer depends on the face pointed at. The probe's chamfer is even and
+ *  names none. */
 function buildKey(picks: readonly Pick[], edges: bigint[], profile: FilletProfile): string {
   const p = picks[0]
-  return `${p.object}|${p.frame.instance ?? ''}|${p.frame.scale}|${edges.join(',')}|${pickKey(picks)}|${profile.kind}|${profile.kind === 'shape' ? profile.id : ''}`
+  return `${p.object}|${p.frame.instance ?? ''}|${p.frame.scale}|${edges.join(',')}|${pickKey(picks)}|${profile.kind}|${profile.kind === 'shape' ? `${profile.id}|${sideFace(picks) ?? ''}` : ''}`
 }
 
 export class ChainPlans {
@@ -206,7 +214,7 @@ export class ChainPlans {
     let known = this.buildable.get(key)
     if (known !== undefined) return known
     // Only the facet count reads the angle, and no refusal turns on it.
-    const target: SpecTarget = { edges, picks, frame: p.frame, primaryFace: null, anchor: { theta: Math.PI / 2, faceA: 0n } }
+    const target: SpecTarget = { edges, picks, frame: p.frame, primaryFace: sideFace(picks), anchor: { theta: Math.PI / 2, faceA: 0n } }
     known = PROBE_SIZES.some((size) => {
       const r = resolve({ kind: 'solid', anchor: target.anchor } as SolidTarget, { src: 'handle', size }, profile)
       if ('error' in r) return false

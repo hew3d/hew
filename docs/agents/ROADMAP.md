@@ -753,7 +753,10 @@ below.
   flat end takes the whole chain when the size fits round that bend, and
   the chain cut short of it when it does not. A
   size that does not fit clamps to the largest the commit takes, and the
-  status bar names what limits it. The options card chooses Round,
+  status bar names what limits it; a custom profile too wide for its
+  faces is held the same way, in the preview and at Enter. An uneven
+  chamfer or a custom profile puts its first side on the face under the
+  pointer at the pick. The options card chooses Round,
   Chamfer, Cove, Bullnose, a built-in router profile or a Library
   profile; its Corners row chooses rolled or mitered corners (rounds)
   and mitered or flat ones (chamfers). Rims and hole mouths become tori
@@ -2149,11 +2152,35 @@ below.
     direction never recorded which end its stop was at. It is read by
     a fixed rule and can settle on the other end once, on its first
     resize
-  - a resize or a facet push of a round or chamfer on a Follow Me
-    sweep can be refused for one copy of a solid and built for the
-    same solid stored another way, so it can be refused before a save
-    and work after reopening. `document_fuzz` counts these differences
-    on a renumbered and a reopened copy and does not fail on them
+  - an uneven chamfer or a custom profile made with no face named
+    (Ctrl/Cmd+A in the tool, or an API call without `primary`) takes
+    its first side from the way each edge is stored, which numbering,
+    earlier fillets and a reopen all change. The same command on the
+    same solid can come out mirrored
+  - an uneven chamfer wider than the wall it runs down can build a
+    solid that is not a chamfer, with no message: on some numberings
+    the wide setback runs the whole wall and on under the bottom face
+    (`6,1` round the top of a rounded plate 5 mm thick). The four
+    ignored specs in `blend_oversize_numbering_specs.rs` describe it
+  - the long edge of an existing chamfer's strip, picked at the
+    strip's own sizes with the pointer on the same face, is left as it
+    was and the tool reports success. Picked with other edges at a
+    corner it is refused "Can't blend this corner". Picked alone at
+    another size it builds. The ignored spec in
+    `blend_strip_edge_pick_specs.rs` describes the first case
+  - a custom profile whose width ends exactly on a neighboring
+    fillet's corner is refused within 0.01 mm of the size asked; the
+    tool makes it at that limit (199.9 mm for 200 asked). The two
+    ignored specs in `blend_hair_over_limit_specs.rs` describe it
+  - a round resized to an uneven chamfer takes its first side from the
+    order its edges were picked in, so it can mirror the chamfer made
+    fresh on the same edges (`blend_resize_side_specs.rs`)
+  - an uneven chamfer being edited in the tool takes one typed length
+    only: a pair (`2,5`) is refused "Type one length.", and one length
+    makes the chamfer even without saying so
+  - `document_fuzz` counts, and does not fail on, a fillet edit that is
+    refused for one copy of a solid and built for a renumbered or
+    reopened copy, or that builds two different solids
   - a record holds the edges that were picked and whether each was
     followed along tangent edges, and a rebuilt blend starts again from
     those. Three cases still rebuild from every edge the blend once

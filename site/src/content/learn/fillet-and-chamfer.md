@@ -69,6 +69,10 @@ A small **Edge** chip appears in the view while the tool is active. Two buttons 
 - **Built-in profiles:** Ogee, Roman ogee, Bead, Thumbnail, Cove and bead, Chamfer and bead, and Cavetto.
 - **My profiles:** shapes you drew and saved yourself. See [The Library](/learn/library/#profiles).
 
+A profile whose two sides differ, such as Thumbnail, faces the way you point. Its first side, the wide one on Thumbnail, goes on the face that was under the pointer when you clicked the edge, the same as the first number of a chamfer. Click the edge from the other face to turn it around.
+
+A profile too wide for the faces beside the edge is made at the widest that fits, like any other size past the limit. The status bar says "Fits up to 4.99 mm here. Made a 4.99 mm profile." and a drag stops there.
+
 A fillet on an inside corner adds material instead of removing it, the way a machinist's fillet does. You don't choose; the edge decides.
 
 When a corner has three edges meeting, a **Corners** chip appears next to the Edge chip. For a round you choose **Rolled** (a smooth ball-shaped corner) or **Mitered** (the three roundings meet in a crisp seam). For a chamfer you choose **Mitered** or **Flat** (a small flat facet cuts the corner).

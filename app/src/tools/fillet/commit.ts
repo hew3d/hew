@@ -15,7 +15,7 @@ import { cornerDefaultSegments } from '../filletCorner2d'
 import { emptyGripState, gripStateIsActive, type GripState } from '../filletGrips'
 import type { Amount, CornerArm, ArmTarget, Sized, Resolved, RetypeSpec, GripChain, SolidTarget } from './types'
 import { tokenOf } from './helpers'
-import { resolve, specJson, cornerClamp, sizedAt, sizeToTry, fittedNote, type Fit } from './spec'
+import { resolve, specJson, cornerClamp, sizedAt, sizeToTry, fittedNote, facetsOf, type Fit } from './spec'
 import { sizeWanted } from './chains'
 import { gripsAsSet, gripsFor } from './gripChain'
 import type { BlendPreviewRequest } from './previewer'
@@ -170,12 +170,21 @@ export class CommitStage {
         const size = resolved.headline
         if (tries > 0 && who !== null && who.t.kind === 'solid' && size !== null) {
           const t = who.t
-          let found = this.fitAfter(err, t.frame.scale, () => ({
-            kind: 'create',
-            object: t.object,
-            spec: specJson(who.view ?? t, resolved.sized, profile, 1 / t.frame.scale, who.grips, facetsFor, handleScale),
-            typed: true,
-          }))
+          const view = who.view ?? t
+          let found = this.fitAfter(
+            err,
+            t.frame.scale,
+            () => ({
+              kind: 'create',
+              object: t.object,
+              spec: specJson(view, resolved.sized, profile, 1 / t.frame.scale, who.grips, facetsFor, handleScale),
+              typed: true,
+            }),
+            (facets) => {
+              const s = this.c.stage
+              return s.kind === 'armed' ? this.c.preview.cachedWidest(s, t, view, resolved.sized, profile, facets) : undefined
+            },
+          )
           let next = found === null ? null : sizeToTry(size, found.max)
           if (next === null) {
             // Past the largest size the pick's chains take, that is the limit,
@@ -223,18 +232,42 @@ export class CommitStage {
 
   /** The limit behind a commit refused for its size, in world units, or null
    *  for any other refusal. `RadiusTooLarge` names it; `Obstructed` names
-   *  none, so the preview of the same ask (`asking`) is asked for it. Both
-   *  answer in the object's own units: `scale` is the placement's. */
-  fitAfter(err: unknown, scale: number, asking: () => BlendPreviewRequest): Fit | null {
+   *  none, so the preview of the same ask (`asking`) is asked for it.
+   *  `ProfileTooWide` is not clamped by the preview, so the kernel's limit
+   *  search is asked, unless a preview already did (`searched`). All answer in the object's own units: `scale` is the
+   *  placement's. */
+  fitAfter(
+    err: unknown,
+    scale: number,
+    asking: () => BlendPreviewRequest,
+    searched?: (facets: number | '') => number | null | undefined,
+  ): Fit | null {
     const code = parseKernelErrorCode(err)
     if (code === 'RadiusTooLarge') {
       const found = parseRadiusLimit(err instanceof Error ? err.message : String(err))
       return found === null ? null : { max: found.max * scale, limitedBy: found.limitedBy }
     }
+    if (code === 'ProfileTooWide') return this.widestFit(scale, asking(), searched)
     if (code !== 'Obstructed') return null
     const r = this.c.previewer.request(asking())
     if (r instanceof Promise || r.kind !== 'ok' || !r.clamped) return null
     return { max: r.maxSize * scale, limitedBy: r.limitedBy }
+  }
+
+  /** The kernel's largest size for the spec of a refused commit, or null
+   *  where it finds none. */
+  private widestFit(
+    scale: number,
+    req: BlendPreviewRequest,
+    searched?: (facets: number | '') => number | null | undefined,
+  ): Fit | null {
+    const known = searched?.(facetsOf(req.spec))
+    if (known !== undefined) return known === null ? null : { max: known * scale, limitedBy: 'unknown' }
+    try {
+      return { max: this.c.wasmScene.max_blend_size(req.object, req.spec) * scale, limitedBy: 'unknown' }
+    } catch {
+      return null
+    }
   }
 
   /** Says in the status bar that a size was made at the limit. */

@@ -127,6 +127,9 @@ export interface SizeLimit {
   key: string
   max: number
   limitedBy: string
+  /** Set where the tool searched for this limit itself (a custom profile,
+   *  which no preview holds): the facet count of the spec searched. */
+  searched?: number | ''
 }
 
 export interface Resolved {
@@ -177,7 +180,8 @@ export type Stage =
       /** Per target, the previews at the largest size its picks' chains take
        *  that were refused, so none is asked again: each keyed by what it
        *  depends on (profile, chain, grips, that size and the facet count),
-       *  since another of those may well preview. */
+       *  since another of those may well preview. Also the custom-profile
+       *  width searches not to run again (see `searchWidest`). */
       capFailed: Map<SolidTarget, Set<string>>
       /** What the first target blends in the preview now shown: a held grip
        *  keeps it. */

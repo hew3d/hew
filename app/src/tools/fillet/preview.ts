@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { parseKernelErrorCode, kernelErrorMessage } from '../../kernelErrors'
 import { formatLength, formatLengthLimit, typedReadout } from '../../settings/units'
 import { makeFatSegments, disposeFatSegments, PREVIEW_LINE_STYLE } from '../../viewport/fatLine'
-import { getFilletSettings, setFilletThreeWayCorners } from '../filletSettings'
+import { getFilletSettings, setFilletThreeWayCorners, type FilletProfile } from '../filletSettings'
 import { clampCornerSegments, limitedSentence, parseProfileWidth, parseRadiusLimit, profileTooWideSentence, type V3 } from '../filletMath'
 import { chamferedCornerPolyline, cornerDefaultSegments, roundedCornerPolyline } from '../filletCorner2d'
 import { gripStateIsActive, type GripId, type GripState } from '../filletGrips'
@@ -14,7 +14,7 @@ import type { SolidTarget, CornerArm, Sized, Resolved, ArmedStage, SizeLimit } f
 import { whenReady, type BlendPreviewResult, type Deferred } from './previewer'
 import { FACE_MASK_MAX_TRIANGLES, PATCH_COLOR, RAIL_COLOR, CLAMPED_RAIL_COLOR, HIGHLIGHT_STYLE, SLOW_PREVIEW_MS, SEARCHING_REFUSALS, SLOW_PREVIEW_HINT } from './constants'
 import { sizeOf, scaledSized } from './helpers'
-import { resolve, limitKey, specJson, facetsOf, currentAmount, cornerClamp, cornerLimitText } from './spec'
+import { resolve, limitKey, specJson, facetsOf, currentAmount, cornerClamp, cornerLimitText, sizeToTry } from './spec'
 import { sizeWanted } from './chains'
 import { followGripChain, gripsAsSet } from './gripChain'
 import type { FilletContext } from './context'
@@ -290,7 +290,7 @@ export class PreviewStage {
     // commit's rounds); a quick one's may be lower. Neither stands in for
     // the other.
     // Nor does one chain's limit stand for another's.
-    const key = `${limitKey(t, resolved.sized, s.profile)}|${typed ? 'typed' : 'quick'}|${v.view.edges.join(',')}`
+    const key = this.limitCacheKey(t, v.view, resolved.sized, s.profile, typed)
     // With grips set, the limit found with these grips (the held one left
     // out: a drag holds the limit it found and the kernel clamps further
     // where it must, rather than searching on every move); else the
@@ -308,9 +308,7 @@ export class PreviewStage {
         s.held.searches++
       }
     }
-    const gripKey = gripStateIsActive(s.grips)
-      ? `${key}|${gripSignature(s.grips, s.grab, length)}|${s.held?.bucket ?? ''}`
-      : null
+    const gripKey = this.gripCacheKey(s, key)
     const withGrips = gripKey === null ? undefined : s.gripLimits.get(t)
     const plain = s.limits.get(t)
     const limit =
@@ -329,8 +327,76 @@ export class PreviewStage {
     return whenReady(
       this.c.previewer.request({ kind: 'create', object: t.object, spec: json, typed }),
       () => this.c.epoch === round,
-      (r) => this.applySolidPreview(t, v, resolved, s, typed, round, r, { key, gripKey, heldLimit, bound, facets: facetsOf(json) }),
+      (r) =>
+        this.applySolidPreview(t, v, resolved, s, typed, round, r, {
+          key,
+          gripKey,
+          heldLimit,
+          bound,
+          facets: facetsOf(json),
+          spec: json,
+          tried: asked === null ? null : (sizeOf(sized) ?? asked) * k,
+        }),
     )
+  }
+
+  /** The key of a target's cached size limit, grips apart. */
+  private limitCacheKey(t: SolidTarget, view: SolidTarget, sized: Sized, profile: FilletProfile, typed: boolean): string {
+    return `${limitKey(t, sized, profile)}|${typed ? 'typed' : 'quick'}|${view.edges.join(',')}`
+  }
+
+  /** `key` with the grips set, the held one left out; null with none set. */
+  private gripCacheKey(s: ArmedStage, key: string): string | null {
+    if (!gripStateIsActive(s.grips)) return null
+    return `${key}|${gripSignature(s.grips, s.grab, s.gripChain?.length ?? 0)}|${s.held?.bucket ?? ''}`
+  }
+
+  /** The widest a custom profile was found to go on `view`, in the object's
+   *  units, by a search a preview of this stage already ran: null where it
+   *  found no size, undefined where none has run for this ask. */
+  cachedWidest(
+    s: ArmedStage,
+    t: SolidTarget,
+    view: SolidTarget,
+    sized: Sized,
+    profile: FilletProfile,
+    facets: number | '',
+  ): number | null | undefined {
+    for (const typed of [true, false]) {
+      const key = this.limitCacheKey(t, view, sized, profile, typed)
+      const gripKey = this.gripCacheKey(s, key)
+      const entry = gripKey === null ? s.limits.get(t) : s.gripLimits.get(t)
+      if (entry !== undefined && entry.key === (gripKey ?? key) && entry.searched === facets) return entry.max
+      if (s.capFailed.get(t)?.has(`none|${gripKey ?? key}`) === true) return null
+    }
+    return undefined
+  }
+
+  /** Searches, once, for the widest a refused custom profile goes, and caches
+   *  it as a clamped preview's limit is cached. True where there is a size
+   *  to preview at; an ask with none is remembered and not searched again. */
+  private searchWidest(
+    t: SolidTarget,
+    s: ArmedStage,
+    held: { key: string; gripKey: string | null; facets: number | ''; spec: string; tried: number },
+  ): boolean {
+    const key = held.gripKey ?? held.key
+    const failed = s.capFailed.get(t) ?? new Set<string>()
+    // No size at all, or the size found for this very ask did not preview.
+    if (failed.has(`none|${key}`) || failed.has(`wide|${key}|${held.facets}`)) return false
+    let max: number | null = null
+    try {
+      max = sizeToTry(held.tried, this.c.wasmScene.max_blend_size(t.object, held.spec))
+    } catch {
+      // No width fits: the refusal stands.
+    }
+    if (max === null) {
+      s.capFailed.set(t, failed.add(`none|${key}`))
+      return false
+    }
+    const cache = held.gripKey === null ? s.limits : s.gripLimits
+    cache.set(t, { key, max, limitedBy: 'unknown', searched: held.facets })
+    return true
   }
 
   /** Applies a solid target's preview answer: caches the limit it found,
@@ -344,9 +410,18 @@ export class PreviewStage {
     typed: boolean,
     round: number,
     r: BlendPreviewResult,
-    held: { key: string; gripKey: string | null; heldLimit: SizeLimit | null; bound: SizeLimit | undefined; facets: number | '' },
+    held: {
+      key: string
+      gripKey: string | null
+      heldLimit: SizeLimit | null
+      bound: SizeLimit | undefined
+      facets: number | ''
+      spec: string
+      /** The size in `spec`, object units; null for a profile with none. */
+      tried: number | null
+    },
   ): Deferred<number> {
-    const { key, gripKey, heldLimit, bound, facets } = held
+    const { key, gripKey, heldLimit, bound, facets, spec, tried } = held
     // The largest size the picks' chains take, in the object's units, when
     // the size asked is past it.
     const asked = sizeOf(resolved.sized)
@@ -363,15 +438,21 @@ export class PreviewStage {
         // count differs): ask the kernel afresh.
         s.limits.delete(t)
         s.gripLimits.delete(t)
-        if (heldLimit.max === past) {
-          const failed = s.capFailed.get(t) ?? new Set<string>()
-          s.capFailed.set(t, failed.add(capKey))
-        }
+        const failed = s.capFailed.get(t) ?? new Set<string>()
+        if (heldLimit.max === past) s.capFailed.set(t, failed.add(capKey))
+        // A searched width refused at the facet count it was searched with
+        // is not searched for again.
+        if (heldLimit.searched === facets) s.capFailed.set(t, failed.add(`wide|${gripKey ?? key}|${facets}`))
         return this.drawSolidPreview(t, v, resolved, s, typed, round, bound)
       }
       if (heldLimit === null && past !== null && s.capFailed.get(t)?.has(capKey) !== true) {
         // Past the largest size, the preview is the shape at that size.
         s.limits.set(t, { key, max: past, limitedBy: 'unknown' })
+        return this.drawSolidPreview(t, v, resolved, s, typed, round, bound)
+      }
+      // The kernel preview holds a custom profile at no limit, so the tool
+      // asks for it and previews there.
+      if (r.code === 'ProfileTooWide' && tried !== null && this.searchWidest(t, s, { key, gripKey, facets, spec, tried })) {
         return this.drawSolidPreview(t, v, resolved, s, typed, round, bound)
       }
       this.drawnAt.delete(t.object)
