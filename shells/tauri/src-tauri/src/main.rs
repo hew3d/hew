@@ -62,6 +62,9 @@ mod print;
 mod qr;
 // The native save panel with the format list (and its options) in it.
 mod save_panel;
+// Cut, Copy, Paste and Select All in native macOS panels.
+#[cfg(target_os = "macos")]
+mod panel_edit_menu;
 // The "Open on Phone" relay client + the server setting it is bound to
 // (Settings ▸ Advanced ▸ Server) — see its module doc for why the requests
 // live in Rust rather than behind an HTTP plugin scope.
@@ -4496,6 +4499,8 @@ fn main() {
         // `menu-action` events emitted to the webview.
         .setup(move |app| {
             let handle = app.handle();
+            #[cfg(target_os = "macos")]
+            panel_edit_menu::install();
 
             // Handle registries for stateful menu items (filled in as the
             // menus below are built; managed as MenuHandles at the end).

@@ -98,8 +98,9 @@ qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 # this crate. Shell-crate-only, like fontdb/qrcode above.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSGeometry", "NSObject", "NSURL", "NSDictionary", "NSValue", "NSArray"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAlert", "NSPrintInfo", "NSPrintOperation", "NSWindow", "NSView", "NSResponder", "NSApplication", "NSMenu", "NSMenuItem", "NSScreen", "NSGraphics", "NSCursor", "NSSavePanel", "NSPanel", "NSPopUpButton", "NSButton", "NSControl", "NSTextField", "NSGridView", "NSCell", "NSLayoutConstraint"] }
+block2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSGeometry", "NSObject", "NSURL", "NSDictionary", "NSValue", "NSArray", "NSNotification", "block2"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAlert", "NSPrintInfo", "NSPrintOperation", "NSWindow", "NSView", "NSResponder", "NSApplication", "NSMenu", "NSMenuItem", "NSScreen", "NSGraphics", "NSCursor", "NSSavePanel", "NSPanel", "NSPopUpButton", "NSButton", "NSControl", "NSTextField", "NSGridView", "NSCell", "NSLayoutConstraint", "NSEvent", "block2"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "WKWebView"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
@@ -134,6 +135,11 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Runs on the main thread, which AppKit requires (tests/panel_edit_menu.rs).
+[[test]]
+name = "panel_edit_menu"
+harness = false
 
 [dev-dependencies]
 tauri = { version = "~2.12.7", features = ["test"] }
