@@ -145,6 +145,7 @@
   "cam-position-camera": "Position Camera",
   "cam-walk": "Walk",
   "cam-look-around": "Look Around",
+  "cam-first-person": "First Person",
   "cam-fly": "Fly",
   "cam-parallel-projection": "Parallel Projection",
   "cam-view-top": "Top",

@@ -1686,6 +1686,7 @@ fn menu_action_for(id: &str) -> Option<&'static str> {
         "cam-position-camera" => "tool-position-camera",
         "cam-walk" => "tool-walk",
         "cam-look-around" => "tool-look-around",
+        "cam-first-person" => "toggle-first-person",
         "cam-fly" => "toggle-fly",
         "cam-zoom-window" => "tool-zoom-window",
         "cam-zoom-extents" => "zoom-extents",
@@ -6030,6 +6031,14 @@ fn main() {
             // (on/off, synced from the webview), not a tool. No accelerator:
             // its keys (W A S D Q E) are live only while flying.
             let cam_fly = check_item(handle, &mut checks, "cam-fly", lbl!("cam-fly"), None, None)?;
+            let cam_first_person = check_item(
+                handle,
+                &mut checks,
+                "cam-first-person",
+                lbl!("cam-first-person"),
+                None,
+                None,
+            )?;
             // Zoom Window (docs/design/camera.md §3): one-shot rectangle-drag
             // reframe, springs back to Select — no default shortcut in v1
             // (SketchUp ships none for it either), same as the tool registry.
@@ -6160,6 +6169,7 @@ fn main() {
                     .item(&cam_walk)
                     .item(&cam_look_around)
                     .item(&cam_fly)
+                    .item(&cam_first_person)
                     .separator()
                     .item(&cam_zoom_window)
                     .item(&cam_zoom_extents)

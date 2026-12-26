@@ -111,6 +111,8 @@ function stripPreviewRegistry(): Plugin {
     // as the first pages ask for them and reloads those pages under them.
     optimizeDeps: {
       entries: ['index.html'],
+      // Prebundle the lazy FPP dependency before its first use can reload the view.
+      include: ['@dimforge/rapier3d-compat'],
     },
     server: {
       // Under `tauri dev` the shell's webview loads the FIXED devUrl from

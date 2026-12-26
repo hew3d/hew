@@ -3129,6 +3129,14 @@ msgid "Click the second point."
 msgstr ""
 
 #: src/App.tsx
+#~ msgid "Click the view to lock the mouse · W A S D walk · scroll looks · Esc exits"
+#~ msgstr ""
+
+#: src/App.tsx
+msgid "Click the view to lock the mouse · W A S D walk · Space jumps · hold C to crouch · scroll looks · Esc exits"
+msgstr ""
+
+#: src/App.tsx
 msgid "click the view to look with the mouse · W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits"
 msgstr ""
 
@@ -5246,6 +5254,13 @@ msgstr ""
 msgid "first person"
 msgstr ""
 
+#: src/App.tsx
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "First Person"
+msgstr ""
+
 #: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
 msgid "Fit"
@@ -5462,6 +5477,10 @@ msgstr ""
 #: src/panels/ExportDialog.tsx
 #: src/settings/UnitsPane.tsx
 msgid "Format"
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "fpp"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -8214,6 +8233,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "Move the camera closer to or farther from the model."
+msgstr ""
+
+#: src/viewport/Viewport.tsx
+msgid "Move the camera to an open space to start First Person."
 msgstr ""
 
 #: src/tools/MoveTool.ts
@@ -13320,6 +13343,10 @@ msgstr ""
 msgid "The fillet would cut into other geometry."
 msgstr ""
 
+#: src/viewport/Viewport.tsx
+msgid "The First Person collision engine could not start."
+msgstr ""
+
 #: src/plugins/errorCopy.ts
 msgid "The folder's hew-plugin.json now names \"{id}\", another plugin. Change it back, or remove this plugin and install the folder again."
 msgstr ""
@@ -15646,6 +15673,14 @@ msgid "W"
 msgstr ""
 
 #: src/App.tsx
+#~ msgid "W A S D walk · mouse looks · Shift faster · Esc exits"
+#~ msgstr ""
+
+#: src/App.tsx
+msgid "W A S D walk · Space jumps · hold C to crouch · mouse looks · Shift faster · Esc exits"
+msgstr ""
+
+#: src/App.tsx
 msgid "W S forward/back · A D strafe · E Q up/down · mouse or trackpad looks · wheel or pinch sets speed · Shift fast · Esc exits"
 msgstr ""
 
@@ -15681,6 +15716,10 @@ msgstr ""
 #: src/tools/toolRegistry.ts
 msgctxt "tool"
 msgid "Walk"
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "Walk through the model with gravity and collisions."
 msgstr ""
 
 #: src/palette/registry.ts

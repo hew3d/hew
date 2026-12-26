@@ -227,7 +227,7 @@ import App from './App'
 const settle = (ms = 50) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
 
 const VIEWPORT_COMMANDS = [
-  'zoomExtents', 'setStandardView', 'goHomeView', 'toggleProjection', 'toggleFlyLatched',
+  'zoomExtents', 'setStandardView', 'goHomeView', 'toggleProjection', 'toggleFlyLatched', 'toggleFirstPerson',
   'runUndo', 'runRedo', 'selectAll', 'invertSelection', 'resetAxes', 'toggleSectionActive',
   'deleteAllGuides', 'runBoolean', 'runGroup', 'runUngroup', 'runReparent', 'runDelete',
   'runMakeComponent', 'runPlaceInstance', 'runExplodeInstance', 'runMakeUnique', 'runFlipAlong',
@@ -442,6 +442,7 @@ function ranCheck(id: string): () => Promise<void> {
     case 'zoom-extents': return calls('viewport.zoomExtents')
     case 'toggle-parallel-projection': return calls('viewport.toggleProjection')
     case 'toggle-fly': return calls('viewport.toggleFlyLatched')
+    case 'toggle-first-person': return calls('viewport.toggleFirstPerson')
     case 'toggle-grid': return flips('showGrid')
     case 'toggle-guides': return flips('showGuides')
     case 'toggle-xray': return flips('xray')

@@ -145,6 +145,7 @@
   "cam-position-camera": "Kamera positionieren",
   "cam-walk": "Gehen",
   "cam-look-around": "Umsehen",
+  "cam-first-person": "First Person",
   "cam-fly": "Fliegen",
   "cam-parallel-projection": "Parallelprojektion",
   "cam-view-top": "Oben",

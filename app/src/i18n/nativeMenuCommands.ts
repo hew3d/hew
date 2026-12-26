@@ -122,6 +122,7 @@ export const NATIVE_MENU_COMMANDS: Readonly<Record<string, string>> = {
   'cam-position-camera': 'tool-position-camera',
   'cam-walk': 'tool-walk',
   'cam-look-around': 'tool-look-around',
+  'cam-first-person': 'toggle-first-person',
   'cam-fly': 'toggle-fly',
   'cam-zoom-window': 'tool-zoom-window',
   'cam-zoom-extents': 'zoom-extents',

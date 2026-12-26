@@ -30,9 +30,10 @@ const LIVE = [
   'view-iso',
   'view-home',
   'zoom-extents',
-  // Projection and Fly.
+  // Projection and navigation modes.
   'toggle-parallel-projection',
   'toggle-fly',
+  'toggle-first-person',
   // Panel and chrome toggles.
   'toggle-model-info',
   'toggle-object-info',

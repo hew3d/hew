@@ -1307,7 +1307,7 @@ export interface HewTestHarness {
   /** Fly's engagement, speed readout, and cursor lock (`Viewport.FlyState`)
    * — whether the hold or Camera ▸ Fly is on, and whether the cursor is
    * hidden and frozen for it. */
-  getFlyState(): { mode: 'off' | 'hold' | 'latched'; speedText: string; locked: boolean; canLock: boolean }
+  getFlyState(): ReturnType<ViewportApi['getFlyState']>
 
   /**
    * Pushes the CURRENT live camera view into the document (the same

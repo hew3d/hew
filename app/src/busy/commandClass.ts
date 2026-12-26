@@ -142,6 +142,7 @@ const CLASSES: Readonly<Record<string, BusyClass>> = {
   'view-iso': 'live',
   'view-home': 'live',
   'toggle-parallel-projection': 'live',
+  'toggle-first-person': 'live',
   'toggle-fly': 'live',
 
   // ---- Display toggles ----

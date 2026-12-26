@@ -276,6 +276,7 @@ function actionEntries(): PaletteEntry[] {
     { id: 'toggle-wireframe', label: t`Wireframe`, description: t`Show only the edges. Faces are not drawn and cannot be clicked. Turns X-ray off.`, group: 'Actions', synonyms: [t`edges only`, t`lines only`, t`hidden line`] },
     { id: 'zoom-extents', label: t`Zoom Extents`, description: t`Fit the camera to all scene geometry.`, group: 'Actions', synonyms: [t`zoom to fit`] },
     { id: 'toggle-parallel-projection', label: t`Parallel Projection`, description: t`Toggle between perspective and parallel (orthographic) projection.`, group: 'Actions', synonyms: [t`orthographic`, t`perspective`, t`ortho`] },
+    { id: 'toggle-first-person', label: t`First Person`, description: t`Walk through the model with gravity and collisions.`, group: 'Actions', synonyms: [t`fpp`, t`first person`] },
     { id: 'toggle-fly', label: t`Fly`, description: t`Fly through the model with no button held: the mouse or a trackpad finger looks, W A S D move, E and Q climb and descend, the wheel or a pinch sets the speed, Shift goes faster. Esc exits.`, group: 'Actions', synonyms: [t`fly`, t`wasd`, t`first person`, t`free camera`, t`noclip`, t`spectator`, t`flythrough`, t`fly through`] },
     { id: 'view-top', label: t`Standard View: Top`, description: t`Look straight down at the model.`, group: 'Actions' },
     { id: 'view-bottom', label: t`Standard View: Bottom`, description: t`Look straight up at the model.`, group: 'Actions' },

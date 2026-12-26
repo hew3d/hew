@@ -8775,6 +8775,7 @@ export default function App() {
         break
       /* oxlint-enable lingui/no-unlocalized-strings */
       case 'toggle-parallel-projection': viewportApi.current?.toggleProjection(); break
+      case 'toggle-first-person': viewportApi.current?.toggleFirstPerson(); break
       // Camera ▸ Fly (docs/design/fly-navigation.md §10): the LATCHED fly
       // mode for trackpads — a hold of the right button needs no menu.
       case 'toggle-fly':          viewportApi.current?.toggleFlyLatched(); break
@@ -9616,6 +9617,7 @@ export default function App() {
       'win-debug-log': showDebugLog,
       'win-library': showLibrary,
       'cam-parallel-projection': parallelProjection,
+      'cam-first-person': fly.mode === 'first-person',
       'cam-fly': fly.mode === 'latched',
       'scenes-transitions': sceneTransitionsOn,
     }
@@ -10353,14 +10355,19 @@ export default function App() {
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- keyboard shortcut label
   const precisionKeys = isMac ? '⌘⌥' : 'Ctrl+Alt'
   // The status bar's movement keys while flying (fly-navigation.md §4).
+  const firstPersonActive = fly.mode === 'first-person'
   const flyKeys =
-    fly.mode === 'hold'
-      ? t`W S forward/back · A D strafe · E Q up/down · wheel speed · Shift fast`
-      : fly.locked
-        ? t`W S forward/back · A D strafe · E Q up/down · mouse or trackpad looks · wheel or pinch sets speed · Shift fast · Esc exits`
-        : fly.canLock
-          ? t`click the view to look with the mouse · W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits`
-          : t`W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits`
+    fly.mode === 'first-person'
+      ? fly.locked
+        ? t`W A S D walk · Space jumps · hold C to crouch · mouse looks · Shift faster · Esc exits`
+        : t`Click the view to lock the mouse · W A S D walk · Space jumps · hold C to crouch · scroll looks · Esc exits`
+      : fly.mode === 'hold'
+        ? t`W S forward/back · A D strafe · E Q up/down · wheel speed · Shift fast`
+        : fly.locked
+          ? t`W S forward/back · A D strafe · E Q up/down · mouse or trackpad looks · wheel or pinch sets speed · Shift fast · Esc exits`
+          : fly.canLock
+            ? t`click the view to look with the mouse · W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits`
+            : t`W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits`
   if (state === null) {
     return (
       <main style={{ fontFamily: 'sans-serif', padding: '1rem' }}>
@@ -10948,6 +10955,8 @@ export default function App() {
         onHomeView={() => viewportApi.current?.goHomeView()}
         parallelProjectionChecked={parallelProjection}
         onToggleParallelProjection={() => viewportApi.current?.toggleProjection()}
+        firstPersonChecked={fly.mode === 'first-person'}
+        onToggleFirstPerson={() => viewportApi.current?.toggleFirstPerson()}
         flyChecked={fly.mode === 'latched'}
         onToggleFly={() => viewportApi.current?.toggleFlyLatched()}
         onOpenSettings={openSettings}
@@ -11130,7 +11139,7 @@ export default function App() {
           {/* Inference & viewport feedback (`07_inference_feedback.md`)
               — all net-new DOM overlays; Viewport.tsx rendered none of this
               before this milestone. */}
-          <InferenceOverlays store={inferenceStore} detailFor={hoverDetailFor} />
+          {!firstPersonActive && <InferenceOverlays store={inferenceStore} detailFor={hoverDetailFor} />}
           {/* The in-viewport annotation text editor (docs/design/
               dimensions-text.md): double-click-to-edit an existing dimension/
               leader, or the Text tool's second click wording a new leader. */}
@@ -11158,7 +11167,7 @@ export default function App() {
                 flight speed instead (fly-navigation.md §3.4) — a tool's own
                 measurement (a Line's length mid-gesture) always wins, since
                 that is the number the gesture is about. */}
-            {measurement === '' && fly.mode !== 'off' ? (
+            {measurement === '' && (fly.mode === 'hold' || fly.mode === 'latched') ? (
               <MeasurementBox toolName={toolName} value={fly.speedText} label={t`Fly speed`} frozen position={measurementsPosition} />
             ) : (
               <MeasurementBox
@@ -11356,7 +11365,7 @@ export default function App() {
               nothing is selected and the cursor is aimed at a sketch region
               — an explicit selection's dock always wins over this hint.
               View ▸ Contextual Dock turns it off entirely. */}
-          {!dockHidden && (
+          {!dockHidden && !firstPersonActive && (
           <div style={{ display: 'contents' }} onPointerOver={() => setInferenceInfo(null)}>
             <ContextualDock
               selectedIds={selectedIds}
@@ -11769,7 +11778,7 @@ export default function App() {
         {fly.mode !== 'off' ? (
           <>
             <span style={{ color: 'var(--text-section)' }} aria-hidden="true">·</span>
-            <span style={{ color: 'var(--text-tertiary)', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="fly-hint"><Trans context="camera mode" comment="Status bar label while flying through the model">Fly</Trans></span>
+            <span style={{ color: 'var(--text-tertiary)', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="fly-hint">{fly.mode === 'first-person' ? t`First Person` : <Trans context="camera mode" comment="Status bar label while flying through the model">Fly</Trans>}</span>
             {/* One line: the status bar has no room for two. The keys give
                 way only after the tool's own hint is down to its minimum,
                 and the whole legend stays in the tooltip. */}
@@ -11782,7 +11791,7 @@ export default function App() {
             {/* The tool keeps working underneath, so its own stage guidance
                 ("Click the next point…") stays visible after the keys —
                 a latched flight can last a whole drawing session. */}
-            {(toolStageHint ?? '') !== '' && (
+            {!firstPersonActive && (toolStageHint ?? '') !== '' && (
               <>
                 <span style={{ color: 'var(--text-section)' }} aria-hidden="true">·</span>
                 {/* Truncated rather than wrapped: the legend plus a long stage

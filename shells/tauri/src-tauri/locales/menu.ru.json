@@ -145,6 +145,7 @@
   "cam-position-camera": "Позиционировать камеру",
   "cam-walk": "Ходьба",
   "cam-look-around": "Осмотр",
+  "cam-first-person": "First Person",
   "cam-fly": "Облёт",
   "cam-parallel-projection": "Параллельная проекция",
   "cam-view-top": "Сверху",
