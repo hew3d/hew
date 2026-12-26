@@ -1147,7 +1147,7 @@ mod tests {
 
     #[test]
     fn only_an_unsupported_step_falls_back_to_writing_in_place() {
-        use std::io::{Error, ErrorKind};
+        use std::io::ErrorKind;
         for kind in [
             ErrorKind::Unsupported,
             ErrorKind::PermissionDenied,
@@ -1165,8 +1165,8 @@ mod tests {
         // EOPNOTSUPP and EIO as the system reports them.
         #[cfg(target_os = "linux")]
         {
-            assert!(is_unsupported(&Error::from_raw_os_error(95)));
-            assert!(!is_unsupported(&Error::from_raw_os_error(5)));
+            assert!(is_unsupported(&std::io::Error::from_raw_os_error(95)));
+            assert!(!is_unsupported(&std::io::Error::from_raw_os_error(5)));
         }
     }
 
