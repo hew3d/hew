@@ -51,6 +51,7 @@ fn the_walk_rounds_the_rim(radius: f64) {
         corners: kernel::CornerStyle::Default,
         stops: None,
         handles: Vec::new(),
+        pick: None,
     };
     let after = match before.blend_edges_walk_only_for_test(&spec) {
         Ok((after, _)) => after,
