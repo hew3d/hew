@@ -322,7 +322,7 @@ test.describe('Shop Mode', () => {
   test('row 15: long Columns labels in the dialog and in Shop\'s print sheet', async ({ profileContext, page, context }, info) => {
     test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
     await page.setViewportSize({ width: 1280, height: 800 })
-    const thirty = '2 WIDE COLUMNS (MM WAREHOUSES)'
+    const thirty = '2 Wide Columns (A4 Warehouses)'
     const long = 'Two columns, for the longest part names.'
     expect(thirty.length, 'Tiny\'s case is 30 characters').toBe(30)
     expect(long.length, 'the label is 40 characters').toBe(40)

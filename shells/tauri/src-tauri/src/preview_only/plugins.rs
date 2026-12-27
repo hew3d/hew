@@ -7068,12 +7068,12 @@ mod tests {
             );
         }
 
-        // Asked: the path comes back cleaned, with an id, and nothing else
-        // happens.
+        // Asked: the path comes back cleaned and as a person reads it, with
+        // an id, and nothing else happens.
         let shown = bus_dev(&state, &params, NOW, &open).unwrap().unwrap();
         assert_eq!(
             shown.path,
-            plugin_host::clean_text(&path, MAX_REQUEST_PATH_CHARS)
+            plugin_host::display_path(&plugin_host::clean_text(&path, MAX_REQUEST_PATH_CHARS))
         );
         assert_eq!(shown.id.len(), 32);
         assert!(lock(&state.picked).is_empty(), "not recorded as picked");

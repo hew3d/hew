@@ -79,10 +79,13 @@ impl Drop for Temp {
 
 /// The temp folder in its canonical form: on macOS `/var` is a link to
 /// `/private/var`, and a staged folder is named by its canonical path.
+/// Windows' canonical form carries a `\\?\` prefix that a dialog drops,
+/// so it is dropped here too.
 fn temp_root() -> PathBuf {
-    std::env::temp_dir()
+    let real = std::env::temp_dir()
         .canonicalize()
-        .unwrap_or_else(|_| std::env::temp_dir())
+        .unwrap_or_else(|_| std::env::temp_dir());
+    PathBuf::from(plugin_host::display_path(&real.to_string_lossy()).into_owned())
 }
 
 fn setup() -> (Temp, PluginState) {

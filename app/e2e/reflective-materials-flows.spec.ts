@@ -403,6 +403,8 @@ test('line 9: the command palette runs Toggle Realistic Materials, and the check
 // -------------------------------------------------------------- lines 6, 7
 
 test('lines 6 and 7: releasing the Roughness slider on a Mirror face commits each value and changes the face; Glass at 99 and 100 read alike', async ({ page }, info) => {
+  // Seven face samples, at about 4 s each on WebKit's software renderer.
+  test.slow()
   const name = 'Rough target'
   const mirror = await addColor(page, name, [255, 255, 255])
   await api(page, 'hew.material.set_opacity', { material: mirror, alpha: 255 })
