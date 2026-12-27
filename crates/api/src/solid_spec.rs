@@ -22,7 +22,7 @@ use crate::commands::{CmdError, Ctx};
 use crate::geom;
 use crate::locate;
 use crate::refusal::Refusal;
-use kernel::{Document, DocumentError, NodeId, Object, Plane, Point3, Transform, Vec3};
+use kernel::{Document, DocumentError, NodeId, Object, Plane, Point3, Profile, Transform, Vec3};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -222,6 +222,46 @@ pub fn resolve_solid(ctx: &Ctx, spec: &Value) -> Result<Object, CmdError> {
         }
     };
     transformed(object, &pose)
+}
+
+/// `{plane, loops}`: a closed outline given inline, in world coordinates.
+/// The first loop is the outer boundary, later loops are holes, and every
+/// segment is straight.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OutlineParams {
+    plane: PlaneParams,
+    pub(crate) loops: Vec<Vec<[f64; 3]>>,
+}
+
+/// The [`Profile`] an outline bounds, checked as [`scratch_region`] checks
+/// loops. A point within [`kernel::tol::MAKING`] of the plane is on it, and
+/// is moved onto it; either loop winding is accepted.
+pub(crate) fn outline_profile(outline: &OutlineParams) -> Result<Profile, CmdError> {
+    if outline.loops.iter().flatten().any(|q| !finite(q)) {
+        return Err(params_err("loop points must be finite numbers"));
+    }
+    let plane = plane_of(&outline.plane)?;
+    let normal = plane.normal();
+    let on_plane = |q: [f64; 3]| {
+        let q = point(q);
+        let off = plane.signed_distance(q);
+        if off.abs() <= kernel::tol::MAKING {
+            q + normal * -off
+        } else {
+            q
+        }
+    };
+    let rings: Vec<Vec<Point3>> = outline
+        .loops
+        .iter()
+        .map(|l| l.iter().copied().map(on_plane).collect())
+        .collect();
+    let (doc, s, region) = scratch_region(plane, &rings)?;
+    doc.sketch(s)
+        .ok_or_else(|| CmdError::Internal("scratch sketch vanished".into()))?
+        .profile(region)
+        .map_err(|e| CmdError::from(DocumentError::Sketch(e)))
 }
 
 /// The most points the loops of one scratch region may hold, summed. The

@@ -6,6 +6,7 @@ use crate::geom;
 use crate::ids;
 use crate::locate;
 use crate::refusal::Refusal;
+use crate::targets;
 use kernel::{
     EntityRef, FaceId, Guide, NodeId, Point3, SketchCurveKind, SurfaceRef, Vec3, WatertightState,
 };
@@ -929,6 +930,8 @@ struct FacesParams {
 }
 
 fn faces(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     let p: FacesParams = parse(params)?;
     let (oid, object_id, inherited) = match (p.object, p.path) {
         (Some(id), None) => {

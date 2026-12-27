@@ -21,6 +21,9 @@
  *   5. After two shapes a ghost shows the kernel's own result. Enter makes
  *      the loft; `8s` sets the steps along it; Esc takes back the last pick.
  *
+ * Whether the loft removes the drawn shapes it was made from is a setting
+ * (`preview/loftOutlines.ts`), read at the commit.
+ *
  * The kernel owns the decisions (planar closed shapes, no crossing); an
  * open drawn chain is refused here, in plain words, since it is the one
  * thing the user can fix by drawing.
@@ -51,6 +54,7 @@ import {
   type LoftRail,
   type LoftSource,
 } from './loftMath'
+import { loftUsesUpOutlines } from '../preview/loftOutlines'
 
 export type OnLoftCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
@@ -163,6 +167,22 @@ export class LoftTool implements Tool {
 
   onDocumentReset(): void {
     this.cancel()
+  }
+
+  /** Undo/redo can take a picked shape away (a redone loft uses up its
+   *  outlines): the picks then point at nothing, so the gesture ends. */
+  onHistoryChanged(): void {
+    if (this.picked.some((p) => this._isGone(p.source))) this.cancel()
+  }
+
+  private _isGone(source: LoftSource): boolean {
+    if (source.kind === 'region') return regionRing(this.wasmScene, source.sketch, source.region).length === 0
+    if (source.kind === 'vertex') return false
+    try {
+      return this.wasmScene.face_boundary(source.object, source.face).length === 0
+    } catch {
+      return true
+    }
   }
 
   statusHint(): string {
@@ -540,12 +560,13 @@ export class LoftTool implements Tool {
 
   // ------------------------------------------------------------ start grips
 
-  private _specJson(offsets: readonly number[] = this._effectiveOffsets()): string {
+  private _specJson(offsets: readonly number[] = this._effectiveOffsets(), consume = false): string {
     return loftSpecJson(
       this.picked.map((p) => p.source),
       this.rails,
       offsets,
       this.stations,
+      consume,
     )
   }
 
@@ -706,7 +727,7 @@ export class LoftTool implements Tool {
       return
     }
     try {
-      const id = this.wasmScene.loft(this._specJson())
+      const id = this.wasmScene.loft(this._specJson(this._effectiveOffsets(), loftUsesUpOutlines()))
       this.cancel()
       this.onCommit(id)
     } catch (err) {

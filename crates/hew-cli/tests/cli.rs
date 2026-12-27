@@ -1122,6 +1122,7 @@ fn snapshot_respects_user_hidden_state() {
         path: None,
         selection: None,
         background: softrender::BACKGROUND_RGBA,
+        transparency: false,
     };
     let result = host.snapshot(&doc, &params).expect("renders");
     let public = |id: kernel::ObjectId| {
@@ -1204,6 +1205,7 @@ fn snapshot_scene_renders_through_the_scenes_own_resolved_state() {
         path: None,
         selection: None,
         background: softrender::BACKGROUND_RGBA,
+        transparency: false,
     };
     let result = host.snapshot(&doc, &params).expect("renders");
     let public = |id: kernel::ObjectId| {
@@ -1278,6 +1280,7 @@ fn snapshot_camera_only_scene_keeps_the_documents_live_hidden_state() {
         path: None,
         selection: None,
         background: softrender::BACKGROUND_RGBA,
+        transparency: false,
     };
     let result = host.snapshot(&doc, &params).expect("renders");
     let public = |id: kernel::ObjectId| {
@@ -1327,6 +1330,7 @@ fn snapshot_scene_refuses_unknown_scene() {
         path: None,
         selection: None,
         background: softrender::BACKGROUND_RGBA,
+        transparency: false,
     };
     let err = host.snapshot(&doc, &params).unwrap_err();
     assert_eq!(err.name, "unknown_scene");
@@ -2542,6 +2546,7 @@ fn stability_snapshot_params() -> api::SnapshotParams {
         path: None,
         selection: None,
         background: softrender::BACKGROUND_RGBA,
+        transparency: false,
     }
 }
 

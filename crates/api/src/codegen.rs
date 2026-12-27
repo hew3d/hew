@@ -581,7 +581,12 @@ pub fn generate_ts_sdk(registry: &Registry) -> String {
             // hew.doc.transact IS the transaction: its declared result is
             // the envelope itself, so it must not be unwrapped.
             let via = match cmd.class {
-                CommandClass::ModelMutating if cmd.name != "hew.doc.transact" => "mutate",
+                CommandClass::ModelMutating
+                    if cmd.name != "hew.doc.transact"
+                        && !crate::dispatch::BARE_RESULT.contains(&cmd.name.as_str()) =>
+                {
+                    "mutate"
+                }
                 _ => "call",
             };
             out.push_str(&format!(

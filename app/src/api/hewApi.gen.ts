@@ -105,8 +105,12 @@ export interface ArrayPathParams {
   align?: boolean
   /** total instances including the original */
   count: number
+  /** The same as `nodes`; give one of the two, not both. */
+  id?: string
+  /** The same as `nodes`; give one of the two, not both. */
+  ids?: string[]
   /** ids of the objects, groups or instances to copy */
-  nodes: string[]
+  nodes?: string[]
   path: { curve: string } | { face: UnspecifiedShape } | { edges: unknown[] }
   /** uniform scale at the first and last copy, linear between; default 1 to 1 */
   scale?: { from: number; to: number }
@@ -178,17 +182,18 @@ export interface ClipboardWriteTextParams {}
 export interface ClipboardWriteTextResult {}
 
 /**
- * `hew.component.create` (v1) — Fold a selection into a definition plus one instance.
+ * `hew.component.create` (v1) — Fold a selection into a definition plus one instance, or into the definition alone with place false.
  * Tier: Standard · Class: model-mutating · Served: kernel
  * Refusals: unknown_entity, empty_component, duplicate_member, nested_component_unsupported, unknown_object, unknown_group, unknown_instance, locked_node, newer_node
  */
 export interface ComponentCreateParams {
   members: string[]
+  place?: boolean
 }
 
 export interface ComponentCreateResult {
   component: string
-  instance: string
+  instance?: string
 }
 
 /**
@@ -197,7 +202,9 @@ export interface ComponentCreateResult {
  * Refusals: unknown_entity, unknown_instance, cannot_explode_reflected, face_not_flat, locked_node, newer_node
  */
 export interface ComponentExplodeParams {
-  instance: string
+  /** The same as `instance`; give one of the two, not both. */
+  id?: string
+  instance?: string
 }
 
 export interface ComponentExplodeResult {
@@ -212,8 +219,10 @@ export interface ComponentExplodeResult {
 export interface ComponentFlipInstanceParams {
   /** the definition-local axis to mirror across (the plane normal to it, through the local origin) */
   axis: "x" | "y" | "z"
+  /** The same as `instance`; give one of the two, not both. */
+  id?: string
   /** a world instance ("ins_…") */
-  instance: string
+  instance?: string
 }
 
 export interface ComponentFlipInstanceResult {
@@ -225,19 +234,21 @@ export interface ComponentFlipInstanceResult {
 }
 
 /**
- * `hew.component.import_definition` (v1) — Turn a file's bytes (hew, skp, glb, gltf, stl, dae) into one unplaced component definition, reusing the definition an earlier import of the same bytes made. Place it with hew.component.place.
- * Tier: Standard · Class: solitary · Served: host
+ * `hew.component.import_definition` (v1) — Turn a file (hew, skp, glb, gltf, stl, dae), given as bytes or by path, into one unplaced component definition, reusing the definition an earlier import of the same bytes made. Place it with hew.component.place.
+ * Tier: Standard · Class: model-mutating · Served: host
  * Refusals: host_capability_missing, units_required, load_failed, unsupported_format, unsupported_for_definition, import_too_large, empty_group, explode_session_scope, component_expansion_exceeded
  */
 export interface ComponentImportDefinitionParams {
-  /** the file's bytes; at most 64 MiB together with all images */
-  bytes_base64: string
+  /** the file's bytes; give exactly one of bytes_base64 and path. One request's definition imports take at most 64 MiB of files and images together */
+  bytes_base64?: string
   /** the file's format; a picture format is refused */
   format: "hew" | "skp" | "glb" | "gltf" | "stl" | "dae"
-  /** COLLADA texture images by the uri the file uses: {bytes_base64, format: png|jpeg} */
+  /** COLLADA texture images by the uri the file uses: {bytes_base64, format: png|jpeg}; only with bytes_base64 */
   images?: UnspecifiedShape
   /** the definition's name when this import creates it (a later import of the same bytes keeps the first name); at most 128 bytes, no control characters; default "Imported" */
   name?: string
+  /** the file to read, in place of bytes_base64; the pictures beside a .dae are read with it, and it counts toward the same 64 MiB */
+  path?: string
   /** meters-per-source-unit hint; STL requires it, other formats ignore it */
   units?: "m" | "mm" | "cm" | "in"
 }
@@ -260,6 +271,8 @@ export interface ComponentMakeUniqueParams {
   cascade?: boolean
   /** also give every nested definition of the fork a private copy */
   deep?: boolean
+  /** The same as `instance`; give one of the two, not both. */
+  id?: string
   /** a world placement: the same as path [instance] */
   instance?: string
   /** instance ids, outermost first; the last is the placement to fork */
@@ -586,6 +599,10 @@ export interface DocFocusResult {
  * Refusals: unknown_entity
  */
 export interface DocHealthParams {
+  /** The same as `objects`; give one of the two, not both. */
+  id?: string
+  /** The same as `objects`; give one of the two, not both. */
+  ids?: string[]
   /** obj_ ids to diagnose; omitted = every live object, component members included */
   objects?: string[]
 }
@@ -747,7 +764,9 @@ export interface DocTransactResult {
  */
 export interface EntityDeleteParams {
   /** any public id; a sketch edge id ("edg_…") erases just that one edge — the eraser's own kernel path (Sketch::remove_edge) — as one undo entry, rather than the whole sketch */
-  id: string
+  id?: string
+  /** A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both. */
+  ids?: string[]
 }
 
 export interface EntityDeleteResult {}
@@ -764,8 +783,10 @@ export interface EntityFlipParams {
   axis?: "x" | "y" | "z"
   /** one mirrored copy instead of flipping in place; a linked copy is another placement at a mirrored pose */
   copy?: { linked?: boolean }
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string | { path: string[] }
   /** world node and sketch ids, or occurrence locators {path: [instance, …, member]} that all reach members of one definition by the same path (the gesture is world space; every placement of the definition follows). One call is one scope: a mix refuses -32602 */
-  ids: (string | { path: string[] })[]
+  ids?: (string | { path: string[] })[]
   /** the mirror plane in world coordinates; takes no about */
   plane?: { normal: [number, number, number]; point: UnspecifiedShape }
 }
@@ -783,8 +804,12 @@ export interface EntityFlipResult {
  * Refusals: unknown_entity, not_a_node, unknown_object, unknown_group, unknown_instance, unknown_component, explode_session_scope
  */
 export interface EntityLockParams {
+  /** The same as `targets`; give one of the two, not both. */
+  id?: string
+  /** The same as `targets`; give one of the two, not both. */
+  ids?: string[]
   /** objects ("obj_…"), groups ("grp_…"), and component instances ("ins_…"); an instance stands for its definition, so every copy of it changes together */
-  targets: string[]
+  targets?: string[]
 }
 
 export interface EntityLockResult {
@@ -800,8 +825,10 @@ export interface EntityLockResult {
 export interface EntityMoveParams {
   copy?: { count?: number; grid?: { count: number; step: [number, number, number] }[]; linked?: boolean }
   from?: UnspecifiedShape
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string | { path: string[] }
   /** world node and sketch ids, or occurrence locators {path: [instance, …, member]} that all reach members of one definition by the same path (the gesture is world space; every placement of the definition follows). One call is one scope: a mix refuses -32602 */
-  ids: (string | { path: string[] })[]
+  ids?: (string | { path: string[] })[]
   to?: UnspecifiedShape
   translation?: [number, number, number]
 }
@@ -819,7 +846,9 @@ export interface EntityMoveResult {
  * Refusals: unknown_entity, rename_unsupported, unknown_object, unknown_group, unknown_instance, unknown_component, unknown_material, locked_node, newer_node
  */
 export interface EntityRenameParams {
-  id: string
+  id?: string
+  /** A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both. */
+  ids?: string[]
   name?: string | null
 }
 
@@ -835,8 +864,10 @@ export interface EntityRotateParams {
   angle: number
   axis: [number, number, number]
   copy?: { count?: number; linked?: boolean }
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string | { path: string[] }
   /** world node and sketch ids, or occurrence locators {path: [instance, …, member]} that all reach members of one definition by the same path (the gesture is world space; every placement of the definition follows). One call is one scope: a mix refuses -32602 */
-  ids: (string | { path: string[] })[]
+  ids?: (string | { path: string[] })[]
   pivot: UnspecifiedShape
 }
 
@@ -854,8 +885,10 @@ export interface EntityRotateResult {
 export interface EntityScaleParams {
   anchor: UnspecifiedShape
   factors: [number, number, number]
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string | { path: string[] }
   /** world node and sketch ids, or occurrence locators {path: [instance, …, member]} that all reach members of one definition by the same path (the gesture is world space; every placement of the definition follows). One call is one scope: a mix refuses -32602 */
-  ids: (string | { path: string[] })[]
+  ids?: (string | { path: string[] })[]
 }
 
 export interface EntityScaleResult {}
@@ -889,6 +922,10 @@ export interface EntitySetFrameResult {
 export interface EntityUnlockParams {
   /** true unlocks every locked object, group, and shape in the document; give it alone */
   all?: boolean
+  /** The same as `targets`; give one of the two, not both. */
+  id?: string
+  /** The same as `targets`; give one of the two, not both. */
+  ids?: string[]
   /** objects ("obj_…"), groups ("grp_…"), and component instances ("ins_…"); an instance stands for its definition, so every copy of it changes together */
   targets?: string[]
 }
@@ -1027,7 +1064,9 @@ export interface GroupCreateResult {
  * Refusals: unknown_entity, unknown_group, locked_node, newer_node
  */
 export interface GroupExplodeParams {
-  id: string
+  id?: string
+  /** A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both. */
+  ids?: string[]
 }
 
 export interface GroupExplodeResult {}
@@ -1038,7 +1077,9 @@ export interface GroupExplodeResult {}
  * Refusals: unknown_entity, empty_ids, group_cycle, explode_session_scope, unknown_object, unknown_group, unknown_instance, locked_node, newer_node
  */
 export interface GroupReparentParams {
-  ids: string[]
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string
+  ids?: string[]
   parent?: string | null
 }
 
@@ -1365,6 +1406,8 @@ export interface MaterialPaintParams {
   face?: UnspecifiedShape
   /** an object (its base material), an instance (the placement's own material), or a definition (every object it owns) */
   id?: string
+  /** A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both. */
+  ids?: string[]
   logical?: boolean
   material: string | null
   /** for an instance id: the placement (default) or its definition; a definition id takes only "definition" */
@@ -1397,6 +1440,8 @@ export interface MaterialPositionTextureResult {}
 export interface MaterialReplaceParams {
   /** the material to replace; null: unpainted object bases */
   from: string | null
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** only within this object; omitted: the whole document, instance materials included */
   object?: string
   /** the material it becomes; null: unpaint */
@@ -1411,7 +1456,9 @@ export interface MaterialReplaceResult {}
  * Refusals: unknown_entity, unknown_object, unknown_material, locked_node, newer_node
  */
 export interface MaterialSetDefaultParams {
-  id: string
+  id?: string
+  /** A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both. */
+  ids?: string[]
   material: string | null
 }
 
@@ -1512,10 +1559,12 @@ export interface ObjectCreaseResult {
  * Preview: Smooth (`smooth`). A production build leaves this command out and refuses it `preview_only`.
  */
 export interface ObjectSmoothParams {
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** 0 = Off */
   level: number
   /** an object id */
-  object: string
+  object?: string
 }
 
 export type ObjectSmoothResult = UnspecifiedShape
@@ -1731,6 +1780,8 @@ export interface QueryEntityResult {
  * Refusals: unknown_entity, unknown_occurrence
  */
 export interface QueryFacesParams {
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** an object id; give this or path */
   object?: string
   /** an occurrence path ending at an object ([...instances, object]); each face then also reports material_effective through it */
@@ -2102,8 +2153,10 @@ export interface SelectionGetResult {
  * Refusals: unknown_entity, selection_target_not_visible, host_capability_missing
  */
 export interface SelectionSetParams {
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string
   /** objects, groups, instances, sketches, guides, and annotations, in pick order */
-  ids: string[]
+  ids?: string[]
   /** defaults to replace */
   mode?: "replace" | "add" | "subtract" | "toggle"
 }
@@ -2158,7 +2211,7 @@ export interface SketchDeleteResult {
 /**
  * `hew.sketch.draw_arc` (v1) — Draw an arc on a plane spec. On a face of a locked Object the shape is drawn detached, as if `detached: true`.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: point_off_plane, degenerate_curve, degenerate_segment, unknown_sketch, endpoint_near_miss, segments_above_cap, unknown_entity, locator_missed, ambiguous_locator, curve_claim_off_loop, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, locked_node, newer_node
+ * Refusals: point_off_plane, degenerate_curve, degenerate_segment, unknown_sketch, endpoint_near_miss, segments_above_cap, unknown_entity, locator_missed, ambiguous_locator, curve_claim_off_loop, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, unexpected_region_count, locked_node, newer_node
  */
 export interface SketchDrawArcParams {
   center: [number, number, number] | UnspecifiedShape
@@ -2168,6 +2221,8 @@ export interface SketchDrawArcParams {
   detached?: boolean
   /** radians */
   end_angle: number
+  /** refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted. */
+  expect?: "one_region"
   /** HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>} */
   plane: UnspecifiedShape
   radius: number
@@ -2182,12 +2237,14 @@ export type SketchDrawArcResult = { curve_id?: string; faces_closed?: string[]; 
 /**
  * `hew.sketch.draw_circle` (v1) — Draw a circle on a plane spec. On a face of a locked Object the shape is drawn detached, as if `detached: true`.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: point_off_plane, degenerate_curve, degenerate_segment, unknown_sketch, segments_below_floor, segments_above_cap, unknown_entity, locator_missed, ambiguous_locator, curve_claim_off_loop, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, locked_node, newer_node
+ * Refusals: point_off_plane, degenerate_curve, degenerate_segment, unknown_sketch, segments_below_floor, segments_above_cap, unknown_entity, locator_missed, ambiguous_locator, curve_claim_off_loop, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, unexpected_region_count, locked_node, newer_node
  */
 export interface SketchDrawCircleParams {
   center: [number, number, number] | UnspecifiedShape
   /** keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides */
   detached?: boolean
+  /** refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted. */
+  expect?: "one_region"
   /** HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>} */
   plane: UnspecifiedShape
   radius: number
@@ -2200,11 +2257,13 @@ export type SketchDrawCircleResult = { curve_id?: string; faces_closed?: string[
 /**
  * `hew.sketch.draw_line` (v1) — Draw a line (chain) on a plane spec. On a face of a locked Object the shape is drawn detached, as if `detached: true`.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: point_off_plane, degenerate_segment, unknown_sketch, endpoint_near_miss, unknown_entity, locator_missed, ambiguous_locator, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, locked_node, newer_node
+ * Refusals: point_off_plane, degenerate_segment, unknown_sketch, endpoint_near_miss, unknown_entity, locator_missed, ambiguous_locator, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, unexpected_region_count, locked_node, newer_node
  */
 export interface SketchDrawLineParams {
   /** keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides */
   detached?: boolean
+  /** refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted. */
+  expect?: "one_region"
   /** HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>} */
   plane: UnspecifiedShape
   points: ([number, number, number] | UnspecifiedShape)[]
@@ -2215,12 +2274,14 @@ export type SketchDrawLineResult = { curve_id?: string; faces_closed?: string[];
 /**
  * `hew.sketch.draw_polygon` (v1) — Draw a regular N-gon on a plane spec. On a face of a locked Object the shape is drawn detached, as if `detached: true`.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: point_off_plane, degenerate_curve, degenerate_segment, unknown_sketch, unknown_entity, locator_missed, ambiguous_locator, sides_above_cap, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, locked_node, newer_node
+ * Refusals: point_off_plane, degenerate_curve, degenerate_segment, unknown_sketch, unknown_entity, locator_missed, ambiguous_locator, sides_above_cap, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, unexpected_region_count, locked_node, newer_node
  */
 export interface SketchDrawPolygonParams {
   center: [number, number, number] | UnspecifiedShape
   /** keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides */
   detached?: boolean
+  /** refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted. */
+  expect?: "one_region"
   /** HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>} */
   plane: UnspecifiedShape
   radius: number
@@ -2232,13 +2293,15 @@ export type SketchDrawPolygonResult = { curve_id?: string; faces_closed?: string
 /**
  * `hew.sketch.draw_rect` (v1) — Draw an axis-aligned rectangle on a plane spec. On a face of a locked Object the shape is drawn detached, as if `detached: true`.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: point_off_plane, degenerate_segment, unknown_sketch, unknown_entity, locator_missed, ambiguous_locator, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, locked_node, newer_node
+ * Refusals: point_off_plane, degenerate_segment, unknown_sketch, unknown_entity, locator_missed, ambiguous_locator, unknown_object, unknown_component, unknown_face, point_not_on_face, would_corrupt, unexpected_region_count, locked_node, newer_node
  */
 export interface SketchDrawRectParams {
   corner_a: [number, number, number] | UnspecifiedShape
   corner_b: [number, number, number] | UnspecifiedShape
   /** keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides */
   detached?: boolean
+  /** refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted. */
+  expect?: "one_region"
   /** HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>} */
   plane: UnspecifiedShape
 }
@@ -2356,8 +2419,10 @@ export interface SketchUnitsResult {
  * Preview: Smooth (`smooth`). A production build leaves this command out and refuses it `preview_only`.
  */
 export interface SolidBakeParams {
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** an object id */
-  object: string
+  object?: string
 }
 
 export interface SolidBakeResult {
@@ -2370,8 +2435,10 @@ export interface SolidBakeResult {
  * Refusals: object_is_solid, unknown_component, unknown_entity, explode_session_scope, invalid, unknown_rim, rim_not_planar, rim_self_intersecting, cap_would_be_coplanar, non_manifold_rim, caps_overlap, locked_node, newer_node
  */
 export interface SolidCapParams {
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** obj_ id (a world object or a component member) */
-  object: string
+  object?: string
   /** indices into the object's hew.doc.health rims; omitted = every cappable rim (when none is, all of them, so the refusal says why) */
   rims?: number[]
 }
@@ -2441,9 +2508,11 @@ export interface SolidDeformParams {
   base?: { from: UnspecifiedShape; to: UnspecifiedShape }
   /** the moving end of the object's world bounding box (twist, bend, taper); the opposite face stays fixed */
   end?: UnspecifiedShape
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   mode: "twist" | "bend" | "taper" | "bend_to_path"
   /** a world object id */
-  object: string
+  object?: string
   /** bend_to_path: {"curve": <sketch curve id>} or {"face": <face locator>} (its boundary loop) */
   path?: UnspecifiedShape
   /** taper: the moving end's scale */
@@ -2466,7 +2535,9 @@ export interface SolidDeformResult {
 export interface SolidDeleteFacesParams {
   /** faces of that object; omitted = every face, which deletes the object (a component member too, unless it is its component's last object: last_definition_member) */
   faces?: UnspecifiedShape[]
-  object: string
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
+  object?: string
 }
 
 export interface SolidDeleteFacesResult {
@@ -2492,16 +2563,24 @@ export interface SolidDeleteImprintResult {
 }
 
 /**
- * `hew.solid.extrude` (v1) — Extrude a region into a new Object, consuming the profile.
+ * `hew.solid.extrude` (v1) — Extrude a region into a new Object, consuming the profile, or an outline given inline into a new Object.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: distance_too_small, degenerate_geometry, unknown_region, region_has_no_face, unknown_entity, unknown_unit, region_not_pushable, region_touches_hole, locked_node, newer_node
+ * Refusals: distance_too_small, degenerate_geometry, unknown_region, region_has_no_face, unknown_sketch, unknown_entity, unknown_unit, region_not_pushable, region_touches_hole, unknown_material, locked_node, newer_node
  */
 export interface SolidExtrudeParams {
   distance: number
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
+  /** in place of `region` (exactly one of the two): {plane: {origin, normal}, loops: [[[x,y,z], ...], ...]} in world coordinates, the first loop the outer boundary, later loops holes, straight segments only. `distance` runs along the plane normal. The result is always one new Object: nothing is push/pulled or merged. `plane` does not go beside it */
+  outline?: UnspecifiedShape
   /** HEW_API.md §7 plane spec naming the drafting context a unit-key `region` belongs to. A region over no face extrudes as a new Object; a region that is a face of a solid push/pulls that face (result as hew.solid.push_pull); a region over a face that cannot hold it refuses region_not_pushable */
   plane?: UnspecifiedShape
   /** a sketch region id; with `plane`, a region unit key rgn_<hex16> from hew.sketch.units */
-  region: string
+  region?: string
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
 }
 
 export interface SolidExtrudeResult {
@@ -2557,16 +2636,22 @@ export interface SolidFilletResult {
 /**
  * `hew.solid.follow_me` (v1) — Sweep a profile along an edge-chain path, as the tool does.
  * Tier: Standard · Class: model-mutating · Served: kernel
- * Refusals: empty_path, unknown_path_edge, path_branches, path_disconnected, path_segment_too_short, profile_not_perpendicular, follow_me_in_component_unsupported, path_detached_from_profile, path_reverses, path_too_tight, profile_too_wide_for_corner, profile_crosses_axis, partial_sweep_on_pole, sweep_self_intersects, sweep_degenerate, twist_needs_open_path, unknown_region, unknown_object, unknown_face, unknown_entity, locator_missed, ambiguous_locator, unimplemented, locked_node, newer_node
+ * Refusals: empty_path, unknown_path_edge, path_branches, path_disconnected, path_segment_too_short, profile_not_perpendicular, follow_me_in_component_unsupported, path_detached_from_profile, path_reverses, path_too_tight, profile_too_wide_for_corner, profile_crosses_axis, partial_sweep_on_pole, sweep_self_intersects, sweep_degenerate, twist_needs_open_path, unknown_region, unknown_object, unknown_face, unknown_entity, locator_missed, ambiguous_locator, unimplemented, unknown_material, locked_node, newer_node
  * Preview parameters: twist, end_scale, stations, from Follow Me twist and scale (`follow-me-twist`). A production build refuses them `preview_only`.
  */
 export interface SolidFollowMeParams {
   /** scale of the end profile relative to the start (1 = none); open paths only */
   end_scale?: number
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
   path: { edges: unknown[] } | { face: UnspecifiedShape } | { curve: string }
   profile: string | { face: UnspecifiedShape }
   /** stations per path segment; default one per 15° of twist */
   stations?: number
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
   /** total twist over the swept length, radians (right-hand rule about the path); open paths only */
   twist?: number
 }
@@ -2578,11 +2663,17 @@ export interface SolidFollowMeResult {
 /**
  * `hew.solid.from_faces` (v1) — Make a solid from drawn faces that enclose a space (Make Solid on sketches), first filling the faces the named sketches' lines can close; a shape closed against a solid grows it.
  * Tier: Standard · Class: model-mutating · Served: kernel
- * Refusals: faces_not_closed, loop_not_planar, faces_not_solid, unknown_entity, locked_node, newer_node
+ * Refusals: faces_not_closed, loop_not_planar, faces_not_solid, unknown_entity, unknown_material, locked_node, newer_node
  */
 export interface SolidFromFacesParams {
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
   /** skt_ ids of free sketches; their lines first fill every face they can close (as a draw would), then every face (faced region) they hold, and every face so filled, seeds the search, which gathers every face connected to one through shared edges (two faces with the same loop on one plane are one face: the ordinary one, else the earlier drawn) */
   sketches: string[]
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
 }
 
 export interface SolidFromFacesResult {
@@ -2598,7 +2689,9 @@ export interface SolidFromFacesResult {
  * Refusals: unknown_object, unknown_entity
  */
 export interface SolidImprintsParams {
-  object: string
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
+  object?: string
 }
 
 export interface SolidImprintsResult {
@@ -2610,15 +2703,21 @@ export interface SolidImprintsResult {
 /**
  * `hew.solid.intersect` (v1) — Boolean intersection of two or more solids: the material in all of them.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: boolean_needs_two, boolean_operand_has_instance, boolean_operand_not_solid, boolean_operand_empty, grouped_operand, degenerate_contact, non_planar_input, degenerate_input, operand_face_not_flat, arrangement_failed, result_too_thin, unknown_object, unknown_group, unknown_instance, unknown_entity, unknown_occurrence, unknown_component, explode_session_scope, face_not_flat, would_unlink, locked_node, newer_node
+ * Refusals: boolean_needs_two, boolean_operand_has_instance, boolean_operand_not_solid, boolean_operand_empty, grouped_operand, degenerate_contact, non_planar_input, degenerate_input, operand_face_not_flat, arrangement_failed, result_too_thin, unknown_object, unknown_group, unknown_instance, unknown_entity, unknown_occurrence, unknown_component, explode_session_scope, face_not_flat, would_unlink, unknown_material, locked_node, newer_node
  */
 export interface SolidIntersectParams {
   /** a world node id (obj_/grp_/ins_), or {path: [instance, …, object]}: a definition member through one placement, edited in the definition so every placement follows */
   a?: string | { path: string[] }
   /** a world node id; with a by path, a world object (subtract only, consumed) or {path} to a member of the same definition by the same path */
   b?: string | { path: string[] }
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
   /** every node in order, two or more world node ids, instead of a and b: a union of all of them, the first minus the union of the rest, or the intersection of all, as one undo step. Two operands are the a and b call; a path operand, a transient cutter and unlink take a and b */
   operands?: string[]
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
   /** true: a placement operand (an instance, a member by path, or a group holding one) is unlinked and exploded into plain solids, then joined; its other copies keep the shared solid. Without it such an operand refuses would_unlink. Ignored when no operand is a placement, and in a call with three or more operands, where a placement refuses boolean_operand_has_instance */
   unlink?: boolean
 }
@@ -2639,23 +2738,33 @@ export interface SolidIntersectResult {
 /**
  * `hew.solid.loft` (v1) — Skin a new solid through closed shapes in order, optionally to an apex and along rails, as the Loft tool does.
  * Tier: Standard · Class: model-mutating · Served: kernel
- * Refusals: open_profile, loft_profile_has_hole, loft_needs_two_profiles, loft_too_many_rails, rail_misses_profile, self_intersecting, amount_out_of_range, shape_degenerate, unknown_region, unknown_object, unknown_face, unknown_entity, locator_missed, ambiguous_locator, follow_me_in_component_unsupported, unimplemented, locked_node, newer_node
+ * Refusals: open_profile, loft_profile_has_hole, loft_needs_two_profiles, loft_too_many_rails, rail_misses_profile, self_intersecting, amount_out_of_range, shape_degenerate, unknown_region, unknown_sketch, unknown_object, unknown_face, unknown_entity, locator_missed, ambiguous_locator, follow_me_in_component_unsupported, unimplemented, unknown_material, locked_node, newer_node
  * Preview: Loft (`loft`). A production build leaves this command out and refuses it `preview_only`.
  */
 export interface SolidLoftParams {
   /** [x, y, z] or a derived-point locator: the point the loft ends in */
   apex?: UnspecifiedShape
+  /** use up the region profiles: their edges leave the sketch in the same undo step, and an emptied sketch goes away. An edge shared with a region that is not a profile stays, and so does an edge of a rail. Faces and outlines are not affected. Default false */
+  consume?: boolean
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
   /** closed shapes without holes, in loft order */
-  profiles: (string | { face: UnspecifiedShape })[]
+  profiles: (string | { face: UnspecifiedShape } | { outline: UnspecifiedShape })[]
   /** up to two paths touching every profile at a vertex or a start marker */
   rails?: UnspecifiedShape[]
   /** per profile: move its correspondence start by this many start candidates: corners where every profile has the same number of corners, else vertices */
   start_offsets?: number[]
   /** stations between consecutive profiles (1 = ruled); default 1 for two shapes without rails, else 8 */
   stations?: number
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
 }
 
 export interface SolidLoftResult {
+  /** only with `consume`: indexes into `profiles` of the regions left in place because their sketch is locked; empty when none was */
+  kept?: number[]
   object_id: string
 }
 
@@ -2667,7 +2776,9 @@ export interface SolidLoftResult {
 export interface SolidMarkSurfaceParams {
   /** false clears the mark */
   accepted?: boolean
-  object: string
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
+  object?: string
 }
 
 export interface SolidMarkSurfaceResult {
@@ -2685,8 +2796,10 @@ export interface SolidMendParams {
   fill?: "holes" | number[] | false | null
   /** remove zero-width folds at open edges (default true) */
   folds?: boolean
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** obj_ id (a world object or a component member) */
-  object: string
+  object?: string
   /** refuse still_open instead of committing a result that is not watertight (default false) */
   require_solid?: boolean
   /** separate pinched parts; islands become objects of their own (default true) */
@@ -2748,10 +2861,12 @@ export interface SolidMoveImprintResult {
 export interface SolidProjectParams {
   /** meters; > 0 engraves, < 0 embosses; absent imprints only */
   depth?: number
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** straight (default) cuts along the projection and can go through a wall; follow offsets along the surface */
   mode?: "straight" | "follow"
   /** the target object id */
-  object: string
+  object?: string
   /** region ids of that sketch; default every region */
   regions?: string[]
   /** the sketch whose shape is projected along its normal, toward the object */
@@ -2767,13 +2882,19 @@ export interface SolidProjectResult {
 /**
  * `hew.solid.push_pull` (v1) — Push/pull a face of a solid with the tool's full semantics; a face of a fillet or chamfer resizes or removes that blend, and a face next to one carries the blend along.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: object_not_solid, distance_too_small, would_vanish, non_manifold_result, not_a_sub_face, radius_vanishes, wall_neighbor_non_planar, blend_modified, dependent_blend, radius_too_large, profile_too_wide, unsupported_edge, unsupported_vertex, blend_faces_flush, obstructed, blend_degenerate, unknown_face, unknown_object, unknown_component, grouped_operand, unknown_entity, locator_missed, ambiguous_locator, face_token_unknown, face_token_stale, unknown_occurrence, explode_session_scope, not_an_object, locked_node, newer_node
+ * Refusals: object_not_solid, distance_too_small, would_vanish, non_manifold_result, not_a_sub_face, radius_vanishes, wall_neighbor_non_planar, blend_modified, dependent_blend, radius_too_large, profile_too_wide, unsupported_edge, unsupported_vertex, blend_faces_flush, obstructed, blend_degenerate, unknown_face, unknown_object, unknown_component, grouped_operand, unknown_entity, locator_missed, ambiguous_locator, face_token_unknown, face_token_stale, unknown_occurrence, explode_session_scope, not_an_object, unknown_material, locked_node, newer_node
  */
 export interface SolidPushPullParams {
   /** meters in the object's own units (the definition's for a member reached through a path, with no instance scale applied); positive moves the face outward. On a face of a fillet or chamfer along an outside edge, outward shrinks the blend and inward grows it; along an inside corner it is the other way round */
   distance: number
   /** HEW_API.md §5.2 face locator: {object | path, at} | {object | path, ray} | {"$face":"label#key"}; path (or object as {path: [...]}) is an occurrence path [instance, …, object] that reaches a definition member through a placement, every placement following (at and ray stay in the leaf's frame, the definition's coordinates, not world coordinates) */
   face: UnspecifiedShape
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
 }
 
 export interface SolidPushPullResult {
@@ -2834,8 +2955,10 @@ export interface SolidRemoveBlendResult {
  * Preview: Remove degenerate faces (`remove-degenerate-faces`). A production build leaves this command out and refuses it `preview_only`.
  */
 export interface SolidRemoveDegenerateFacesParams {
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** obj_ id (a world object or a component member) */
-  object: string
+  object?: string
 }
 
 export interface SolidRemoveDegenerateFacesResult {
@@ -2878,7 +3001,7 @@ export interface SolidResizeBlendResult {
 /**
  * `hew.solid.revolve` (v1) — Turn a profile about an axis in its plane into a solid, as the Revolve tool does.
  * Tier: Standard · Class: model-mutating · Served: kernel
- * Refusals: axis_not_in_profile_plane, amount_out_of_range, profile_crosses_axis, partial_sweep_on_pole, sweep_self_intersects, sweep_degenerate, follow_me_in_component_unsupported, unknown_region, unknown_object, unknown_face, unknown_entity, locator_missed, ambiguous_locator, locked_node, newer_node
+ * Refusals: axis_not_in_profile_plane, amount_out_of_range, profile_crosses_axis, partial_sweep_on_pole, sweep_self_intersects, sweep_degenerate, follow_me_in_component_unsupported, unknown_region, unknown_object, unknown_face, unknown_entity, locator_missed, ambiguous_locator, unknown_material, locked_node, newer_node
  * Preview: Revolve (`revolve`). A production build leaves this command out and refuses it `preview_only`.
  */
 export interface SolidRevolveParams {
@@ -2886,9 +3009,15 @@ export interface SolidRevolveParams {
   angle?: number
   /** a line lying in the profile's plane */
   axis: { from: UnspecifiedShape; to: UnspecifiedShape } | { edge: UnspecifiedShape }
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
   profile: string | { face: UnspecifiedShape }
   /** facets per full turn; default the drawing tools' count at the profile's largest distance from the axis */
   segments?: number
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
 }
 
 export interface SolidRevolveResult {
@@ -2936,8 +3065,10 @@ export interface SolidScaleImprintResult {
  * Preview: Shell (`shell`). A production build leaves this command out and refuses it `preview_only`.
  */
 export interface SolidShellParams {
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** an object id */
-  object: string
+  object?: string
   open?: UnspecifiedShape[]
   /** wall thickness in meters; negative grows the wall outward */
   thickness: number
@@ -2950,13 +3081,21 @@ export interface SolidShellResult {
 /**
  * `hew.solid.slice` (v1) — Slice a solid by a plane into two solids; the object may be a path to a definition member, sliced in the definition.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: not_solid, plane_misses_solid, degenerate, unknown_object, unknown_entity, unknown_occurrence, unknown_instance, unknown_component, grouped_operand, explode_session_scope, locked_node, newer_node
+ * Refusals: not_solid, plane_misses_solid, degenerate, unknown_object, unknown_entity, unknown_occurrence, unknown_instance, unknown_component, grouped_operand, explode_session_scope, unknown_material, locked_node, newer_node
  */
 export interface SolidSliceParams {
+  /** The same as `object`; give one of the two, not both. */
+  id?: string | { path: string[] }
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
   /** a world object id, or {path: [instance, …, object]}: a definition member through one placement; the pieces stay in the definition and every placement follows */
-  object: string | { path: string[] }
+  object?: string | { path: string[] }
   /** world coordinates, also through a path */
   plane: { normal: [number, number, number] | UnspecifiedShape; origin: [number, number, number] | UnspecifiedShape }
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
 }
 
 export interface SolidSliceResult {
@@ -2973,10 +3112,12 @@ export interface SolidSliceResult {
  * Preview: Soften Edges (`soften`). A production build leaves this command out and refuses it `preview_only`.
  */
 export interface SolidSoftenParams {
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
   /** radians: edges bending less than this are softened (coplanar and creased edges are left alone) */
   max_angle: number
   /** an object id */
-  object: string
+  object?: string
 }
 
 export interface SolidSoftenResult {
@@ -2986,15 +3127,21 @@ export interface SolidSoftenResult {
 /**
  * `hew.solid.subtract` (v1) — Boolean subtraction: the first solid minus every other one; a may be a path to a definition member, cut through that placement so every placement shows the cut, by a world object or a transient prism or box.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: boolean_needs_two, boolean_operand_has_instance, boolean_operand_not_solid, boolean_operand_empty, grouped_operand, degenerate_contact, non_planar_input, degenerate_input, operand_face_not_flat, arrangement_failed, result_too_thin, unknown_object, unknown_group, unknown_instance, unknown_entity, unknown_occurrence, unknown_component, explode_session_scope, face_not_flat, nothing_removed, mirrored_pose, compute_too_large, locked_node, newer_node
+ * Refusals: boolean_needs_two, boolean_operand_has_instance, boolean_operand_not_solid, boolean_operand_empty, grouped_operand, degenerate_contact, non_planar_input, degenerate_input, operand_face_not_flat, arrangement_failed, result_too_thin, unknown_object, unknown_group, unknown_instance, unknown_entity, unknown_occurrence, unknown_component, explode_session_scope, face_not_flat, nothing_removed, mirrored_pose, compute_too_large, unknown_material, locked_node, newer_node
  */
 export interface SolidSubtractParams {
   /** a world node id (obj_/grp_/ins_), or {path: [instance, …, object]}: a definition member through one placement, edited in the definition so every placement follows */
   a?: string | { path: string[] }
   /** a world node id; with a by path, a world object (consumed), {path} to a member of the same definition by the same path, or a transient cutter {prism} | {box} in world coordinates (no object is created) */
   b?: string | { path: string[] } | { prism: UnspecifiedShape } | { box: UnspecifiedShape }
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
   /** every node in order, two or more world node ids, instead of a and b: a union of all of them, the first minus the union of the rest, or the intersection of all, as one undo step. Two operands are the a and b call; a path operand, a transient cutter and unlink take a and b */
   operands?: string[]
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
 }
 
 export interface SolidSubtractResult {
@@ -3018,7 +3165,9 @@ export interface SolidThickenParams {
   centered?: boolean
   /** meters along each face's front normal (negative: behind it) */
   distance: number
-  object: string
+  /** The same as `object`; give one of the two, not both. */
+  id?: string
+  object?: string
 }
 
 export interface SolidThickenResult {
@@ -3031,15 +3180,21 @@ export interface SolidThickenResult {
 /**
  * `hew.solid.union` (v1) — Boolean union of two or more solids: the material in any of them.
  * Tier: Required · Class: model-mutating · Served: kernel
- * Refusals: boolean_needs_two, boolean_operand_has_instance, boolean_operand_not_solid, boolean_operand_empty, grouped_operand, degenerate_contact, non_planar_input, degenerate_input, operand_face_not_flat, arrangement_failed, result_too_thin, unknown_object, unknown_group, unknown_instance, unknown_entity, unknown_occurrence, unknown_component, explode_session_scope, face_not_flat, would_unlink, locked_node, newer_node
+ * Refusals: boolean_needs_two, boolean_operand_has_instance, boolean_operand_not_solid, boolean_operand_empty, grouped_operand, degenerate_contact, non_planar_input, degenerate_input, operand_face_not_flat, arrangement_failed, result_too_thin, unknown_object, unknown_group, unknown_instance, unknown_entity, unknown_occurrence, unknown_component, explode_session_scope, face_not_flat, would_unlink, unknown_material, locked_node, newer_node
  */
 export interface SolidUnionParams {
   /** a world node id (obj_/grp_/ins_), or {path: [instance, …, object]}: a definition member through one placement, edited in the definition so every placement follows */
   a?: string | { path: string[] }
   /** a world node id; with a by path, a world object (subtract only, consumed) or {path} to a member of the same definition by the same path */
   b?: string | { path: string[] }
+  /** painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints */
+  material?: string | null
+  /** set on every node the result names, as hew.entity.rename would, in the same undo step */
+  name?: string
   /** every node in order, two or more world node ids, instead of a and b: a union of all of them, the first minus the union of the rest, or the intersection of all, as one undo step. Two operands are the a and b call; a path operand, a transient cutter and unlink take a and b */
   operands?: string[]
+  /** tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step */
+  tags?: string[][]
   /** true: a placement operand (an instance, a member by path, or a group holding one) is unlinked and exploded into plain solids, then joined; its other copies keep the shared solid. Without it such an operand refuses would_unlink. Ignored when no operand is a placement, and in a call with three or more operands, where a placement refuses boolean_operand_has_instance */
   unlink?: boolean
 }
@@ -3058,12 +3213,14 @@ export interface SolidUnionResult {
 }
 
 /**
- * `hew.tag.assign` (v1) — Assign a tag to nodes.
+ * `hew.tag.assign` (v1) — Assign a tag to nodes. A new tag is registered, which records no undo entry (§6.4).
  * Tier: Standard · Class: model-mutating · Served: kernel
  * Refusals: unknown_entity, unknown_object, unknown_group, unknown_instance, locked_node, newer_node
  */
 export interface TagAssignParams {
-  id: string
+  id?: string
+  /** A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both. */
+  ids?: string[]
   path: string[]
   remove?: boolean
 }
@@ -3313,7 +3470,9 @@ export interface ViewHiddenResult {
  * Refusals: unknown_entity, not_a_node
  */
 export interface ViewHideParams {
-  ids: string[]
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string
+  ids?: string[]
 }
 
 export interface ViewHideResult {
@@ -3327,7 +3486,9 @@ export interface ViewHideResult {
  * Refusals: unknown_entity, host_capability_missing
  */
 export interface ViewIsolateParams {
-  ids: (string | { instance: string; object: string })[]
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string | { instance: string; object: string }
+  ids?: (string | { instance: string; object: string })[]
 }
 
 export interface ViewIsolateResult {
@@ -3383,7 +3544,9 @@ export interface ViewLineDrawingResult {
  * Refusals: unknown_entity, not_a_node
  */
 export interface ViewShowParams {
-  ids: string[]
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string
+  ids?: string[]
 }
 
 export interface ViewShowResult {
@@ -3432,6 +3595,8 @@ export interface ViewSnapshotParams {
   scope?: "own" | "all"
   /** render only these: node ids, occurrence locators {path}, or a definition's cmp_ id (its members at the identity pose, one picture however many times it is placed). With no camera or view the camera is a fitted isometric over the selection, never the document's saved camera; view fits that standard view to the selection. Mutually exclusive with scene. */
   selection?: (string | { path: string[] })[]
+  /** defaults to false; when true, a surface whose material has alpha below 255 is blended over what lies behind it, edges included. The id, depth, and normals passes still report the nearest surface, see-through or not. Texture alpha is not sampled */
+  transparency?: boolean
   /** a named standard view fitted to the scene bounding box; mutually exclusive with camera and scene */
   view?: "iso" | "front" | "back" | "left" | "right" | "top" | "bottom"
   /** defaults to 512; out-of-range values are clamped, not refused */
@@ -3494,7 +3659,9 @@ export interface ViewZoomExtentsResult {}
  * Refusals: unknown_entity, nothing_to_frame, host_capability_missing
  */
 export interface ViewZoomToParams {
-  ids: string[]
+  /** The same as `ids`; give one of the two, not both. */
+  id?: string
+  ids?: string[]
   /** defaults to 0.1 */
   padding?: number
 }

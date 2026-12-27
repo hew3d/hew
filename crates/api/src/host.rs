@@ -132,6 +132,10 @@ pub struct SnapshotParams {
     /// transparent snapshot. The id, depth, and normals passes are
     /// unaffected.
     pub background: [u8; 4],
+    /// When true, a surface whose material has alpha below 255 is blended
+    /// over what lies behind it. The id, depth, and normals passes still
+    /// report the nearest surface.
+    pub transparency: bool,
 }
 
 /// What `hew.view.snapshot` returns (docs/design/headless-snapshot.md).
@@ -870,6 +874,22 @@ pub trait Host {
     fn read_texture(&mut self, path: &str) -> Result<Vec<u8>, Refusal> {
         let _ = path;
         Err(unsupported("read texture files"))
+    }
+
+    /// Read the file `hew.component.import_definition {path}` names, and the
+    /// pictures beside a COLLADA file, found as `hew.doc.import` finds them.
+    /// A file that cannot be read is `load_failed`; more than `max_bytes`
+    /// of file and pictures together is `import_too_large`
+    /// ([`crate::commands::doc::definition_too_large`]), and the host stops
+    /// reading there. A host with no filesystem of its own never sees a
+    /// `path` from `hew-cli`, which reads the file and sends the bytes.
+    fn read_definition_file(
+        &mut self,
+        path: &str,
+        max_bytes: usize,
+    ) -> Result<(Vec<u8>, std::collections::BTreeMap<String, ImportImage>), Refusal> {
+        let _ = (path, max_bytes);
+        Err(unsupported("read definition files"))
     }
 
     /// Merge a foreign-format file into the document (`hew.doc.import`),

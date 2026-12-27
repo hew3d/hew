@@ -513,10 +513,11 @@ fn import_doc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 
 // ------------------------------------------- hew.component.import_definition
 
-/// The most `hew.component.import_definition` accepts: the file's bytes
-/// plus every image's bytes. The live app records the whole command frame
-/// for replay, and its recording embeds no import over this size.
-const MAX_IMPORT_DEFINITION_BYTES: usize = 64 << 20;
+/// The most `hew.component.import_definition` accepts in one envelope: every
+/// file's bytes plus every image's bytes, sent or read from a path. The live
+/// app records the whole envelope as one frame for replay, and its recording
+/// embeds no import over this size.
+pub const MAX_IMPORT_DEFINITION_BYTES: usize = 64 << 20;
 
 /// The longest definition name, in bytes.
 const MAX_DEFINITION_NAME_BYTES: usize = 128;
@@ -524,7 +525,10 @@ const MAX_DEFINITION_NAME_BYTES: usize = 128;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ImportDefinitionParams {
-    bytes_base64: String,
+    #[serde(default)]
+    bytes_base64: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
     format: String,
     #[serde(default)]
     name: Option<String>,
@@ -534,10 +538,22 @@ struct ImportDefinitionParams {
     images: Option<std::collections::BTreeMap<String, ImportImageParam>>,
 }
 
-/// The exact decoded length a base64 string of `encoded_len` characters can
-/// reach (padding only lowers it), so the cap is checked before decoding.
-fn max_decoded_len(encoded_len: usize) -> usize {
-    encoded_len / 4 * 3
+/// The decoded length of a padded base64 string, so the cap is checked
+/// before decoding allocates.
+pub fn decoded_len(encoded: &str) -> usize {
+    let encoded = encoded.trim();
+    let padding = encoded.bytes().rev().take(2).filter(|&b| b == b'=').count();
+    (encoded.len() / 4 * 3).saturating_sub(padding)
+}
+
+/// The sum of `lengths` on top of what the envelope already holds, refused
+/// `import_too_large` past the cap.
+fn within_cap(held: usize, lengths: impl Iterator<Item = usize>) -> Result<usize, CmdError> {
+    let total = lengths.fold(held, usize::saturating_add);
+    if total > MAX_IMPORT_DEFINITION_BYTES {
+        return Err(CmdError::Refusal(definition_too_large(total)));
+    }
+    Ok(total)
 }
 
 /// The reuse key of an imported definition: SHA-256 hex over everything
@@ -571,23 +587,39 @@ fn definition_content_hash(
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn import_too_large(total: usize) -> CmdError {
-    CmdError::Refusal(Refusal::api(
+/// The `import_too_large` refusal for `total` bytes of definition imports,
+/// shared with the hosts that stop reading a file at the cap.
+pub fn definition_too_large(total: usize) -> Refusal {
+    Refusal::api(
         "import_too_large",
         &format!(
-            "That import is {total} bytes (file plus images); a definition import takes at most {MAX_IMPORT_DEFINITION_BYTES}."
+            "That brings this request's definition imports to {total} bytes (files plus images); they may take at most {MAX_IMPORT_DEFINITION_BYTES}."
         ),
-    ))
+    )
 }
 
 fn import_definition(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let ImportDefinitionParams {
         bytes_base64,
+        path,
         format,
         name,
         units,
         images,
     } = parse(params)?;
+    match (&bytes_base64, &path) {
+        (Some(_), Some(_)) | (None, None) => {
+            return Err(CmdError::Params(
+                "give exactly one of bytes_base64 and path".into(),
+            ));
+        }
+        (None, Some(_)) if images.is_some() => {
+            return Err(CmdError::Params(
+                "images goes with bytes_base64; the pictures beside a path are read with it".into(),
+            ));
+        }
+        _ => {}
+    }
     let format = format.to_ascii_lowercase();
     match format.as_str() {
         "hew" | "skp" | "glb" | "gltf" | "stl" | "dae" => {}
@@ -615,37 +647,47 @@ fn import_definition(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         }
         None => String::new(),
     };
-    // The cap, on the encoded lengths, before any decode allocates.
-    let images = images.unwrap_or_default();
-    let encoded_total = images
-        .values()
-        .map(|i| i.bytes_base64.trim().len())
-        .fold(bytes_base64.trim().len(), usize::saturating_add);
-    if max_decoded_len(encoded_total) > MAX_IMPORT_DEFINITION_BYTES {
-        return Err(import_too_large(max_decoded_len(encoded_total)));
-    }
-    let bytes = decode_base64(&bytes_base64)
-        .ok_or_else(|| CmdError::Params("bytes_base64 is not valid base64".into()))?;
-    let mut decoded_images = std::collections::BTreeMap::new();
-    for (uri, image) in images {
-        let image_bytes = decode_base64(&image.bytes_base64).ok_or_else(|| {
-            CmdError::Params(format!("images[{uri}].bytes_base64 is not valid base64"))
-        })?;
-        decoded_images.insert(
-            uri,
-            ImportImage {
-                bytes: image_bytes,
-                format: image.format,
-            },
-        );
-    }
-    let total = decoded_images
-        .values()
-        .map(|i| i.bytes.len())
-        .fold(bytes.len(), usize::saturating_add);
-    if total > MAX_IMPORT_DEFINITION_BYTES {
-        return Err(import_too_large(total));
-    }
+    let held = *ctx.imported_bytes;
+    let (bytes, decoded_images) = match (bytes_base64, path) {
+        (Some(bytes_base64), _) => {
+            // The cap, on the encoded lengths, before any decode allocates.
+            let images = images.unwrap_or_default();
+            within_cap(
+                held,
+                images
+                    .values()
+                    .map(|i| decoded_len(&i.bytes_base64))
+                    .chain([decoded_len(&bytes_base64)]),
+            )?;
+            let bytes = decode_base64(&bytes_base64)
+                .ok_or_else(|| CmdError::Params("bytes_base64 is not valid base64".into()))?;
+            let mut decoded_images = std::collections::BTreeMap::new();
+            for (uri, image) in images {
+                let image_bytes = decode_base64(&image.bytes_base64).ok_or_else(|| {
+                    CmdError::Params(format!("images[{uri}].bytes_base64 is not valid base64"))
+                })?;
+                decoded_images.insert(
+                    uri,
+                    ImportImage {
+                        bytes: image_bytes,
+                        format: image.format,
+                    },
+                );
+            }
+            (bytes, decoded_images)
+        }
+        (None, path) => ctx
+            .host
+            .read_definition_file(&path.unwrap_or_default(), MAX_IMPORT_DEFINITION_BYTES)
+            .map_err(CmdError::Refusal)?,
+    };
+    *ctx.imported_bytes = within_cap(
+        held,
+        decoded_images
+            .values()
+            .map(|i| i.bytes.len())
+            .chain([bytes.len()]),
+    )?;
     let hash = definition_content_hash(&format, units.as_deref(), &bytes, &decoded_images);
     let provenance = kernel::LibraryProvenance {
         source_id: format!("import:{hash}"),
@@ -731,6 +773,8 @@ struct RawSnapshotParams {
     scope: Option<String>,
     #[serde(default)]
     orient: Option<String>,
+    #[serde(default)]
+    transparency: Option<bool>,
 }
 
 /// `hew.view.snapshot`'s default and clamped size bounds
@@ -977,6 +1021,7 @@ fn snapshot(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         path: raw.path,
         selection,
         background,
+        transparency: raw.transparency.unwrap_or(false),
     };
     let result = ctx
         .host

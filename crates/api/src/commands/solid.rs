@@ -37,34 +37,47 @@
 //! tokens are minted by `imprints`.
 
 use super::draft;
+use super::dress::{dressed, dressed_made};
 use super::{CmdError, Ctx, Handler};
 use crate::geom;
 use crate::locate;
 use crate::refusal::Refusal;
+use crate::solid_spec;
+use crate::targets;
 use kernel::{
-    DocumentError, DraftEdge, DraftStore, EntityRef, FollowMePath, KernelOp, NodeId, ObjectId,
-    Plane, PlaneUnits, Point3, Transform, Vec3,
+    DocumentError, DraftEdge, DraftStore, EntityRef, FollowMePath, KernelOp, NodeId, Object,
+    ObjectId, Plane, PlaneUnits, Point3, Transform, Vec3,
 };
 use serde_json::{Value, json};
 
 /// This namespace's slice of the handler table.
 pub(crate) fn handler(name: &str) -> Option<Handler> {
     Some(match name {
-        "hew.solid.extrude" => extrude,
+        "hew.solid.extrude" => |ctx, params| dressed(ctx, params, extrude),
         // A through push or pull is a boolean (`push_pull_through`).
-        "hew.solid.push_pull" => |ctx, params| with_tidy(ctx, params, push_pull),
+        "hew.solid.push_pull" => {
+            |ctx, params| dressed(ctx, params, |ctx, params| with_tidy(ctx, params, push_pull))
+        }
         "hew.solid.rejoin" => |ctx, params| with_tidy(ctx, params, rejoin),
-        "hew.solid.union" => |ctx, params| with_tidy(ctx, params, union),
-        "hew.solid.subtract" => |ctx, params| with_tidy(ctx, params, subtract),
-        "hew.solid.intersect" => |ctx, params| with_tidy(ctx, params, intersect),
-        "hew.solid.slice" => |ctx, params| with_tidy(ctx, params, slice),
-        "hew.solid.follow_me" => follow_me,
+        "hew.solid.union" => {
+            |ctx, params| dressed(ctx, params, |ctx, params| with_tidy(ctx, params, union))
+        }
+        "hew.solid.subtract" => {
+            |ctx, params| dressed(ctx, params, |ctx, params| with_tidy(ctx, params, subtract))
+        }
+        "hew.solid.intersect" => {
+            |ctx, params| dressed(ctx, params, |ctx, params| with_tidy(ctx, params, intersect))
+        }
+        "hew.solid.slice" => {
+            |ctx, params| dressed(ctx, params, |ctx, params| with_tidy(ctx, params, slice))
+        }
+        "hew.solid.follow_me" => |ctx, params| dressed(ctx, params, follow_me),
         "hew.solid.imprints" => imprints,
         "hew.solid.move_imprint" => move_imprint,
         "hew.solid.rotate_imprint" => rotate_imprint,
         "hew.solid.scale_imprint" => scale_imprint,
         "hew.solid.delete_imprint" => delete_imprint,
-        "hew.solid.from_faces" => from_faces,
+        "hew.solid.from_faces" => |ctx, params| dressed_made(ctx, params, from_faces),
         _ => return None,
     })
 }
@@ -164,20 +177,54 @@ pub(super) fn extrude(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> 
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
-        region: String,
+        #[serde(default)]
+        region: Option<String>,
+        #[serde(default)]
+        outline: Option<solid_spec::OutlineParams>,
         distance: f64,
         #[serde(default)]
         plane: Option<Value>,
     }
     let p: P = parse_params(params)?;
+    let region = match (p.region, p.outline) {
+        (Some(region), None) => region,
+        (None, Some(outline)) => {
+            if p.plane.is_some() {
+                return Err(CmdError::Params(
+                    "an outline carries its own plane; leave out the plane parameter".into(),
+                ));
+            }
+            return extrude_outline(ctx, &outline, p.distance);
+        }
+        _ => {
+            return Err(CmdError::Params(
+                "extrude takes exactly one of region and outline".into(),
+            ));
+        }
+    };
     if let Some(plane) = &p.plane {
-        return extrude_plane_region(ctx, plane, &p.region, p.distance);
+        return extrude_plane_region(ctx, plane, &region, p.distance);
     }
     let (sketch, region) = ctx
         .resolver()
-        .resolve_region(&p.region)
-        .ok_or_else(|| unknown_entity(&p.region))?;
+        .resolve_region(&region)
+        .ok_or_else(|| unknown_entity(&region))?;
     extrude_sketch_region(ctx, sketch, region, p.distance)
+}
+
+/// `hew.solid.extrude { outline, distance }`: always one new world Object,
+/// with no sketch behind it. It never push/pulls or merges with anything.
+fn extrude_outline(
+    ctx: &mut Ctx,
+    outline: &solid_spec::OutlineParams,
+    distance: f64,
+) -> Result<Value, CmdError> {
+    let profile = solid_spec::outline_profile(outline)?;
+    let normal = profile.plane().normal();
+    let object = Object::from_extrusion(&profile, distance).map_err(DocumentError::Extrude)?;
+    solid_spec::check_finite_measure(&object)?;
+    let (object, _change) = ctx.doc.insert_generated_object(object, "Extrude");
+    Ok(extruded(ctx, object, normal))
 }
 
 /// `hew.solid.extrude { plane, region: "rgn_<hex16>", distance }`: the
@@ -235,7 +282,12 @@ fn extrude_sketch_region(
         .normal();
 
     let (object, _change) = ctx.doc.extrude_region(sketch, region, distance)?;
+    Ok(extruded(ctx, object, sketch_normal))
+}
 
+/// Mints the face tokens of a freshly extruded `object` whose profile plane
+/// has `sketch_normal`, and answers the command's result.
+fn extruded(ctx: &mut Ctx, object: ObjectId, sketch_normal: kernel::Vec3) -> Value {
     // Face tokens (docs/agents/HEW_API.md §5.4, normative here): the cap facing
     // the sketch's own normal is "top", the opposite cap "base", the
     // rest "side.<n>" in face-iteration order. Defined by alignment with
@@ -248,7 +300,7 @@ fn extrude_sketch_region(
         let obj = ctx
             .doc
             .object(object)
-            .expect("the object extrude_region just created is live");
+            .expect("the object the extrude just created is live");
         let mut sides = 0usize;
         obj.faces()
             .iter()
@@ -270,7 +322,7 @@ fn extrude_sketch_region(
         ctx.mint_face_token(&key, object, fid);
     }
 
-    Ok(serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(object)) }))
+    serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(object)) })
 }
 
 pub(super) fn push_pull(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
@@ -923,8 +975,8 @@ fn subtract_transient(
         ));
     };
     refuse_path_on_loan(ctx, &path)?;
-    let cutter = crate::solid_spec::resolve_solid(ctx, b)?;
-    crate::solid_spec::check_compute_size(&[&cutter])?;
+    let cutter = solid_spec::resolve_solid(ctx, b)?;
+    solid_spec::check_compute_size(&[&cutter])?;
     let (result, _change) = ctx
         .doc
         .subtract_solid_through_placement(&path, host, &cutter)?;
@@ -1019,6 +1071,8 @@ pub(super) fn intersect(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError
 }
 
 pub(super) fn slice(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct PlaneSpec {
@@ -1068,6 +1122,27 @@ pub(super) fn slice(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     }))
 }
 
+/// Every solid `cells` left standing: new Objects and grown ones. An Object
+/// that a later cell grew again is gone, and its successor is listed.
+fn solids_of(cells: &[kernel::CellOutcome]) -> Vec<NodeId> {
+    let mut solids: Vec<ObjectId> = Vec::new();
+    for cell in cells {
+        let object = match *cell {
+            kernel::CellOutcome::Created(object) => object,
+            kernel::CellOutcome::Grew { from, to } => {
+                solids.retain(|&o| o != from);
+                to
+            }
+            kernel::CellOutcome::Unjoined { object, .. } => object,
+            kernel::CellOutcome::Declined(_) => continue,
+        };
+        if !solids.contains(&object) {
+            solids.push(object);
+        }
+    }
+    solids.into_iter().map(NodeId::Object).collect()
+}
+
 /// How many open edges a `faces_not_closed` / `loop_not_planar` refusal
 /// samples in its detail.
 const OPEN_EDGE_SAMPLES: usize = 8;
@@ -1086,7 +1161,9 @@ const OPEN_EDGE_SAMPLES: usize = 8;
 /// `detail.reason` says why; for `overlapping_faces`, `detail.segments`
 /// samples the edges two faces lie over each other along). Faces with the
 /// same loop on one plane are one face (§16 R22), not an overlap.
-pub(super) fn from_faces(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+/// Beside the result, which names the first solid, returns every solid made
+/// or grown, for `dressed_made`.
+fn from_faces(ctx: &mut Ctx, params: &Value) -> Result<(Value, Vec<NodeId>), CmdError> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
@@ -1112,7 +1189,7 @@ pub(super) fn from_faces(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdErro
             other => CmdError::from(other),
         })?;
     if let Some(solid) = super::solid_of(ctx, &outcomes) {
-        return Ok(solid);
+        return Ok((solid, solids_of(&outcomes)));
     }
     // Nothing was made: say what is missing.
     let missing = ctx.doc.faces_open_edges(&ids);
@@ -1850,6 +1927,8 @@ fn same_circle(a: kernel::CurveGeom, b: kernel::CurveGeom) -> bool {
 }
 
 pub(super) fn imprints(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {

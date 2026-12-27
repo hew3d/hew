@@ -950,7 +950,7 @@ impl Registry {
             M,
             Kernel,
             Req,
-            "Extrude a region into a new Object, consuming the profile.",
+            "Extrude a region into a new Object, consuming the profile, or an outline given inline into a new Object.",
         );
         add(
             "hew.solid.push_pull",
@@ -1240,7 +1240,7 @@ impl Registry {
             M,
             Kernel,
             Std,
-            "Fold a selection into a definition plus one instance.",
+            "Fold a selection into a definition plus one instance, or into the definition alone with place false.",
         );
         add(
             "hew.component.place",
@@ -1251,10 +1251,10 @@ impl Registry {
         );
         add(
             "hew.component.import_definition",
-            S,
+            M,
             Host,
             Std,
-            "Turn a file's bytes (hew, skp, glb, gltf, stl, dae) into one unplaced component definition, reusing the definition an earlier import of the same bytes made. Place it with hew.component.place.",
+            "Turn a file (hew, skp, glb, gltf, stl, dae), given as bytes or by path, into one unplaced component definition, reusing the definition an earlier import of the same bytes made. Place it with hew.component.place.",
         );
         add(
             "hew.component.make_unique",
@@ -1348,7 +1348,13 @@ impl Registry {
             Std,
             "Register a tag path. Registry-state: records no undo entry (§6.4).",
         );
-        add("hew.tag.assign", M, Kernel, Std, "Assign a tag to nodes.");
+        add(
+            "hew.tag.assign",
+            M,
+            Kernel,
+            Std,
+            "Assign a tag to nodes. A new tag is registered, which records no undo entry (§6.4).",
+        );
         add(
             "hew.tag.set_visible",
             M,
@@ -3471,6 +3477,10 @@ impl Registry {
                         "type": "string",
                         "description": "\"transparent\", #rrggbb, or #rrggbbaa; the fill of pixels no surface touches (defaults to the rasterizer's light gray). The id, depth, and normals passes are unaffected."
                     },
+                    "transparency": {
+                        "type": "boolean",
+                        "description": "defaults to false; when true, a surface whose material has alpha below 255 is blended over what lies behind it, edges included. The id, depth, and normals passes still report the nearest surface, see-through or not. Texture alpha is not sampled"
+                    },
                     "scope": scope_schema(),
                     "orient": {
                         "type": "string",
@@ -5365,14 +5375,17 @@ impl Registry {
             cmd.implemented = true;
             cmd.params_schema = serde_json::json!({
                 "type": "object",
-                "properties": { "members": { "type": "array", "items": { "type": "string" } } },
+                "properties": {
+                    "members": { "type": "array", "items": { "type": "string" } },
+                    "place": { "type": "boolean", "default": true }
+                },
                 "required": ["members"],
                 "additionalProperties": false
             });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
                 "properties": { "component": { "type": "string" }, "instance": { "type": "string" } },
-                "required": ["component", "instance"]
+                "required": ["component"]
             });
             cmd.refusals = vec![
                 "unknown_entity",
@@ -5420,7 +5433,11 @@ impl Registry {
                 "properties": {
                     "bytes_base64": {
                         "type": "string",
-                        "description": "the file's bytes; at most 64 MiB together with all images"
+                        "description": "the file's bytes; give exactly one of bytes_base64 and path. One request's definition imports take at most 64 MiB of files and images together"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "the file to read, in place of bytes_base64; the pictures beside a .dae are read with it, and it counts toward the same 64 MiB"
                     },
                     "format": {
                         "type": "string",
@@ -5437,11 +5454,11 @@ impl Registry {
                     },
                     "images": {
                         "type": "object",
-                        "description": "COLLADA texture images by the uri the file uses: {bytes_base64, format: png|jpeg}",
+                        "description": "COLLADA texture images by the uri the file uses: {bytes_base64, format: png|jpeg}; only with bytes_base64",
                         "additionalProperties": { "type": "object" }
                     }
                 },
-                "required": ["bytes_base64", "format"],
+                "required": ["format"],
                 "additionalProperties": false
             });
             cmd.result_schema = serde_json::json!({
@@ -6867,6 +6884,22 @@ impl Registry {
             ]
             .concat();
 
+            for name in [
+                "hew.sketch.draw_line",
+                "hew.sketch.draw_rect",
+                "hew.sketch.draw_circle",
+                "hew.sketch.draw_arc",
+                "hew.sketch.draw_polygon",
+            ] {
+                let cmd = commands.get_mut(name).expect("declared above");
+                cmd.params_schema["properties"]["expect"] = serde_json::json!({
+                    "type": "string",
+                    "enum": ["one_region"],
+                    "description": "refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted."
+                });
+                cmd.refusals.push("unexpected_region_count");
+            }
+
             let cmd = commands
                 .get_mut("hew.sketch.offset")
                 .expect("declared above");
@@ -7162,10 +7195,11 @@ impl Registry {
                 "type": "object",
                 "properties": {
                     "region": { "type": "string", "description": "a sketch region id; with `plane`, a region unit key rgn_<hex16> from hew.sketch.units" },
+                    "outline": { "type": "object", "description": "in place of `region` (exactly one of the two): {plane: {origin, normal}, loops: [[[x,y,z], ...], ...]} in world coordinates, the first loop the outer boundary, later loops holes, straight segments only. `distance` runs along the plane normal. The result is always one new Object: nothing is push/pulled or merged. `plane` does not go beside it" },
                     "distance": { "type": "number" },
                     "plane": { "type": "object", "description": "HEW_API.md §7 plane spec naming the drafting context a unit-key `region` belongs to. A region over no face extrudes as a new Object; a region that is a face of a solid push/pulls that face (result as hew.solid.push_pull); a region over a face that cannot hold it refuses region_not_pushable" }
                 },
-                "required": ["region", "distance"]
+                "required": ["distance"]
             });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
@@ -7180,6 +7214,8 @@ impl Registry {
                 "degenerate_geometry",
                 "unknown_region",
                 "region_has_no_face",
+                // A region of a definition's own drawing.
+                "unknown_sketch",
                 "unknown_entity",
                 "unknown_unit",
                 "region_not_pushable",
@@ -7937,7 +7973,8 @@ impl Registry {
                         "items": {
                             "oneOf": [
                                 { "type": "string", "description": "a sketch region id" },
-                                { "type": "object", "properties": { "face": { "type": "object", "description": "HEW_API.md §5.2 face locator of a world object's face" } }, "required": ["face"] }
+                                { "type": "object", "properties": { "face": { "type": "object", "description": "HEW_API.md §5.2 face locator of a world object's face" } }, "required": ["face"] },
+                                { "type": "object", "properties": { "outline": { "type": "object", "description": "{plane: {origin, normal}, loops: [[[x,y,z], ...]]} in world coordinates: exactly one loop, straight segments only, no sketch needed" } }, "required": ["outline"] }
                             ]
                         },
                         "description": "closed shapes without holes, in loft order"
@@ -7945,13 +7982,17 @@ impl Registry {
                     "apex": { "description": "[x, y, z] or a derived-point locator: the point the loft ends in" },
                     "rails": { "type": "array", "maxItems": 2, "items": { "description": "{\"curve\": <sketch curve id>} or {\"face\": <face locator>} (its boundary loop)" }, "description": "up to two paths touching every profile at a vertex or a start marker" },
                     "start_offsets": { "type": "array", "items": { "type": "integer" }, "description": "per profile: move its correspondence start by this many start candidates: corners where every profile has the same number of corners, else vertices" },
-                    "stations": { "type": "integer", "minimum": 1, "description": "stations between consecutive profiles (1 = ruled); default 1 for two shapes without rails, else 8" }
+                    "stations": { "type": "integer", "minimum": 1, "description": "stations between consecutive profiles (1 = ruled); default 1 for two shapes without rails, else 8" },
+                    "consume": { "type": "boolean", "description": "use up the region profiles: their edges leave the sketch in the same undo step, and an emptied sketch goes away. An edge shared with a region that is not a profile stays, and so does an edge of a rail. Faces and outlines are not affected. Default false" }
                 },
                 "required": ["profiles"]
             });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
-                "properties": { "object_id": { "type": "string" } },
+                "properties": {
+                    "object_id": { "type": "string" },
+                    "kept": { "type": "array", "items": { "type": "integer" }, "description": "only with `consume`: indexes into `profiles` of the regions left in place because their sketch is locked; empty when none was" }
+                },
                 "required": ["object_id"]
             });
             cmd.refusals = vec![
@@ -7964,6 +8005,7 @@ impl Registry {
                 "amount_out_of_range",
                 "shape_degenerate",
                 "unknown_region",
+                "unknown_sketch",
                 "unknown_object",
                 "unknown_face",
                 "unknown_entity",
@@ -7972,6 +8014,37 @@ impl Registry {
                 "follow_me_in_component_unsupported",
                 "unimplemented",
             ];
+        }
+        // What the commands that make or reshape a solid also take
+        // (`commands::dress`), and the one refusal that adds.
+        for name in [
+            "hew.solid.extrude",
+            "hew.solid.push_pull",
+            "hew.solid.revolve",
+            "hew.solid.loft",
+            "hew.solid.follow_me",
+            "hew.solid.from_faces",
+            "hew.solid.union",
+            "hew.solid.subtract",
+            "hew.solid.intersect",
+            "hew.solid.slice",
+        ] {
+            let cmd = commands.get_mut(name).expect("declared above");
+            let props = &mut cmd.params_schema["properties"];
+            props["name"] = serde_json::json!({
+                "type": "string",
+                "description": "set on every node the result names, as hew.entity.rename would, in the same undo step"
+            });
+            props["material"] = serde_json::json!({
+                "type": ["string", "null"],
+                "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints"
+            });
+            props["tags"] = serde_json::json!({
+                "type": "array",
+                "items": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step"
+            });
+            cmd.refusals.push("unknown_material");
         }
         {
             let cmd = commands.get_mut("hew.array.path").expect("declared above");
@@ -8224,9 +8297,6 @@ impl Registry {
             // Additive, but a real mutation: it merges a file's objects in
             // (an `Imported` undo entry) — a live host must resync after it.
             "hew.doc.import",
-            // Makes (or finds) an unplaced definition: one undo entry when
-            // it is new, none when an earlier import's definition is reused.
-            "hew.component.import_definition",
             // ReadOnly class (no undo bracket, no `$ref`-blocking transact
             // requirement) but a real mutation: it stamps `hew.library`
             // source provenance on the saved selection's nodes
@@ -8743,6 +8813,7 @@ impl Registry {
             "hew.guide.point",
             "hew.library.insert",
             "hew.component.place",
+            "hew.component.import_definition",
             "hew.doc.purge_unused",
             "hew.material.create",
             "hew.material.set_opacity",
@@ -8784,12 +8855,14 @@ impl Registry {
                 .permission = permission;
         }
 
-        Registry {
+        let mut registry = Registry {
             commands: commands
                 .into_iter()
                 .map(|(name, draft)| (name.to_string(), draft.finish()))
                 .collect(),
-        }
+        };
+        crate::targets::respell_schemas(&mut registry.commands);
+        registry
     }
 
     /// Look up a command by its exact method name.

@@ -26,6 +26,11 @@ describe('loftMath', () => {
     expect(JSON.parse(loftSpecJson([], [], [], 0)).stations).toBeUndefined()
   })
 
+  it('asks to use up the drawn shapes only when told to', () => {
+    expect(JSON.parse(loftSpecJson([], [], [], 0))).not.toHaveProperty('consume')
+    expect(JSON.parse(loftSpecJson([], [], [], 0, true)).consume).toBe(true)
+  })
+
   it('reads the per-profile start points', () => {
     const lists = parseStartPoints([2, 0, 0, 0, 1, 0, 0, 1, 5, 5, 5])
     expect(lists).toEqual([[[0, 0, 0], [1, 0, 0]], [[5, 5, 5]]])

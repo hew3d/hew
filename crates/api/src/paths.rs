@@ -15,6 +15,7 @@ pub const PATH_PARAMS: &[(&str, &str)] = &[
     ("hew.view.line_drawing", "/path"),
     ("hew.print.pdf", "/path"),
     ("hew.material.create", "/texture/path"),
+    ("hew.component.import_definition", "/path"),
 ];
 
 /// `Some(pointer)` when `params` sets a listed pointer for `method`. A

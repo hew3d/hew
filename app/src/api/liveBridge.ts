@@ -260,6 +260,24 @@ const SCENE_EDITS: ReadonlySet<string> = new Set(
   ['add', 'update', 'rename', 'describe', 'remove', 'reorder'].map((verb) => `hew.scenes.${verb}`),
 )
 
+/** The commands that can add a tag to the registry, which records no undo
+ * entry. */
+const TAG_REGISTERING: ReadonlySet<string> = new Set(['hew.tag.assign', 'hew.tag.create', 'hew.tag.set_visible'])
+
+/** The commands that make or reshape a solid and also take `tags`: each adds
+ * to the registry only when sent with them. */
+const TAGS_AT_CREATION: ReadonlySet<string> = new Set(
+  ['extrude', 'push_pull', 'revolve', 'loft', 'follow_me', 'from_faces', 'union', 'subtract', 'intersect', 'slice'].map(
+    (verb) => `hew.solid.${verb}`,
+  ),
+)
+
+function mayRegisterTag({ method, params }: { method?: unknown; params?: unknown }): boolean {
+  if (typeof method !== 'string') return false
+  if (TAG_REGISTERING.has(method)) return true
+  return TAGS_AT_CREATION.has(method) && (params as { tags?: unknown } | undefined)?.tags !== undefined
+}
+
 /** The commands a request frame runs: the bare call, or each command of a
  * `hew.doc.transact`. Malformed input reads as none. */
 function frameCommands(frame: string): { method?: unknown; params?: unknown }[] {
@@ -314,8 +332,7 @@ export function openingHolds(deps: LiveBridgeDeps, scene: Scene, frame: string):
  */
 export function watchUnrecordedWrites(scene: Scene, frame: string): (deps: LiveBridgeDeps, reply: string) => void {
   const commands = frameCommands(frame)
-  const mayRegisterTag = commands.some((c) => c.method === 'hew.tag.create' || c.method === 'hew.tag.set_visible')
-  const tagsBefore = mayRegisterTag ? new Set(scene.tag_meta_paths()) : undefined
+  const tagsBefore = commands.some(mayRegisterTag) ? new Set(scene.tag_meta_paths()) : undefined
   return (deps, reply) => {
     if (!replySucceeded(reply)) return
     const writes = new Set<UnrecordedWrite>()

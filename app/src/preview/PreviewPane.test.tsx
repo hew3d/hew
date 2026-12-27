@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { SettingsWindow } from '../settings/SettingsWindow'
 import { previewSwitches } from './switches'
 import { PREVIEW_SETTINGS } from './copy'
+import { loftUseUpSetting, loftUsesUpOutlines } from './loftOutlines'
 import type { PreviewFeature } from './registry'
 import { requiresPreview } from '../test/requiresPreview'
 
@@ -26,7 +27,8 @@ describe('Settings > Preview (preview builds)', () => {
       expect(within(pane).getByText(f.state, { exact: false })).toBeInTheDocument()
       expect(pane.querySelector(`[data-preview-switch="${f.id}"]`)).not.toBeNull()
     }
-    expect(within(pane).getAllByRole('switch')).toHaveLength(FEATURES.length)
+    // One per feature, and the Loft tool's own.
+    expect(within(pane).getAllByRole('switch')).toHaveLength(FEATURES.length + 1)
     // Every feature starts on, except one the registry marks off until asked for.
     for (const f of FEATURES) {
       expect((pane.querySelector(`[data-preview-switch="${f.id}"]`) as HTMLInputElement).checked, f.id).toBe(f.defaultOn !== false)
@@ -61,6 +63,22 @@ describe('Settings > Preview (preview builds)', () => {
     fireEvent.click(sw)
     expect(previewSwitches?.get()).toEqual({ off: [], on: [] })
     expect(localStorage.getItem('hew.settings.preview')).toBe(JSON.stringify({ off: [] }))
+  })
+
+  it("has the Loft tool's outline switch, on until switched off, under its own key", () => {
+    localStorage.removeItem('hew.settings.loft-use-up-outlines')
+    render(<SettingsWindow />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
+    const sw = screen.getByRole('switch', { name: new RegExp(PREVIEW_SETTINGS.loftUseUp.label) }) as HTMLInputElement
+    expect(sw.checked).toBe(true)
+    fireEvent.click(sw)
+    expect(sw.checked).toBe(false)
+    expect(loftUsesUpOutlines()).toBe(false)
+    expect(localStorage.getItem('hew.settings.loft-use-up-outlines')).toBe('false')
+    // Not a feature switch: the feature list is untouched.
+    expect(previewSwitches?.get()).toEqual({ off: [], on: [] })
+    fireEvent.click(sw)
+    expect(loftUseUpSetting?.get()).toBe(true)
   })
 
   it('reads a value stored before default-off features existed', () => {

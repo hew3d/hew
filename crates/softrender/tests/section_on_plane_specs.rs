@@ -45,6 +45,7 @@ fn centre_kept(quad_z: f64, plane_z: f64) -> bool {
         32,
         softrender::BACKGROUND_RGBA,
         Some((Point3::new(0.0, 0.0, plane_z), Vec3::new(0.0, 0.0, 1.0))),
+        None,
     )
     .unwrap();
     r.ids[16 * 32 + 16] != 0

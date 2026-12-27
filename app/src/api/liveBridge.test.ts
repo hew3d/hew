@@ -98,6 +98,7 @@ describe('installLiveBridge', () => {
     drain_events: ReturnType<typeof vi.fn>
     set_host_document_id: ReturnType<typeof vi.fn>
     set_ui_gesture_armed: ReturnType<typeof vi.fn>
+    tag_meta_paths: ReturnType<typeof vi.fn>
   }
   let uninstall: (() => void) | null = null
   let refreshScene: ReturnType<typeof vi.fn>
@@ -134,6 +135,7 @@ describe('installLiveBridge', () => {
       // this suite dispatches are all mutating except the query/meta/attr
       // reads and the hew.view.* host effects (mutates_document = false)
       // it explicitly exercises.
+      tag_meta_paths: vi.fn(() => []),
       api_method_mutates: vi.fn(
         (m: string) =>
           !m.startsWith('hew.query.') &&
@@ -2043,6 +2045,25 @@ describe('watchUnrecordedWrites', () => {
       expect(reported(frame(method), ok, [], ['Structure'])).toEqual(['tags'])
       expect(reported(frame(method), ok, ['Structure'])).toEqual([])
     }
+  })
+
+  it('reports a tag an assignment registered, though the assignment is undoable', () => {
+    expect(reported(frame('hew.tag.assign'), ok, [], ['Structure'])).toEqual(['tags'])
+    expect(reported(transact(['hew.sketch.draw_rect'], ['hew.tag.assign']), ok, [], ['Structure'])).toEqual(['tags'])
+    expect(reported(frame('hew.tag.assign'), ok, ['Structure'])).toEqual([])
+  })
+
+  it('reports a tag a creating command registered, only when sent with tags', () => {
+    const verbs = ['extrude', 'push_pull', 'revolve', 'loft', 'follow_me', 'from_faces', 'union', 'subtract', 'intersect', 'slice']
+    for (const verb of verbs) {
+      const method = `hew.solid.${verb}`
+      const tagged = frame(method, { tags: [['Structure']] })
+      expect(reported(tagged, ok, [], ['Structure']), verb).toEqual(['tags'])
+      expect(reported(tagged, ok, ['Structure']), verb).toEqual([])
+      expect(reported(frame(method), ok, [], ['Structure']), verb).toEqual([])
+    }
+    const inTransaction = transact(['hew.sketch.draw_rect'], ['hew.solid.extrude', { tags: [['Structure']] }])
+    expect(reported(inTransaction, ok, [], ['Structure'])).toEqual(['tags'])
   })
 
   it('reports each Scene edit, and not an applied or listed Scene', () => {

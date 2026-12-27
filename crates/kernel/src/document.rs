@@ -50,8 +50,8 @@ pub(crate) mod texture_axes;
 pub use cells::{CellDecline, CellDeclineReason, CellOutcome, CellScope, CellSeed, OpenEdges};
 pub use clipboard::{DrawingInsert, DrawnInsert, DrawnSource};
 pub use curves::{
-    BlendPreview, BlendPush, LoftSource, MAX_ARRAY_COUNT, PathArraySpec, PushSite, ReshapeReport,
-    ReshapeSpec, RevolveProfile, RevolveSpec,
+    BlendPreview, BlendPush, LoftInput, LoftOutcome, LoftRequest, LoftSource, MAX_ARRAY_COUNT,
+    PathArraySpec, PushSite, ReshapeReport, ReshapeSpec, RevolveProfile, RevolveSpec,
 };
 pub use draft::{
     ClosingEdge, DraftCurveRun, DraftEdge, DraftRegion, DraftRegionWhy, DraftReport, DraftStore,
@@ -32628,6 +32628,18 @@ impl Document {
             Some(DocAction::CreatedObjectFromFaces { .. } | DocAction::GrewObjectFromFaces { .. })
         ) {
             return HistoryKind::new("make-solid");
+        }
+        // A loft that used up its outlines is still one loft.
+        if let [lead @ DocAction::Generated { .. }, rest @ ..] = actions
+            && rest.iter().all(|a| {
+                matches!(
+                    a,
+                    DocAction::SketchGesture { created: false, .. }
+                        | DocAction::DeletedSketch { .. }
+                )
+            })
+        {
+            return self.describe_action(lead, undo_index);
         }
         // The last copy of a linked set made plain after a delete or an
         // explode is part of that step, not a step of its own: the entry

@@ -239,6 +239,7 @@ thickness_too_small
 too_complex
 too_many_occurrences
 twist_needs_open_path
+unexpected_region_count
 unimplemented
 units_required
 unknown_attr

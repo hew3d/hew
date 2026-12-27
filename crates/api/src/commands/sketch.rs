@@ -76,11 +76,11 @@ use serde_json::Value;
 /// This namespace's slice of the handler table.
 pub(crate) fn handler(name: &str) -> Option<Handler> {
     Some(match name {
-        "hew.sketch.draw_line" => |ctx, p| with_point_detail(ctx, p, draw_line),
-        "hew.sketch.draw_rect" => |ctx, p| with_point_detail(ctx, p, draw_rect),
-        "hew.sketch.draw_circle" => |ctx, p| with_point_detail(ctx, p, draw_circle),
-        "hew.sketch.draw_arc" => |ctx, p| with_point_detail(ctx, p, draw_arc),
-        "hew.sketch.draw_polygon" => |ctx, p| with_point_detail(ctx, p, draw_polygon),
+        "hew.sketch.draw_line" => |ctx, p| with_expect(ctx, p, draw_line),
+        "hew.sketch.draw_rect" => |ctx, p| with_expect(ctx, p, draw_rect),
+        "hew.sketch.draw_circle" => |ctx, p| with_expect(ctx, p, draw_circle),
+        "hew.sketch.draw_arc" => |ctx, p| with_expect(ctx, p, draw_arc),
+        "hew.sketch.draw_polygon" => |ctx, p| with_expect(ctx, p, draw_polygon),
         "hew.sketch.offset" => offset,
         _ => return None,
     })
@@ -123,6 +123,53 @@ fn with_point_detail(ctx: &mut Ctx, params: &Value, draw: Handler) -> Result<Val
         r.detail = detail;
     }
     result
+}
+
+/// Runs a draw command under its optional `expect`. `"one_region"` refuses
+/// `unexpected_region_count` when the result would not list exactly one
+/// region, counted after the draw: the command's bracket rolls the draw back.
+/// A draw on a face lists no regions, so `expect` there is invalid params; a
+/// detached draw on a face lists them and is counted.
+fn with_expect(ctx: &mut Ctx, params: &Value, draw: Handler) -> Result<Value, CmdError> {
+    // Each draw's own parameter struct denies unknown fields, so `expect` is
+    // taken out before it parses.
+    let mut params = params.clone();
+    let expect = params.as_object_mut().and_then(|o| o.remove("expect"));
+    match expect {
+        None | Some(Value::Null) => return with_point_detail(ctx, &params, draw),
+        Some(v) if v == "one_region" => {}
+        Some(v) => {
+            return Err(CmdError::Params(format!(
+                "expect must be \"one_region\" (got {v})"
+            )));
+        }
+    }
+    // A plane that does not resolve is left for the command to report.
+    if let Some(plane) = params.get("plane")
+        && let Ok(target) = locate::resolve_plane(ctx, plane)
+        && matches!(target, PlaneTarget::Face(_))
+        && !draws_detached(
+            ctx,
+            params.get("detached").and_then(Value::as_bool),
+            &target,
+        )
+    {
+        return Err(CmdError::Params(
+            "expect does not apply to a draw on a face, which lists no regions".into(),
+        ));
+    }
+    let result = with_point_detail(ctx, &params, draw)?;
+    let count = result["region_ids"].as_array().map_or(0, Vec::len);
+    if count != 1 {
+        return Err(CmdError::Refusal(
+            Refusal::api(
+                "unexpected_region_count",
+                "The draw would not make exactly one region, so nothing was drawn.",
+            )
+            .with_detail(serde_json::json!({ "expected": 1, "region_count": count })),
+        ));
+    }
+    Ok(result)
 }
 
 /// A point of a draw command: the parameter that holds it, its index when

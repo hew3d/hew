@@ -1010,8 +1010,17 @@ it as often as needed with `hew.component.place`: a hundred placements
 are one definition. The plugin needs only `model.write`; the call
 carries the bytes, so no file permission is involved. The plugin supplies
 bytes it already holds: a file bundled with it, or bytes it obtained by
-whatever means it is permitted (the app has no command that reads a file
-for a plugin).
+whatever means it is permitted. The command also takes a `path` in
+place of `bytes_base64`, for `hew-cli` and other unrestricted clients;
+a plugin that sets it is refused `path_not_granted`, and the app has no
+command that reads a file for a plugin.
+
+The command is model-mutating, so it fits inside `hew.doc.transact`
+with the placements, which reach the definition by
+`{ "$ref": "<label>#/definition" }`: importing a part and placing it is
+then one undo step. Called on its own it answers `{ definition, reused,
+report }` directly, as it always has. All the imports of one request
+share a 64 MiB limit on their files and images (`import_too_large`).
 
 The definition is keyed by a hash of the format, the units, the bytes,
 and any images, so the same file with other units is a different part. Importing

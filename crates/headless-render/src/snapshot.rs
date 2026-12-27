@@ -70,6 +70,7 @@ pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResul
         params.height,
         params.background,
         section,
+        params.transparency.then(|| sdoc.materials()),
     )
     .map_err(|e| too_many_objects(&e))?;
     let png = softrender::png::encode(&rendered.rgba, rendered.width, rendered.height);

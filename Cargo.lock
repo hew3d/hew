@@ -741,6 +741,7 @@ dependencies = [
  "api",
  "hlr",
  "kernel",
+ "png",
  "serde_json",
  "softrender",
 ]

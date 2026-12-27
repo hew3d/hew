@@ -12,6 +12,7 @@ use super::{CmdError, Ctx, Handler};
 use crate::host::{SelectMode, SelectionEntry};
 use crate::refusal::Refusal;
 use crate::selection::{entry_live, selection_json};
+use crate::targets;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -113,6 +114,8 @@ pub(crate) fn resolve_selection(
 }
 
 fn set(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     let SetParams { ids, mode } = parse(params)?;
     if ids.len() > MAX_SELECTION_IDS {
         return Err(CmdError::Params(format!(

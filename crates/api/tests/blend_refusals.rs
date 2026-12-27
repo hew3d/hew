@@ -44,12 +44,14 @@ fn spec_of(doc: &mut Document, method: &str, params: &Value, size: f64) -> (Obje
     let mut tokens = BTreeMap::new();
     let locators = params["edges"].as_array().expect("a case locates edges");
     let (object, located) = {
+        let mut imported = 0;
         let ctx = Ctx {
             doc,
             host: &mut host,
             face_tokens: &mut tokens,
             current_label: None,
             grant: &grant,
+            imported_bytes: &mut imported,
         };
         match api::locate::resolve_edge_set(&ctx, locators) {
             Ok(found) => found,

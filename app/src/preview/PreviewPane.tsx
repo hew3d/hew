@@ -1,18 +1,21 @@
 /**
  * PreviewPane — Settings > Preview, in preview builds only: one row per
  * Preview feature (name, state line, switch). A switch applies the next time
- * Hew starts, except Plugins (see `switches.ts`). Exempt from localization:
- * the registry's names and state lines are English only.
+ * Hew starts, except Plugins (see `switches.ts`). Below them, the Loft tool's
+ * own switch (see `loftOutlines.ts`), which applies to the next loft. Exempt
+ * from localization: the registry's names and state lines are English only.
  */
 
 import { featureEnabled, previewFeatures } from '.'
 import { previewSwitches, switchReadsOn, withSwitch, type StoredSwitches } from './switches'
 import { PREVIEW_SETTINGS } from './copy'
+import { loftUseUpSetting } from './loftOutlines'
 import { useViewSetting } from '../settings/useViewSetting'
 import { SettingsForm, SettingsNote, SettingsRow } from '../settings/SettingsForm'
 
 const NONE: StoredSwitches = { off: [], on: [] }
 const NO_SWITCHES = { get: () => NONE, subscribe: () => () => undefined }
+const NO_LOFT_SWITCH = { get: () => false, subscribe: () => () => undefined }
 
 export function PreviewPane() {
   const store = previewSwitches ?? NO_SWITCHES
@@ -30,7 +33,31 @@ export function PreviewPane() {
           <FeatureRow key={f.id} id={f.id} name={f.name} state={f.state} on={on} defaultOn={defaultOn} pending={pending} />
         )
       })}
+      <LoftUseUpRow />
     </SettingsForm>
+  )
+}
+
+function LoftUseUpRow() {
+  const store = loftUseUpSetting ?? NO_LOFT_SWITCH
+  const on = useViewSetting<boolean>(store.get, store.subscribe)
+  const inputId = 'preview-loft-use-up'
+  return (
+    <>
+      <SettingsRow label={PREVIEW_SETTINGS.loftUseUp.label} htmlFor={inputId} alignTop>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '7px', cursor: 'pointer' }}>
+          <input
+            id={inputId}
+            type="checkbox"
+            role="switch"
+            checked={on}
+            onChange={(e) => loftUseUpSetting?.set(e.target.checked)}
+          />
+          <span>{on ? PREVIEW_SETTINGS.on : PREVIEW_SETTINGS.off}</span>
+        </label>
+      </SettingsRow>
+      <SettingsNote>{PREVIEW_SETTINGS.loftUseUp.note}</SettingsNote>
+    </>
   )
 }
 

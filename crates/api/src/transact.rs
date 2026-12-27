@@ -158,12 +158,14 @@ pub fn run(
                     refusal,
                 })?;
             let mut face_tokens = FaceTokens::new();
+            let mut imported_bytes = 0;
             let mut ctx = Ctx {
                 doc,
                 host,
                 face_tokens: &mut face_tokens,
                 current_label: cmd.label.clone(),
                 grant,
+                imported_bytes: &mut imported_bytes,
             };
             let label = parsed.label.clone().unwrap_or_else(|| cmd.method.clone());
             return match handler(&mut ctx, &params) {
@@ -345,6 +347,7 @@ fn execute(
     parsed: &TxParams,
 ) -> Result<Vec<serde_json::Value>, TxError> {
     let mut face_tokens: FaceTokens = FaceTokens::new();
+    let mut imported_bytes = 0;
     let mut results: Vec<serde_json::Value> = Vec::new();
     let mut result_of: std::collections::BTreeMap<String, usize> = Default::default();
 
@@ -372,6 +375,7 @@ fn execute(
             face_tokens: &mut face_tokens,
             current_label: cmd.label.clone(),
             grant,
+            imported_bytes: &mut imported_bytes,
         };
         match handler(&mut ctx, &params) {
             Ok(result) => {

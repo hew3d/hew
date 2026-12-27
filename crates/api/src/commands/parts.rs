@@ -900,12 +900,14 @@ mod tests {
         let mut host = crate::host::NoHost;
         let mut tokens = super::super::FaceTokens::new();
         let grant = crate::grant::Grant::core();
+        let mut imported_bytes = 0;
         let mut ctx = Ctx {
             doc: &mut doc,
             host: &mut host,
             face_tokens: &mut tokens,
             current_label: None,
             grant: &grant,
+            imported_bytes: &mut imported_bytes,
         };
         let params = serde_json::json!({ "id": id });
         // A box: 24 vertices × 24 bytes + 12 triangles × 16 bytes = 768.

@@ -46,6 +46,7 @@ fn params(camera: Option<SnapshotCamera>, view: Option<StandardView>) -> Snapsho
         path: None,
         selection: None,
         background: softrender::BACKGROUND_RGBA,
+        transparency: false,
     }
 }
 

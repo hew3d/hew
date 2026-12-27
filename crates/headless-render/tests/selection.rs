@@ -47,6 +47,7 @@ fn params(selection: Option<Vec<RenderRoot>>) -> SnapshotParams {
         path: None,
         selection,
         background: softrender::BACKGROUND_RGBA,
+        transparency: false,
     }
 }
 

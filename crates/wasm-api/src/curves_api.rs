@@ -658,7 +658,7 @@ fn parse_blend_profile(json: &str) -> Result<kernel::BlendProfile, ApiError> {
 // ── shapes: begin ─────────────────────────────────────────────────────
 mod shapes {
     use kernel::deform::DeformSpec;
-    use kernel::document::{LoftSource, RevolveProfile, RevolveSpec};
+    use kernel::document::{LoftRequest, LoftSource, RevolveProfile, RevolveSpec};
     use kernel::{FaceId, SketchRegionId, WatertightState};
     use slotmap::{Key, KeyData};
     use tessellate::tessellate;
@@ -860,6 +860,10 @@ mod shapes {
         start_offsets: Vec<i32>,
         #[serde(default)]
         stations: Option<u32>,
+        /// Take the region profiles out of their sketches. Only
+        /// [`Scene::loft`] acts on it.
+        #[serde(default)]
+        consume: bool,
     }
 
     #[derive(serde::Deserialize)]
@@ -877,12 +881,13 @@ mod shapes {
         Face { object: JsonId, face: JsonId },
     }
 
-    type LoftArgs = (
-        Vec<LoftSource>,
-        Vec<kernel::FollowMePath>,
-        Vec<i32>,
-        Option<u32>,
-    );
+    struct LoftArgs {
+        sources: Vec<LoftSource>,
+        rails: Vec<kernel::FollowMePath>,
+        start_offsets: Vec<i32>,
+        stations: Option<u32>,
+        consume: bool,
+    }
 
     fn parse_loft(json: &str) -> Result<LoftArgs, ApiError> {
         let spec: LoftJson = parse_spec(json)?;
@@ -921,7 +926,13 @@ mod shapes {
                 },
             });
         }
-        Ok((sources, rails, spec.start_offsets, spec.stations))
+        Ok(LoftArgs {
+            sources,
+            rails,
+            start_offsets: spec.start_offsets,
+            stations: spec.stations,
+            consume: spec.consume,
+        })
     }
 
     #[wasm_bindgen]
@@ -932,16 +943,17 @@ mod shapes {
         /// {"face":{"object":id,"face":id}} | {"vertex":[x,y,z]}],
         /// "rails":[{"edges":{"sketch":id,"edges":[id..]}} |
         /// {"face":{"object":id,"face":id}}]?, "start_offsets":[n..]?,
-        /// "stations":n?}` — a vertex only last (the apex). Throws `BadSpec`,
+        /// "stations":n?, "consume":bool?}` — a vertex only last (the apex);
+        /// `consume` changes nothing here. Throws `BadSpec`,
         /// the stale-handle codes, `LoftProfileHasHole`,
         /// `LoftNeedsTwoProfiles`, `LoftTooManyRails`, `RailMissesProfile`,
         /// `AmountOutOfRange`, `ShapeDegenerate`, `SelfIntersecting` and a
         /// rail's Follow Me path codes.
         pub fn loft_preview(&self, spec_json: &str) -> Result<MeshJs, ApiError> {
-            let (sources, rails, offsets, stations) = parse_loft(spec_json)?;
+            let p = parse_loft(spec_json)?;
             let obj = self
                 .doc
-                .loft_preview(&sources, &rails, &offsets, stations)
+                .loft_preview(&p.sources, &p.rails, &p.start_offsets, p.stations)
                 .map_err(doc_err)?;
             let mesh = tessellate(&obj, self.doc.materials()).map_err(|e| api_err(&e, &e))?;
             Ok(MeshJs {
@@ -951,19 +963,26 @@ mod shapes {
         }
 
         /// Loft (true-curves.md §5.4): a new world object through the
-        /// sources in order; the profiles stay as they are. Returns its id.
+        /// sources in order. The profiles stay as they are, unless
+        /// `"consume":true`: then each region profile's edges leave their
+        /// sketch in the same undo step, but for edges another region or a
+        /// rail uses, and a profile in a locked sketch stays. Returns its id.
         /// Inputs and codes as [`Scene::loft_preview`]. Recorded.
         pub fn loft(&mut self, spec_json: &str) -> Result<u64, ApiError> {
-            let (sources, rails, offsets, stations) = parse_loft(spec_json)?;
-            let (id, change) = self
-                .doc
-                .loft(&sources, &rails, &offsets, stations)
-                .map_err(doc_err)?;
-            self.reconcile(&change);
+            let p = parse_loft(spec_json)?;
+            let request = LoftRequest {
+                inputs: p.sources.into_iter().map(Into::into).collect(),
+                rails: p.rails,
+                start_offsets: p.start_offsets,
+                stations: p.stations,
+                consume: p.consume,
+            };
+            let made = self.doc.loft_with(&request, &mut None).map_err(doc_err)?;
+            self.reconcile(&made.change);
             recording::record(recording::RecordedCall::Loft {
                 spec: spec_json.to_owned(),
             });
-            Ok(id.data().as_ffi())
+            Ok(made.object.data().as_ffi())
         }
 
         /// The loft's start markers: each profile's start candidates in loft
@@ -976,10 +995,10 @@ mod shapes {
         /// `spec_json` carries (they are read and checked, and change
         /// nothing here); rails and stations are ignored.
         pub fn loft_start_points(&self, spec_json: &str) -> Result<Vec<f64>, ApiError> {
-            let (sources, _, offsets, _) = parse_loft(spec_json)?;
+            let p = parse_loft(spec_json)?;
             let rings = self
                 .doc
-                .loft_start_points(&sources, &offsets)
+                .loft_start_points(&p.sources, &p.start_offsets)
                 .map_err(doc_err)?;
             let mut out = Vec::new();
             for ring in rings {
@@ -1550,6 +1569,35 @@ mod shapes {
             assert!(json.contains(r#""method":"loft""#), "{json}");
             let mut replayed = Scene::new();
             assert_eq!(replayed.replay(&json).unwrap(), golden);
+            assert_eq!(replayed.save(), scene.save());
+        }
+
+        /// `consume` takes the outlines with the loft, one undo brings them
+        /// back, the preview ignores it, and a recording replays it.
+        #[test]
+        fn a_consuming_loft_records_and_replays() {
+            recording::reset();
+            let mut scene = Scene::new();
+            scene.start_recording();
+            let (s0, r0) = square_at(&mut scene, 0.5, 0.0);
+            let (s1, r1) = square_at(&mut scene, 0.25, 1.0);
+            let spec = format!(
+                r#"{{"sources":[{{"region":{{"sketch":"{s0}","region":"{r0}"}}}},{{"region":{{"sketch":"{s1}","region":"{r1}"}}}}],"consume":true}}"#
+            );
+            let before = scene.state_hash();
+            scene.loft_preview(&spec).unwrap();
+            assert_eq!(scene.state_hash(), before);
+            scene.loft(&spec).unwrap();
+            assert!(scene.doc.sketch_ids().is_empty());
+            let lofted = scene.state_hash();
+            scene.scene_undo().unwrap();
+            assert_eq!(scene.state_hash(), before);
+            scene.scene_redo().unwrap();
+            assert_eq!(scene.state_hash(), lofted);
+            scene.stop_recording();
+            let json = scene.take_recording();
+            let mut replayed = Scene::new();
+            assert_eq!(replayed.replay(&json).unwrap(), lofted);
             assert_eq!(replayed.save(), scene.save());
         }
 

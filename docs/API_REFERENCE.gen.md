@@ -44,6 +44,17 @@ Copy nodes along a sketch curve or face loop, with an optional scale ramp.
       "minimum": 2,
       "type": "integer"
     },
+    "id": {
+      "description": "The same as `nodes`; give one of the two, not both.",
+      "type": "string"
+    },
+    "ids": {
+      "description": "The same as `nodes`; give one of the two, not both.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "nodes": {
       "description": "ids of the objects, groups or instances to copy",
       "items": {
@@ -108,7 +119,6 @@ Copy nodes along a sketch curve or face loop, with an optional scale ramp.
     }
   },
   "required": [
-    "nodes",
     "path",
     "count"
   ],
@@ -559,7 +569,7 @@ Replace the clipboard's text, at most 1 MiB. The text travels beside the call, n
 - **Served:** kernel
 - **Permission:** model.write
 
-Fold a selection into a definition plus one instance.
+Fold a selection into a definition plus one instance, or into the definition alone with place false.
 
 **Params schema:**
 
@@ -572,6 +582,10 @@ Fold a selection into a definition plus one instance.
         "type": "string"
       },
       "type": "array"
+    },
+    "place": {
+      "default": true,
+      "type": "boolean"
     }
   },
   "required": [
@@ -594,8 +608,7 @@ Fold a selection into a definition plus one instance.
     }
   },
   "required": [
-    "component",
-    "instance"
+    "component"
   ],
   "type": "object"
 }
@@ -629,13 +642,14 @@ Bake an instance into world geometry.
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `instance`; give one of the two, not both.",
+      "type": "string"
+    },
     "instance": {
       "type": "string"
     }
   },
-  "required": [
-    "instance"
-  ],
   "type": "object"
 }
 ```
@@ -693,13 +707,16 @@ Mirror one world instance across one of its definition's local axes.
       ],
       "type": "string"
     },
+    "id": {
+      "description": "The same as `instance`; give one of the two, not both.",
+      "type": "string"
+    },
     "instance": {
       "description": "a world instance (\"ins_…\")",
       "type": "string"
     }
   },
   "required": [
-    "instance",
     "axis"
   ],
   "type": "object"
@@ -749,11 +766,11 @@ Mirror one world instance across one of its definition's local axes.
 
 - **Version:** 1
 - **Tier:** Standard
-- **Class:** solitary
+- **Class:** model-mutating
 - **Served:** host
 - **Permission:** model.write
 
-Turn a file's bytes (hew, skp, glb, gltf, stl, dae) into one unplaced component definition, reusing the definition an earlier import of the same bytes made. Place it with hew.component.place.
+Turn a file (hew, skp, glb, gltf, stl, dae), given as bytes or by path, into one unplaced component definition, reusing the definition an earlier import of the same bytes made. Place it with hew.component.place.
 
 **Params schema:**
 
@@ -762,7 +779,7 @@ Turn a file's bytes (hew, skp, glb, gltf, stl, dae) into one unplaced component 
   "additionalProperties": false,
   "properties": {
     "bytes_base64": {
-      "description": "the file's bytes; at most 64 MiB together with all images",
+      "description": "the file's bytes; give exactly one of bytes_base64 and path. One request's definition imports take at most 64 MiB of files and images together",
       "type": "string"
     },
     "format": {
@@ -781,11 +798,15 @@ Turn a file's bytes (hew, skp, glb, gltf, stl, dae) into one unplaced component 
       "additionalProperties": {
         "type": "object"
       },
-      "description": "COLLADA texture images by the uri the file uses: {bytes_base64, format: png|jpeg}",
+      "description": "COLLADA texture images by the uri the file uses: {bytes_base64, format: png|jpeg}; only with bytes_base64",
       "type": "object"
     },
     "name": {
       "description": "the definition's name when this import creates it (a later import of the same bytes keeps the first name); at most 128 bytes, no control characters; default \"Imported\"",
+      "type": "string"
+    },
+    "path": {
+      "description": "the file to read, in place of bytes_base64; the pictures beside a .dae are read with it, and it counts toward the same 64 MiB",
       "type": "string"
     },
     "units": {
@@ -800,7 +821,6 @@ Turn a file's bytes (hew, skp, glb, gltf, stl, dae) into one unplaced component 
     }
   },
   "required": [
-    "bytes_base64",
     "format"
   ],
   "type": "object"
@@ -884,6 +904,10 @@ Give one placement its own private definition (through an occurrence path at any
       "default": false,
       "description": "also give every nested definition of the fork a private copy",
       "type": "boolean"
+    },
+    "id": {
+      "description": "The same as `instance`; give one of the two, not both.",
+      "type": "string"
     },
     "instance": {
       "description": "a world placement: the same as path [instance]",
@@ -4573,6 +4597,17 @@ Model health: every open object (world or component member) with its verdict, op
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `objects`; give one of the two, not both.",
+      "type": "string"
+    },
+    "ids": {
+      "description": "The same as `objects`; give one of the two, not both.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "objects": {
       "description": "obj_ ids to diagnose; omitted = every live object, component members included",
       "items": {
@@ -5555,11 +5590,17 @@ Delete an entity.
     "id": {
       "description": "any public id; a sketch edge id (\"edg_…\") erases just that one edge — the eraser's own kernel path (Sketch::remove_edge) — as one undo entry, rather than the whole sketch",
       "type": "string"
+    },
+    "ids": {
+      "description": "A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both.",
+      "items": {
+        "description": "any public id; a sketch edge id (\"edg_…\") erases just that one edge — the eraser's own kernel path (Sketch::remove_edge) — as one undo entry, rather than the whole sketch",
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
     }
   },
-  "required": [
-    "id"
-  ],
   "type": "object"
 }
 ```
@@ -5647,6 +5688,30 @@ Mirror a selection across a plane (Flip Along an axis through its center, the or
       },
       "type": "object"
     },
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ids": {
       "description": "world node and sketch ids, or occurrence locators {path: [instance, …, member]} that all reach members of one definition by the same path (the gesture is world space; every placement of the definition follows). One call is one scope: a mix refuses -32602",
       "items": {
@@ -5698,9 +5763,6 @@ Mirror a selection across a plane (Flip Along an axis through its center, the or
       "type": "object"
     }
   },
-  "required": [
-    "ids"
-  ],
   "type": "object"
 }
 ```
@@ -5786,6 +5848,19 @@ Lock objects, groups, and component copies so nothing about them changes until t
   "additionalProperties": false,
   "description": "One undo step labeled Lock. Hiding, selecting, measuring, and copying a locked thing still work; edits to it refuse locked_node. Refused explode_session_scope while a component is open for editing, or when the lock would freeze an open group.",
   "properties": {
+    "id": {
+      "description": "The same as `targets`; give one of the two, not both.",
+      "type": "string"
+    },
+    "ids": {
+      "description": "The same as `targets`; give one of the two, not both.",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10000,
+      "minItems": 1,
+      "type": "array"
+    },
     "targets": {
       "description": "objects (\"obj_…\"), groups (\"grp_…\"), and component instances (\"ins_…\"); an instance stands for its definition, so every copy of it changes together",
       "items": {
@@ -5796,9 +5871,6 @@ Lock objects, groups, and component copies so nothing about them changes until t
       "type": "array"
     }
   },
-  "required": [
-    "targets"
-  ],
   "type": "object"
 }
 ```
@@ -5894,6 +5966,30 @@ Translate (with copy/array forms) by vector or from→to points; ids may be path
       "type": "object"
     },
     "from": {},
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ids": {
       "description": "world node and sketch ids, or occurrence locators {path: [instance, …, member]} that all reach members of one definition by the same path (the gesture is world space; every placement of the definition follows). One call is one scope: a mix refuses -32602",
       "items": {
@@ -5932,9 +6028,6 @@ Translate (with copy/array forms) by vector or from→to points; ids may be path
       "type": "array"
     }
   },
-  "required": [
-    "ids"
-  ],
   "type": "object"
 }
 ```
@@ -6019,6 +6112,14 @@ Rename an entity.
     "id": {
       "type": "string"
     },
+    "ids": {
+      "description": "A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both.",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
     "name": {
       "type": [
         "string",
@@ -6026,9 +6127,6 @@ Rename an entity.
       ]
     }
   },
-  "required": [
-    "id"
-  ],
   "type": "object"
 }
 ```
@@ -6099,6 +6197,30 @@ Rotate about a pivot and axis by an angle; ids may be paths to members of one de
       },
       "type": "object"
     },
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ids": {
       "description": "world node and sketch ids, or occurrence locators {path: [instance, …, member]} that all reach members of one definition by the same path (the gesture is world space; every placement of the definition follows). One call is one scope: a mix refuses -32602",
       "items": {
@@ -6130,7 +6252,6 @@ Rotate about a pivot and axis by an angle; ids may be paths to members of one de
     "pivot": {}
   },
   "required": [
-    "ids",
     "pivot",
     "axis",
     "angle"
@@ -6224,6 +6345,30 @@ Scale about an anchor with per-axis factors; a negative factor mirrors. ids may 
       "minItems": 3,
       "type": "array"
     },
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ids": {
       "description": "world node and sketch ids, or occurrence locators {path: [instance, …, member]} that all reach members of one definition by the same path (the gesture is world space; every placement of the definition follows). One call is one scope: a mix refuses -32602",
       "items": {
@@ -6254,7 +6399,6 @@ Scale about an anchor with per-axis factors; a negative factor mirrors. ids may 
     }
   },
   "required": [
-    "ids",
     "anchor",
     "factors"
   ],
@@ -6399,6 +6543,19 @@ Unlock objects, groups, and component copies (every copy of a shared shape with 
     "all": {
       "description": "true unlocks every locked object, group, and shape in the document; give it alone",
       "type": "boolean"
+    },
+    "id": {
+      "description": "The same as `targets`; give one of the two, not both.",
+      "type": "string"
+    },
+    "ids": {
+      "description": "The same as `targets`; give one of the two, not both.",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10000,
+      "minItems": 1,
+      "type": "array"
     },
     "targets": {
       "description": "objects (\"obj_…\"), groups (\"grp_…\"), and component instances (\"ins_…\"); an instance stands for its definition, so every copy of it changes together",
@@ -7247,11 +7404,16 @@ Dissolve a group, re-homing its members.
   "properties": {
     "id": {
       "type": "string"
+    },
+    "ids": {
+      "description": "A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both.",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
     }
   },
-  "required": [
-    "id"
-  ],
   "type": "object"
 }
 ```
@@ -7289,6 +7451,10 @@ Move live nodes into a group, or out to the top level, without touching their ge
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "type": "string"
+    },
     "ids": {
       "items": {
         "type": "string"
@@ -7302,9 +7468,6 @@ Move live nodes into a group, or out to the top level, without touching their ge
       ]
     }
   },
-  "required": [
-    "ids"
-  ],
   "type": "object"
 }
 ```
@@ -8741,6 +8904,15 @@ Paint a face (by default its whole logical face: a fillet, a cylinder wall; `log
       "description": "an object (its base material), an instance (the placement's own material), or a definition (every object it owns)",
       "type": "string"
     },
+    "ids": {
+      "description": "A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both.",
+      "items": {
+        "description": "an object (its base material), an instance (the placement's own material), or a definition (every object it owns)",
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
     "logical": {
       "type": "boolean"
     },
@@ -8905,6 +9077,10 @@ Replace one material with another everywhere it is painted, or within one object
         "null"
       ]
     },
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "description": "only within this object; omitted: the whole document, instance materials included",
       "type": "string"
@@ -8961,6 +9137,14 @@ Set an object's default material.
     "id": {
       "type": "string"
     },
+    "ids": {
+      "description": "A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both.",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
     "material": {
       "type": [
         "string",
@@ -8969,7 +9153,6 @@ Set an object's default material.
     }
   },
   "required": [
-    "id",
     "material"
   ],
   "type": "object"
@@ -9516,6 +9699,10 @@ Set an object's Smooth level (0 = Off, 1–3): its faces become the cage of a su
 ```json
 {
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "level": {
       "description": "0 = Off",
       "maximum": 3,
@@ -9528,7 +9715,6 @@ Set an object's Smooth level (0 = Off, 1–3): its faces become the cage of a su
     }
   },
   "required": [
-    "object",
     "level"
   ],
   "type": "object"
@@ -10621,6 +10807,10 @@ A solid's faces: planes, areas, centroids, boundary loops.
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "description": "an object id; give this or path",
       "type": "string"
@@ -13265,6 +13455,10 @@ Change the app's selection: replace it (the default), or add, subtract, or toggl
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "type": "string"
+    },
     "ids": {
       "description": "objects, groups, instances, sketches, guides, and annotations, in pick order",
       "items": {
@@ -13284,9 +13478,6 @@ Change the app's selection: replace it (the default), or add, subtract, or toggl
       "type": "string"
     }
   },
-  "required": [
-    "ids"
-  ],
   "type": "object"
 }
 ```
@@ -13635,6 +13826,13 @@ Draw an arc on a plane spec. On a face of a locked Object the shape is drawn det
       "description": "radians",
       "type": "number"
     },
+    "expect": {
+      "description": "refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted.",
+      "enum": [
+        "one_region"
+      ],
+      "type": "string"
+    },
     "plane": {
       "description": "HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>}",
       "type": "object"
@@ -13821,6 +14019,7 @@ Draw an arc on a plane spec. On a face of a locked Object the shape is drawn det
 - `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
+- `unexpected_region_count`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -13858,6 +14057,13 @@ Draw a circle on a plane spec. On a face of a locked Object the shape is drawn d
     "detached": {
       "description": "keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides",
       "type": "boolean"
+    },
+    "expect": {
+      "description": "refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted.",
+      "enum": [
+        "one_region"
+      ],
+      "type": "string"
     },
     "plane": {
       "description": "HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>}",
@@ -14039,6 +14245,7 @@ Draw a circle on a plane spec. On a face of a locked Object the shape is drawn d
 - `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
+- `unexpected_region_count`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -14060,6 +14267,13 @@ Draw a line (chain) on a plane spec. On a face of a locked Object the shape is d
     "detached": {
       "description": "keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides",
       "type": "boolean"
+    },
+    "expect": {
+      "description": "refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted.",
+      "enum": [
+        "one_region"
+      ],
+      "type": "string"
     },
     "plane": {
       "description": "HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>}",
@@ -14249,6 +14463,7 @@ Draw a line (chain) on a plane spec. On a face of a locked Object the shape is d
 - `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
+- `unexpected_region_count`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -14286,6 +14501,13 @@ Draw a regular N-gon on a plane spec. On a face of a locked Object the shape is 
     "detached": {
       "description": "keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides",
       "type": "boolean"
+    },
+    "expect": {
+      "description": "refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted.",
+      "enum": [
+        "one_region"
+      ],
+      "type": "string"
     },
     "plane": {
       "description": "HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>}",
@@ -14467,6 +14689,7 @@ Draw a regular N-gon on a plane spec. On a face of a locked Object the shape is 
 - `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
+- `unexpected_region_count`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -14520,6 +14743,13 @@ Draw an axis-aligned rectangle on a plane spec. On a face of a locked Object the
     "detached": {
       "description": "keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides",
       "type": "boolean"
+    },
+    "expect": {
+      "description": "refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted.",
+      "enum": [
+        "one_region"
+      ],
+      "type": "string"
     },
     "plane": {
       "description": "HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>}",
@@ -14689,6 +14919,7 @@ Draw an axis-aligned rectangle on a plane spec. On a face of a locked Object the
 - `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
+- `unexpected_region_count`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -15526,14 +15757,15 @@ Replace a smoothed object's cage with its Smooth surface and clear the level.
 ```json
 {
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "description": "an object id",
       "type": "string"
     }
   },
-  "required": [
-    "object"
-  ],
   "type": "object"
 }
 ```
@@ -15581,6 +15813,10 @@ Close an open object's flat openings with faces; an object closed all round beco
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "description": "obj_ id (a world object or a component member)",
       "type": "string"
@@ -15594,9 +15830,6 @@ Close an open object's flat openings with faces; an object closed all round beco
       "type": "array"
     }
   },
-  "required": [
-    "object"
-  ],
   "type": "object"
 }
 ```
@@ -15879,6 +16112,10 @@ Twist, bend or taper a solid along its bounding box, or bend it along a path, as
       ],
       "description": "the moving end of the object's world bounding box (twist, bend, taper); the opposite face stays fixed"
     },
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "mode": {
       "enum": [
         "twist",
@@ -15923,7 +16160,6 @@ Twist, bend or taper a solid along its bounding box, or bend it along a path, as
     }
   },
   "required": [
-    "object",
     "mode"
   ],
   "type": "object"
@@ -15987,13 +16223,14 @@ Remove faces from an open object; islands cut loose become objects of their own.
       "minItems": 1,
       "type": "array"
     },
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "type": "string"
     }
   },
-  "required": [
-    "object"
-  ],
   "type": "object"
 }
 ```
@@ -16108,7 +16345,7 @@ Kept for compatibility: delete a drawn shape (sub-face or chord island) back int
 - **Served:** kernel
 - **Permission:** model.write
 
-Extrude a region into a new Object, consuming the profile.
+Extrude a region into a new Object, consuming the profile, or an outline given inline into a new Object.
 
 **Params schema:**
 
@@ -16118,6 +16355,21 @@ Extrude a region into a new Object, consuming the profile.
     "distance": {
       "type": "number"
     },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
+    "outline": {
+      "description": "in place of `region` (exactly one of the two): {plane: {origin, normal}, loops: [[[x,y,z], ...], ...]} in world coordinates, the first loop the outer boundary, later loops holes, straight segments only. `distance` runs along the plane normal. The result is always one new Object: nothing is push/pulled or merged. `plane` does not go beside it",
+      "type": "object"
+    },
     "plane": {
       "description": "HEW_API.md §7 plane spec naming the drafting context a unit-key `region` belongs to. A region over no face extrudes as a new Object; a region that is a face of a solid push/pulls that face (result as hew.solid.push_pull); a region over a face that cannot hold it refuses region_not_pushable",
       "type": "object"
@@ -16125,10 +16377,20 @@ Extrude a region into a new Object, consuming the profile.
     "region": {
       "description": "a sketch region id; with `plane`, a region unit key rgn_<hex16> from hew.sketch.units",
       "type": "string"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "type": "array"
     }
   },
   "required": [
-    "region",
     "distance"
   ],
   "type": "object"
@@ -16162,10 +16424,12 @@ Extrude a region into a new Object, consuming the profile.
 - `degenerate_geometry` — This profile can't be extruded into a valid solid. Simplify the shape and try again.
 - `unknown_region` — That profile is no longer there. The model changed since its id was read. Query the sketch's regions again and use a current id.
 - `region_has_no_face` — This loop of lines has no face to push or pull. Draw over one of its lines with the Line tool to give it a face.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `unknown_unit`
 - `region_not_pushable` — That shape can't be pushed or pulled: part of it is drawn on the solid's face and part is loose, so the face can't hold it. Move the drawing clear of the edge, or push/pull the neighboring pieces instead.
 - `region_touches_hole` — This shape touches another shape at a point, so it can't be pulled as one piece. Pull the shape inside it instead, or move them a hair apart.
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -16395,6 +16659,17 @@ Sweep a profile along an edge-chain path, as the tool does.
       "exclusiveMinimum": 0,
       "type": "number"
     },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
     "path": {
       "oneOf": [
         {
@@ -16459,6 +16734,17 @@ Sweep a profile along an edge-chain path, as the tool does.
       "minimum": 1,
       "type": "integer"
     },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "type": "array"
+    },
     "twist": {
       "description": "total twist over the swept length, radians (right-hand rule about the path); open paths only",
       "type": "number"
@@ -16513,6 +16799,7 @@ Sweep a profile along an edge-chain path, as the tool does.
 - `locator_missed`
 - `ambiguous_locator`
 - `unimplemented`
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -16532,12 +16819,34 @@ Make a solid from drawn faces that enclose a space (Make Solid on sketches), fir
 {
   "additionalProperties": false,
   "properties": {
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
     "sketches": {
       "description": "skt_ ids of free sketches; their lines first fill every face they can close (as a draw would), then every face (faced region) they hold, and every face so filled, seeds the search, which gathers every face connected to one through shared edges (two faces with the same loop on one plane are one face: the ordinary one, else the earlier drawn)",
       "items": {
         "type": "string"
       },
       "minItems": 1,
+      "type": "array"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
       "type": "array"
     }
   },
@@ -16577,6 +16886,7 @@ Make a solid from drawn faces that enclose a space (Make Solid on sketches), fir
 - `loop_not_planar`
 - `faces_not_solid`
 - `unknown_entity`
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -16595,13 +16905,14 @@ Kept for compatibility: list an object's drawn shapes (sub-faces and chords) per
 ```json
 {
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "type": "string"
     }
   },
-  "required": [
-    "object"
-  ],
   "type": "object"
 }
 ```
@@ -16789,12 +17100,34 @@ Boolean intersection of two or more solids: the material in all of them.
         }
       ]
     },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
     "operands": {
       "description": "every node in order, two or more world node ids, instead of a and b: a union of all of them, the first minus the union of the rest, or the intersection of all, as one undo step. Two operands are the a and b call; a path operand, a transient cutter and unlink take a and b",
       "items": {
         "type": "string"
       },
       "minItems": 2,
+      "type": "array"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
       "type": "array"
     },
     "unlink": {
@@ -16921,6 +17254,7 @@ Boolean intersection of two or more solids: the material in all of them.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `would_unlink`
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -16944,6 +17278,21 @@ Skin a new solid through closed shapes in order, optionally to an apex and along
     "apex": {
       "description": "[x, y, z] or a derived-point locator: the point the loft ends in"
     },
+    "consume": {
+      "description": "use up the region profiles: their edges leave the sketch in the same undo step, and an emptied sketch goes away. An edge shared with a region that is not a profile stays, and so does an edge of a rail. Faces and outlines are not affected. Default false",
+      "type": "boolean"
+    },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
     "profiles": {
       "description": "closed shapes without holes, in loft order",
       "items": {
@@ -16961,6 +17310,18 @@ Skin a new solid through closed shapes in order, optionally to an apex and along
             },
             "required": [
               "face"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "outline": {
+                "description": "{plane: {origin, normal}, loops: [[[x,y,z], ...]]} in world coordinates: exactly one loop, straight segments only, no sketch needed",
+                "type": "object"
+              }
+            },
+            "required": [
+              "outline"
             ],
             "type": "object"
           }
@@ -16987,6 +17348,17 @@ Skin a new solid through closed shapes in order, optionally to an apex and along
       "description": "stations between consecutive profiles (1 = ruled); default 1 for two shapes without rails, else 8",
       "minimum": 1,
       "type": "integer"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "type": "array"
     }
   },
   "required": [
@@ -17001,6 +17373,13 @@ Skin a new solid through closed shapes in order, optionally to an apex and along
 ```json
 {
   "properties": {
+    "kept": {
+      "description": "only with `consume`: indexes into `profiles` of the regions left in place because their sketch is locked; empty when none was",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "object_id": {
       "type": "string"
     }
@@ -17023,6 +17402,7 @@ Skin a new solid through closed shapes in order, optionally to an apex and along
 - `amount_out_of_range` — That amount is out of range.
 - `shape_degenerate` — That change didn't produce a valid solid. The model is unchanged.
 - `unknown_region` — That profile is no longer there. The model changed since its id was read. Query the sketch's regions again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
@@ -17030,6 +17410,7 @@ Skin a new solid through closed shapes in order, optionally to an apex and along
 - `ambiguous_locator`
 - `follow_me_in_component_unsupported`
 - `unimplemented`
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -17054,13 +17435,14 @@ Mark an open object as a surface on purpose (or clear the mark); hew.doc.health 
       "description": "false clears the mark",
       "type": "boolean"
     },
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "type": "string"
     }
   },
-  "required": [
-    "object"
-  ],
   "type": "object"
 }
 ```
@@ -17139,6 +17521,10 @@ Mend an open object: merge nearby points, remove zero-width folds, separate pinc
       "description": "remove zero-width folds at open edges (default true)",
       "type": "boolean"
     },
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "description": "obj_ id (a world object or a component member)",
       "type": "string"
@@ -17160,9 +17546,6 @@ Mend an open object: merge nearby points, remove zero-width folds, separate pinc
       ]
     }
   },
-  "required": [
-    "object"
-  ],
   "type": "object"
 }
 ```
@@ -17379,6 +17762,10 @@ Drape a sketch's shape onto an object's faces, then engrave or emboss it.
       "description": "meters; > 0 engraves, < 0 embosses; absent imprints only",
       "type": "number"
     },
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "mode": {
       "description": "straight (default) cuts along the projection and can go through a wall; follow offsets along the surface",
       "enum": [
@@ -17403,7 +17790,6 @@ Drape a sketch's shape onto an object's faces, then engrave or emboss it.
     }
   },
   "required": [
-    "object",
     "sketch"
   ],
   "type": "object"
@@ -17474,6 +17860,28 @@ Push/pull a face of a solid with the tool's full semantics; a face of a fillet o
     "face": {
       "description": "HEW_API.md §5.2 face locator: {object | path, at} | {object | path, ray} | {\"$face\":\"label#key\"}; path (or object as {path: [...]}) is an occurrence path [instance, …, object] that reaches a definition member through a placement, every placement following (at and ray stay in the leaf's frame, the definition's coordinates, not world coordinates)",
       "type": "object"
+    },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "type": "array"
     }
   },
   "required": [
@@ -17611,6 +18019,7 @@ Push/pull a face of a solid with the tool's full semantics; a face of a fillet o
 - `unknown_occurrence`
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `not_an_object`
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -17846,14 +18255,15 @@ Remove an object's zero-width and sub-tolerance faces, keeping it closed.
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "description": "obj_ id (a world object or a component member)",
       "type": "string"
     }
   },
-  "required": [
-    "object"
-  ],
   "type": "object"
 }
 ```
@@ -18066,6 +18476,17 @@ Turn a profile about an axis in its plane into a solid, as the Revolve tool does
         }
       ]
     },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
     "profile": {
       "oneOf": [
         {
@@ -18091,6 +18512,17 @@ Turn a profile about an axis in its plane into a solid, as the Revolve tool does
       "maximum": 1024,
       "minimum": 3,
       "type": "integer"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "type": "array"
     }
   },
   "required": [
@@ -18132,6 +18564,7 @@ Turn a profile about an axis in its plane into a solid, as the Revolve tool does
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -18312,6 +18745,10 @@ Hollow a solid to a wall of one thickness, leaving chosen faces open.
 ```json
 {
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "description": "an object id",
       "type": "string"
@@ -18329,7 +18766,6 @@ Hollow a solid to a wall of one thickness, leaving chosen faces open.
     }
   },
   "required": [
-    "object",
     "thickness"
   ],
   "type": "object"
@@ -18383,6 +18819,41 @@ Slice a solid by a plane into two solids; the object may be a path to a definiti
 ```json
 {
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
     "object": {
       "description": "a world object id, or {path: [instance, …, object]}: a definition member through one placement; the pieces stay in the definition and every placement follows",
       "oneOf": [
@@ -18448,10 +18919,20 @@ Slice a solid by a plane into two solids; the object may be a path to a definiti
         "normal"
       ],
       "type": "object"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "type": "array"
     }
   },
   "required": [
-    "object",
     "plane"
   ],
   "type": "object"
@@ -18551,6 +19032,7 @@ Slice a solid by a plane into two solids; the object may be a path to a definiti
 - `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `grouped_operand` — This operation can't target an object inside a group. Ungroup it, or leave the group context, first.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -18571,6 +19053,10 @@ Soften the edges of an object that bend less than an angle, so faceted walls rea
 ```json
 {
   "properties": {
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "max_angle": {
       "description": "radians: edges bending less than this are softened (coplanar and creased edges are left alone)",
       "exclusiveMaximum": 3.141592653589793,
@@ -18583,7 +19069,6 @@ Soften the edges of an object that bend less than an angle, so faceted walls rea
     }
   },
   "required": [
-    "object",
     "max_angle"
   ],
   "type": "object"
@@ -18705,12 +19190,34 @@ Boolean subtraction: the first solid minus every other one; a may be a path to a
         }
       ]
     },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
     "operands": {
       "description": "every node in order, two or more world node ids, instead of a and b: a union of all of them, the first minus the union of the rest, or the intersection of all, as one undo step. Two operands are the a and b call; a path operand, a transient cutter and unlink take a and b",
       "items": {
         "type": "string"
       },
       "minItems": 2,
+      "type": "array"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
       "type": "array"
     }
   },
@@ -18828,6 +19335,7 @@ Boolean subtraction: the first solid minus every other one; a may be a path to a
 - `nothing_removed` — Nothing was cut away: the solids only touch or sit apart. Check that each cutter is the shape you expect, then move it so it passes through the solid you're cutting.
 - `mirrored_pose`
 - `compute_too_large`
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -18856,12 +19364,15 @@ Pull a flat surface into a solid of the given thickness.
       "description": "meters along each face's front normal (negative: behind it)",
       "type": "number"
     },
+    "id": {
+      "description": "The same as `object`; give one of the two, not both.",
+      "type": "string"
+    },
     "object": {
       "type": "string"
     }
   },
   "required": [
-    "object",
     "distance"
   ],
   "type": "object"
@@ -18968,12 +19479,34 @@ Boolean union of two or more solids: the material in any of them.
         }
       ]
     },
+    "material": {
+      "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "set on every node the result names, as hew.entity.rename would, in the same undo step",
+      "type": "string"
+    },
     "operands": {
       "description": "every node in order, two or more world node ids, instead of a and b: a union of all of them, the first minus the union of the rest, or the intersection of all, as one undo step. Two operands are the a and b call; a path operand, a transient cutter and unlink take a and b",
       "items": {
         "type": "string"
       },
       "minItems": 2,
+      "type": "array"
+    },
+    "tags": {
+      "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step",
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
       "type": "array"
     },
     "unlink": {
@@ -19100,6 +19633,7 @@ Boolean union of two or more solids: the material in any of them.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `would_unlink`
+- `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -19113,7 +19647,7 @@ Boolean union of two or more solids: the material in any of them.
 - **Served:** kernel
 - **Permission:** model.write
 
-Assign a tag to nodes.
+Assign a tag to nodes. A new tag is registered, which records no undo entry (§6.4).
 
 **Params schema:**
 
@@ -19123,6 +19657,14 @@ Assign a tag to nodes.
   "properties": {
     "id": {
       "type": "string"
+    },
+    "ids": {
+      "description": "A list of ids, each acted on in order, all or nothing; give `id` or `ids`, not both.",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
     },
     "path": {
       "items": {
@@ -19136,7 +19678,6 @@ Assign a tag to nodes.
     }
   },
   "required": [
-    "id",
     "path"
   ],
   "type": "object"
@@ -20305,6 +20846,10 @@ Hide objects, groups, and component instances. View state: saved with the docume
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "type": "string"
+    },
     "ids": {
       "items": {
         "type": "string"
@@ -20312,9 +20857,6 @@ Hide objects, groups, and component instances. View state: saved with the docume
       "type": "array"
     }
   },
-  "required": [
-    "ids"
-  ],
   "type": "object"
 }
 ```
@@ -20361,6 +20903,33 @@ Show only the named objects, groups, instances, or definition members (each with
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "oneOf": [
+        {
+          "description": "an object, group, or instance id",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "instance": {
+              "description": "an instance that places it",
+              "type": "string"
+            },
+            "object": {
+              "description": "a definition member object",
+              "type": "string"
+            }
+          },
+          "required": [
+            "object",
+            "instance"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ids": {
       "items": {
         "oneOf": [
@@ -20393,9 +20962,6 @@ Show only the named objects, groups, instances, or definition members (each with
       "type": "array"
     }
   },
-  "required": [
-    "ids"
-  ],
   "type": "object"
 }
 ```
@@ -20643,6 +21209,10 @@ Show hidden objects, groups, and component instances again.
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "type": "string"
+    },
     "ids": {
       "items": {
         "type": "string"
@@ -20650,9 +21220,6 @@ Show hidden objects, groups, and component instances again.
       "type": "array"
     }
   },
-  "required": [
-    "ids"
-  ],
   "type": "object"
 }
 ```
@@ -20876,6 +21443,10 @@ Render the attached document to PNG, rendered by the host's software rasterizer,
       "minItems": 1,
       "type": "array"
     },
+    "transparency": {
+      "description": "defaults to false; when true, a surface whose material has alpha below 255 is blended over what lies behind it, edges included. The id, depth, and normals passes still report the nearest surface, see-through or not. Texture alpha is not sampled",
+      "type": "boolean"
+    },
     "view": {
       "description": "a named standard view fitted to the scene bounding box; mutually exclusive with camera and scene",
       "enum": [
@@ -21083,6 +21654,10 @@ Frame the named entities in the live viewport. padding widens the box on every s
 {
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "description": "The same as `ids`; give one of the two, not both.",
+      "type": "string"
+    },
     "ids": {
       "items": {
         "type": "string"
@@ -21096,9 +21671,6 @@ Frame the named entities in the live viewport. padding widens the box on every s
       "type": "number"
     }
   },
-  "required": [
-    "ids"
-  ],
   "type": "object"
 }
 ```

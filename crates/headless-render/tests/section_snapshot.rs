@@ -47,6 +47,7 @@ fn rows(doc: &Document) -> (u32, u32, Vec<u8>) {
             path: None,
             selection: None,
             background: softrender::BACKGROUND_RGBA,
+            transparency: false,
         },
     )
     .unwrap();

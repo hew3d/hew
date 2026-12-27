@@ -392,11 +392,12 @@ same result as headless:
   into the document, additively and as one undo entry. `hew-cli` reads the
   file (and a COLLADA file's textures) for you and sends the bytes; a raw
   client sends `bytes_base64` itself.
-- `hew.component.import_definition {bytes_base64, format}` turns a file's
-  bytes (`hew`, `skp`, `glb`, `gltf`, `stl`, `dae`) into one unplaced
-  component definition you place with `hew.component.place`. Sending the
-  same bytes again returns the same definition (`reused: true`) instead of
-  making another.
+- `hew.component.import_definition {path, format}` turns a file (`hew`,
+  `skp`, `glb`, `gltf`, `stl`, `dae`) into one unplaced component
+  definition you place with `hew.component.place`. `hew-cli` reads the
+  file for you and sends the bytes; a raw client sends `bytes_base64`
+  itself. Importing the same file again returns the same definition
+  (`reused: true`) instead of making another.
 - `hew.view.snapshot` and `hew.view.line_drawing` with a `path` are written
   by `hew-cli` from the bytes the app returns, once. `hew.print.pdf` is
   rendered by `hew-cli` from a copy of the document's saved bytes, so you
@@ -441,6 +442,11 @@ after the command, and the reply is wrapped the same way:
 {"result": {"label": "hew.attr.set", "results": [{}]}}
 ```
 
+One command is the exception. A plain `hew.component.import_definition`
+commits the same way but replies with its own result, unwrapped:
+`{"result": {"definition": "cmp_0", …}}`. Inside a transaction its
+result sits in `results` like any other.
+
 ### Feed one command's result to the next
 
 Label a command with `"as"`, then reference its result from any later
@@ -476,8 +482,7 @@ where it may appear:
 - **Read-only** — `hew.query.*`, `hew.meta.*`, `hew.attr.get`. Legal
   anywhere, including mid-transaction, where their results are
   legitimate `$ref` sources. Measure something, then use the number.
-- **Solitary** — document lifecycle, `hew.doc.import`,
-  `hew.component.import_definition`, `hew.history.*`,
+- **Solitary** — document lifecycle, `hew.doc.import`, `hew.history.*`,
   `hew.view.snapshot`. Legal only as the sole command of an envelope.
 
 Entering a group or component (`hew.context.enter` / `exit`) is legal
@@ -509,39 +514,31 @@ The table from the start of this guide is the part. Save this as
 hew-cli run room.json --out room.hew
 ```
 
-`hew.component.import_definition` takes the part's bytes as base64 and
-makes one component definition from everything in the file. It places
-nothing.
-
-```sh
-hew-cli dispatch hew.component.import_definition \
-  "{\"format\": \"hew\", \"name\": \"Table\", \"bytes_base64\": \"$(base64 < table.hew | tr -d '\n')\"}" \
-  --file room.hew
-# {"id":"dispatch","jsonrpc":"2.0","result":{"definition":"cmp_0","report":{"members":2,"objects":1},"reused":false}}
-```
-
-`definition` is the id to place. `hew.component.place` puts one
-instance at the world origin:
-
-```sh
-hew-cli dispatch hew.component.place '{"component": "cmp_0"}' --file room.hew
-# {"id":"dispatch","jsonrpc":"2.0","result":{"label":"hew.component.place","results":[{"instance":"ins_7"}]}}
-```
-
-A `pose` puts it somewhere else. It is 12 numbers, a 3×4 matrix written
-row by row: the first three numbers of each row are the rotation and
-the fourth is the translation in meters. Placing is model-mutating, so
-several placements fit in one transaction and one undo entry:
+`hew.component.import_definition` reads the part's file and makes one
+component definition from everything in it. It places nothing. It is
+model-mutating, so the placements go in the same transaction and reach
+the definition with `$ref`:
 
 ```sh
 hew-cli dispatch hew.doc.transact \
-  '{"label": "Three more tables", "commands": [
-    {"method": "hew.component.place", "params": {"component": "cmp_0", "pose": [1,0,0,2, 0,1,0,0, 0,0,1,0]}},
-    {"method": "hew.component.place", "params": {"component": "cmp_0", "pose": [1,0,0,0, 0,1,0,1.5, 0,0,1,0]}},
-    {"method": "hew.component.place", "params": {"component": "cmp_0", "pose": [1,0,0,2, 0,1,0,1.5, 0,0,1,0]}}]}' \
+  '{"label": "Four tables", "commands": [
+    {"method": "hew.component.import_definition", "as": "table",
+     "params": {"path": "table.hew", "format": "hew", "name": "Table"}},
+    {"method": "hew.component.place", "params": {"component": {"$ref": "table#/definition"}}},
+    {"method": "hew.component.place", "params": {"component": {"$ref": "table#/definition"}, "pose": [1,0,0,2, 0,1,0,0, 0,0,1,0]}},
+    {"method": "hew.component.place", "params": {"component": {"$ref": "table#/definition"}, "pose": [1,0,0,0, 0,1,0,1.5, 0,0,1,0]}},
+    {"method": "hew.component.place", "params": {"component": {"$ref": "table#/definition"}, "pose": [1,0,0,2, 0,1,0,1.5, 0,0,1,0]}}]}' \
   --file room.hew
-# {"id":"dispatch","jsonrpc":"2.0","result":{"label":"Three more tables","results":[{"instance":"ins_8"},{"instance":"ins_9"},{"instance":"ins_a"}]}}
+# {"id":"dispatch","jsonrpc":"2.0","result":{"label":"Four tables","results":[{"definition":"cmp_0","report":{"members":2,"objects":1},"reused":false},{"instance":"ins_7"},{"instance":"ins_8"},{"instance":"ins_9"},{"instance":"ins_a"}]}}
 ```
+
+`definition` is the id to place. `hew.component.place` with no `pose`
+puts an instance at the world origin. A `pose` puts it somewhere else.
+It is 12 numbers, a 3×4 matrix written row by row: the first three
+numbers of each row are the rotation and the fourth is the translation
+in meters. `{"translation": [x, y, z]}` is the short form for a move
+with no rotation. The import and the four placements are one undo
+entry.
 
 ```sh
 hew-cli dispatch hew.view.snapshot \
@@ -551,43 +548,137 @@ hew-cli dispatch hew.view.snapshot \
 `room.png` shows four tables, and `room.hew` holds the table's geometry
 once.
 
-The import is a request of its own. `hew.component.import_definition`
-is solitary, so it cannot share a transaction with the placements, and
-a `$ref` cannot reach its result from a later request. Read
-`definition` from the reply and send it in the next request, as above.
-
-Sending the same bytes again makes nothing new. The reply has the same
+Importing the same file again makes nothing new. The reply has the same
 `definition` with `reused: true`, the document gets no undo entry, and
-the definition keeps the name the first import gave it. A script can
-therefore import every part it needs at its top on every run. A part
-file that has changed is different bytes: it becomes a second
-definition, and the instances already placed stay on the first.
+the definition keeps the name the first import gave it:
+
+```sh
+hew-cli dispatch hew.component.import_definition \
+  '{"path": "table.hew", "format": "hew", "name": "Table"}' --file room.hew
+# {"id":"dispatch","jsonrpc":"2.0","result":{"definition":"cmp_0","report":{"members":2,"objects":1},"reused":true}}
+```
+
+A script can therefore import every part it needs at its top on every
+run. A part file that has changed is different bytes: it becomes a
+second definition, and the instances already placed stay on the first.
 
 Materials come along with the part. A material in the part that is
 identical to one the document already has uses the document's, so ten
 parts painted with the same oak leave one oak in the palette.
 
-One import carries at most 64 MiB, and a larger one refuses
-`import_too_large`. The limit is on the file's own bytes, plus any
-images sent with it, not on the base64 text, which is a third longer.
+`path` is read by `hew-cli`, headless and with `--live`. A client that
+talks to the app's socket directly sends the file as `bytes_base64`
+instead, and so does a plugin, which may not name a file. Give one or
+the other, never both.
 
-A shell caps the length of one argument well below that: 128 KiB on
-Linux. For a part too long for the command line, write the request to a
-script file and run that. `printf` is part of the shell, so the limit
-does not apply to it:
-
-```sh
-{
-  printf '%s\n' '{"jsonrpc": "2.0", "id": 1, "method": "hew.meta.hello", "params": {"protocol": 1, "client": {"name": "import-part", "version": "1.0.0"}}}'
-  printf '%s\n' '{"jsonrpc": "2.0", "id": 2, "method": "hew.doc.open", "params": {"path": "room.hew"}}'
-  printf '{"jsonrpc": "2.0", "id": 3, "method": "hew.component.import_definition", "params": {"format": "hew", "name": "Table", "bytes_base64": "%s"}}\n' "$(base64 < table.hew | tr -d '\n')"
-} > import.jsonl
-hew-cli run import.jsonl --out room.hew
-# the last line: {"id":3,"jsonrpc":"2.0","result":{"definition":"cmp_0","report":{"members":2,"objects":1},"reused":true}}
-```
+All the imports in one request share a limit of 64 MiB, and the command
+that crosses it refuses `import_too_large`. The limit is on the files'
+own bytes, plus any images sent with them, not on the base64 text,
+which is a third longer.
 
 The other formats work the same way: `format` is `hew`, `skp`, `glb`,
-`gltf`, `stl` or `dae`, and an STL needs `units`.
+`gltf`, `stl` or `dae`, and an STL needs `units`. A `.dae` read by
+`path` brings the pictures in its folder and its texture folders. Each
+of those counts twice toward the limit, so keep a `.dae` part and its
+textures in a folder of their own.
+
+### Make a part in fewer commands
+
+A part with thousands of solids spends most of its script on drawing
+outlines and then naming, painting and tagging what they made. Each of
+those has a shorter form.
+
+Extrude an outline without drawing it. `hew.solid.extrude` takes an
+`outline` in place of a `region`: a plane and one or more loops of
+points, the first loop the boundary and the rest holes. `name`,
+`material` and `tags` dress the solid in the same command. This wall
+with a window opening is one `extrude`; drawing two rectangles, then
+extruding, renaming, painting and tagging is six commands:
+
+```sh
+hew-cli run room.json --out shed.hew
+hew-cli dispatch hew.doc.transact \
+  '{"label": "South wall", "commands": [
+    {"method": "hew.material.create", "as": "brick",
+     "params": {"name": "Brick", "color": [178, 84, 60]}},
+    {"method": "hew.solid.extrude", "as": "wall",
+     "params": {"outline": {"plane": {"origin": [0, 0, 0], "normal": [0, 1, 0]},
+                            "loops": [[[0, 0, 0], [4, 0, 0], [4, 0, 2.5], [0, 0, 2.5]],
+                                      [[1, 0, 0.9], [2.2, 0, 0.9], [2.2, 0, 2.1], [1, 0, 2.1]]]},
+                "distance": 0.2,
+                "name": "South wall",
+                "material": {"$ref": "brick#/material"},
+                "tags": [["Walls"]]}}]}' \
+  --file shed.hew
+# {"id":"dispatch","jsonrpc":"2.0","result":{"label":"South wall","results":[{"material":"mat_0"},{"object_id":"obj_1"}]}}
+```
+
+The points are world coordinates on the plane, and `distance` runs
+along the plane's `normal`. An outline has straight sides only, at most
+20,000 points, and always makes a new solid: it never joins a solid it
+touches. Draw a sketch when you need a true arc or want to push/pull an
+existing face. `tags` is a list of tag paths, and a tag the document
+has not seen is created. The same three parameters work on `push_pull`,
+`follow_me`, `from_faces`, `union`, `subtract`, `intersect` and
+`slice`.
+
+Define a component without placing it. `hew.component.create` with
+`"place": false` turns its members into a definition and leaves no
+instance where they stood, so the script places every copy the same
+way.
+
+Act on a list. `hew.entity.delete`, `hew.entity.rename`,
+`hew.tag.assign`, `hew.material.paint`, `hew.material.set_default` and
+`hew.group.explode` take `ids` in place of `id`, and act on all of them
+or none. This transaction makes one post, defines it, places two copies
+and names and tags both:
+
+```sh
+hew-cli dispatch hew.doc.transact \
+  '{"label": "Posts", "commands": [
+    {"method": "hew.solid.extrude", "as": "post",
+     "params": {"outline": {"plane": {"origin": [0, 0, 0], "normal": [0, 0, 1]},
+                            "loops": [[[0, 3, 0], [0.1, 3, 0], [0.1, 3.1, 0], [0, 3.1, 0]]]},
+                "distance": 2.5}},
+    {"method": "hew.component.create", "as": "def",
+     "params": {"members": [{"$ref": "post#/object_id"}], "place": false}},
+    {"method": "hew.component.place", "as": "a",
+     "params": {"component": {"$ref": "def#/component"}}},
+    {"method": "hew.component.place", "as": "b",
+     "params": {"component": {"$ref": "def#/component"}, "pose": {"translation": [3.9, 0, 0]}}},
+    {"method": "hew.entity.rename",
+     "params": {"ids": [{"$ref": "a#/instance"}, {"$ref": "b#/instance"}], "name": "Post"}},
+    {"method": "hew.tag.assign",
+     "params": {"ids": [{"$ref": "a#/instance"}, {"$ref": "b#/instance"}], "path": ["Frame"]}}]}' \
+  --file shed.hew
+# {"id":"dispatch","jsonrpc":"2.0","result":{"label":"Posts","results":[{"object_id":"obj_3"},{"component":"cmp_4"},{"instance":"ins_6"},{"instance":"ins_7"},{},{}]}}
+```
+
+The definition keeps the world's frame, so the placement with no `pose`
+stands where the post was drawn and the second is 3.9 m along x from
+it.
+
+Every command that acts on an entity also accepts its target as `id`,
+whatever the parameter was called before: `hew.solid.soften {"id": …}`
+is the same call as `{"object": …}`. The old names keep working. Give
+one spelling per call.
+
+Refuse a draw that splits. A draw can make more regions than you
+meant: an outline that crosses itself, or a shape drawn into a sketch
+that already has a line across it. The next command then extrudes the
+wrong piece. `"expect": "one_region"` on a draw command refuses instead
+and draws nothing:
+
+```sh
+hew-cli dispatch hew.sketch.draw_line \
+  '{"plane": {"ground": true}, "expect": "one_region",
+    "points": [[0, 0, 0], [1, 1, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0]]}' \
+  --file shed.hew
+# {"error":{"code":-32000,"data":{"detail":{"expected":1,"region_count":2},"explanation":"The draw would not make exactly one region, so nothing was drawn.","failed_index":0,"failed_method":"hew.sketch.draw_line","refusal":"unexpected_region_count"},"message":"refused"},"id":"dispatch","jsonrpc":"2.0"}
+```
+
+It does not apply to a draw that cuts into a solid's face, which
+returns no regions.
 
 ## Point at geometry three ways
 
@@ -812,6 +903,10 @@ Pass `path` when you only need the file on disk. Base64 PNG at any
 useful resolution runs to megabytes, which overruns an agent's
 tool-result budget fast. Headless renders go through a software
 rasterizer — no GPU, no viewport, no display.
+
+A snapshot draws every surface opaque, glass included. Pass
+`"transparency": true` to blend a surface whose material has alpha
+below 255 over what is behind it.
 
 `include_ids: true` additionally returns a per-pixel id buffer and the
 palette it indexes, so you can answer "which object is at pixel

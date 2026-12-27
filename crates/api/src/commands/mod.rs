@@ -46,6 +46,10 @@ pub struct Ctx<'a> {
     /// The calling connection's grant: what a command checks for its own
     /// finer-grained rules (the attribute namespace rule, §8).
     pub grant: &'a crate::grant::Grant,
+    /// Bytes `hew.component.import_definition` has taken in so far in this
+    /// envelope: its size cap covers the whole envelope, because the live
+    /// app records the envelope as one frame.
+    pub imported_bytes: &'a mut usize,
 }
 
 impl Ctx<'_> {
@@ -170,12 +174,21 @@ impl Closed {
 /// grown one, or one whose union refused), or `None` when there is none.
 pub(super) fn solid_of(ctx: &Ctx, cells: &[kernel::CellOutcome]) -> Option<serde_json::Value> {
     cells.iter().find_map(|c| {
-        let (object, grew) = match *c {
+        let (mut object, mut grew) = match *c {
             kernel::CellOutcome::Created(o) => (o, false),
             kernel::CellOutcome::Grew { to, .. } => (to, true),
             kernel::CellOutcome::Unjoined { object, .. } => (object, false),
             kernel::CellOutcome::Declined(_) => return None,
         };
+        // A later cell may have grown that Object again: name the one left
+        // standing.
+        for later in cells {
+            if let kernel::CellOutcome::Grew { from, to } = *later
+                && from == object
+            {
+                (object, grew) = (to, true);
+            }
+        }
         let entity = kernel::EntityRef::Object(object);
         let sid = ctx.doc.sid_of(&entity)?;
         Some(serde_json::json!({
@@ -229,6 +242,7 @@ pub mod clipboard;
 pub mod compute;
 pub mod doc;
 pub mod draft;
+mod dress;
 pub mod entity;
 pub mod files;
 pub mod geo;

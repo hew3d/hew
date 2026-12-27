@@ -163,12 +163,14 @@ pub(crate) fn dispatch_local(method: &str, params: &Value) -> Response {
     let mut face_tokens = FaceTokens::new();
     // hew-cli is a first-party client: the embedded dispatcher's grant.
     let grant = api::Grant::core();
+    let mut imported_bytes = 0;
     let mut ctx = Ctx {
         doc: &mut doc,
         host: &mut host,
         face_tokens: &mut face_tokens,
         current_label: None,
         grant: &grant,
+        imported_bytes: &mut imported_bytes,
     };
     match handler(&mut ctx, &inner_params) {
         Ok(result) => {

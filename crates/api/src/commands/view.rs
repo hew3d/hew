@@ -36,6 +36,7 @@ use super::{CmdError, Ctx, Handler};
 use crate::host::{IsolationEntry, SelectionEntry, ViewCameraSpec};
 use crate::locate;
 use crate::refusal::Refusal;
+use crate::targets;
 use kernel::{EntityRef, NodeId, Point3};
 use serde::Deserialize;
 use serde_json::Value;
@@ -228,10 +229,14 @@ fn set_user_hidden(ctx: &mut Ctx, params: &Value, hidden: bool) -> Result<Value,
 }
 
 fn hide(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     set_user_hidden(ctx, params, true)
 }
 
 fn show(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     set_user_hidden(ctx, params, false)
 }
 
@@ -361,6 +366,8 @@ fn resolve_isolation_target(ctx: &Ctx, target: &IsolateTarget) -> Result<Isolati
 }
 
 fn isolate(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     let IsolateParams { ids } = parse(params)?;
     if ids.is_empty() || ids.len() > MAX_ISOLATE_IDS {
         return Err(CmdError::Params(format!(
@@ -410,6 +417,8 @@ fn entity_live(doc: &kernel::Document, entity: &EntityRef) -> bool {
 }
 
 fn zoom_to(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     let ZoomToParams { ids, padding } = parse(params)?;
     let padding = padding.unwrap_or(DEFAULT_ZOOM_PADDING);
     if !(0.0..=2.0).contains(&padding) {

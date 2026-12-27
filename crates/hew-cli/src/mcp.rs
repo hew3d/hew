@@ -275,11 +275,12 @@ changed here (edited_here), or both; hew.library.update (through
 hew_transact, {"all": true} or {"definitions": [...]}) replaces those
 definitions' contents with the Library's as one undo entry, leaving
 every copy where it stands.
-hew_transact also serves hew.component.import_definition: send a file's
-bytes (bytes_base64) with its format (hew, skp, glb, gltf, stl, dae) and
-get one unplaced component definition back; send the same bytes again and
-you get that definition ("reused": true), not a copy. Place it with
-hew.component.place.
+hew_transact also serves hew.component.import_definition: name a file
+(path) or send its bytes (bytes_base64) with its format (hew, skp, glb,
+gltf, stl, dae) and get one unplaced component definition back; send the
+same file again and you get that definition ("reused": true), not a copy.
+Place it with hew.component.place, in the same transaction if you like:
+{"$ref": "imp#/definition"}.
 
 IF YOU ARE NOT SURE HOW TO MODEL SOMETHING
 Plan it the way you would in SketchUp, then translate. Hew deliberately
@@ -930,6 +931,7 @@ pub fn generate_tools(registry: &Registry, grant: &Grant) -> Vec<Value> {
                     "scope": { "type": "string", "enum": ["own", "all"], "description": "with selection: own takes a container's direct objects and its groups' objects, never a nested instance's (default all)" },
                     "scene": { "type": "string", "description": "a Scene's id: its camera and hidden sets; not with camera or view" },
                     "background": { "type": "string", "description": "\"transparent\", #rrggbb, or #rrggbbaa" },
+                    "transparency": { "type": "boolean", "description": "draw materials whose alpha is below 255 see-through (default false); the id, depth and normals passes still report them" },
                     "orient": { "type": "string", "enum": ["world", "part"], "description": "part takes the view in the part frame of the one selection entry" },
                     "width": { "type": "integer", "minimum": 16, "maximum": 2048 },
                     "height": { "type": "integer", "minimum": 16, "maximum": 2048 },

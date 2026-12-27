@@ -120,12 +120,14 @@ fn body() {
     let grant = Grant::core();
     let mut host = NoHost;
     let mut tokens = BTreeMap::new();
+    let mut imported = 0;
     let ctx = Ctx {
         doc: &mut doc,
         host: &mut host,
         face_tokens: &mut tokens,
         current_label: None,
         grant: &grant,
+        imported_bytes: &mut imported,
     };
     let (lo, hi) = api::locate::entity_bbox(&ctx, &EntityRef::Group(top)).expect("a box");
     assert_eq!(

@@ -89,3 +89,88 @@ fn painted_back_shows_from_behind() {
         "back should be red, got {back:?}"
     );
 }
+
+/// Glass on the front and an opaque paint on the back, seen from behind: the
+/// opaque back wins everywhere, as it does without see-through drawing.
+#[test]
+fn an_opaque_back_hides_the_glass_front_it_lies_on() {
+    let paint = |name: &str, r, g, b, a| Material {
+        name: name.into(),
+        color: Rgba8 { r, g, b, a },
+        texture: None,
+        pbr: None,
+    };
+    let mesh = MeshRecipe {
+        name: "sheet".into(),
+        positions: vec![
+            Point3::new(0., 0., 0.),
+            Point3::new(1., 0., 0.31),
+            Point3::new(1., 1., 0.78),
+            Point3::new(0., 1., 0.47),
+        ],
+        faces: vec![vec![0, 1, 2, 3]], // front faces up
+        face_materials: vec![1],
+        face_uv_frames: vec![None],
+        face_holes: vec![Vec::new()],
+        base_material: kernel::NO_MATERIAL,
+        tags: Vec::new(),
+        extra: MeshExtra {
+            face_back_materials: vec![0],
+            ..Default::default()
+        },
+    };
+    let scene = ImportScene {
+        materials: vec![paint("red", 255, 0, 0, 255), paint("glass", 0, 255, 0, 128)],
+        defs: Vec::new(),
+        roots: vec![ImportNode::Mesh(mesh)],
+        guides: Vec::new(),
+        tags: Vec::new(),
+        camera: None,
+        scenes: Vec::new(),
+        section: None,
+        view_style: None,
+        geo: None,
+        extra: ImportSceneExtra::default(),
+    };
+    let mut doc = Document::new();
+    doc.ingest(scene, Vec::new()).unwrap();
+    let items = softrender::document_items(&doc);
+    let ri: Vec<_> = items.iter().map(|i| i.as_render_item()).collect();
+    let cameras = [
+        Projection::Parallel { half_height: 0.8 },
+        Projection::Perspective { fov_y_deg: 40.0 },
+    ];
+    for projection in cameras {
+        let cam = Camera {
+            eye: Point3::new(1.3, -0.4, -2.0),
+            target: Point3::new(0.5, 0.5, 0.4),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            projection,
+        };
+        let shot = |see_through| {
+            softrender::render_section(
+                &ri,
+                &cam,
+                256,
+                256,
+                softrender::BACKGROUND_RGBA,
+                None,
+                see_through,
+            )
+            .unwrap()
+            .rgba
+        };
+        let plain = shot(None);
+        let glassy = shot(Some(doc.materials()));
+        assert!(
+            plain.chunks(4).any(|p| p[0] > 80 && p[1] == 0 && p[2] == 0),
+            "the red back is in view"
+        );
+        let differ = plain
+            .chunks(4)
+            .zip(glassy.chunks(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differ, 0, "{projection:?}: glass speckles over the back");
+    }
+}

@@ -809,7 +809,12 @@ impl Connection {
                                 "params": request.params.unwrap_or(serde_json::json!({})),
                             }]
                         });
-                        let response = self.tx_response(registry, id, doc, host, &tx);
+                        let mut response = self.tx_response(registry, id, doc, host, &tx);
+                        if BARE_RESULT.contains(&name)
+                            && let Some(result) = response.result.as_mut()
+                        {
+                            *result = result["results"][0].take();
+                        }
                         if establishes && response.error.is_none() {
                             self.attached = true;
                         }
@@ -1075,12 +1080,14 @@ impl Connection {
             }
         };
         let mut face_tokens = FaceTokens::new();
+        let mut imported_bytes = 0;
         let mut ctx = Ctx {
             doc,
             host,
             face_tokens: &mut face_tokens,
             current_label: None,
             grant: &self.grant,
+            imported_bytes: &mut imported_bytes,
         };
         match handler(&mut ctx, params) {
             Ok(result) => Response::ok(id, result),
@@ -1462,6 +1469,13 @@ fn transaction_mutates(registry: &Registry, params: &serde_json::Value) -> bool 
             })
         })
 }
+
+/// Commands whose plain request is bracketed like any model mutation but
+/// answered with the command's own result instead of the transaction shape:
+/// they became model-mutating after clients had learned that reply. The list
+/// must not grow: a new model-mutating command answers in the transaction
+/// shape like every other.
+pub(crate) const BARE_RESULT: &[&str] = &["hew.component.import_definition"];
 
 /// The method name of a one-command transact envelope whose single
 /// command is solitary-class — `None` for every other envelope shape.

@@ -3,6 +3,7 @@
 
 use super::{CmdError, Ctx, Handler, entity, solid};
 use crate::refusal::Refusal;
+use crate::targets;
 use kernel::{EntityRef, MAX_ARRAY_COUNT, NodeId, PathArraySpec};
 use serde_json::{Value, json};
 
@@ -41,6 +42,8 @@ fn default_align() -> bool {
 /// and alignment (one undo step). Result `{"node_ids": [...]}`: the copies
 /// in creation order, original excluded.
 fn path(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "nodes")?;
+    let params = &*spelled;
     let p: PathParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     // The same trust cap `hew.entity.move`'s array copy applies.

@@ -14,6 +14,7 @@
 use super::{CmdError, Ctx, Handler};
 use crate::locate;
 use crate::refusal::Refusal;
+use crate::targets;
 use kernel::{ComponentId, EntityRef, InstanceId, NodeId, SketchId, Transform, Vec3};
 use serde_json::Value;
 use std::num::NonZeroU32;
@@ -64,30 +65,39 @@ pub(crate) fn resolve_node(ctx: &Ctx, id: &str) -> Result<NodeId, CmdError> {
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameParams {
-    id: String,
     #[serde(default)]
     name: Option<String>,
 }
 
+/// `hew.entity.rename`: one id, or `ids` renamed in order to the same name,
+/// all or nothing, as one undo entry.
 fn rename(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let (ids, rest) = targets::each(params)?;
     let p: RenameParams =
-        serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
+        serde_json::from_value(rest).map_err(|e| CmdError::Params(e.to_string()))?;
+    for id in &ids {
+        rename_one(ctx, id, p.name.clone())?;
+    }
+    Ok(serde_json::json!({}))
+}
+
+fn rename_one(ctx: &mut Ctx, id: &str, name: Option<String>) -> Result<(), CmdError> {
     let entity = ctx
         .resolver()
-        .resolve(&p.id)
-        .ok_or_else(|| unknown_entity(&p.id))?;
+        .resolve(id)
+        .ok_or_else(|| unknown_entity(id))?;
     match entity {
-        EntityRef::Object(o) => ctx.doc.set_node_name(NodeId::Object(o), p.name)?,
-        EntityRef::Group(g) => ctx.doc.set_node_name(NodeId::Group(g), p.name)?,
-        EntityRef::Instance(i) => ctx.doc.set_node_name(NodeId::Instance(i), p.name)?,
-        EntityRef::Component(c) => ctx.doc.set_component_name(c, p.name)?,
+        EntityRef::Object(o) => ctx.doc.set_node_name(NodeId::Object(o), name)?,
+        EntityRef::Group(g) => ctx.doc.set_node_name(NodeId::Group(g), name)?,
+        EntityRef::Instance(i) => ctx.doc.set_node_name(NodeId::Instance(i), name)?,
+        EntityRef::Component(c) => ctx.doc.set_component_name(c, name)?,
         EntityRef::Material(m) => {
             // Unlike node display names, a palette material's name is a
             // required `String` (kernel::Material::name), never `Option` —
             // there is no "unnamed, falls back to a positional label"
             // state for a swatch. `name: null` is therefore a params error,
             // not a kernel refusal.
-            let name = p.name.ok_or_else(|| {
+            let name = name.ok_or_else(|| {
                 CmdError::Params("a material's name cannot be cleared to null".into())
             })?;
             ctx.doc.set_material_name(m, name)?
@@ -102,33 +112,68 @@ fn rename(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             )));
         }
     };
-    Ok(serde_json::json!({}))
+    Ok(())
 }
 
 // ---------------------------------------------------------------- delete
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeleteParams {
-    id: String,
-}
 
 fn sketch_err(e: kernel::SketchError) -> CmdError {
     CmdError::from(kernel::DocumentError::Sketch(e))
 }
 
+/// `hew.entity.delete`: one id, or `ids` erased in order as one undo entry.
+/// Every id must name a live entity before anything is erased, so a list
+/// that names a stranger refuses as one call would; an id an earlier item
+/// of the same list already erased (a group, then its child) is skipped.
 fn delete(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
-    let p: DeleteParams =
-        serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
+    let (ids, rest) = targets::each(params)?;
+    targets::no_params(&rest)?;
+    let live_at_start: Vec<bool> = ids.iter().map(|id| is_live(ctx, id)).collect();
+    for (id, live) in ids.iter().zip(live_at_start) {
+        // An id that was live when the list began, and that an earlier item
+        // erased, is skipped. Any other id is erased, or refused, as a single
+        // call would refuse it; a refusal undoes the items before it.
+        if live && !is_live(ctx, id) {
+            continue;
+        }
+        delete_one(ctx, id)?;
+    }
+    Ok(serde_json::json!({}))
+}
+
+/// Whether `id` names a live entity, a sketch edge included. The kernel
+/// keeps an erased entity's id resolvable, so each kind counts by its own
+/// liveness.
+fn is_live(ctx: &Ctx, id: &str) -> bool {
     let resolver = ctx.resolver();
-    let entity = resolver.resolve(&p.id);
+    match resolver.resolve(id) {
+        Some(EntityRef::Object(o)) => ctx.doc.node_is_live(NodeId::Object(o)),
+        Some(EntityRef::Group(g)) => ctx.doc.node_is_live(NodeId::Group(g)),
+        Some(EntityRef::Instance(i)) => ctx.doc.node_is_live(NodeId::Instance(i)),
+        Some(EntityRef::Sketch(s)) => ctx.doc.sketch(s).is_some(),
+        Some(EntityRef::Guide(g)) => ctx.doc.guide(g).is_some(),
+        Some(EntityRef::Annotation(a)) => ctx.doc.annotation(a).is_some(),
+        Some(EntityRef::Material(m)) => ctx.doc.material(m).is_some(),
+        Some(EntityRef::Component(c)) => ctx.doc.component_ids().contains(&c),
+        Some(EntityRef::Tag(path)) => ctx.doc.tag_meta().any(|(tag, _)| *tag == path),
+        None => resolver.resolve_edge(id).is_some_and(|(sketch, edge)| {
+            ctx.doc
+                .sketch(sketch)
+                .is_some_and(|s| s.edges().contains_key(edge))
+        }),
+    }
+}
+
+fn delete_one(ctx: &mut Ctx, id: &str) -> Result<(), CmdError> {
+    let resolver = ctx.resolver();
+    let entity = resolver.resolve(id);
     // A sketch edge is a compound id (not a top-level `EntityRef` kind —
     // docs/agents/HEW_API.md §5.2), resolved the same way a region or curve id
     // is: `IdResolver::resolve_edge`, tried only once the ordinary
     // resolve comes up empty.
     let edge = entity
         .is_none()
-        .then(|| resolver.resolve_edge(&p.id))
+        .then(|| resolver.resolve_edge(id))
         .flatten();
     let entity = match (entity, edge) {
         (Some(e), _) => e,
@@ -140,9 +185,9 @@ fn delete(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             // opened are exactly what `Sketch::remove_edge` itself
             // decides — the API neither second-guesses nor patches that.
             super::run_sketch_gesture(ctx, sketch, |s| s.remove_edge(edge).map_err(sketch_err))?;
-            return Ok(serde_json::json!({}));
+            return Ok(());
         }
-        (None, None) => return Err(unknown_entity(&p.id)),
+        (None, None) => return Err(unknown_entity(id)),
     };
     match entity {
         EntityRef::Object(o) => ctx.doc.delete_node(NodeId::Object(o))?,
@@ -155,7 +200,7 @@ fn delete(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         EntityRef::Material(m) => ctx.doc.delete_material(m)?,
         EntityRef::Component(c) => ctx.doc.delete_definition(c)?,
     };
-    Ok(serde_json::json!({}))
+    Ok(())
 }
 
 // -------------------------------------------------------- hew.doc.purge_unused
@@ -492,6 +537,8 @@ fn finite_translation(v: [f64; 3]) -> Result<Vec3, CmdError> {
 }
 
 fn move_(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     let p: MoveParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     if p.ids.is_empty() {
@@ -736,6 +783,8 @@ struct FlipParams {
 /// row); members reached by a path flip inside their definition, as `move`
 /// and `rotate` do. One undo entry.
 fn flip(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     let p: FlipParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     if p.ids.is_empty() {
@@ -870,6 +919,8 @@ fn member_world_center(
 }
 
 fn rotate(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     let p: RotateParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     if p.ids.is_empty() {
@@ -931,6 +982,8 @@ struct ScaleParams {
 }
 
 fn scale(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     let p: ScaleParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     if p.ids.is_empty() {
@@ -1089,6 +1142,8 @@ fn lock_count(change: &kernel::DocChange) -> usize {
 
 /// `hew.entity.lock { targets }` (OW-1): one undo step labeled "Lock".
 fn lock(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "targets")?;
+    let params = &*spelled;
     let p: LockParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     let nodes = lock_targets(ctx, &p.targets)?;
@@ -1099,6 +1154,8 @@ fn lock(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 /// `hew.entity.unlock { targets } | { all: true }` (OW-1): one undo step
 /// labeled "Unlock".
 fn unlock(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "targets")?;
+    let params = &*spelled;
     let p: UnlockParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     let change = match (p.targets, p.all) {

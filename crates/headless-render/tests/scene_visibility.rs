@@ -96,6 +96,7 @@ fn shown(doc: &Document, scene: u64) -> Shown {
             path: None,
             selection: None,
             background: softrender::BACKGROUND_RGBA,
+            transparency: false,
         },
     )
     .unwrap();

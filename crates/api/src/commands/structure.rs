@@ -10,6 +10,7 @@
 use super::entity::{resolve_node, unknown_entity};
 use super::{CmdError, Ctx, Handler};
 use crate::refusal::Refusal;
+use crate::targets;
 use kernel::{EntityRef, NodeId, Transform};
 use serde_json::Value;
 
@@ -62,13 +63,29 @@ struct IdParams {
     id: String,
 }
 
+/// `hew.group.explode`: one `id`, or `ids` exploded in order as one undo
+/// entry. Every id must name a group before anything is exploded; a group
+/// an earlier item of the list already exploded is not a group any more and
+/// is skipped, though a group inside one exploded earlier stays a group.
 fn group_explode(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
-    let p: IdParams =
-        serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
-    let Some(EntityRef::Group(group)) = ctx.resolver().resolve(&p.id) else {
-        return Err(unknown_entity(&p.id));
+    let (ids, rest) = targets::each(params)?;
+    targets::no_params(&rest)?;
+    let group_of = |ctx: &Ctx, id: &str| match ctx.resolver().resolve(id) {
+        Some(EntityRef::Group(group)) => Some(group),
+        _ => None,
     };
-    ctx.doc.ungroup(group)?;
+    for id in &ids {
+        if group_of(ctx, id).is_none() {
+            return Err(unknown_entity(id));
+        }
+    }
+    // A group an earlier item of the list has already exploded no longer
+    // resolves, and is skipped.
+    for id in &ids {
+        if let Some(group) = group_of(ctx, id) {
+            ctx.doc.ungroup(group)?;
+        }
+    }
     Ok(serde_json::json!({}))
 }
 
@@ -100,6 +117,8 @@ struct ReparentParams {
 ///   picked is hidden or gone," a different condition from "nothing was
 ///   picked at all."
 fn group_reparent(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "ids")?;
+    let params = &*spelled;
     let p: ReparentParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     if p.ids.is_empty() {
@@ -126,8 +145,17 @@ fn group_reparent(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 
 // ------------------------------------------------------------- component
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentCreateParams {
+    members: Vec<String>,
+    /// Whether an instance stands in for the members (default true).
+    #[serde(default)]
+    place: Option<bool>,
+}
+
 fn component_create(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
-    let p: MembersParams =
+    let p: ComponentCreateParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     let nodes: Vec<NodeId> = p
         .members
@@ -139,6 +167,12 @@ fn component_create(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let component_public = resolver
         .public_of(ctx.doc, &EntityRef::Component(component))
         .expect("just created");
+    if p.place == Some(false) {
+        // Create, then delete the stand-in: both inside this command's
+        // bracket, so it is one undo step and the definition stays.
+        ctx.doc.delete_node(NodeId::Instance(instance))?;
+        return Ok(serde_json::json!({ "component": component_public }));
+    }
     let instance_public = resolver
         .public_of(ctx.doc, &EntityRef::Instance(instance))
         .expect("just created");
@@ -226,6 +260,8 @@ struct MakeUniqueParams {
 /// `remap`, every id the call minted keyed by the id it copies, over every
 /// kind. One undo entry.
 fn component_make_unique(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "instance")?;
+    let params = &*spelled;
     let p: MakeUniqueParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     let ids: Vec<String> = match (p.instance, p.path) {
@@ -347,6 +383,8 @@ fn component_promote(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 }
 
 fn component_explode(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "instance")?;
+    let params = &*spelled;
     let p: InstanceParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     let Some(EntityRef::Instance(instance)) = ctx.resolver().resolve(&p.instance) else {
@@ -420,6 +458,8 @@ enum FlipAxis {
 /// instance. A definition-owned (nested) instance refuses `unknown_entity`,
 /// as every world-only instance command does.
 fn component_flip_instance(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "instance")?;
+    let params = &*spelled;
     let p: FlipParams =
         serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
     let Some(EntityRef::Instance(instance)) = ctx.resolver().resolve(&p.instance) else {

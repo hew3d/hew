@@ -2284,12 +2284,30 @@ below.
   face locator, and can list every crossing (`hew.query.raycast`'s `all`,
   `max_distance`, `exclude`, `include_hidden`); `hew.query.measure` by
   id or path gives a part's volume, area, and bounding box, summing the
-  members of groups and instances (HEW_API.md §7.4). A file's bytes
-  become one unplaced component definition
+  members of groups and instances (HEW_API.md §7.4). A file, sent as
+  bytes or named by `path`, becomes one unplaced component definition
   (`hew.component.import_definition`: `.hew`, `.skp`, glTF/GLB, STL,
   COLLADA), and importing the same bytes again returns that definition
   instead of making another, so a hardware or cabinet-module library is
-  one definition per model (HEW_API.md §7, document commands). The app itself
+  one definition per model; the command is model-mutating, so a
+  transaction imports a part and places it by `$ref` as one undo entry,
+  and one request's imports share a 64 MiB limit (HEW_API.md §7,
+  document commands). A script builds a large model in fewer commands
+  (HEW_API.md §7): `hew.solid.extrude` and `hew.solid.loft` take an
+  outline given in the call (a plane and loops of points, straight
+  sides, no sketch drawn), and `loft` uses up its drawn outlines with
+  `consume`, reporting the locked ones it left in `kept`; the ten
+  commands that make a solid take `name`, `material` and `tags`; a
+  command's target is accepted as `id` or `ids` beside its older name,
+  and `hew.entity.delete`, `hew.entity.rename`, `hew.tag.assign`,
+  `hew.material.paint`, `hew.material.set_default` and
+  `hew.group.explode` act on a list, all or nothing;
+  `hew.component.create` with `place: false` makes the definition
+  alone; a draw command with `expect: "one_region"` refuses
+  `unexpected_region_count` instead of drawing two regions;
+  `hew.tag.assign` registers a tag it has not seen; and
+  `hew.view.snapshot` with `transparency` blends see-through materials
+  (the Loft tool has a Preview setting for using up its outlines). The app itself
   renders `hew.view.snapshot` (of a selection, or a definition's `cmp_` id,
   on a transparent background) and `hew.view.line_drawing` through the
   shared `crates/headless-render`, byte for byte what `hew-cli` produces

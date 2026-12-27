@@ -9,6 +9,7 @@
 use super::{CmdError, Ctx, Handler};
 use crate::locate;
 use crate::refusal::Refusal;
+use crate::targets;
 use kernel::{EntityRef, ObjectId};
 use serde_json::{Value, json};
 
@@ -59,6 +60,8 @@ fn resolve_object(ctx: &Ctx, public: &str) -> Result<ObjectId, CmdError> {
 }
 
 fn health(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "objects")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
@@ -83,6 +86,8 @@ fn health(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 }
 
 fn cap(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
@@ -112,6 +117,8 @@ fn cap(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 /// ([`crate::health::mend_plan_from_json`]); pieces the split cuts loose
 /// are new objects, returned by id.
 fn mend(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     let public = params
         .get("object")
         .and_then(Value::as_str)
@@ -133,6 +140,8 @@ fn mend(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 /// `hew.solid.remove_degenerate_faces`: Model Health's "Remove degenerate
 /// faces" repair.
 fn remove_degenerate_faces(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
@@ -145,6 +154,8 @@ fn remove_degenerate_faces(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdEr
 }
 
 fn delete_faces(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
@@ -187,6 +198,8 @@ fn delete_faces(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 }
 
 fn mark_surface(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
@@ -204,6 +217,8 @@ fn mark_surface(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 }
 
 fn thicken(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {

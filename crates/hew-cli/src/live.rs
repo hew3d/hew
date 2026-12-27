@@ -1394,6 +1394,7 @@ impl LiveSession {
                 "hew.doc.import",
             ),
             (attach_texture_inputs, "hew.material.create"),
+            (attach_definition_inputs, DEFINITION_IMPORT),
         ] {
             if let Err((index, refusal)) = attach(&mut request) {
                 let response = Response::err_with(
@@ -1546,19 +1547,7 @@ fn attach_import_inputs(request: &mut Request) -> Result<(), (usize, api::Refusa
         let (bytes, images) = crate::host::read_import_inputs(&path)?;
         params["bytes_base64"] = Value::String(api::commands::doc::encode_base64(&bytes));
         if !images.is_empty() {
-            let encoded: serde_json::Map<String, Value> = images
-                .into_iter()
-                .map(|(uri, image)| {
-                    (
-                        uri,
-                        json!({
-                            "bytes_base64": api::commands::doc::encode_base64(&image.bytes),
-                            "format": image.format,
-                        }),
-                    )
-                })
-                .collect();
-            params["images"] = Value::Object(encoded);
+            params["images"] = images_json(images);
         }
         Ok(())
     }
@@ -1587,6 +1576,123 @@ fn attach_import_inputs(request: &mut Request) -> Result<(), (usize, api::Refusa
         }
         _ => Ok(()),
     }
+}
+
+/// The definition import's method name.
+const DEFINITION_IMPORT: &str = "hew.component.import_definition";
+
+/// `hew.component.import_definition {path}` against a live app: read the file
+/// (and a COLLADA file's pictures) HERE and send `bytes_base64` and `images`
+/// in place of `path`, for the bare command and for each command inside a
+/// transaction. A request the app will refuse without the file is left as
+/// the caller wrote it: a rehearsal, one that also carries `bytes_base64` or
+/// `images` (`null` is absent, as the app reads it), or one that names a
+/// format no definition is made from. A transaction is held to the
+/// envelope's cap here, inline bytes included, so nothing past it is read on
+/// or sent.
+fn attach_definition_inputs(request: &mut Request) -> Result<(), (usize, api::Refusal)> {
+    fn attach(params: &mut Value) -> Result<(), api::Refusal> {
+        let Some(map) = params.as_object_mut() else {
+            return Ok(());
+        };
+        let given = |key: &str| map.get(key).is_some_and(|v| !v.is_null());
+        if given("bytes_base64") || given("images") {
+            return Ok(());
+        }
+        let readable = map
+            .get("format")
+            .and_then(Value::as_str)
+            .is_some_and(|format| {
+                ["hew", "skp", "glb", "gltf", "stl", "dae"]
+                    .contains(&format.to_ascii_lowercase().as_str())
+            });
+        let Some(path) = map.get("path").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        if !readable {
+            return Ok(());
+        }
+        let (bytes, images) = crate::host::read_definition_inputs(
+            path,
+            api::commands::doc::MAX_IMPORT_DEFINITION_BYTES,
+        )?;
+        map.remove("path");
+        map.insert(
+            "bytes_base64".to_string(),
+            Value::String(api::commands::doc::encode_base64(&bytes)),
+        );
+        if !images.is_empty() {
+            map.insert("images".to_string(), images_json(images));
+        }
+        Ok(())
+    }
+    match request.method.as_str() {
+        DEFINITION_IMPORT => match request.params.as_mut() {
+            Some(params) => attach(params).map_err(|r| (0, r)),
+            None => Ok(()),
+        },
+        "hew.doc.transact" => {
+            let params = request.params.as_ref();
+            if params.and_then(|p| p.get("dry_run")) == Some(&Value::Bool(true)) {
+                return Ok(());
+            }
+            let Some(commands) = request
+                .params
+                .as_mut()
+                .and_then(|p| p.get_mut("commands"))
+                .and_then(Value::as_array_mut)
+            else {
+                return Ok(());
+            };
+            let mut held = 0usize;
+            for (index, command) in commands.iter_mut().enumerate() {
+                if command.get("method").and_then(Value::as_str) == Some(DEFINITION_IMPORT)
+                    && let Some(params) = command.get_mut("params")
+                {
+                    attach(params).map_err(|r| (index, r))?;
+                    held = held.saturating_add(carried_bytes(params));
+                    if held > api::commands::doc::MAX_IMPORT_DEFINITION_BYTES {
+                        return Err((index, api::commands::doc::definition_too_large(held)));
+                    }
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The file and picture bytes one definition import sends, decoded.
+fn carried_bytes(params: &Value) -> usize {
+    let len = |v: &Value| {
+        v.get("bytes_base64")
+            .and_then(Value::as_str)
+            .map_or(0, api::commands::doc::decoded_len)
+    };
+    let images = params.get("images").and_then(Value::as_object);
+    images
+        .into_iter()
+        .flat_map(|images| images.values())
+        .map(len)
+        .fold(len(params), usize::saturating_add)
+}
+
+/// The `images` member an import carries, from the files read here.
+fn images_json(images: std::collections::BTreeMap<String, api::ImportImage>) -> Value {
+    Value::Object(
+        images
+            .into_iter()
+            .map(|(uri, image)| {
+                (
+                    uri,
+                    json!({
+                        "bytes_base64": api::commands::doc::encode_base64(&image.bytes),
+                        "format": image.format,
+                    }),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// `hew.material.create {texture: {path}}` against a live app: the app has no

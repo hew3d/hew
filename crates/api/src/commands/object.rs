@@ -4,6 +4,7 @@
 use super::{CmdError, Ctx, Handler};
 use crate::locate;
 use crate::refusal::Refusal;
+use crate::targets;
 use kernel::{EntityRef, ObjectId};
 use serde_json::{Value, json};
 
@@ -59,6 +60,8 @@ fn public_id_of(ctx: &Ctx, entity: EntityRef) -> String {
 
 /// `hew.object.smooth`: sets an object's Smooth level (0 = Off, 1–3).
 fn smooth(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
@@ -131,6 +134,8 @@ fn crease(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 /// `hew.solid.bake`: replaces a smoothed object's cage with its Smooth
 /// surface and clears the level.
 fn bake(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {
@@ -155,6 +160,8 @@ fn bake(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 /// `hew.solid.soften`: softens the edges that bend less than `max_angle`
 /// (radians), so a faceted import shades and selects as smooth walls.
 fn soften(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct P {

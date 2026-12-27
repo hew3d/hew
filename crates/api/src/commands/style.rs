@@ -13,7 +13,10 @@ use super::entity::{resolve_node, unknown_entity};
 use super::{CmdError, Ctx, Handler};
 use crate::locate;
 use crate::refusal::Refusal;
-use kernel::{EntityRef, ImageFormat, Material, Point3, Rgba8, Texture, Transform, UvFrame, Vec3};
+use crate::targets;
+use kernel::{
+    EntityRef, ImageFormat, Material, NodeId, Point3, Rgba8, Texture, Transform, UvFrame, Vec3,
+};
 use serde_json::Value;
 
 /// This namespace's slice of the handler table.
@@ -167,8 +170,6 @@ fn material_create(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 struct PaintParams {
     #[serde(default)]
     face: Option<Value>,
-    #[serde(default)]
-    id: Option<String>,
     material: Option<String>,
     /// Paint the whole logical face (default) or only the picked facet.
     #[serde(default)]
@@ -190,76 +191,109 @@ fn resolve_optional_material(
         .transpose()
 }
 
+/// `hew.material.paint`: a face, or the id form: one `id`, or `ids` painted
+/// in order as one undo entry, all or nothing.
 fn material_paint(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    // A `null` target or face is one the call did not give.
+    let mut params = params.clone();
+    if let Some(map) = params.as_object_mut() {
+        map.retain(|key, value| !(value.is_null() && matches!(&**key, "face" | "id" | "ids")));
+    }
+    let params = &params;
+    let face = params.get("face").is_some();
+    let named = params.get("id").is_some() || params.get("ids").is_some();
+    if face && named {
+        return Err(CmdError::Params(
+            "material.paint needs exactly one of \"face\" or \"id\"".into(),
+        ));
+    }
+    if face {
+        let p: PaintParams =
+            serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
+        paint_face(ctx, &p)?;
+        return Ok(serde_json::json!({}));
+    }
+    let (ids, rest) = targets::each(params)?;
     let p: PaintParams =
-        serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
-    let material = resolve_optional_material(ctx, &p.material)?;
-    match (&p.face, &p.id) {
-        (Some(_), None) if p.scope.is_some() => {
-            return Err(CmdError::Params(
-                "scope applies to an instance or definition id, not a face".into(),
-            ));
-        }
-        (Some(face), None) => {
-            let face = locate::resolve_face(ctx, face)?;
-            // A whole logical face (a fillet, a cylinder wall) by default,
-            // as the Paint tool paints; `"logical": false` paints one facet.
-            if p.logical.unwrap_or(true) {
-                ctx.doc
-                    .paint_logical_face(face.object, face.face, material)?;
-            } else {
-                ctx.doc.paint_face(face.object, face.face, material)?;
-            }
-        }
-        (None, Some(id)) => match (ctx.resolver().resolve(id), p.scope.as_deref()) {
-            (Some(EntityRef::Object(object)), None) => {
-                ctx.doc.set_object_material(object, material)?;
-            }
-            (Some(EntityRef::Instance(instance)), None | Some("instance")) => {
-                ctx.doc.set_instance_material(instance, material)?;
-            }
-            (Some(EntityRef::Instance(instance)), Some("definition")) => {
-                let def = ctx
-                    .doc
-                    .instance_def(instance)
-                    .ok_or_else(|| unknown_entity(id))?;
-                ctx.doc.set_definition_material(def, material)?;
-            }
-            (Some(EntityRef::Component(def)), None | Some("definition")) => {
-                ctx.doc.set_definition_material(def, material)?;
-            }
-            (
-                Some(EntityRef::Object(_) | EntityRef::Instance(_) | EntityRef::Component(_)),
-                Some(scope),
-            ) => {
-                return Err(CmdError::Params(format!(
-                    "scope \"{scope}\" does not apply to {id}: an instance takes \"instance\" or \"definition\", a definition only \"definition\", an object none"
-                )));
-            }
-            _ => return Err(unknown_entity(id)),
-        },
-        _ => {
-            return Err(CmdError::Params(
-                "material.paint needs exactly one of \"face\" or \"id\"".into(),
-            ));
-        }
+        serde_json::from_value(rest).map_err(|e| CmdError::Params(e.to_string()))?;
+    for id in &ids {
+        paint_id(ctx, id, &p)?;
     }
     Ok(serde_json::json!({}))
+}
+
+fn paint_face(ctx: &mut Ctx, p: &PaintParams) -> Result<(), CmdError> {
+    let material = resolve_optional_material(ctx, &p.material)?;
+    if p.scope.is_some() {
+        return Err(CmdError::Params(
+            "scope applies to an instance or definition id, not a face".into(),
+        ));
+    }
+    let Some(face) = &p.face else {
+        return Err(CmdError::Params(
+            "material.paint needs exactly one of \"face\" or \"id\"".into(),
+        ));
+    };
+    let face = locate::resolve_face(ctx, face)?;
+    // A whole logical face (a fillet, a cylinder wall) by default,
+    // as the Paint tool paints; `"logical": false` paints one facet.
+    if p.logical.unwrap_or(true) {
+        ctx.doc
+            .paint_logical_face(face.object, face.face, material)?;
+    } else {
+        ctx.doc.paint_face(face.object, face.face, material)?;
+    }
+    Ok(())
+}
+
+fn paint_id(ctx: &mut Ctx, id: &str, p: &PaintParams) -> Result<(), CmdError> {
+    let material = resolve_optional_material(ctx, &p.material)?;
+    match (ctx.resolver().resolve(id), p.scope.as_deref()) {
+        (Some(EntityRef::Object(object)), None) => {
+            ctx.doc.set_object_material(object, material)?;
+        }
+        (Some(EntityRef::Instance(instance)), None | Some("instance")) => {
+            ctx.doc.set_instance_material(instance, material)?;
+        }
+        (Some(EntityRef::Instance(instance)), Some("definition")) => {
+            let def = ctx
+                .doc
+                .instance_def(instance)
+                .ok_or_else(|| unknown_entity(id))?;
+            ctx.doc.set_definition_material(def, material)?;
+        }
+        (Some(EntityRef::Component(def)), None | Some("definition")) => {
+            ctx.doc.set_definition_material(def, material)?;
+        }
+        (
+            Some(EntityRef::Object(_) | EntityRef::Instance(_) | EntityRef::Component(_)),
+            Some(scope),
+        ) => {
+            return Err(CmdError::Params(format!(
+                "scope \"{scope}\" does not apply to {id}: an instance takes \"instance\" or \"definition\", a definition only \"definition\", an object none"
+            )));
+        }
+        _ => return Err(unknown_entity(id)),
+    }
+    Ok(())
 }
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetDefaultParams {
-    id: String,
     material: Option<String>,
 }
 
+/// `hew.material.set_default`: one `id`, or `ids` in order, all or nothing.
 fn material_set_default(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let (ids, rest) = targets::each(params)?;
     let p: SetDefaultParams =
-        serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
-    let object = resolve_object(ctx, &p.id)?;
+        serde_json::from_value(rest).map_err(|e| CmdError::Params(e.to_string()))?;
     let material = resolve_optional_material(ctx, &p.material)?;
-    ctx.doc.set_object_material(object, material)?;
+    for id in &ids {
+        let object = resolve_object(ctx, id)?;
+        ctx.doc.set_object_material(object, material)?;
+    }
     Ok(serde_json::json!({}))
 }
 
@@ -407,6 +441,8 @@ struct ReplaceParams {
 /// becomes `to` (`null` is unpainted), across the document, or within one
 /// object as Ctrl/Cmd+Shift-click does.
 fn material_replace(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let spelled = targets::spelled(params, "object")?;
+    let params = &*spelled;
     // `null` is a value here (unpainted), so a missing key is not one.
     for key in ["from", "to"] {
         if params.get(key).is_none() {
@@ -429,7 +465,7 @@ fn material_replace(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 
 // -------------------------------------------------------------------- tag
 
-fn validate_tag_path(path: &[String]) -> Result<(), CmdError> {
+pub(super) fn validate_tag_path(path: &[String]) -> Result<(), CmdError> {
     if path.is_empty() || path.iter().any(String::is_empty) {
         return Err(CmdError::Params(
             "tag path must be a non-empty list of non-empty segments".into(),
@@ -468,23 +504,57 @@ fn tag_create(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TagAssignParams {
-    id: String,
     path: Vec<String>,
     #[serde(default)]
     remove: bool,
 }
 
+/// `hew.tag.assign`: one `id`, or `ids`, all or nothing, as one undo entry.
 fn tag_assign(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let (ids, rest) = targets::each(params)?;
     let p: TagAssignParams =
-        serde_json::from_value(params.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
+        serde_json::from_value(rest).map_err(|e| CmdError::Params(e.to_string()))?;
     validate_tag_path(&p.path)?;
-    let node = resolve_node(ctx, &p.id)?;
+    let nodes = ids
+        .iter()
+        .map(|id| resolve_node(ctx, id))
+        .collect::<Result<Vec<_>, _>>()?;
     if p.remove {
-        ctx.doc.remove_node_tag(node, &p.path)?;
+        for node in nodes {
+            ctx.doc.remove_node_tag(node, &p.path)?;
+        }
     } else {
-        ctx.doc.add_node_tag(node, p.path)?;
+        assign_tags(ctx, &nodes, p.path)?;
     }
     Ok(serde_json::json!({}))
+}
+
+/// Puts the tag `path` on `node`, registering a tag the document has not
+/// seen so that it can be listed and deleted. Every command that assigns a
+/// tag goes through here. The caller has validated `path`.
+///
+/// The node's tag list is an undoable edit; the registration, as with
+/// `hew.tag.create`, is not.
+pub(super) fn assign_tag(ctx: &mut Ctx, node: NodeId, path: Vec<String>) -> Result<(), CmdError> {
+    assign_tags(ctx, &[node], path)
+}
+
+/// [`assign_tag`] for several nodes. The node tags come first, all of them,
+/// so a stale or locked node refuses before anything is registered; the
+/// registration is then made once.
+pub(super) fn assign_tags(
+    ctx: &mut Ctx,
+    nodes: &[NodeId],
+    path: Vec<String>,
+) -> Result<(), CmdError> {
+    for &node in nodes {
+        ctx.doc.add_node_tag(node, path.clone())?;
+    }
+    // A registered tag keeps its visibility.
+    if !ctx.doc.tag_meta().any(|(tag, _)| *tag == path) {
+        ctx.doc.set_tag_hidden(path, false);
+    }
+    Ok(())
 }
 
 #[derive(Debug, serde::Deserialize)]

@@ -339,6 +339,7 @@ pub fn print_pdf(
                     h_px.max(1),
                     softrender::BACKGROUND_RGBA,
                     section.map(|s| (s.origin, s.normal)),
+                    None,
                 )
                 .map_err(|e| Refusal::api("too_many_objects", &e.to_string()))?;
                 // Paper is white: softrender's own background tint becomes white.

@@ -2,9 +2,11 @@
  * LoftTool — picking shapes in order, taking them back, the apex, rails,
  * the ghost, typed steps, start grips, and refusals.
  */
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import * as THREE from 'three'
 import { LoftTool } from './LoftTool'
+import { loftUseUpSetting } from '../preview/loftOutlines'
+import { requiresPreview } from '../test/requiresPreview'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import type { Snap } from './types'
@@ -385,3 +387,46 @@ describe('LoftTool — refusals and grips', () => {
     expect(t.onToast).not.toHaveBeenCalled()
   })
 })
+
+describe('LoftTool and the "use up outlines" switch', () => {
+  beforeEach((ctx) => { requiresPreview(ctx) })
+  afterEach(() => loftUseUpSetting?.set(true))
+
+  function loftTwo(t: ReturnType<typeof setup>): void {
+    t.tool.onPointerDown(null, rayAt(1))
+    t.tool.onPointerDown(null, rayAt(2))
+    t.tool.onKey(key('Enter'))
+  }
+
+  it('asks the commit, and only the commit, to use up the outlines', () => {
+    const t = setup()
+    loftTwo(t)
+    expect(lastSpec(t.scene.loft).consume).toBe(true)
+    for (const fn of [t.scene.loft_preview, t.scene.loft_start_points]) {
+      expect(fn).toHaveBeenCalled()
+      for (const [json] of fn.mock.calls) expect(JSON.parse(json)).not.toHaveProperty('consume')
+    }
+  })
+
+  it('reads the switch at the commit, so it applies to a loft already being picked', () => {
+    const t = setup()
+    t.tool.onPointerDown(null, rayAt(1))
+    t.tool.onPointerDown(null, rayAt(2))
+    loftUseUpSetting?.set(false)
+    t.tool.onKey(key('Enter'))
+    expect(lastSpec(t.scene.loft)).not.toHaveProperty('consume')
+  })
+
+  it('drops its picks when undo or redo takes a picked shape away, and only then', () => {
+    const t = setup()
+    t.tool.onPointerDown(null, rayAt(1))
+    t.tool.onHistoryChanged()
+    expect(t.tool.capturingInput()).toBe(true)
+    t.scene.region_boundary.mockImplementation(() => {
+      throw new Error('UnknownSketch')
+    })
+    t.tool.onHistoryChanged()
+    expect(t.tool.capturingInput()).toBe(false)
+  })
+})
+

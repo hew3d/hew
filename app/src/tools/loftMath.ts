@@ -16,12 +16,14 @@ export interface LoftRail {
   edges: bigint[]
 }
 
-/** The JSON `loft`, `loft_preview` and `loft_start_points` take. */
+/** The JSON `loft`, `loft_preview` and `loft_start_points` take. `consume`
+ *  is for `loft` alone: it removes the drawn shapes in the same undo step. */
 export function loftSpecJson(
   sources: readonly LoftSource[],
   rails: readonly LoftRail[],
   startOffsets: readonly number[],
   stations: number,
+  consume = false,
 ): string {
   const spec: Record<string, unknown> = {
     sources: sources.map((s) => {
@@ -33,6 +35,7 @@ export function loftSpecJson(
     start_offsets: [...startOffsets],
   }
   if (stations > 0) spec.stations = stations
+  if (consume) spec.consume = true
   return JSON.stringify(spec)
 }
 

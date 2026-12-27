@@ -45,7 +45,8 @@ export const loftTool = defineTool({
     const tool = new LoftTool(
       ctx.scene,
       ctx.previewGroup,
-      // A loft births one object and consumes its shapes' regions.
+      // A loft births one object. It leaves its drawn shapes unless asked to
+      // use them up (`preview/loftOutlines.ts`), so the sketches refresh too.
       (objectId) => {
         ctx.refreshScene({ objectIds: [objectId] })
         ctx.refreshSketches()

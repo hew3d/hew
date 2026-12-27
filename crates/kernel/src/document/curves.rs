@@ -1748,6 +1748,21 @@ impl Document {
         ))
     }
 
+    /// Inserts an Object built outside the document (by
+    /// [`Object::from_extrusion`] and the like) as a new top-level world
+    /// Object, in one undoable step labeled `label`. No sketch is created
+    /// or consumed and nothing already in the document changes, whatever the
+    /// new Object touches or overlaps. A group or component session takes it
+    /// in at close, as it does any new top-level node.
+    pub fn insert_generated_object(
+        &mut self,
+        object: Object,
+        label: &'static str,
+    ) -> (ObjectId, DocChange) {
+        info!(target: "kernel::op", op = "insert_generated_object", label);
+        self.commit_generated_world_object(object, None, label)
+    }
+
     /// Inserts `object` as a new top-level world object and records it the
     /// way a face-profile Follow Me records its result (hide on undo).
     fn commit_generated_world_object(
@@ -1755,6 +1770,18 @@ impl Document {
         object: Object,
         parent: Option<GroupId>,
         label: &'static str,
+    ) -> (ObjectId, DocChange) {
+        self.commit_generated_with(object, parent, label, Vec::new())
+    }
+
+    /// [`Document::commit_generated_world_object`] with the rows of sketch
+    /// edits already made for it, recorded in the same undo step.
+    fn commit_generated_with(
+        &mut self,
+        object: Object,
+        parent: Option<GroupId>,
+        label: &'static str,
+        followups: Vec<DocAction>,
     ) -> (ObjectId, DocChange) {
         let id = self.insert_object_record(ObjectRecord {
             object,
@@ -1769,13 +1796,18 @@ impl Document {
         if let Some(g) = parent {
             self.groups[g].members.push(NodeId::Object(id));
         }
-        self.undo.push(DocAction::Generated { result: id, label });
+        let mut sketches_touched = Vec::new();
+        for a in &followups {
+            merge_unique(&mut sketches_touched, a.touched_sketches());
+        }
+        self.push_with_followups(DocAction::Generated { result: id, label }, followups);
         self.commit_new_action();
         self.debug_validate();
         (
             id,
             DocChange {
                 objects_touched: vec![id],
+                sketches_touched,
                 groups_touched: parent.into_iter().collect(),
                 ..Default::default()
             },
@@ -2015,7 +2047,8 @@ impl Document {
 /// One loft source (true-curves.md §5.4).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LoftSource {
-    /// A closed region of a visible world sketch (not consumed).
+    /// A closed region of a visible world sketch, kept unless the loft is
+    /// asked to consume it ([`LoftRequest::consume`]).
     Region {
         /// The sketch.
         sketch: SketchId,
@@ -2036,10 +2069,58 @@ pub enum LoftSource {
     },
 }
 
+/// One input of a [`LoftRequest`]: something in the document, or a closed
+/// planar outline that is not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoftInput {
+    /// A region, a face or the apex.
+    Source(LoftSource),
+    /// A profile built outside the document, in world coordinates.
+    Outline(Profile),
+}
+
+impl From<LoftSource> for LoftInput {
+    fn from(source: LoftSource) -> Self {
+        LoftInput::Source(source)
+    }
+}
+
+/// Everything [`Document::loft_with`] takes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LoftRequest {
+    /// The profiles in loft order, the apex last if there is one.
+    pub inputs: Vec<LoftInput>,
+    /// Up to two rails.
+    pub rails: Vec<FollowMePath>,
+    /// Per profile, how far its correspondence start moves (missing = 0).
+    pub start_offsets: Vec<i32>,
+    /// Stations between consecutive profiles (`None` = automatic).
+    pub stations: Option<u32>,
+    /// Take the region profiles' edges out of their sketches, as an extrude
+    /// does. An edge a region that is not a profile also bounds stays, and
+    /// so does an edge that is part of a rail. A profile in a frozen sketch
+    /// stays whole. Outline and face profiles have nothing to take.
+    pub consume: bool,
+}
+
+/// What [`Document::loft_with`] made.
+#[derive(Debug, Clone)]
+pub struct LoftOutcome {
+    /// The new Object.
+    pub object: ObjectId,
+    /// The [`LoftRequest::inputs`] indexes, ascending, of the region
+    /// profiles `consume` left in place because their sketch is frozen.
+    /// Empty without `consume`.
+    pub kept: Vec<usize>,
+    /// What changed: the Object, its group, and every sketch edges left.
+    pub change: DocChange,
+}
+
 impl Document {
     /// Loft (true-curves.md §5.4): skins a new world object through the
     /// sources in order (an optional final `Vertex` is the apex), guided by
-    /// up to two `rails`. Profiles are not consumed. The result joins the
+    /// up to two `rails`. Profiles are not consumed ([`Document::loft_with`]
+    /// can). The result joins the
     /// first face profile's group, if any; one undo step hides it again
     /// (`DocAction::Generated`).
     ///
@@ -2072,24 +2153,58 @@ impl Document {
         stations: Option<u32>,
         cause: &mut Option<crate::loft::LoftCause>,
     ) -> Result<(ObjectId, DocChange), DocumentError> {
-        info!(target: "kernel::op", op = "loft");
-        for s in sources {
-            match *s {
-                LoftSource::Region { sketch, .. } => self.explode_scope_sketch(sketch)?,
-                LoftSource::Face { object, .. } => self.explode_scope_object(object)?,
-                LoftSource::Vertex { .. } => {}
+        let request = LoftRequest {
+            inputs: sources.iter().copied().map(LoftInput::from).collect(),
+            rails: rails.to_vec(),
+            start_offsets: start_offsets.to_vec(),
+            stations,
+            consume: false,
+        };
+        self.loft_with(&request, cause)
+            .map(|made| (made.object, made.change))
+    }
+
+    /// [`Document::loft_explaining`] for a [`LoftRequest`]: profiles may be
+    /// outlines from outside the document, and `consume` takes the region
+    /// profiles' edges out of their sketches. An emptied sketch leaves the
+    /// document. One undo step covers the solid and the edges, and undo
+    /// restores each sketch exactly.
+    ///
+    /// # Errors
+    /// [`Document::loft`]'s. `consume` adds none: a profile whose sketch is
+    /// frozen is left in place and named in [`LoftOutcome::kept`].
+    pub fn loft_with(
+        &mut self,
+        request: &LoftRequest,
+        cause: &mut Option<crate::loft::LoftCause>,
+    ) -> Result<LoftOutcome, DocumentError> {
+        info!(target: "kernel::op", op = "loft", consume = request.consume);
+        for input in &request.inputs {
+            match *input {
+                LoftInput::Source(LoftSource::Region { sketch, .. }) => {
+                    self.explode_scope_sketch(sketch)?;
+                }
+                LoftInput::Source(LoftSource::Face { object, .. }) => {
+                    self.explode_scope_object(object)?;
+                }
+                LoftInput::Source(LoftSource::Vertex { .. }) | LoftInput::Outline(_) => {}
             }
         }
-        for r in rails {
+        for r in &request.rails {
             self.explode_scope_follow_path(r)?;
         }
-        let spec = self.loft_spec(sources, rails, start_offsets, stations)?;
+        let spec = self.loft_spec(
+            &request.inputs,
+            &request.rails,
+            &request.start_offsets,
+            request.stations,
+        )?;
         let object = Object::from_loft_explained(&spec).map_err(|f| {
             *cause = f.cause;
             DocumentError::Shape(f.error)
         })?;
-        let parent = sources.iter().find_map(|s| match *s {
-            LoftSource::Face { object, .. } => {
+        let parent = request.inputs.iter().find_map(|input| match *input {
+            LoftInput::Source(LoftSource::Face { object, .. }) => {
                 self.objects.get(object).and_then(|r| r.group_parent())
             }
             _ => None,
@@ -2098,7 +2213,74 @@ impl Document {
         if let Some(g) = parent {
             self.refuse_frozen(&[NodeId::Group(g)])?;
         }
-        Ok(self.commit_generated_world_object(object, parent, "Loft"))
+        // Nothing below can fail.
+        let (followups, kept) = if request.consume {
+            self.consume_loft_profiles(&request.inputs, &request.rails)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let (object, change) = self.commit_generated_with(object, parent, "Loft", followups);
+        Ok(LoftOutcome {
+            object,
+            kept,
+            change,
+        })
+    }
+
+    /// Takes the region profiles of `inputs` out of their sketches (live
+    /// regions: [`Document::loft_spec`] read them), but for the edges of
+    /// `rails`, and hides each sketch that empties. Returns the rows that
+    /// record it, for the caller's undo step, and the inputs skipped because
+    /// their sketch is frozen.
+    ///
+    /// Each sketch's regions go together ([`Sketch::regions_scaffolding`]),
+    /// so an edge between two of the profiles goes too.
+    fn consume_loft_profiles(
+        &mut self,
+        inputs: &[LoftInput],
+        rails: &[FollowMePath],
+    ) -> (Vec<DocAction>, Vec<usize>) {
+        let mut consumed: BTreeMap<SketchId, BTreeSet<SketchRegionId>> = BTreeMap::new();
+        let mut kept = Vec::new();
+        for (i, input) in inputs.iter().enumerate() {
+            let LoftInput::Source(LoftSource::Region { sketch, region }) = *input else {
+                continue;
+            };
+            if self.refuse_frozen_sketch(sketch).is_err() {
+                kept.push(i);
+            } else {
+                consumed.entry(sketch).or_default().insert(region);
+            }
+        }
+        let mut rows = Vec::new();
+        for (s, regions) in consumed {
+            let mut gone = self.sketches[s].regions_scaffolding(&regions);
+            for rail in rails {
+                if let FollowMePath::SketchEdges { sketch, edges } = rail
+                    && *sketch == s
+                {
+                    for e in edges {
+                        gone.remove(e);
+                    }
+                }
+            }
+            if gone.is_empty() {
+                continue;
+            }
+            let before = self.sketches[s].clone();
+            self.sketches[s].remove_edges(&gone);
+            rows.push(DocAction::SketchGesture {
+                sketch: s,
+                before: Box::new(before),
+                after: Box::new(self.sketches[s].clone()),
+                created: false,
+            });
+            if self.sketches[s].edges().is_empty() {
+                self.hidden_sketches.insert(s);
+                rows.push(DocAction::DeletedSketch { sketch: s });
+            }
+        }
+        (rows, kept)
     }
 
     /// What [`Document::loft`] would create, without changing anything.
@@ -2109,7 +2291,8 @@ impl Document {
         start_offsets: &[i32],
         stations: Option<u32>,
     ) -> Result<Object, DocumentError> {
-        let spec = self.loft_spec(sources, rails, start_offsets, stations)?;
+        let inputs: Vec<LoftInput> = sources.iter().copied().map(LoftInput::from).collect();
+        let spec = self.loft_spec(&inputs, rails, start_offsets, stations)?;
         Object::from_loft(&spec).map_err(DocumentError::Shape)
     }
 
@@ -2122,29 +2305,31 @@ impl Document {
         sources: &[LoftSource],
         start_offsets: &[i32],
     ) -> Result<Vec<Vec<Point3>>, DocumentError> {
-        let spec = self.loft_spec(sources, &[], start_offsets, None)?;
+        let inputs: Vec<LoftInput> = sources.iter().copied().map(LoftInput::from).collect();
+        let spec = self.loft_spec(&inputs, &[], start_offsets, None)?;
         crate::loft::start_points(&spec).map_err(DocumentError::Shape)
     }
 
     fn loft_spec(
         &self,
-        sources: &[LoftSource],
+        inputs: &[LoftInput],
         rails: &[FollowMePath],
         start_offsets: &[i32],
         stations: Option<u32>,
     ) -> Result<crate::loft::LoftSpec, DocumentError> {
         let mut profiles = Vec::new();
         let mut apex = None;
-        for (i, s) in sources.iter().enumerate() {
-            let prof = match *s {
-                LoftSource::Vertex { point } => {
-                    if i + 1 != sources.len() {
+        for (i, input) in inputs.iter().enumerate() {
+            let prof = match *input {
+                LoftInput::Outline(ref prof) => prof.clone(),
+                LoftInput::Source(LoftSource::Vertex { point }) => {
+                    if i + 1 != inputs.len() {
                         return Err(DocumentError::Shape(ShapeError::ShapeDegenerate));
                     }
                     apex = Some(point);
                     continue;
                 }
-                LoftSource::Region { sketch, region } => {
+                LoftInput::Source(LoftSource::Region { sketch, region }) => {
                     if self.sketch_tombstoned(&sketch)
                         || self.sketch_owner_component(sketch).is_some()
                     {
@@ -2156,7 +2341,7 @@ impl Document {
                         .profile(region)
                         .map_err(DocumentError::Sketch)?
                 }
-                LoftSource::Face { object, face } => self
+                LoftInput::Source(LoftSource::Face { object, face }) => self
                     .objects
                     .get(object)
                     .filter(|r| !r.hidden && r.is_world())
@@ -3263,3 +3448,49 @@ impl Document {
 }
 
 // ==== end true-curves: imports ====
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An edge between two profiles goes with them. No loft that builds can
+    /// show it (two profiles sharing an edge make a solid that touches
+    /// itself there, which refuses), so this holds the removal alone.
+    #[test]
+    fn an_edge_two_consumed_profiles_share_goes() {
+        let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let mut doc = Document::new();
+        let plane = Plane::from_point_normal(p(0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        let sketch = doc.add_sketch(plane);
+        doc.begin_sketch_gesture(sketch).unwrap();
+        for x in [0.0, 1.0, 2.0] {
+            let c = [p(x, 0.0), p(x + 1.0, 0.0), p(x + 1.0, 1.0), p(x, 1.0)];
+            for i in 0..4 {
+                doc.sketch_mut(sketch)
+                    .unwrap()
+                    .add_segment(c[i], c[(i + 1) % 4])
+                    .unwrap();
+            }
+        }
+        doc.end_sketch_gesture(sketch).unwrap();
+        let sk = doc.sketch(sketch).unwrap();
+        assert_eq!(sk.edges().len(), 10);
+        let inputs: Vec<LoftInput> = [0.5, 1.5]
+            .iter()
+            .map(|&x| {
+                let region = sk
+                    .regions()
+                    .keys()
+                    .find(|&r| sk.region_contains_point(r, p(x, 0.5)).unwrap())
+                    .unwrap();
+                LoftSource::Region { sketch, region }.into()
+            })
+            .collect();
+        let (rows, kept) = doc.consume_loft_profiles(&inputs, &[]);
+        assert!(kept.is_empty());
+        assert_eq!(rows.len(), 1, "one row for the one sketch");
+        // The third square whole, its wall to the second included.
+        assert_eq!(doc.sketch(sketch).unwrap().edges().len(), 4);
+        assert_eq!(doc.extrudable_regions(sketch).unwrap().len(), 1);
+    }
+}

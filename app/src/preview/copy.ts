@@ -16,6 +16,10 @@ export const PREVIEW_SETTINGS = {
   restart: 'Takes effect the next time Hew starts.',
   on: 'On',
   off: 'Off',
+  loftUseUp: {
+    label: 'Use up outlines',
+    note: 'Loft removes the drawn shapes it was made from. Undo brings them back. Applies to the next loft.',
+  },
   pending: (nowOn: boolean) => (nowOn ? 'Turns on the next time Hew starts.' : 'Turns off the next time Hew starts.'),
 } as const
 

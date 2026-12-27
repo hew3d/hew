@@ -11,6 +11,8 @@ import * as THREE from 'three'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import init, { Scene } from '../wasm/pkg/wasm_api.js'
 import { LoftTool } from './LoftTool'
+import { loftUseUpSetting } from '../preview/loftOutlines'
+import { requiresPreview } from '../test/requiresPreview'
 import type { Ray } from '../viewport/math'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
@@ -258,3 +260,37 @@ describe('LoftTool start grips (wasm)', () => {
     expect(grips(group)[0].y).toBeCloseTo(-0.3, 9)
   })
 })
+
+describe('LoftTool using up outlines (wasm)', () => {
+  for (const useUp of [true, false]) {
+    it(`${useUp ? 'removes' : 'keeps'} the drawn shapes with the switch ${useUp ? 'on' : 'off'}; undo and redo follow`, (ctx) => {
+      requiresPreview(ctx)
+      loftUseUpSetting?.set(useUp)
+      try {
+        const scene = new Scene()
+        for (const [w, h, z] of dims) rect(scene, w, h, z)
+        const onCommit = vi.fn()
+        const onToast = vi.fn()
+        const tool = new LoftTool(scene, new THREE.Group(), onCommit, onToast)
+        for (const ray of [vertical(0, 0, false), vertical(0.58, 0.38, true), vertical(0, 0, true)]) click(tool, ray)
+        tool.onKey(({ key: 'Enter', ctrlKey: false, metaKey: false } as KeyboardEvent))
+        expect(onToast).not.toHaveBeenCalled()
+        expect(onCommit).toHaveBeenCalledTimes(1)
+        const after = useUp ? 0 : 3
+        expect(scene.sketch_ids()).toHaveLength(after)
+        scene.scene_undo().free()
+        expect(scene.sketch_ids()).toHaveLength(3)
+        // Picks made on the restored shapes end when redo uses them up again.
+        click(tool, vertical(0, 0, false))
+        expect(tool.capturingInput()).toBe(true)
+        scene.scene_redo().free()
+        tool.onHistoryChanged()
+        expect(scene.sketch_ids()).toHaveLength(after)
+        expect(tool.capturingInput()).toBe(!useUp)
+      } finally {
+        loftUseUpSetting?.set(true)
+      }
+    })
+  }
+})
+

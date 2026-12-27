@@ -326,6 +326,20 @@ impl Host for CliHost {
         read_texture_file(path)
     }
 
+    fn read_definition_file(
+        &mut self,
+        path: &str,
+        max_bytes: usize,
+    ) -> Result<
+        (
+            Vec<u8>,
+            std::collections::BTreeMap<String, api::ImportImage>,
+        ),
+        Refusal,
+    > {
+        read_definition_inputs(path, max_bytes)
+    }
+
     fn snapshot(
         &mut self,
         doc: &Document,
@@ -855,6 +869,7 @@ fn resolve_save_format(
 /// own import finds them (the file's folder, plus `<stem>/`,
 /// `<stem>_textures/`, `textures/`, `Textures/`), keyed by bare name and by
 /// folder-relative name so `wood.png` and `textures/wood.png` both resolve.
+/// A folder is read once ([`texture_folders`]).
 /// Best-effort for the images, like the app: an unreadable one just ends up
 /// in the report's `textures_missing`.
 pub(crate) fn read_import_inputs(
@@ -874,13 +889,51 @@ pub(crate) fn read_import_inputs(
         MAX_IMPORT_BYTES,
         "a live import carries; import it in the app (File > Import)",
     )?;
+    let images = read_images_beside(path, MAX_IMPORT_BYTES, usize::MAX)?;
+    Ok((bytes, images))
+}
+
+/// [`read_import_inputs`] for `hew.component.import_definition {path}`, both
+/// headless and as what `hew-cli` sends a live app. File and pictures
+/// together past `max_bytes` are `import_too_large`, as the same bytes sent
+/// inline would be, and reading stops there.
+pub(crate) fn read_definition_inputs(
+    path: &str,
+    max_bytes: usize,
+) -> Result<
+    (
+        Vec<u8>,
+        std::collections::BTreeMap<String, api::ImportImage>,
+    ),
+    Refusal,
+> {
+    let size = |path: &str| std::fs::metadata(path).ok().filter(|m| m.is_file());
+    if let Some(meta) = size(path)
+        && meta.len() > max_bytes as u64
+    {
+        return Err(api::commands::doc::definition_too_large(meta.len() as usize));
+    }
+    let bytes = read_input_file(path, max_bytes as u64, "a definition import takes")?;
+    let images = read_images_beside(path, max_bytes as u64, max_bytes - bytes.len())?;
+    Ok((bytes, images))
+}
+
+/// The pictures beside a `.dae`, keyed as [`read_import_inputs`] describes;
+/// none for any other file. A picture that cannot be read, or is over
+/// `picture_cap`, is left out. All of them together past `room` bytes are
+/// `import_too_large`.
+fn read_images_beside(
+    path: &str,
+    picture_cap: u64,
+    room: usize,
+) -> Result<std::collections::BTreeMap<String, api::ImportImage>, Refusal> {
     let mut images = std::collections::BTreeMap::new();
     let is_dae = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("dae"));
     if !is_dae {
-        return Ok((bytes, images));
+        return Ok(images);
     }
     let file = Path::new(path);
     // A bare file name has the empty parent, which `read_dir` cannot open.
@@ -893,6 +946,7 @@ pub(crate) fn read_import_inputs(
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_string();
+    let mut held = 0usize;
     let mut add = |folder: &Path, relative_prefix: Option<&str>| {
         let Ok(entries) = std::fs::read_dir(folder) else {
             return;
@@ -907,31 +961,103 @@ pub(crate) fn read_import_inputs(
             } else {
                 continue;
             };
+            // Stop before holding more than the caller takes.
+            if held > room {
+                return;
+            }
             // Never a FIFO or a device, which would block or never end.
-            let Ok(image) = read_input_file(entry.path(), MAX_IMPORT_BYTES, "a picture may be")
-            else {
+            let Ok(image) = read_input_file(entry.path(), picture_cap, "a picture may be") else {
+                // One picture over the cap alone puts the total over it,
+                // where the caller has a total to hold to.
+                if let Ok(meta) = std::fs::metadata(entry.path())
+                    && meta.is_file()
+                    && meta.len() > picture_cap
+                {
+                    held = held.saturating_add(meta.len() as usize);
+                }
                 continue;
             };
             let image = api::ImportImage {
                 bytes: image,
                 format: Some(format.to_string()),
             };
-            images.insert(name.clone(), image.clone());
+            // `held` is what the map holds: a name a later folder repeats
+            // replaces the earlier picture.
+            let mut keep = |key: String, image: api::ImportImage| {
+                held = held.saturating_add(image.bytes.len());
+                if let Some(old) = images.insert(key, image) {
+                    held = held.saturating_sub(old.bytes.len());
+                }
+            };
+            keep(name.clone(), image.clone());
             if let Some(prefix) = relative_prefix {
-                images.insert(format!("{prefix}/{name}"), image);
+                keep(format!("{prefix}/{name}"), image);
             }
         }
     };
     add(dir, None);
-    for sub in [
-        stem.clone(),
+    for sub in texture_folders(dir, &stem) {
+        add(&dir.join(&sub), Some(&sub));
+    }
+    if held > room {
+        return Err(api::commands::doc::definition_too_large(
+            api::commands::doc::MAX_IMPORT_DEFINITION_BYTES - room + held,
+        ));
+    }
+    Ok(images)
+}
+
+/// The folders of `dir` a `.dae` named `stem` keeps pictures in, each
+/// physical folder once. A folder is opened under the spelling asked for, so
+/// the file system decides what it finds (case, composed or decomposed
+/// names), and that spelling keys its pictures. Where one folder answers to
+/// two of the names, the one it has on disk wins, so `textures/` and
+/// `Textures/` are keyed alike on every platform.
+fn texture_folders(dir: &Path, stem: &str) -> Vec<String> {
+    let wanted = [
+        stem.to_string(),
         format!("{stem}_textures"),
         "textures".to_string(),
         "Textures".to_string(),
-    ] {
-        add(&dir.join(&sub), Some(&sub));
+    ];
+    let on_disk: Vec<std::ffi::OsString> = std::fs::read_dir(dir)
+        .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    let mut found: Vec<(FolderId, &String)> = Vec::new();
+    for name in &wanted {
+        let Some(id) = folder_id(&dir.join(name)) else {
+            continue;
+        };
+        match found.iter_mut().find(|(seen, _)| *seen == id) {
+            None => found.push((id, name)),
+            Some((_, kept)) => {
+                if on_disk.iter().any(|entry| entry == name.as_str()) {
+                    *kept = name;
+                }
+            }
+        }
     }
-    Ok((bytes, images))
+    found.into_iter().map(|(_, name)| name.clone()).collect()
+}
+
+/// What tells one folder from another, however its name was spelled.
+#[cfg(unix)]
+type FolderId = (u64, u64);
+#[cfg(not(unix))]
+type FolderId = std::path::PathBuf;
+
+/// The identity of the folder at `path`, or `None` when there is none.
+#[cfg(unix)]
+fn folder_id(path: &Path) -> Option<FolderId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_dir())?;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn folder_id(path: &Path) -> Option<FolderId> {
+    // The canonical path carries the name the folder has on disk.
+    std::fs::canonicalize(path).ok().filter(|p| p.is_dir())
 }
 
 /// Ingests a picture's recipe, checked first ([`image_import::check`]), so

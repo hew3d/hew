@@ -42,6 +42,7 @@ pub mod scope;
 pub mod selection;
 pub mod signature;
 pub mod solid_spec;
+pub(crate) mod targets;
 pub mod transact;
 
 pub use dispatch::{
