@@ -536,8 +536,12 @@ function DropdownPanel({
     const px = (v: string): number => parseFloat(v) || 0
     const border = px(cs.borderTopWidth) + px(cs.borderBottomWidth)
     const chrome = border + px(cs.paddingTop) + px(cs.paddingBottom)
-    // Natural outer height: scrollHeight is the content plus padding, whatever maxHeight is set.
-    const natural = panel.scrollHeight + border
+    // Natural outer height. An unbounded panel is as tall as its own rows, so
+    // its box says so. Its scrollHeight would also count a submenu hanging below
+    // it, and bounding the panel for that moves the submenu out, which unbounds
+    // it again, without end. A bounded panel's submenus are drawn outside it, so
+    // there scrollHeight is the rows alone.
+    const natural = panel.style.maxHeight === '' ? panel.offsetHeight : panel.scrollHeight + border
     const room = window.innerHeight - MENU_WINDOW_MARGIN
     let next: PanelFit | null = null
     if (flyout && typeof anchorTop === 'number') {
