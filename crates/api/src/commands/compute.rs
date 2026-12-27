@@ -171,11 +171,11 @@ fn blocks(ctx: &Ctx, object: &Object, want: Want) -> Result<Map<String, Value>, 
 }
 
 /// A kernel refusal that has no `DocumentError` wrapper, by its variant
-/// name (`OffsetCollapsed` → `offset_collapsed`), with the UI's copy when
-/// it has one.
+/// name (`OffsetCollapsed` → `offset_collapsed`), with the script's copy
+/// (override, then UI) when it has one.
 fn kernel_refusal(variant: &str, display: &str) -> CmdError {
     let name = crate::refusal::snake_case(variant);
-    let explanation = crate::refusal::explanation_for(&name)
+    let explanation = crate::refusal::script_copy(&crate::refusal::pascal_case(&name))
         .map(str::to_string)
         .unwrap_or_else(|| display.to_string());
     CmdError::Refusal(Refusal::api(&name, &explanation))

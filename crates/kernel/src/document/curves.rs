@@ -2056,6 +2056,22 @@ impl Document {
         start_offsets: &[i32],
         stations: Option<u32>,
     ) -> Result<(ObjectId, DocChange), DocumentError> {
+        self.loft_explaining(sources, rails, start_offsets, stations, &mut None)
+    }
+
+    /// [`Document::loft`], leaving in `cause` what made [`Object::from_loft`]
+    /// refuse, where it is known.
+    ///
+    /// # Errors
+    /// [`Document::loft`]'s.
+    pub fn loft_explaining(
+        &mut self,
+        sources: &[LoftSource],
+        rails: &[FollowMePath],
+        start_offsets: &[i32],
+        stations: Option<u32>,
+        cause: &mut Option<crate::loft::LoftCause>,
+    ) -> Result<(ObjectId, DocChange), DocumentError> {
         info!(target: "kernel::op", op = "loft");
         for s in sources {
             match *s {
@@ -2068,7 +2084,10 @@ impl Document {
             self.explode_scope_follow_path(r)?;
         }
         let spec = self.loft_spec(sources, rails, start_offsets, stations)?;
-        let object = Object::from_loft(&spec).map_err(DocumentError::Shape)?;
+        let object = Object::from_loft_explained(&spec).map_err(|f| {
+            *cause = f.cause;
+            DocumentError::Shape(f.error)
+        })?;
         let parent = sources.iter().find_map(|s| match *s {
             LoftSource::Face { object, .. } => {
                 self.objects.get(object).and_then(|r| r.group_parent())

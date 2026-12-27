@@ -7,6 +7,7 @@ use crate::locate;
 use crate::refusal::Refusal;
 use kernel::deform::{DeformFrame, DeformSpec};
 use kernel::document::{LoftSource, RevolveProfile, RevolveSpec};
+use kernel::loft::LoftCause;
 use kernel::{EntityRef, ObjectId, Point3, Vec3};
 use serde_json::{Value, json};
 
@@ -446,6 +447,33 @@ fn deform(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 
 // ------------------------------------------------------------- loft
 
+/// Adds what the kernel said caused a loft refusal to its `detail`:
+/// `{reason, profiles?}` for `shape_degenerate`, `near` beside any `limit`
+/// for `self_intersecting`. Without a cause the detail stays as it is.
+fn loft_detail(mut error: CmdError, cause: Option<LoftCause>) -> CmdError {
+    let (CmdError::Refusal(r), Some(cause)) = (&mut error, cause) else {
+        return error;
+    };
+    let (reason, profiles) = match cause {
+        LoftCause::ApexOnProfilePlane(i) => ("apex_on_profile_plane", vec![i]),
+        LoftCause::ArcDirectionAmbiguous(i) => ("arc_direction_ambiguous", vec![i]),
+        LoftCause::CoplanarProfiles(i) => ("coplanar_profiles", vec![i, i + 1]),
+        LoftCause::ProfilesShareEdge(i) => ("profiles_share_edge", vec![i, i + 1]),
+        LoftCause::RailsShareColumn => ("rails_share_column", vec![]),
+        LoftCause::RailsMeet => ("rails_meet", vec![]),
+        LoftCause::ColumnsCollapse => ("columns_collapse", vec![]),
+        LoftCause::Crossing(p) => {
+            r.detail["near"] = json!([p.x, p.y, p.z]);
+            return error;
+        }
+    };
+    r.detail["reason"] = json!(reason);
+    if !profiles.is_empty() {
+        r.detail["profiles"] = json!(profiles);
+    }
+    error
+}
+
 /// `hew.solid.loft` (true-curves.md §5.4): a new solid skinned through
 /// closed profiles in order, optionally ending in an apex and guided by up
 /// to two rails. The profiles are not consumed.
@@ -513,8 +541,10 @@ fn loft(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     for r in &p.rails {
         rails.push(super::solid::follow_me_path(ctx, r)?);
     }
+    let mut cause = None;
     let (object, _change) = ctx
         .doc
-        .loft(&sources, &rails, &p.start_offsets, p.stations)?;
+        .loft_explaining(&sources, &rails, &p.start_offsets, p.stations, &mut cause)
+        .map_err(|e| loft_detail(CmdError::from(e), cause))?;
     Ok(json!({ "object_id": public_id_of(ctx, EntityRef::Object(object)) }))
 }

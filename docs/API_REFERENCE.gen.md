@@ -140,17 +140,17 @@ Copy nodes along a sketch curve or face loop, with an optional scale ramp.
 - `amount_out_of_range` — That amount is out of range.
 - `path_too_short_for_count` — The path is too short for that many copies.
 - `array_count_too_large`
-- `empty_path` — Follow Me needs a path. Select or click the line, curve, or face edge to follow.
-- `unknown_path_edge` — That path line is no longer there — the model changed since it was picked. Click it again.
+- `empty_path` — Follow Me needs a path. Send the line, curve, or face edges to follow, with at least two points on an open path or three on a closed one.
+- `unknown_path_edge` — That path line is no longer there. The model changed since it was read. Query the model again and send a current edge.
 - `path_branches` — The path forks — Follow Me needs one continuous run of lines. Select a single chain with no branches.
 - `path_disconnected` — The path is in separate pieces. Select one connected run of lines.
 - `path_segment_too_short` — Part of the path is too short to follow. Redraw the path without tiny segments.
 - `empty_selection` — The selection has nothing visible to transform — everything in it is hidden or empty. Unhide its contents, or select something visible.
 - `duplicate_member` — The same object is in the selection twice. Reselect and try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -237,8 +237,8 @@ Delete one attribute key or a whole namespace.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
-- `unknown_edge` — That edge is no longer there — the model changed since it was picked. Click it again.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
+- `unknown_edge` — That edge is no longer there. The model changed since it was read. Query the model again and pick a current one.
 - `not_a_solid_edge`
 - `locator_missed`
 - `ambiguous_locator`
@@ -246,18 +246,18 @@ Delete one attribute key or a whole namespace.
 - `face_token_stale`
 - `unknown_occurrence`
 - `not_an_object`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `invalid_attr_name` — Attribute names need both a namespace and a key. Give the attribute a non-empty name and try again.
 - `reserved_attr_namespace`
 - `attr_namespace_not_granted`
 - `unknown_attr` — That attribute doesn't exist on this item, so there was nothing to remove.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
-- `unknown_guide` — That guide is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_guide` — That guide is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_tag` — That tag doesn't exist in this model. Check the tag name and try again.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -332,8 +332,8 @@ Read a target's attribute dictionaries.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
-- `unknown_edge` — That edge is no longer there — the model changed since it was picked. Click it again.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
+- `unknown_edge` — That edge is no longer there. The model changed since it was read. Query the model again and pick a current one.
 - `not_a_solid_edge`
 - `locator_missed`
 - `ambiguous_locator`
@@ -341,14 +341,14 @@ Read a target's attribute dictionaries.
 - `face_token_stale`
 - `unknown_occurrence`
 - `not_an_object`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
-- `unknown_guide` — That guide is no longer there — the model changed since it was picked. Click it again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_guide` — That guide is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_tag` — That tag doesn't exist in this model. Check the tag name and try again.
 
 ### `hew.attr.set`
@@ -430,8 +430,8 @@ Write one attribute key.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
-- `unknown_edge` — That edge is no longer there — the model changed since it was picked. Click it again.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
+- `unknown_edge` — That edge is no longer there. The model changed since it was read. Query the model again and pick a current one.
 - `not_a_solid_edge`
 - `locator_missed`
 - `ambiguous_locator`
@@ -439,20 +439,20 @@ Write one attribute key.
 - `face_token_stale`
 - `unknown_occurrence`
 - `not_an_object`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `invalid_attr_name` — Attribute names need both a namespace and a key. Give the attribute a non-empty name and try again.
 - `reserved_attr_namespace`
 - `attr_namespace_not_granted`
 - `non_finite_attr_value` — Attribute numbers can't be NaN or infinity. Use a finite number and try again.
 - `attr_value_too_deep` — This attribute value is nested too deeply to store. Flatten it and try again.
 - `unrepresentable_attr_value`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
-- `unknown_guide` — That guide is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_guide` — That guide is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_tag` — That tag doesn't exist in this model. Check the tag name and try again.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -607,9 +607,9 @@ Fold a selection into a definition plus one instance.
 - `empty_component` — Select at least one object to turn into a component.
 - `duplicate_member` — The same object is in the selection twice. Reselect and try again.
 - `nested_component_unsupported`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -662,7 +662,7 @@ Bake an instance into world geometry.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `cannot_explode_reflected`
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
@@ -856,7 +856,7 @@ Turn a file's bytes (hew, skp, glb, gltf, stl, dae) into one unplaced component 
 - `unsupported_for_definition`
 - `import_too_large`
 - `empty_group` — Select at least one object to group.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 
 ### `hew.component.make_unique`
@@ -936,9 +936,9 @@ Give one placement its own private definition (through an occurrence path at any
 
 - `unknown_entity`
 - `unknown_occurrence`
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -989,7 +989,7 @@ Place an instance of a definition at a pose.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `singular` — That transform would scale the object down to nothing, so it was refused.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 
@@ -2231,7 +2231,7 @@ Offset closed 2D loops outward or inward by a distance.
 
 **Refusals:**
 
-- `offset_too_small` — That offset distance is too small to make a new boundary. Drag further, or type an exact distance.
+- `offset_too_small` — That offset distance is too small to make a new boundary. Send a larger distance.
 - `offset_collapsed` — The shape can't absorb that offset — its boundary would collapse, cross itself, or spike out of a sharp corner. Try a smaller distance, or soften the sharpest corner.
 - `compute_busy`
 
@@ -4077,12 +4077,12 @@ Open a group/component editing frame (transaction-balanced only).
 **Refusals:**
 
 - `unknown_entity`
-- `explode_session_open` — This component is already open for editing further out. Step back out to it (Escape) instead of opening it again — and close the editor before saving.
+- `explode_session_open` — This component is already open for editing further out. Exit back to that level instead of entering it again, and exit every level before saving.
 - `explode_session_nested_group` — This group is nested inside another one, so it can't be opened for editing directly. Enter its enclosing group first, then drill down to this one.
 - `explode_session_pose_unsupported` — This instance is scaled unevenly, so it can't be opened for direct editing. Even out its scale first.
 - `explode_session_grouped_instance` — This instance sits inside a group, so it opens in the in-context editing mode instead.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -5577,16 +5577,16 @@ Delete an entity.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
-- `unknown_guide` — That guide is no longer there — the model changed since it was picked. Click it again.
-- `unknown_edge` — That edge is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_guide` — That guide is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_edge` — That edge is no longer there. The model changed since it was read. Query the model again and pick a current one.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `definition_nested_in_definition` — This component is used inside another component's definition. Make that component's instances unique or explode them first, or delete the outer component.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -5753,13 +5753,13 @@ Mirror a selection across a plane (Flip Along an axis through its center, the or
 - `sketch_copy_unsupported`
 - `empty_selection` — The selection has nothing visible to transform — everything in it is hidden or empty. Unhide its contents, or select something visible.
 - `duplicate_member` — The same object is in the selection twice. Reselect and try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_occurrence`
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `too_many_occurrences` — This model has more placed parts than Hew can list at once.
 - `singular` — That transform would scale the object down to nothing, so it was refused.
@@ -5826,11 +5826,11 @@ Lock objects, groups, and component copies so nothing about them changes until t
 
 - `unknown_entity`
 - `not_a_node`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 
 ### `hew.entity.move`
 
@@ -5988,13 +5988,13 @@ Translate (with copy/array forms) by vector or from→to points; ids may be path
 - `array_count_too_large`
 - `empty_selection` — The selection has nothing visible to transform — everything in it is hidden or empty. Unhide its contents, or select something visible.
 - `duplicate_member` — The same object is in the selection twice. Reselect and try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_occurrence`
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
@@ -6047,10 +6047,10 @@ Rename an entity.
 
 - `unknown_entity`
 - `rename_unsupported`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -6187,13 +6187,13 @@ Rotate about a pivot and axis by an angle; ids may be paths to members of one de
 - `array_count_too_large`
 - `empty_selection` — The selection has nothing visible to transform — everything in it is hidden or empty. Unhide its contents, or select something visible.
 - `duplicate_member` — The same object is in the selection twice. Reselect and try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_occurrence`
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
@@ -6277,13 +6277,13 @@ Scale about an anchor with per-axis factors; a negative factor mirrors. ids may 
 - `unknown_entity`
 - `mixed_selection_unsupported`
 - `empty_selection` — The selection has nothing visible to transform — everything in it is hidden or empty. Unhide its contents, or select something visible.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_occurrence`
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -6437,10 +6437,10 @@ Unlock objects, groups, and component copies (every copy of a shared shape with 
 
 - `unknown_entity`
 - `not_a_node`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 
 ## hew.event
 
@@ -7223,9 +7223,9 @@ Group sibling nodes non-destructively.
 - `empty_group` — Select at least one object to group.
 - `duplicate_member` — The same object is in the selection twice. Reselect and try again.
 - `mixed_parents` — Only siblings can be grouped — everything selected must be top-level, or all inside the same group. Move them to one level first.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -7269,7 +7269,7 @@ Dissolve a group, re-homing its members.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -7324,10 +7324,10 @@ Move live nodes into a group, or out to the top level, without touching their ge
 - `unknown_entity`
 - `empty_ids`
 - `group_cycle` — A group can't be moved into itself or into one of its own members. Pick a different group, or move it out to the top level.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -7399,7 +7399,7 @@ Add an angular construction guide.
 
 **Refusals:**
 
-- `degenerate_guide` — The guide needs a definite direction. Drag a little further before dropping it.
+- `degenerate_guide` — The guide needs a definite direction. Send a direction with length, or two points that are farther apart.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -7482,7 +7482,7 @@ Add an infinite construction guide line.
 
 **Refusals:**
 
-- `degenerate_guide` — The guide needs a definite direction. Drag a little further before dropping it.
+- `degenerate_guide` — The guide needs a definite direction. Send a direction with length, or two points that are farther apart.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -7531,7 +7531,7 @@ Add a construction guide point.
 
 **Refusals:**
 
-- `degenerate_guide` — The guide needs a definite direction. Drag a little further before dropping it.
+- `degenerate_guide` — The guide needs a definite direction. Send a direction with length, or two points that are farther apart.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -7999,7 +7999,7 @@ Insert a library item into the attached document, wired for idempotent re-insert
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `singular` — That transform would scale the object down to nothing, so it was refused.
 - `degenerate_axis` — The rotation axis needs two distinct points. Pick a second point further from the first.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `profile_not_insertable`
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 
@@ -8297,10 +8297,10 @@ Save a selection, one material, or the whole document to the library. Records no
 - `unknown_entity`
 - `empty_component` — Select at least one object to turn into a component.
 - `duplicate_member` — The same object is in the selection twice. Reselect and try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `save_failed`
 - `unknown_library_item` — That part's Library item is no longer in the Library, so it can't be updated.
@@ -8529,11 +8529,11 @@ Replace linked definitions' contents with their Library items' (Update from Libr
 - `load_failed` — The Library item couldn't be read, so the part wasn't updated. The Library file may be damaged.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_cycle` — Placing that instance here would make a component contain itself, directly or through another component. Pick a different definition, or explode/make unique the instance that closes the loop.
 - `component_depth_exceeded` — That would nest components deeper than Hew supports. Flatten one of the levels — explode an instance, or make it unique — before placing this one.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 
 ### `hew.library.update_meta`
 
@@ -8779,16 +8779,16 @@ Paint a face (by default its whole logical face: a fillet, a cylinder wall; `log
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locator_missed`
 - `ambiguous_locator`
 - `unknown_occurrence`
 - `not_an_object`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -8872,8 +8872,8 @@ Position a face's texture by three tile-corner pins, or reset it to the default 
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `locator_missed`
 - `ambiguous_locator`
 - `face_token_unknown`
@@ -8938,7 +8938,7 @@ Replace one material with another everywhere it is painted, or within one object
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -8989,7 +8989,7 @@ Set an object's default material.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -9491,8 +9491,8 @@ Set or clear the crease on edges, which keeps them sharp under Smooth.
 - `crease_on_boundary` — An edge on an opening can't be creased.
 - `edges_span_objects`
 - `shape_degenerate` — That change didn't produce a valid solid. The model is unchanged.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -9547,8 +9547,8 @@ Set an object's Smooth level (0 = Off, 1–3): its faces become the cage of a su
 
 - `amount_out_of_range` — That amount is out of range.
 - `smooth_too_dense` — This shape is too dense for that Smooth level. Try a lower level, or simplify the shape first.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -13469,12 +13469,12 @@ Copy drawing units on a plane by an offset.
 
 - `unknown_unit`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -13578,12 +13578,12 @@ Delete drawing units from a plane.
 
 - `unknown_unit`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -13806,19 +13806,19 @@ Draw an arc on a plane spec. On a face of a locked Object the shape is drawn det
 
 **Refusals:**
 
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_curve` — That circle or arc is too small to keep. Drag a larger radius, or type an exact one.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_curve` — That circle or arc is too small to keep. Send a larger radius.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `endpoint_near_miss`
 - `segments_above_cap` — That is more segments than a circle can hold. Enter a smaller count.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
 - `curve_claim_off_loop` — The drawn outline and its circle disagree, so the imprint was refused. Redraw the circle; if it keeps failing, use Report Bug.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
@@ -14024,19 +14024,19 @@ Draw a circle on a plane spec. On a face of a locked Object the shape is drawn d
 
 **Refusals:**
 
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_curve` — That circle or arc is too small to keep. Drag a larger radius, or type an exact one.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_curve` — That circle or arc is too small to keep. Send a larger radius.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `segments_below_floor` — A circle needs at least 24 segments — below that it stops being a circle and becomes a polygon. Use the Polygon tool for a coarser shape.
 - `segments_above_cap` — That is more segments than a circle can hold. Enter a smaller count.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
 - `curve_claim_off_loop` — The drawn outline and its circle disagree, so the imprint was refused. Redraw the circle; if it keeps failing, use Report Bug.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
@@ -14237,16 +14237,16 @@ Draw a line (chain) on a plane spec. On a face of a locked Object the shape is d
 
 **Refusals:**
 
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `endpoint_near_miss`
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
@@ -14454,17 +14454,17 @@ Draw a regular N-gon on a plane spec. On a face of a locked Object the shape is 
 
 **Refusals:**
 
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_curve` — That circle or arc is too small to keep. Drag a larger radius, or type an exact one.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_curve` — That circle or arc is too small to keep. Send a larger radius.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
 - `sides_above_cap`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
@@ -14678,15 +14678,15 @@ Draw an axis-aligned rectangle on a plane spec. On a face of a locked Object the
 
 **Refusals:**
 
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
@@ -14825,12 +14825,12 @@ Move drawing units (islands, edges, circles, regions) on a plane by an offset.
 
 - `unknown_unit`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -14988,11 +14988,11 @@ Offset a region boundary within its sketch, or a face or plane region by its uni
 
 **Refusals:**
 
-- `unknown_region` — That profile is no longer there — the model changed since it was picked. Click it again.
+- `unknown_region` — That profile is no longer there. The model changed since its id was read. Query the sketch's regions again and use a current id.
 - `malformed_region` — This profile's outline couldn't be traced. Redraw the shape; if it keeps failing, use Report Bug.
-- `offset_too_small` — That offset distance is too small to make a new boundary. Drag further, or type an exact distance.
+- `offset_too_small` — That offset distance is too small to make a new boundary. Send a larger distance.
 - `offset_collapsed` — The shape can't absorb that offset — its boundary would collapse, cross itself, or spike out of a sharp corner. Try a smaller distance, or soften the sharpest corner.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `unknown_unit`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
@@ -15144,12 +15144,12 @@ Rotate drawing units on a plane about the plane normal through a point.
 
 - `unknown_unit`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -15306,12 +15306,12 @@ Scale drawing units on a plane about a center, uniformly or per axis.
 
 - `unknown_unit`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
-- `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
-- `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
+- `point_off_plane` — That point isn't on the drawing surface. Send a point that lies on the sketch's plane or face.
+- `degenerate_segment` — The line's two ends are the same point. Send two different points.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -15502,7 +15502,7 @@ List a plane's drawing as units: islands of edges (with where each is stored) an
 
 **Refusals:**
 
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -15559,8 +15559,8 @@ Replace a smoothed object's cage with its Smooth surface and clear the level.
 - `amount_out_of_range` — That amount is out of range.
 - `smooth_too_dense` — This shape is too dense for that Smooth level. Try a lower level, or simplify the shape first.
 - `shape_degenerate` — That change didn't produce a valid solid. The model is unchanged.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -15635,9 +15635,9 @@ Close an open object's flat openings with faces; an object closed all round beco
 **Refusals:**
 
 - `object_is_solid` — This is already solid, so there's nothing to close. Use Push/Pull to change its shape.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `invalid` — Hew couldn't make this change without damaging the object, so nothing changed. Please send the file with Help ▸ Report Bug.
 - `unknown_rim` — That opening is already closed. Check the list again for what is left.
 - `rim_not_planar` — This opening isn't flat, so one face can't close it. Mend in Model Health can fill small ones; otherwise draw faces across it by hand.
@@ -15821,8 +15821,8 @@ Chamfer the edges of a solid, or chamfer a 2D corner, as the Fillet tool's Chamf
 - `corner_radius_too_large` — The radius is too large for this corner. Try a smaller radius.
 - `corner_leaves_face` — The rounded corner would run off the face. Draw the shape farther inside the face, or use a smaller radius.
 - `edges_span_objects`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -15952,9 +15952,9 @@ Twist, bend or taper a solid along its bounding box, or bend it along a path, as
 - `shape_needs_solid` — This needs a solid. This object has gaps.
 - `amount_out_of_range` — That amount is out of range.
 - `shape_degenerate` — That change didn't produce a valid solid. The model is unchanged.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `locator_missed`
 - `ambiguous_locator`
 - `follow_me_in_component_unsupported`
@@ -16030,11 +16030,11 @@ Remove faces from an open object; islands cut loose become objects of their own.
 **Refusals:**
 
 - `object_is_solid` — This is already solid, so there's nothing to close. Use Push/Pull to change its shape.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `invalid` — Hew couldn't make this change without damaging the object, so nothing changed. Please send the file with Help ▸ Report Bug.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `last_definition_member` — This is the component's only member — deleting it would leave every instance empty. Delete the instances instead, or add another member first.
 - `locator_missed`
 - `ambiguous_locator`
@@ -16091,7 +16091,7 @@ Kept for compatibility: delete a drawn shape (sub-face or chord island) back int
 - `not_in_plane` — A shape on a face can only move within the face's plane. Slide, turn, or scale it on the face, or delete it and draw it again where you want it.
 - `not_an_imprint`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -16158,9 +16158,9 @@ Extrude a region into a new Object, consuming the profile.
 
 **Refusals:**
 
-- `distance_too_small` — That distance is too small to build anything. Drag further, or type an exact length.
+- `distance_too_small` — That distance is too small to build anything. Send a larger distance.
 - `degenerate_geometry` — This profile can't be extruded into a valid solid. Simplify the shape and try again.
-- `unknown_region` — That profile is no longer there — the model changed since it was picked. Click it again.
+- `unknown_region` — That profile is no longer there. The model changed since its id was read. Query the sketch's regions again and use a current id.
 - `region_has_no_face` — This loop of lines has no face to push or pull. Draw over one of its lines with the Line tool to give it a face.
 - `unknown_entity`
 - `unknown_unit`
@@ -16359,8 +16359,8 @@ Round, cove, bullnose or profile the edges of a solid, or round a 2D corner, as 
 - `corner_radius_too_large` — The radius is too large for this corner. Try a smaller radius.
 - `corner_leaves_face` — The rounded corner would run off the face. Draw the shape farther inside the face, or use a smaller radius.
 - `edges_span_objects`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -16490,8 +16490,8 @@ Sweep a profile along an edge-chain path, as the tool does.
 
 **Refusals:**
 
-- `empty_path` — Follow Me needs a path. Select or click the line, curve, or face edge to follow.
-- `unknown_path_edge` — That path line is no longer there — the model changed since it was picked. Click it again.
+- `empty_path` — Follow Me needs a path. Send the line, curve, or face edges to follow, with at least two points on an open path or three on a closed one.
+- `unknown_path_edge` — That path line is no longer there. The model changed since it was read. Query the model again and send a current edge.
 - `path_branches` — The path forks — Follow Me needs one continuous run of lines. Select a single chain with no branches.
 - `path_disconnected` — The path is in separate pieces. Select one connected run of lines.
 - `path_segment_too_short` — Part of the path is too short to follow. Redraw the path without tiny segments.
@@ -16506,9 +16506,9 @@ Sweep a profile along an edge-chain path, as the tool does.
 - `sweep_self_intersects` — Following this path would make the shape run into itself. Shorten the path or use a smaller profile.
 - `sweep_degenerate` — This profile can't be swept along that path into a valid solid. Simplify the profile or the path and try again.
 - `twist_needs_open_path` — Twist and end scale need an open path.
-- `unknown_region` — That profile is no longer there — the model changed since it was picked. Click it again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_region` — That profile is no longer there. The model changed since its id was read. Query the sketch's regions again and use a current id.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -16723,7 +16723,7 @@ Kept for compatibility: list an object's drawn shapes (sub-faces and chords) per
 
 **Refusals:**
 
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 
 ### `hew.solid.intersect`
@@ -16912,13 +16912,13 @@ Boolean intersection of two or more solids: the material in all of them.
 - `operand_face_not_flat` — One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.
 - `arrangement_failed` — Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug.
 - `result_too_thin` — The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `unknown_occurrence`
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `would_unlink`
 - `locked_node` — Locked. Unlock it to change it.
@@ -17022,9 +17022,9 @@ Skin a new solid through closed shapes in order, optionally to an apex and along
 - `self_intersecting` — The result would pass through itself.
 - `amount_out_of_range` — That amount is out of range.
 - `shape_degenerate` — That change didn't produce a valid solid. The model is unchanged.
-- `unknown_region` — That profile is no longer there — the model changed since it was picked. Click it again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_region` — That profile is no longer there. The model changed since its id was read. Query the sketch's regions again and use a current id.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -17270,9 +17270,9 @@ Mend an open object: merge nearby points, remove zero-width folds, separate pinc
 
 **Refusals:**
 
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `invalid` — Hew couldn't make this change without damaging the object, so nothing changed. Please send the file with Help ▸ Report Bug.
 - `unknown_rim` — That opening is already closed. Check the list again for what is left.
 - `nothing_to_mend` — Nothing to mend here: no nearby points, touching parts or small gaps.
@@ -17349,7 +17349,7 @@ Kept for compatibility: slide a drawn shape (sub-face or chord island) in its pl
 - `not_in_plane` — A shape on a face can only move within the face's plane. Slide, turn, or scale it on the face, or delete it and draw it again where you want it.
 - `not_an_imprint`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -17445,9 +17445,9 @@ Drape a sketch's shape onto an object's faces, then engrave or emboss it.
 - `degenerate_contact` — The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.
 - `non_planar_input` — One of these objects has a face that isn't flat enough to combine.
 - `degenerate_input` — One of these objects has a face with no area. Use Model Health ▸ Remove degenerate faces first.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_sketch` — That sketch is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_sketch` — That sketch is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -17584,7 +17584,7 @@ Push/pull a face of a solid with the tool's full semantics; a face of a fillet o
 **Refusals:**
 
 - `object_not_solid` — This object isn't solid, so it can't be pushed or pulled. To make it solid, select it and choose Object ▸ Make Solid…
-- `distance_too_small` — That distance is too small to build anything. Drag further, or type an exact length.
+- `distance_too_small` — That distance is too small to build anything. Send a larger distance.
 - `would_vanish` — Pushing that far would remove the whole object. Push a shorter distance, or delete the object instead.
 - `non_manifold_result` — The walls this would create run into the object's other geometry. Try a different distance, or reshape the surrounding faces first.
 - `not_a_sub_face` — Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first.
@@ -17599,9 +17599,9 @@ Push/pull a face of a solid with the tool's full semantics; a face of a fillet o
 - `blend_faces_flush` — The two surfaces meet smoothly here, with no edge between them, as two pipes of the same size do. There's nothing to round, chamfer, or cove there. Make one part a little larger or smaller.
 - `obstructed` — The fillet would cut into other geometry.
 - `blend_degenerate` — That fillet didn't produce a valid solid. The model is unchanged.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `grouped_operand` — This operation can't target an object inside a group. Ungroup it, or leave the group context, first.
 - `unknown_entity`
 - `locator_missed`
@@ -17609,7 +17609,7 @@ Push/pull a face of a solid with the tool's full semantics; a face of a fillet o
 - `face_token_unknown`
 - `face_token_stale`
 - `unknown_occurrence`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `not_an_object`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -17745,9 +17745,9 @@ Rejoin one seam family of split pieces as a single solid (Model Health's Rejoin 
 - `result_too_thin` — The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again.
 - `boolean_operand_not_solid` — Something in that selection isn't solid, so it can't be combined. To make it solid, select it and choose Object ▸ Make Solid…
 - `boolean_operand_empty` — That selection has no solids to combine. Pick a solid object or a group of solids.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -17820,8 +17820,8 @@ Remove a fillet or chamfer, restoring the sharp edges, by naming any face of it.
 - `blend_modified` — This fillet has been changed and can't be edited. It's ordinary geometry now.
 - `dependent_blend` — A fillet that runs into this one can't be rebuilt after that change. Change or remove that fillet first.
 - `unknown_blend` — That face isn't part of a fillet.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -17878,9 +17878,9 @@ Remove an object's zero-width and sub-tolerance faces, keeping it closed.
 **Refusals:**
 
 - `object_is_solid` — This is already solid, so there's nothing to close. Use Push/Pull to change its shape.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `invalid` — Hew couldn't make this change without damaging the object, so nothing changed. Please send the file with Help ▸ Report Bug.
 - `nothing_to_remove` — No degenerate faces found.
 - `locked_node` — Locked. Unlock it to change it.
@@ -18006,8 +18006,8 @@ Resize a fillet or chamfer (or switch it between round and chamfer) by naming an
 - `obstructed` — The fillet would cut into other geometry.
 - `invalid_profile` — This profile shape isn't valid. Redraw it as one open chain.
 - `unknown_profile` — That profile isn't built in. Pick one from the profile list.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -18126,9 +18126,9 @@ Turn a profile about an axis in its plane into a solid, as the Revolve tool does
 - `sweep_self_intersects` — Following this path would make the shape run into itself. Shorten the path or use a smaller profile.
 - `sweep_degenerate` — This profile can't be swept along that path into a valid solid. Simplify the profile or the path and try again.
 - `follow_me_in_component_unsupported`
-- `unknown_region` — That profile is no longer there — the model changed since it was picked. Click it again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_face` — That face is no longer there — the model changed since it was picked. Click it again.
+- `unknown_region` — That profile is no longer there. The model changed since its id was read. Query the sketch's regions again and use a current id.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_face` — That face is no longer there. The model changed since it was read. Query the object's faces again and pick a current one.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -18205,7 +18205,7 @@ Kept for compatibility: turn a drawn shape about its plane's normal through a pi
 - `not_in_plane` — A shape on a face can only move within the face's plane. Slide, turn, or scale it on the face, or delete it and draw it again where you want it.
 - `not_an_imprint`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -18285,7 +18285,7 @@ Kept for compatibility: uniformly scale a drawn shape about an anchor in its pla
 - `not_in_plane` — A shape on a face can only move within the face's plane. Slide, turn, or scale it on the face, or delete it and draw it again where you want it.
 - `not_an_imprint`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -18360,8 +18360,8 @@ Hollow a solid to a wall of one thickness, leaving chosen faces open.
 - `shape_needs_solid` — This needs a solid. This object has gaps.
 - `amount_out_of_range` — That amount is out of range.
 - `shape_degenerate` — That change didn't produce a valid solid. The model is unchanged.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locator_missed`
 - `ambiguous_locator`
@@ -18544,13 +18544,13 @@ Slice a solid by a plane into two solids; the object may be a path to a definiti
 - `not_solid` — Only a solid can be sliced. To make it solid, select it and choose Object ▸ Make Solid…
 - `plane_misses_solid` — The slicing plane doesn't pass through the object. Position the cut so it goes through the solid.
 - `degenerate` — The cut lines up exactly with an existing face or edge, so it wouldn't create two pieces. Move the cut slightly.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `unknown_occurrence`
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `grouped_operand` — This operation can't target an object inside a group. Ungroup it, or leave the group context, first.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -18610,8 +18610,8 @@ Soften the edges of an object that bend less than an angle, so faceted walls rea
 
 - `amount_out_of_range` — That amount is out of range.
 - `shape_degenerate` — That change didn't produce a valid solid. The model is unchanged.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
@@ -18817,13 +18817,13 @@ Boolean subtraction: the first solid minus every other one; a may be a path to a
 - `operand_face_not_flat` — One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.
 - `arrangement_failed` — Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug.
 - `result_too_thin` — The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `unknown_occurrence`
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `nothing_removed` — Nothing was cut away: the solids only touch or sit apart. Check that each cutter is the shape you expect, then move it so it passes through the solid you're cutting.
 - `mirrored_pose`
@@ -18896,9 +18896,9 @@ Pull a flat surface into a solid of the given thickness.
 **Refusals:**
 
 - `object_is_solid` — This is already solid, so there's nothing to close. Use Push/Pull to change its shape.
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `invalid` — Hew couldn't make this change without damaging the object, so nothing changed. Please send the file with Help ▸ Report Bug.
 - `not_a_flat_sheet` — Only flat panels can get a thickness this way. Close the openings of this shape instead.
 - `thickness_too_small` — That thickness is too small. Enter at least 0.001 mm.
@@ -19091,13 +19091,13 @@ Boolean union of two or more solids: the material in any of them.
 - `operand_face_not_flat` — One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.
 - `arrangement_failed` — Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug.
 - `result_too_thin` — The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again.
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `unknown_entity`
 - `unknown_occurrence`
-- `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
-- `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
+- `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `would_unlink`
 - `locked_node` — Locked. Unlock it to change it.
@@ -19156,9 +19156,9 @@ Assign a tag to nodes.
 **Refusals:**
 
 - `unknown_entity`
-- `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
-- `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
-- `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
+- `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_group` — That group is no longer there. The model changed since its id was read. Query the model again and use a current id.
+- `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 

@@ -334,10 +334,10 @@ fn crossing_refused() {
         z_axis(TAU, 48),
     )
     .unwrap_err();
-    assert_eq!(
+    assert!(matches!(
         err,
-        DocumentError::FollowMe(FollowMeError::ProfileCrossesAxis)
-    );
+        DocumentError::FollowMe(FollowMeError::ProfileCrossesAxis { .. })
+    ));
 }
 
 #[test]

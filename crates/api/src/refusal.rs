@@ -23,6 +23,9 @@ use kernel::DocumentError;
 #[path = "refusal_copy.gen.rs"]
 mod refusal_copy_gen;
 
+#[path = "refusal_override.rs"]
+mod refusal_override;
+
 /// One refusal, ready to become the canonical §4.4 `error.data` payload.
 #[derive(Debug, Clone)]
 pub struct Refusal {
@@ -57,7 +60,7 @@ impl Refusal {
             } => NEWER_VIA_SHARED_SHAPE,
             _ => code.as_str(),
         };
-        let mut explanation = ui_copy(copy_code)
+        let mut explanation = script_copy(copy_code)
             // A newer node's copy without a `{since}` sentence names no
             // release; the kernel's own text does.
             .filter(|c| !matches!(e, DocumentError::NewerNode { .. }) || c.contains("{since}"))
@@ -151,6 +154,11 @@ fn refusal_detail(e: &DocumentError) -> serde_json::Value {
     match e {
         DocumentError::Shape(ShapeError::SelfIntersecting { limit: Some(l) }) => {
             serde_json::json!({ "limit": l })
+        }
+        DocumentError::FollowMe(kernel::FollowMeError::ProfileCrossesAxis {
+            points: Some([a, b]),
+        }) => {
+            serde_json::json!({ "points": [point(*a), point(*b)] })
         }
         DocumentError::Shape(ShapeError::SmoothTooDense { faces, cap }) => {
             serde_json::json!({ "faces": faces, "cap": cap })
@@ -269,6 +277,17 @@ fn ui_copy(code: &str) -> Option<&'static str> {
     crate::preview::production_copy(code).or_else(|| refusal_copy_gen::ui_copy(code))
 }
 
+/// The copy a script gets for kernel error `code` (PascalCase): the preview
+/// build's production copy first, then the API override for a refusal whose
+/// UI sentence names a mouse or screen action (D9), then the UI copy. Used by
+/// [`Refusal::from_document_error`] and the compute refusal path; the app's
+/// own explanations (`explanation_for`) stay on [`ui_copy`].
+pub(crate) fn script_copy(code: &str) -> Option<&'static str> {
+    crate::preview::production_copy(code)
+        .or_else(|| refusal_override::override_copy(code))
+        .or_else(|| refusal_copy_gen::ui_copy(code))
+}
+
 /// The inverse of [`snake_case`]: `push_pull_obstructed` →
 /// `PushPullObstructed`. Used to look a registry refusal *name* (§4.4,
 /// always snake_case) back up in the UI copy table, which is keyed by the
@@ -304,8 +323,13 @@ pub fn explanation_for(refusal_name: &str) -> Option<&'static str> {
 /// preview and a production build. A newer node's `{since}` placeholder
 /// reads "the Hew release named in `detail.since`" here, since the
 /// reference has no one release to name.
+///
+/// The API override (D9) applies here, and the production copy does not: the
+/// reference is the same in a preview and a production build.
 pub fn reference_explanation_for(refusal_name: &str) -> Option<String> {
-    refusal_copy_gen::ui_copy(&pascal_case(refusal_name))
+    let code = pascal_case(refusal_name);
+    refusal_override::override_copy(&code)
+        .or_else(|| refusal_copy_gen::ui_copy(&code))
         .map(|c| c.replace("Hew {since}", "the Hew release named in `detail.since`"))
 }
 

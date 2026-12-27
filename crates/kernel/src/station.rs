@@ -201,7 +201,24 @@ fn six_volume(verts: &[Point3], faces: &[PatchFace]) -> f64 {
 /// topology; [`ShapeError::SelfIntersecting`] (no limit) when two faces
 /// contact away from their shared edges.
 pub(crate) fn build_skin(spec: &SkinSpec) -> Result<Object, ShapeError> {
-    let bad = ShapeError::ShapeDegenerate;
+    build_skin_located(spec).map_err(|(error, _)| error)
+}
+
+/// Where [`build_skin_located`] failed, for the faults a caller can name.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SkinFault {
+    /// A side face with no area: the band from station `band` to the next,
+    /// between `column` and the one after it.
+    FlatBand { band: usize, column: usize },
+    /// Two faces pass through each other; `near` is a vertex of one.
+    Crossing { near: Point3 },
+}
+
+/// [`build_skin`], saying also where it failed.
+pub(crate) fn build_skin_located(
+    spec: &SkinSpec,
+) -> Result<Object, (ShapeError, Option<SkinFault>)> {
+    let bad = (ShapeError::ShapeDegenerate, None);
     let st = &spec.stations;
     if st.len() < 2 {
         return Err(bad);
@@ -273,6 +290,8 @@ pub(crate) fn build_skin(spec: &SkinSpec) -> Result<Object, ShapeError> {
     };
     let mut faces: Vec<PatchFace> = Vec::new();
     let mut claims_of: Vec<Option<SurfaceRef>> = Vec::new();
+    // `(band, column)` of each side face, in step with `faces`; caps follow.
+    let mut band_of: Vec<(usize, usize)> = Vec::new();
     let mut meta: BTreeMap<(usize, usize), EdgeMeta> = BTreeMap::new();
     let key = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
     let soft = |meta: &mut BTreeMap<(usize, usize), EdgeMeta>, a: usize, b: usize| {
@@ -316,6 +335,7 @@ pub(crate) fn build_skin(spec: &SkinSpec) -> Result<Object, ShapeError> {
                         plane: None,
                     });
                     claims_of.push(claim);
+                    band_of.push((s, j));
                     continue;
                 }
                 let corners: Vec<Point3> = q.iter().map(|&i| pos[i]).collect();
@@ -329,6 +349,7 @@ pub(crate) fn build_skin(spec: &SkinSpec) -> Result<Object, ShapeError> {
                         plane: None,
                     });
                     claims_of.push(claim);
+                    band_of.push((s, j));
                 } else {
                     // A column that is a corner in one profile of the span
                     // fans from that corner (D-126 faceting): column j
@@ -374,6 +395,7 @@ pub(crate) fn build_skin(spec: &SkinSpec) -> Result<Object, ShapeError> {
                             plane: None,
                         });
                         claims_of.push(claim);
+                        band_of.push((s, j));
                     }
                     if let (Some(a), Some(b)) = (unit(&tris[0]), unit(&tris[1])) {
                         diagonal_fold.insert((s, l, j), (a - b).length());
@@ -546,10 +568,13 @@ pub(crate) fn build_skin(spec: &SkinSpec) -> Result<Object, ShapeError> {
             }
         }
     }
-    for f in &faces {
+    for (i, f) in faces.iter().enumerate() {
         let ring: Vec<Point3> = f.outer.iter().map(|&i| pos[i]).collect();
         if newell(&ring).is_none() {
-            return Err(bad);
+            let fault = band_of
+                .get(i)
+                .map(|&(band, column)| SkinFault::FlatBand { band, column });
+            return Err((ShapeError::ShapeDegenerate, fault));
         }
     }
 
@@ -575,8 +600,12 @@ pub(crate) fn build_skin(spec: &SkinSpec) -> Result<Object, ShapeError> {
         }
     }
     obj.validate().map_err(|_| bad)?;
-    if self_intersection(&obj).is_some() {
-        return Err(ShapeError::SelfIntersecting { limit: None });
+    if let Some((face, _)) = self_intersection(&obj) {
+        let fault = obj
+            .loop_positions(obj.faces[face].outer_loop)
+            .next()
+            .map(|near| SkinFault::Crossing { near });
+        return Err((ShapeError::SelfIntersecting { limit: None }, fault));
     }
     Ok(obj)
 }

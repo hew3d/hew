@@ -476,7 +476,8 @@ where it may appear:
 - **Read-only** — `hew.query.*`, `hew.meta.*`, `hew.attr.get`. Legal
   anywhere, including mid-transaction, where their results are
   legitimate `$ref` sources. Measure something, then use the number.
-- **Solitary** — document lifecycle, `hew.history.*`,
+- **Solitary** — document lifecycle, `hew.doc.import`,
+  `hew.component.import_definition`, `hew.history.*`,
   `hew.view.snapshot`. Legal only as the sole command of an envelope.
 
 Entering a group or component (`hew.context.enter` / `exit`) is legal
@@ -485,6 +486,108 @@ only inside a transaction, and the transaction must balance: every
 already had open. The context stack is shared document state, so a
 dangling frame would silently change what the user's next stroke welds
 to. `hew.query.context` reports what's currently open.
+
+## Build large models from parts
+
+Build each part as its own `.hew` file, then bring the files into one
+document as component definitions and place them. A part's script stays
+short enough to rerun and check alone, and a part used ten times is
+stored once.
+
+The table from the start of this guide is the part. Save this as
+`room.json` and run it to get an empty document to assemble in:
+
+```json
+[
+ {"jsonrpc": "2.0", "id": 1, "method": "hew.meta.hello",
+  "params": {"protocol": 1, "client": {"name": "room-demo", "version": "1.0.0"}}},
+ {"jsonrpc": "2.0", "id": 2, "method": "hew.doc.new", "params": {}}
+]
+```
+
+```sh
+hew-cli run room.json --out room.hew
+```
+
+`hew.component.import_definition` takes the part's bytes as base64 and
+makes one component definition from everything in the file. It places
+nothing.
+
+```sh
+hew-cli dispatch hew.component.import_definition \
+  "{\"format\": \"hew\", \"name\": \"Table\", \"bytes_base64\": \"$(base64 < table.hew | tr -d '\n')\"}" \
+  --file room.hew
+# {"id":"dispatch","jsonrpc":"2.0","result":{"definition":"cmp_0","report":{"members":2,"objects":1},"reused":false}}
+```
+
+`definition` is the id to place. `hew.component.place` puts one
+instance at the world origin:
+
+```sh
+hew-cli dispatch hew.component.place '{"component": "cmp_0"}' --file room.hew
+# {"id":"dispatch","jsonrpc":"2.0","result":{"label":"hew.component.place","results":[{"instance":"ins_7"}]}}
+```
+
+A `pose` puts it somewhere else. It is 12 numbers, a 3×4 matrix written
+row by row: the first three numbers of each row are the rotation and
+the fourth is the translation in meters. Placing is model-mutating, so
+several placements fit in one transaction and one undo entry:
+
+```sh
+hew-cli dispatch hew.doc.transact \
+  '{"label": "Three more tables", "commands": [
+    {"method": "hew.component.place", "params": {"component": "cmp_0", "pose": [1,0,0,2, 0,1,0,0, 0,0,1,0]}},
+    {"method": "hew.component.place", "params": {"component": "cmp_0", "pose": [1,0,0,0, 0,1,0,1.5, 0,0,1,0]}},
+    {"method": "hew.component.place", "params": {"component": "cmp_0", "pose": [1,0,0,2, 0,1,0,1.5, 0,0,1,0]}}]}' \
+  --file room.hew
+# {"id":"dispatch","jsonrpc":"2.0","result":{"label":"Three more tables","results":[{"instance":"ins_8"},{"instance":"ins_9"},{"instance":"ins_a"}]}}
+```
+
+```sh
+hew-cli dispatch hew.view.snapshot \
+  '{"view": "iso", "width": 800, "height": 600, "path": "room.png"}' --file room.hew
+```
+
+`room.png` shows four tables, and `room.hew` holds the table's geometry
+once.
+
+The import is a request of its own. `hew.component.import_definition`
+is solitary, so it cannot share a transaction with the placements, and
+a `$ref` cannot reach its result from a later request. Read
+`definition` from the reply and send it in the next request, as above.
+
+Sending the same bytes again makes nothing new. The reply has the same
+`definition` with `reused: true`, the document gets no undo entry, and
+the definition keeps the name the first import gave it. A script can
+therefore import every part it needs at its top on every run. A part
+file that has changed is different bytes: it becomes a second
+definition, and the instances already placed stay on the first.
+
+Materials come along with the part. A material in the part that is
+identical to one the document already has uses the document's, so ten
+parts painted with the same oak leave one oak in the palette.
+
+One import carries at most 64 MiB, and a larger one refuses
+`import_too_large`. The limit is on the file's own bytes, plus any
+images sent with it, not on the base64 text, which is a third longer.
+
+A shell caps the length of one argument well below that: 128 KiB on
+Linux. For a part too long for the command line, write the request to a
+script file and run that. `printf` is part of the shell, so the limit
+does not apply to it:
+
+```sh
+{
+  printf '%s\n' '{"jsonrpc": "2.0", "id": 1, "method": "hew.meta.hello", "params": {"protocol": 1, "client": {"name": "import-part", "version": "1.0.0"}}}'
+  printf '%s\n' '{"jsonrpc": "2.0", "id": 2, "method": "hew.doc.open", "params": {"path": "room.hew"}}'
+  printf '{"jsonrpc": "2.0", "id": 3, "method": "hew.component.import_definition", "params": {"format": "hew", "name": "Table", "bytes_base64": "%s"}}\n' "$(base64 < table.hew | tr -d '\n')"
+} > import.jsonl
+hew-cli run import.jsonl --out room.hew
+# the last line: {"id":3,"jsonrpc":"2.0","result":{"definition":"cmp_0","report":{"members":2,"objects":1},"reused":true}}
+```
+
+The other formats work the same way: `format` is `hew`, `skp`, `glb`,
+`gltf`, `stl` or `dae`, and an STL needs `units`.
 
 ## Point at geometry three ways
 
@@ -595,10 +698,12 @@ code against. Push a face further than the object is deep:
 
 All five fields are always present, whether the envelope was a
 transaction or a plain request. `refusal` is a stable machine name to
-branch on. `explanation` is the same plain-language text the app shows
-a user, which makes it directly usable as feedback to an agent or as a
-message in your own UI. `failed_index` is the index of the offending
-command, `0` for a plain request.
+branch on. `explanation` is plain-language text, usable as feedback to
+an agent or as a message in your own UI. It is the sentence the app
+shows a user, except where that sentence tells the user to do something
+with the mouse or the screen: there the API words the remedy as a
+request. `failed_index` is the index of the offending command, `0` for
+a plain request.
 
 The document is untouched. Nothing is half-built, so there is nothing
 to clean up before retrying — the whole point of putting a plan in one

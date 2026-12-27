@@ -27,6 +27,7 @@ mod refacet;
 pub use kernel::triangulate::plane_basis;
 pub use refacet::{
     MAX_SEGMENTS_PER_TURN, MIN_SEGMENTS_PER_TURN, export_triangles, export_triangles_with_faces,
+    export_triangles_with_normals,
 };
 
 /// Default face color when no material is assigned (or the id is stale):
@@ -296,106 +297,17 @@ fn tessellate_filtered(
             continue;
         }
         let normal = face.plane.normal();
-        let n = [normal.x as f32, normal.y as f32, normal.z as f32];
 
-        // Analytic smooth shading (the true-curves design stage 4): a
-        // chord facet of a stamped cylinder wall shades with the TRUE
-        // surface normal at each vertex — the radial direction off the
-        // axis, oriented to the same side the facet faces (outer walls
-        // radiate outward, hole walls inward). Adjacent facets of one wall
-        // then share identical vertex normals along their seams, so the
-        // wall renders as one smooth surface with no per-edge data.
-        let smooth: Option<(kernel::Point3, kernel::Vec3, f64)> = face.surface.and_then(|sr| {
-            let kernel::SurfaceRef::Cylinder {
-                axis_point, axis, ..
-            } = sr
-            else {
-                return None;
-            };
-            // A chord plane never contains the axis; the side it faces
-            // fixes the radial sign (same derivation as the kernel's
-            // whole-wall push/pull).
-            let side = face.plane.signed_distance(axis_point);
-            (side.abs() > kernel::tol::POINT_MERGE).then_some((
-                axis_point,
-                axis,
-                if side < 0.0 { 1.0 } else { -1.0 },
-            ))
-        });
-
-        // The other analytic classes (sphere, torus, cone) shade the same
-        // way through the claim's own normal, flipped to the side the facet
-        // faces; a vertex where that normal is undefined or edge-on to the
-        // facet shades flat.
-        let analytic_other: Option<kernel::SurfaceRef> = face
-            .surface
-            .filter(|sr| !matches!(sr, kernel::SurfaceRef::Cylinder { .. }));
-
-        // A corner on a soft edge shades with its smoothing group's normal
-        // (see `soft_corner_normals`), looked up below by exact position;
-        // the analytic paths above take precedence where they apply.
-        // One walk per loop gathers the corners (in loop order, as
-        // `loop_positions` lists them) and those group normals.
-        // Keyed by position, first corner at a position wins; `+ 0.0` makes
-        // -0.0 and 0.0 one key, as `==` on the coordinates does.
-        let position_key = |p: kernel::Point3| {
-            [
-                (p.x + 0.0).to_bits(),
-                (p.y + 0.0).to_bits(),
-                (p.z + 0.0).to_bits(),
-            ]
-        };
-        let mut soft_at: BTreeMap<[u64; 3], kernel::Vec3> = BTreeMap::new();
+        let shading = FaceNormals::new(object, face_id, &soft_sums);
         let mut outer_3d: Vec<[f64; 3]> = Vec::new();
         let mut holes_3d: Vec<Vec<[f64; 3]>> = Vec::with_capacity(face.inner_loops.len());
         {
-            let half_edges = object.half_edges();
-            let vertices = object.vertices();
-            let mut visit = |loop_id, corners: &mut Vec<[f64; 3]>| {
-                let first = object.loops()[loop_id].first_half_edge;
-                let mut h = first;
-                loop {
-                    let he = &half_edges[h];
-                    let a = vertices[he.origin].position;
-                    corners.push([a.x, a.y, a.z]);
-                    if let Some(&sum) = soft_sums.get(&h)
-                        && !(a.x.is_nan() || a.y.is_nan() || a.z.is_nan())
-                    {
-                        soft_at.entry(position_key(a)).or_insert(sum);
-                    }
-                    h = he.next;
-                    if h == first {
-                        break;
-                    }
-                }
-            };
-            visit(face.outer_loop, &mut outer_3d);
+            let corners = |loop_id| object.loop_positions(loop_id).map(|a| [a.x, a.y, a.z]);
+            outer_3d.extend(corners(face.outer_loop));
             for &il in &face.inner_loops {
-                let mut corners = Vec::new();
-                visit(il, &mut corners);
-                holes_3d.push(corners);
+                holes_3d.push(corners(il).collect());
             }
         }
-
-        // A blend face (a fillet strip, corner or runout facet) shades
-        // smooth across the joints inside its blend and meets the face it is
-        // tangent to along a rail with that face's normal; the kernel reads
-        // the fan around each corner (normals only, no vertex moves). It
-        // takes precedence over the per-face paths below.
-        let blend_at: std::collections::BTreeMap<[u64; 3], [f32; 3]> = if face.blend.is_some() {
-            object
-                .blend_shading_normals(face_id)
-                .into_iter()
-                .map(|(p, n)| {
-                    (
-                        [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()],
-                        [n.x as f32, n.y as f32, n.z as f32],
-                    )
-                })
-                .collect()
-        } else {
-            std::collections::BTreeMap::new()
-        };
 
         // Build the orthonormal 2D basis (u, v) such that u × v = normal, for
         // the triangulation only.
@@ -440,42 +352,8 @@ fn tessellate_filtered(
         // Append polygon vertices (positions, normals, colors, UVs).
         for &[x, y, z, ..] in &poly {
             mesh.positions.extend([x as f32, y as f32, z as f32]);
-            let vertex_normal = match smooth {
-                _ if blend_at.contains_key(&[x.to_bits(), y.to_bits(), z.to_bits()]) => {
-                    blend_at[&[x.to_bits(), y.to_bits(), z.to_bits()]]
-                }
-                Some((axis_point, axis, sign)) => {
-                    let d = kernel::Point3::new(x, y, z) - axis_point;
-                    let radial = d - axis * d.dot(axis);
-                    match (radial * sign).normalized() {
-                        Ok(u) => [u.x as f32, u.y as f32, u.z as f32],
-                        // A vertex on the axis cannot happen on a valid
-                        // claim (radius > 0); shade flat rather than guess.
-                        Err(_) => n,
-                    }
-                }
-                None if analytic_other.is_some() => {
-                    let p = kernel::Point3::new(x, y, z);
-                    analytic_other
-                        .and_then(|sr| sr.normal_at(p))
-                        .and_then(|a| {
-                            let along = a.dot(normal);
-                            (along.abs() > kernel::tol::NORMALIZE_MIN_LENGTH)
-                                .then(|| if along < 0.0 { -a } else { a })
-                        })
-                        .map_or(n, |a| [a.x as f32, a.y as f32, a.z as f32])
-                }
-                None => {
-                    let p = kernel::Point3::new(x, y, z);
-                    match soft_at.get(&position_key(p)) {
-                        Some(sum) => match sum.normalized() {
-                            Ok(avg) => [avg.x as f32, avg.y as f32, avg.z as f32],
-                            Err(_) => n, // opposed normals: honest flat
-                        },
-                        None => n,
-                    }
-                }
-            };
+            let vn = shading.at(kernel::Point3::new(x, y, z));
+            let vertex_normal = [vn.x as f32, vn.y as f32, vn.z as f32];
             mesh.normals.extend(vertex_normal);
             mesh.colors.extend([cr, cg, cb]);
             // UV: if the face has an oriented UV frame (imported texcoords), use
@@ -617,14 +495,290 @@ fn tessellate_filtered(
     Ok(mesh)
 }
 
-/// The smoothing groups of the corners on soft edges: for each such corner
-/// (named by the half-edge leaving it), the sum of the plane normals of every
-/// face in its group. A group is the run of faces around one vertex joined
+/// Position as a map key; `+ 0.0` makes -0.0 and 0.0 one key, as `==` on the
+/// coordinates does.
+fn position_key(p: kernel::Point3) -> [u64; 3] {
+    [
+        (p.x + 0.0).to_bits(),
+        (p.y + 0.0).to_bits(),
+        (p.z + 0.0).to_bits(),
+    ]
+}
+
+/// The true normal at `p` of a face claiming `surface` on a plane facing
+/// `plane`: the surface's, flipped to the plane's side, else `plane` (also
+/// where the surface's normal is undefined or edge-on to the facet).
+fn face_normal_at(
+    surface: Option<kernel::SurfaceRef>,
+    plane: kernel::Vec3,
+    p: kernel::Point3,
+) -> kernel::Vec3 {
+    surface
+        .and_then(|sr| sr.normal_at(p))
+        .and_then(|a| {
+            let along = a.dot(plane);
+            (along.abs() > kernel::tol::NORMALIZE_MIN_LENGTH)
+                .then(|| if along < 0.0 { -a } else { a })
+        })
+        .unwrap_or(plane)
+}
+
+/// The vertex normals of one face: every normal the render mesh draws comes
+/// from [`FaceNormals::at`], so anything else that needs the drawn normal of
+/// a face corner (an exporter) reads it here too.
+pub(crate) struct FaceNormals {
+    /// The face's plane normal.
+    plane: kernel::Vec3,
+    /// Blend-shaded corners (see [`Object::blend_shading_normals`]).
+    blend: BTreeMap<[u64; 3], kernel::Vec3>,
+    /// Corners whose soft group spans several surfaces, one of them analytic.
+    across: BTreeMap<[u64; 3], kernel::Vec3>,
+    /// The axis point, axis and radial sign of a cylinder facet.
+    cylinder: Option<(kernel::Point3, kernel::Vec3, f64)>,
+    /// The claim of a face on another analytic surface.
+    analytic: Option<kernel::SurfaceRef>,
+    /// Soft-group sums of plane normals, for a face with no analytic surface.
+    soft: BTreeMap<[u64; 3], kernel::Vec3>,
+}
+
+impl FaceNormals {
+    /// `soft_sums` is [`soft_corner_normals`] of the same object. `face_id`
+    /// must be a face of `object`.
+    pub(crate) fn new(
+        object: &Object,
+        face_id: FaceId,
+        soft_sums: &BTreeMap<HalfEdgeId, SoftNormal>,
+    ) -> FaceNormals {
+        let face = &object.faces()[face_id];
+
+        // Analytic smooth shading (the true-curves design stage 4): a
+        // chord facet of a stamped cylinder wall shades with the TRUE
+        // surface normal at each vertex — the radial direction off the
+        // axis, oriented to the same side the facet faces (outer walls
+        // radiate outward, hole walls inward). Adjacent facets of one wall
+        // then share identical vertex normals along their seams, so the
+        // wall renders as one smooth surface with no per-edge data.
+        let cylinder = face.surface.and_then(|sr| {
+            let kernel::SurfaceRef::Cylinder {
+                axis_point, axis, ..
+            } = sr
+            else {
+                return None;
+            };
+            // A chord plane never contains the axis; the side it faces
+            // fixes the radial sign (same derivation as the kernel's
+            // whole-wall push/pull).
+            let side = face.plane.signed_distance(axis_point);
+            (side.abs() > kernel::tol::POINT_MERGE).then_some((
+                axis_point,
+                axis,
+                if side < 0.0 { 1.0 } else { -1.0 },
+            ))
+        });
+
+        // The other analytic classes (sphere, torus, cone) shade the same
+        // way through the claim's own normal (`face_normal_at`); a vertex
+        // where that normal is undefined or edge-on to the facet shades flat.
+        let analytic = face
+            .surface
+            .filter(|sr| !matches!(sr, kernel::SurfaceRef::Cylinder { .. }));
+
+        // A corner on a soft edge looks up its smoothing group by exact
+        // position; first corner at a position wins.
+        let mut soft = BTreeMap::new();
+        let mut across = BTreeMap::new();
+        if !soft_sums.is_empty() {
+            let half_edges = object.half_edges();
+            for &loop_id in std::iter::once(&face.outer_loop).chain(&face.inner_loops) {
+                let first = object.loops()[loop_id].first_half_edge;
+                let mut h = first;
+                loop {
+                    let he = &half_edges[h];
+                    let a = object.vertices()[he.origin].position;
+                    if let Some(group) = soft_sums.get(&h)
+                        && !(a.x.is_nan() || a.y.is_nan() || a.z.is_nan())
+                    {
+                        soft.entry(position_key(a)).or_insert(group.planes);
+                        if let Some(sum) = group.surfaces {
+                            across.entry(position_key(a)).or_insert(sum);
+                        }
+                    }
+                    h = he.next;
+                    if h == first {
+                        break;
+                    }
+                }
+            }
+        }
+
+        // A blend face (a fillet strip, corner or runout facet) shades
+        // smooth across the joints inside its blend and meets the face it is
+        // tangent to along a rail with that face's normal; the kernel reads
+        // the fan around each corner (normals only, no vertex moves).
+        let blend = if face.blend.is_some() {
+            object
+                .blend_shading_normals(face_id)
+                .into_iter()
+                .map(|(p, n)| (position_key(p), n))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+
+        FaceNormals {
+            plane: face.plane.normal(),
+            blend,
+            across,
+            cylinder,
+            analytic,
+            soft,
+        }
+    }
+
+    /// The vertex normal at the face's corner `p`. First match wins: the
+    /// blend's normal, the normal of a soft group spanning several surfaces,
+    /// the face's own analytic surface, the planar soft group, the plane.
+    pub(crate) fn at(&self, p: kernel::Point3) -> kernel::Vec3 {
+        let n = self.plane;
+        let key = position_key(p);
+        if let Some(&normal) = self.blend.get(&key) {
+            return normal;
+        }
+        // Opposed normals sum to nothing: honest flat.
+        if let Some(sum) = self.across.get(&key) {
+            return sum.normalized().unwrap_or(n);
+        }
+        if let Some((axis_point, axis, sign)) = self.cylinder {
+            let d = p - axis_point;
+            let radial = d - axis * d.dot(axis);
+            // A vertex on the axis cannot happen on a valid claim
+            // (radius > 0); shade flat rather than guess.
+            return (radial * sign).normalized().unwrap_or(n);
+        }
+        if self.analytic.is_some() {
+            return face_normal_at(self.analytic, n, p);
+        }
+        self.soft
+            .get(&key)
+            .map_or(n, |sum| sum.normalized().unwrap_or(n))
+    }
+}
+
+/// What a soft group contributes at one of its corners.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SoftNormal {
+    /// The sum of the plane normals of the group's faces (see
+    /// [`soft_corner_normals`] for where blend faces are left out).
+    planes: kernel::Vec3,
+    /// The sum of every member's [`face_normal_at`] the corner, for a group
+    /// of non-blend faces that holds an analytic face and more than one
+    /// surface. It outranks
+    /// each face's own analytic normal, so a softened turned shape shades as
+    /// one surface.
+    surfaces: Option<kernel::Vec3>,
+}
+
+/// The smoothing groups of the corners on soft edges, by the half-edge leaving
+/// each such corner. A group is the run of faces around one vertex joined
 /// edge to edge across soft edges; a hard edge or a boundary ends it. All the
-/// corners of a group carry the same sum, so the faces on both sides of a soft
+/// corners of a group carry the same sums, so the faces on both sides of a soft
 /// edge shade alike at its ends however many faces meet there. A corner on no
 /// soft edge is absent: it shades flat.
-fn soft_corner_normals(object: &Object) -> BTreeMap<HalfEdgeId, kernel::Vec3> {
+///
+/// A blend draws its neighbor's own normal at the rail, so where a group holds
+/// a claimed face, its blend faces are no part of what the other faces shade
+/// with: those group among themselves, across soft edges between two of them.
+pub(crate) fn soft_corner_normals(object: &Object) -> BTreeMap<HalfEdgeId, SoftNormal> {
+    let half_edges = object.half_edges();
+    let face_of = |h: HalfEdgeId| &object.faces()[object.loops()[half_edges[h].loop_id].face];
+
+    let all = soft_groups(object, |_, _| true);
+    let apart = unblended_soft_groups(object);
+
+    struct Group {
+        planes: kernel::Vec3,
+        /// The claim of the first face seen.
+        first: Option<kernel::SurfaceRef>,
+        analytic: bool,
+        /// A face claims something other than `first`.
+        mixed: bool,
+    }
+    let sum_up = |roots: &BTreeMap<HalfEdgeId, HalfEdgeId>| {
+        let mut groups: BTreeMap<HalfEdgeId, Group> = BTreeMap::new();
+        for (&h, &r) in roots {
+            let face = face_of(h);
+            let normal = face.plane.normal();
+            groups
+                .entry(r)
+                .and_modify(|g| {
+                    g.planes = g.planes + normal;
+                    g.analytic |= face.surface.is_some();
+                    // Tolerance-aware: the facets of one band carry claims
+                    // that differ in their last bits.
+                    g.mixed |= !kernel::SurfaceRef::same_claim(g.first, face.surface);
+                })
+                .or_insert(Group {
+                    planes: normal,
+                    first: face.surface,
+                    analytic: face.surface.is_some(),
+                    mixed: false,
+                });
+        }
+        groups
+    };
+    let (all_groups, apart_groups) = (sum_up(&all), sum_up(&apart));
+
+    let mut across: BTreeMap<HalfEdgeId, kernel::Vec3> = BTreeMap::new();
+    for (&h, &r) in &apart {
+        if !(apart_groups[&r].analytic && apart_groups[&r].mixed) {
+            continue;
+        }
+        let p = object.vertices()[half_edges[h].origin].position;
+        let face = face_of(h);
+        let normal = face_normal_at(face.surface, face.plane.normal(), p);
+        across
+            .entry(r)
+            .and_modify(|sum| *sum = *sum + normal)
+            .or_insert(normal);
+    }
+
+    all.iter()
+        .map(|(&h, r)| {
+            let face = face_of(h);
+            let whole = &all_groups[r];
+            let group = if face.blend.is_some() || !whole.analytic {
+                SoftNormal {
+                    planes: whole.planes,
+                    surfaces: None,
+                }
+            } else {
+                let own = apart.get(&h);
+                SoftNormal {
+                    planes: own.map_or(face.plane.normal(), |r| apart_groups[r].planes),
+                    surfaces: own.and_then(|r| across.get(r).copied()),
+                }
+            };
+            (h, group)
+        })
+        .collect()
+}
+
+/// The soft groups among faces outside any blend (see
+/// [`soft_corner_normals`]): the groups whose members' analytic normals are
+/// summed across surfaces.
+fn unblended_soft_groups(object: &Object) -> BTreeMap<HalfEdgeId, HalfEdgeId> {
+    let blend =
+        |h: HalfEdgeId| &object.faces()[object.loops()[object.half_edges()[h].loop_id].face].blend;
+    soft_groups(object, |a, b| blend(a).is_none() && blend(b).is_none())
+}
+
+/// The soft groups over the edges `joins` accepts (given the edge's two
+/// half-edges): each corner on such an edge, mapped to its group's
+/// representative corner.
+fn soft_groups(
+    object: &Object,
+    joins: impl Fn(HalfEdgeId, HalfEdgeId) -> bool,
+) -> BTreeMap<HalfEdgeId, HalfEdgeId> {
     fn root(parent: &mut BTreeMap<HalfEdgeId, HalfEdgeId>, mut h: HalfEdgeId) -> HalfEdgeId {
         loop {
             let up = *parent.entry(h).or_insert(h);
@@ -644,6 +798,9 @@ fn soft_corner_normals(object: &Object) -> BTreeMap<HalfEdgeId, kernel::Vec3> {
             continue;
         };
         let h = edge.half_edge;
+        if !joins(h, t) {
+            continue;
+        }
         // The twin runs the other way, so each end of the edge pairs one
         // side's half-edge with the other side's successor.
         for (a, b) in [(h, half_edges[t].next), (half_edges[h].next, t)] {
@@ -653,19 +810,9 @@ fn soft_corner_normals(object: &Object) -> BTreeMap<HalfEdgeId, kernel::Vec3> {
     }
 
     let corners: Vec<HalfEdgeId> = parent.keys().copied().collect();
-    let mut sums: BTreeMap<HalfEdgeId, kernel::Vec3> = BTreeMap::new();
-    for &h in &corners {
-        let r = root(&mut parent, h);
-        let normal = object.faces()[object.loops()[half_edges[h].loop_id].face]
-            .plane
-            .normal();
-        sums.entry(r)
-            .and_modify(|sum| *sum = *sum + normal)
-            .or_insert(normal);
-    }
     corners
         .into_iter()
-        .map(|h| (h, sums[&root(&mut parent, h)]))
+        .map(|h| (h, root(&mut parent, h)))
         .collect()
 }
 

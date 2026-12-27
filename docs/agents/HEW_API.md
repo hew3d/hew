@@ -367,7 +367,18 @@ Three classes, distinguished by JSON-RPC error code:
   inventory. `refusal` is a stable machine name drawn from the kernel's
   typed error
   inventory; `explanation` is the same plain-language text the UI shows
-  (already exhaustively maintained — ROADMAP.md in this directory, Reliability). New refusal
+  (already exhaustively maintained — ROADMAP.md in this directory, Reliability),
+  with one exception. Where the UI's sentence names a mouse or screen
+  action (click, drag, hover, the cursor, a highlighted face, Escape),
+  the API answers with its own sentence for that refusal, worded as
+  something a request can do. A script has no highlighted face. The
+  override table is in `crates/api`, keyed like the generated copy
+  table, and is read after the preview build's production copy and
+  before the UI copy. It applies to every refusal the API returns and
+  to the published reference; the app's own messages do not change, so
+  the API and the app differ for an overridden refusal. A test walks
+  every refusal's explanation with the overrides applied and fails on
+  any of those words, so new UI copy cannot bring one back. New refusal
   names may appear in any release; clients must treat an unrecognized
   refusal as "refused, document untouched" and read the explanation.
 - **Internal faults** — code `-32003`. A kernel invariant failed (the
@@ -840,6 +851,14 @@ against the result it names (the command legitimately produced no
 only at execution time: it aborts the transaction atomically, document
 untouched, reported in the canonical §4.4 shape with the failing
 command's index and the machine name `ref_resolution_failed`.
+
+A draw answers `region_id` only when it made exactly one region. When
+the unresolved pointer is `/region_id` and the labeled result has
+`region_ids`, the explanation says how many regions the draw made and
+names `region_ids`, and `detail` carries `region_count`, the length of
+that list. A count of 0 means the draw closed no loop; 2 or more means
+it made several (a loop that crosses itself makes two), and the caller
+picks one with `/region_ids/<n>`.
 
 ### 6.3 Editing context
 
@@ -1453,8 +1472,8 @@ Semantics notes, normative:
   with `reused: true`, adds no undo entry, and keeps the first import's
   name. A different `units` or `images` is a different definition. A new definition is
   one undo entry. Place it with `hew.component.place`. The file plus all
-  its images over 64 MiB refuse `import_too_large` (checked on the
-  encoded length, before anything is decoded); a name is at most 128 bytes with no control
+  its images over 64 MiB refuse `import_too_large` (the limit is on the decoded
+  bytes, worked out from the encoded lengths before anything is decoded); a name is at most 128 bytes with no control
   characters (default `"Imported"`); an empty file refuses `empty_group`,
   and it refuses `explode_session_scope` while an editing session is
   open. The live app records the whole frame for replay, so the file
@@ -1712,6 +1731,47 @@ Semantics notes, normative:
   `non_planar_input` and `degenerate_input` `{at}`; and, from the drawing
   commands, `endpoint_near_miss` `{gap, nearest}`. Every `at` and
   `nearest` is a world point `[x, y, z]` in meters.
+- More refusal details. Each field is present only when the command can
+  supply it, lengths are meters and points are world points. These
+  shapes are not declared in the registry; this list is their only
+  listing.
+  - `point_off_plane` and `point_not_on_face` from a draw command:
+    `{param, index, distance}`. `param` names the parameter that holds
+    the point: `points` for `draw_line`, `corner_a` or `corner_b` for
+    `draw_rect`, `center` for a circle, an arc or a polygon. `index` is
+    the point's place in that parameter, counted from 0, and is present
+    only when the parameter is a list. `distance` is how far the point
+    is from the plane, never negative. `hew.sketch.offset` and
+    `hew.sketch.units` take no points and send an empty `detail`. The detail is worked out after the kernel has
+    refused. No check runs before the draw, so a point the kernel snaps
+    to an existing vertex is still accepted.
+  - `profile_crosses_axis` from `hew.solid.revolve` and
+    `hew.solid.follow_me`: `{points}`, two points of the drawn profile,
+    the one farthest from the axis on each side of it. Neither side is the wrong one, so both are given. A revolve
+    that fails while splitting a circle sends an empty `detail`.
+  - `shape_degenerate` from `hew.solid.loft`: `{reason}`, with
+    `profiles` when the cause belongs to particular profiles.
+    `profiles` holds indexes into the command's `profiles` list, from
+    0. A cause outside the table sends an empty `detail`.
+
+    | `reason` | `profiles` | Cause |
+    | --- | --- | --- |
+    | `apex_on_profile_plane` | the last profile | The `apex` lies on the last profile's plane. |
+    | `arc_direction_ambiguous` | the one profile | An arc drawn as a single edge sits between two tangent lines that ask for opposite directions, or consecutive chords of one circle zigzag. |
+    | `coplanar_profiles` | the two profiles | Two consecutive profiles lie on one plane and a face between them has no area, as when one region is given twice. |
+    | `profiles_share_edge` | the two profiles | Two consecutive profiles share a straight side, or part of one, so the face between them has no area. |
+    | `rails_share_column` | absent | Both rails touch the same column of the loft. |
+    | `rails_meet` | absent | The two rails touch at one point in space between profiles. |
+    | `columns_collapse` | absent | A ring between profiles shrinks to a point, as a twist from `start_offsets` with several `stations` can make it. |
+
+  - `self_intersecting` from `hew.solid.loft`: `{near}`, a vertex of
+    one of the two faces that pass through each other, beside `limit`
+    when it is known. Two consecutive profiles on one plane refuse
+    with one of the two codes: `shape_degenerate` when a face between
+    them has no area, and this code otherwise, which is the usual
+    answer for profiles that are apart or that overlap. Do not rely on
+    which. Other commands that refuse `self_intersecting` send no
+    `near`.
 - `hew.sketch.draw_line` and `hew.sketch.draw_arc` on an existing sketch
   refuse `endpoint_near_miss` when a point misses an open end (a vertex
   with a single edge) of that sketch by more than `1e-9` m and no more
@@ -1860,7 +1920,9 @@ Semantics notes, normative:
   ends stand for, so absolute depth is `depth_far - (v - 1) / (max - 1) *
   (depth_far - depth_near)`; and `include_normals: true` a camera-space
   normals image, `(n * 0.5 + 0.5) * 255` per axis with x right, y up, z
-  toward the viewer, background `(128, 128, 255)`. These are the
+  toward the viewer, background `(128, 128, 255)`. Each normal is
+  turned to face the eye along its own view ray, so under perspective a
+  face seen at a grazing angle can have a z byte just under 128. These are the
   conditioning images depth- and normal-aware image models take, so a
   render pipeline needs no external depth estimator. Under perspective,
   geometry is cut at a near plane 1 cm in front of the eye (nearer only
@@ -1923,6 +1985,18 @@ Semantics notes, normative:
   event follows that save's `will_save`; a subscriber must not wait for
   one. `copy: true` makes no such check, because a copy never touches
   the saved mark.
+- A glTF or GLB export carries a `NORMAL` per vertex, from the same
+  tessellation the app draws: one normal across a soft edge, two across
+  a hard one, so a softened shape opens smooth in a glTF viewer and a
+  box keeps its edges. A subdivided Smooth object carries the normals
+  of its Smooth surface. A node that comes from a component instance
+  carries `extras.hew_component`, the name of its definition (the
+  innermost one for a nested instance), and an instance with no name of
+  its own takes the definition's name as its node name. A node that
+  comes from no instance has no such key. The file is still a flat
+  list of nodes with every copy written in full.
+- `hew.view.snapshot` shades from the same normals, interpolated per
+  pixel: a cylinder's side is smooth and its rim is crisp.
 - `hew.doc.export` returns the exported bytes base64 by default; a
   client may instead pass `path`, honored by hosts with filesystem
   access (`hew-cli`, the desktop shell) and refused typed elsewhere.
@@ -3504,7 +3578,8 @@ protocol_1()` declarations:
 - The published API reference (`docs/API_REFERENCE.gen.md`) — one
   section per namespace, one entry per command: schemas, tier, class,
   served-by, and its refusal inventory with explanations drawn from the
-  UI's own copy table wherever one exists.
+  UI's own copy table wherever one exists, or from the API's override
+  where the UI's sentence names a mouse or screen action (§4.4).
 
 The latter two are committed generated files (`crates/api/src/
 codegen.rs`); `crates/api/tests/generate_artifacts.rs` is their

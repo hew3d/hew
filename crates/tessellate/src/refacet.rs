@@ -31,9 +31,21 @@
 use kernel::trig;
 use std::collections::{BTreeMap, BTreeSet};
 
-use kernel::{EdgeId, FaceId, Object, Point3, SurfaceRef, Vec3, VertexId, WatertightState};
+use kernel::{
+    EdgeId, FaceId, HalfEdgeId, Object, Point3, SurfaceRef, Vec3, VertexId, WatertightState,
+};
 
-use crate::TessellateError;
+use crate::{
+    FaceNormals, SoftNormal, TessellateError, face_normal_at, position_key, soft_corner_normals,
+    unblended_soft_groups,
+};
+
+/// A triangle soup and the originating face of each triangle.
+type Soup = (Vec<f64>, Vec<FaceId>);
+
+/// The soup, and the bands that were re-faceted with the number of
+/// triangles each emitted. Those triangles lead the soup, in this order.
+type Exported = (Soup, Vec<(Band, usize)>);
 
 /// Hard bounds on the export resolution (segments per full turn). Below 8
 /// the sampling stops resembling the claimed circle; above 512 file size
@@ -82,6 +94,25 @@ pub fn export_triangles_with_faces(
     object: &Object,
     segments_per_turn: u32,
 ) -> Result<(Vec<f64>, Vec<FaceId>), TessellateError> {
+    export(object, segments_per_turn).map(|(soup, _)| soup)
+}
+
+/// [`export_triangles_with_faces`] with a unit normal for every triangle
+/// corner (9 `f64`s per triangle, in the soup's vertex order): the normals
+/// the render mesh draws. A re-faceted station, which is no corner of the
+/// object, takes the analytic normal there, averaged as the render mesh
+/// averages it where the rim it lies on is a soft ring between surfaces.
+#[allow(clippy::type_complexity)]
+pub fn export_triangles_with_normals(
+    object: &Object,
+    segments_per_turn: u32,
+) -> Result<(Vec<f64>, Vec<FaceId>, Vec<f64>), TessellateError> {
+    let ((soup, face_ids), bands) = export(object, segments_per_turn)?;
+    let normals = corner_normals(object, &bands, &soup, &face_ids);
+    Ok((soup, face_ids, normals))
+}
+
+fn export(object: &Object, segments_per_turn: u32) -> Result<Exported, TessellateError> {
     let mut soup: Vec<f64> = Vec::new();
     let mut face_ids: Vec<FaceId> = Vec::new();
 
@@ -155,6 +186,7 @@ pub fn export_triangles_with_faces(
     // Refined band faces are replaced wholesale by the station grid; every
     // other face triangulates its (possibly rewritten) polygon.
     let mut band_face_set: BTreeSet<FaceId> = BTreeSet::new();
+    let mut emitted: Vec<usize> = vec![0; bands.len()];
     for (i, band) in bands.iter().enumerate() {
         if demoted.contains(&i) {
             continue;
@@ -163,6 +195,7 @@ pub fn export_triangles_with_faces(
         let before = soup.len();
         emit_band(band, &mut soup);
         let added = (soup.len() - before) / 9;
+        emitted[i] = added;
         let representative = *band.faces.first().expect("a band always has faces");
         face_ids.extend(std::iter::repeat_n(representative, added));
     }
@@ -185,7 +218,188 @@ pub fn export_triangles_with_faces(
     }
 
     debug_assert_eq!(soup.len() / 9, face_ids.len());
-    Ok((soup, face_ids))
+    let refined = bands
+        .into_iter()
+        .zip(emitted)
+        .filter(|&(_, count)| count > 0)
+        .collect();
+    Ok(((soup, face_ids), refined))
+}
+
+// ─────────────────────────────────────────────────────────────── normals
+
+/// Where one station of a refined band lies: on the rim chord `edge`, a side
+/// of the stored facet `face`. `vertex` marks an original chord end.
+#[derive(Debug, Clone, Copy)]
+struct OnRim {
+    edge: EdgeId,
+    face: FaceId,
+    vertex: bool,
+}
+
+/// Every station point of `band`, by position.
+fn rim_points(object: &Object, band: &Band) -> BTreeMap<[u64; 3], OnRim> {
+    let full_turn = 2.0 * std::f64::consts::PI;
+    let n = band.rim_angle.len();
+    let dir = (band.rim_angle[1 % n] - band.rim_angle[0]).signum();
+    let chord_count = if band.closed { n } else { n - 1 };
+    let chords: BTreeMap<(RimLevel, usize), EdgeId> =
+        band.chords.iter().map(|(&e, &at)| (at, e)).collect();
+    let angular_eps = tol_pm() / band.radius.max(tol_pm());
+
+    // Where each chord ends, as the angle swept from the first rim vertex.
+    // `build_group_bands` accepts only sweeps of one sign, so these ascend.
+    let ends: Vec<f64> = (0..chord_count)
+        .map(|k| {
+            if k + 1 < n {
+                (band.rim_angle[k + 1] - band.rim_angle[0]).abs()
+            } else {
+                full_turn
+            }
+        })
+        .collect();
+    let faces: BTreeSet<FaceId> = band.faces.iter().copied().collect();
+
+    // The chord position whose angular span holds `p`: the first that ends
+    // at or past it.
+    let chord_at = |p: Point3| -> usize {
+        let d = p - band.axis_point;
+        let angle = trig::atan2(d.dot(band.v), d.dot(band.u));
+        let past = ((angle - band.rim_angle[0]) * dir).rem_euclid(full_turn);
+        let k = ends.partition_point(|&end| past > end + angular_eps);
+        if k < chord_count { k } else { 0 }
+    };
+
+    let mut out = BTreeMap::new();
+    for station in &band.stations {
+        for (p, level) in [(station.lo, RimLevel::Lo), (station.hi, RimLevel::Hi)] {
+            let Some(&edge) = chords.get(&(level, chord_at(p))) else {
+                continue;
+            };
+            let he = object.edges()[edge].half_edge;
+            let sides = [Some(he), object.edges()[edge].twin_half_edge];
+            let Some(face) = sides
+                .into_iter()
+                .flatten()
+                .map(|h| object.loops()[object.half_edges()[h].loop_id].face)
+                .find(|f| faces.contains(f))
+            else {
+                continue;
+            };
+            let ends = [he, object.half_edges()[he].next]
+                .map(|h| object.vertices()[object.half_edges()[h].origin].position);
+            let vertex = ends.iter().any(|&q| position_key(q) == position_key(p));
+            out.insert(position_key(p), OnRim { edge, face, vertex });
+        }
+    }
+    out
+}
+
+/// The soft groups of [`unblended_soft_groups`], looked up both ways.
+struct SoftMembers {
+    root_of: BTreeMap<HalfEdgeId, HalfEdgeId>,
+    members: BTreeMap<HalfEdgeId, Vec<HalfEdgeId>>,
+}
+
+impl SoftMembers {
+    fn new(object: &Object) -> SoftMembers {
+        let root_of = unblended_soft_groups(object);
+        let mut members: BTreeMap<HalfEdgeId, Vec<HalfEdgeId>> = BTreeMap::new();
+        for (&h, &root) in &root_of {
+            members.entry(root).or_default().push(h);
+        }
+        SoftMembers { root_of, members }
+    }
+}
+
+/// The normal at a station point `p` inside a rim chord, seen from `face`:
+/// the face's own analytic normal there, or, on a soft ring whose group
+/// shades across surfaces, the sum over that group's members (the same
+/// members and weights as at the chord's end vertex).
+fn station_normal(
+    object: &Object,
+    soft_sums: &BTreeMap<HalfEdgeId, SoftNormal>,
+    groups: &SoftMembers,
+    face: FaceId,
+    edge: EdgeId,
+    p: Point3,
+) -> Vec3 {
+    let of = |f: FaceId| {
+        let face = &object.faces()[f];
+        face_normal_at(face.surface, face.plane.normal(), p)
+    };
+    let edge = &object.edges()[edge];
+    let h = edge.half_edge;
+    let across = edge.soft && soft_sums.get(&h).is_some_and(|s| s.surfaces.is_some());
+    let Some(members) = groups
+        .root_of
+        .get(&h)
+        .filter(|_| across)
+        .map(|root| &groups.members[root])
+    else {
+        return of(face);
+    };
+    let sum = members
+        .iter()
+        .map(|&member| of(object.loops()[object.half_edges()[member].loop_id].face))
+        .fold(Vec3::new(0.0, 0.0, 0.0), |a, b| a + b);
+    sum.normalized().unwrap_or_else(|_| of(face))
+}
+
+/// A normal for every corner of the soup `export` made.
+fn corner_normals(
+    object: &Object,
+    bands: &[(Band, usize)],
+    soup: &[f64],
+    face_ids: &[FaceId],
+) -> Vec<f64> {
+    let soft_sums = soft_corner_normals(object);
+    let groups = SoftMembers::new(object);
+    let mut shading: BTreeMap<FaceId, FaceNormals> = BTreeMap::new();
+    let mut at = |face: FaceId, p: Point3| {
+        shading
+            .entry(face)
+            .or_insert_with(|| FaceNormals::new(object, face, &soft_sums))
+            .at(p)
+    };
+    let rims: Vec<BTreeMap<[u64; 3], OnRim>> = bands
+        .iter()
+        .map(|(band, _)| rim_points(object, band))
+        .collect();
+    // The points a cap took from its bordering bands.
+    let new_points: BTreeMap<[u64; 3], OnRim> = rims
+        .iter()
+        .flatten()
+        .filter(|(_, on)| !on.vertex)
+        .map(|(&key, &on)| (key, on))
+        .collect();
+    // Which band emitted each of the leading triangles.
+    let band_of: Vec<usize> = bands
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &(_, count))| std::iter::repeat_n(i, count))
+        .collect();
+
+    let mut out = Vec::with_capacity(soup.len());
+    for (t, (tri, &fid)) in soup.chunks(9).zip(face_ids).enumerate() {
+        for c in tri.chunks(3) {
+            let p = Point3::new(c[0], c[1], c[2]);
+            let key = position_key(p);
+            let on = match band_of.get(t) {
+                Some(&band) => rims[band].get(&key).copied(),
+                None => new_points.get(&key).map(|&on| OnRim { face: fid, ..on }),
+            };
+            let n = match on {
+                Some(on) if !on.vertex => {
+                    station_normal(object, &soft_sums, &groups, on.face, on.edge, p)
+                }
+                Some(on) => at(on.face, p),
+                None => at(fid, p),
+            };
+            out.extend([n.x, n.y, n.z]);
+        }
+    }
+    out
 }
 
 // ─────────────────────────────────────────────────────────────── bands

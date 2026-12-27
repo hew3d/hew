@@ -127,7 +127,7 @@
             "failed_index": 1,
             "failed_method": "hew.solid.extrude",
             "detail": {},
-            "explanation": "That distance is too small to build anything. Drag further, or type an exact length."
+            "explanation": "That distance is too small to build anything. Send a larger distance."
           }
         }
       }

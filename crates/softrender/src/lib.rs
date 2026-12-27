@@ -172,7 +172,12 @@ pub struct Rendered {
     pub depth: Vec<f32>,
     /// Per-pixel camera-space surface normal, RGB8, `(n * 0.5 + 0.5) * 255`
     /// per axis with x right, y up, z toward the viewer; background pixels
-    /// are `(128, 128, 255)`, a normal facing the viewer straight on.
+    /// are `(128, 128, 255)`, a normal facing the viewer straight on. A
+    /// triangle seen from behind (judged along the eye's own ray to it) has
+    /// its normals turned around. The normals are interpolated vertex
+    /// normals and are reported as they are: on a softened shape z can be
+    /// well below zero, in parallel projection as well as perspective, and
+    /// under perspective a grazing flat face can report z just below zero.
     pub normals: Vec<u8>,
 }
 
@@ -434,7 +439,7 @@ impl Frame {
 
     /// Cuts the triangles at the section plane (Sutherland-Hodgman, then a
     /// fan); every extra component is interpolated with the position.
-    fn clip_section(&self, tris: Vec<[[f64; 5]; 3]>) -> Vec<[[f64; 5]; 3]> {
+    fn clip_section<const N: usize>(&self, tris: Vec<[[f64; N]; 3]>) -> Vec<[[f64; N]; 3]> {
         if self.section.is_none() {
             return tris;
         }
@@ -448,7 +453,7 @@ impl Frame {
                 out.push(tri);
                 continue;
             }
-            let mut poly: Vec<[f64; 5]> = Vec::with_capacity(4);
+            let mut poly: Vec<[f64; N]> = Vec::with_capacity(4);
             for i in 0..3 {
                 let j = (i + 1) % 3;
                 let (cur_in, next_in) = (d[i] <= 0.0, d[j] <= 0.0);
@@ -524,12 +529,12 @@ impl Frame {
     /// ceiling sheet in a close view — is CUT at the plane, not dropped:
     /// dropping it made whatever lay behind it show through. Parallel
     /// projection has no behind-the-eye, so nothing is clipped there.
-    fn clip_triangle(&self, tri: [[f64; 5]; 3]) -> Vec<[[f64; 5]; 3]> {
+    fn clip_triangle<const N: usize>(&self, tri: [[f64; N]; 3]) -> Vec<[[f64; N]; 3]> {
         if matches!(self.proj, Projection::Parallel { .. }) || tri.iter().all(|v| v[2] >= self.near)
         {
             return vec![tri];
         }
-        let mut poly: Vec<[f64; 5]> = Vec::with_capacity(4);
+        let mut poly: Vec<[f64; N]> = Vec::with_capacity(4);
         for i in 0..3 {
             let (cur, next) = (tri[i], tri[(i + 1) % 3]);
             let (cur_in, next_in) = (cur[2] >= self.near, next[2] >= self.near);
@@ -562,7 +567,7 @@ impl Frame {
 }
 
 /// Where the segment `a → b` crosses `z = near`.
-/// Every extra component (the UV a clipped triangle carries) is
+/// Every extra component (the UV and normal a clipped triangle carries) is
 /// interpolated along with the position.
 fn lerp_to_plane<const N: usize>(a: [f64; N], b: [f64; N], near: f64) -> [f64; N] {
     let t = (near - a[2]) / (b[2] - a[2]);
@@ -680,7 +685,7 @@ pub fn render_section(
         let perspective = matches!(frame.proj, Projection::Perspective { .. });
 
         // A Smooth surface (the only mesh with a cage wire) is made of child
-        // quads that are not flat, each fanned from its first corner.
+        // quads that are not flat.
         let smoothed = !mesh.cage_edge_positions.is_empty();
 
         // Painted backs follow the faces they lie on (tessellate orders the
@@ -702,20 +707,20 @@ pub fn render_section(
                         _ => [0.0, 0.0],
                     }
                 };
-                let with_uv = |i: usize| {
+                // Camera-space position, UV and world normal: whatever the
+                // clips interpolate stays with its corner.
+                let corner = |i: usize| {
                     let uv = uv_of(i);
-                    [cams[i][0], cams[i][1], cams[i][2], uv[0], uv[1]]
+                    let n = world_normals[i];
+                    [
+                        cams[i][0], cams[i][1], cams[i][2], uv[0], uv[1], n.x, n.y, n.z,
+                    ]
                 };
                 let clipped =
-                    frame.clip_section(frame.clip_triangle([with_uv(a), with_uv(b), with_uv(c)]));
+                    frame.clip_section(frame.clip_triangle([corner(a), corner(b), corner(c)]));
                 if clipped.is_empty() {
                     continue; // wholly behind the near plane
                 }
-                // The triangle's own normal, so the triangles of one flat
-                // facet shade alike whatever their corners' vertex normals.
-                // A Smooth surface's quad takes its first corner's normal
-                // instead, which both its triangles share; so does a
-                // triangle too thin to have a normal of its own.
                 let local = |i: usize| {
                     Point3::new(
                         mesh.positions[i * 3] as f64,
@@ -723,73 +728,68 @@ pub fn render_section(
                         mesh.positions[i * 3 + 2] as f64,
                     )
                 };
+                // The triangle's own normal, from its winding: it says which
+                // side the viewer sees. A triangle too thin to have one takes
+                // its first corner's.
                 let own = || {
                     let u = (local(b) - local(a)).normalized().ok()?;
                     let v = (local(c) - local(a)).normalized().ok()?;
                     item.pose.apply_normal(u.cross(v)).normalized().ok()
                 };
-                let nrm = (!smoothed).then(own).flatten().unwrap_or(world_normals[a]);
+                let geom = own().unwrap_or(world_normals[a]);
+                let toward = if perspective {
+                    item.pose.apply_point(local(a)) - camera.eye
+                } else {
+                    view_dir
+                };
                 // A painted back draws one-sided: only where its own winding
-                // faces the viewer. Faces themselves are two-sided.
+                // faces the viewer. Faces themselves are two-sided. A Smooth
+                // surface's quad is judged by its first corner's normal,
+                // which both its triangles share.
                 if group.back {
-                    let toward = if perspective {
-                        item.pose.apply_point(local(a)) - camera.eye
-                    } else {
-                        view_dir
-                    };
-                    if nrm.dot(toward) >= 0.0 {
+                    let facing = if smoothed { world_normals[a] } else { geom };
+                    if facing.dot(toward) >= 0.0 {
                         continue;
                     }
                 }
-                // Two-sided flat shade from the face normal (headlight).
-                let lambert = nrm.dot(view_dir).abs() as f32;
-                let shade = AMBIENT + (1.0 - AMBIENT) * lambert.clamp(0.0, 1.0);
-                let color = [
-                    (mesh.colors[a * 3] * shade * 255.0).clamp(0.0, 255.0) as u8,
-                    (mesh.colors[a * 3 + 1] * shade * 255.0).clamp(0.0, 255.0) as u8,
-                    (mesh.colors[a * 3 + 2] * shade * 255.0).clamp(0.0, 255.0) as u8,
-                    255,
-                ];
-                // Camera-space normal for the normals pass: x right, y up, z
-                // toward the viewer, flipped to face the viewer like the
-                // two-sided shading above.
-                let (mut nx, mut ny, mut nz) = (
-                    frame.view[0][0] * nrm.x + frame.view[0][1] * nrm.y + frame.view[0][2] * nrm.z,
-                    frame.view[1][0] * nrm.x + frame.view[1][1] * nrm.y + frame.view[1][2] * nrm.z,
-                    -(frame.view[2][0] * nrm.x
-                        + frame.view[2][1] * nrm.y
-                        + frame.view[2][2] * nrm.z),
-                );
-                if nz < 0.0 {
-                    (nx, ny, nz) = (-nx, -ny, -nz);
-                }
-                let to_byte = |v: f64| ((v * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-                let normal_rgb = [to_byte(nx), to_byte(ny), to_byte(nz)];
+                let surface = Surface {
+                    color: [
+                        mesh.colors[a * 3],
+                        mesh.colors[a * 3 + 1],
+                        mesh.colors[a * 3 + 2],
+                    ],
+                    view: &frame.view,
+                    view_dir,
+                    // Seen from behind, the whole triangle's normals turn to
+                    // the viewer together.
+                    side: if geom.dot(toward) > 0.0 { -1.0 } else { 1.0 },
+                };
+                // Equal corner normals (a flat face) give one value for the
+                // whole triangle, exact in every pixel.
+                let flat = (world_normals[a] == world_normals[b]
+                    && world_normals[a] == world_normals[c])
+                    .then(|| surface.lit(world_normals[a], true));
                 for piece in &clipped {
                     let (pa, pb, pc) = (
                         frame.screen([piece[0][0], piece[0][1], piece[0][2]]),
                         frame.screen([piece[1][0], piece[1][1], piece[1][2]]),
                         frame.screen([piece[2][0], piece[2][1], piece[2][2]]),
                     );
+                    let shading = Shading {
+                        surface: &surface,
+                        flat,
+                        normals: piece.map(|v| Vec3::new(v[5], v[6], v[7])),
+                        fallback: geom,
+                    };
                     let sampler = texture.map(|image| TextureFill {
                         image,
-                        uv: [
-                            [piece[0][3] as f32, piece[0][4] as f32],
-                            [piece[1][3] as f32, piece[1][4] as f32],
-                            [piece[2][3] as f32, piece[2][4] as f32],
-                        ],
-                        // Material color × headlight shade, 0..=1.
-                        tint: [
-                            mesh.colors[a * 3] * shade,
-                            mesh.colors[a * 3 + 1] * shade,
-                            mesh.colors[a * 3 + 2] * shade,
-                        ],
+                        uv: piece.map(|v| [v[3] as f32, v[4] as f32]),
                     });
                     fill_triangle(
                         pa,
                         pb,
                         pc,
-                        color,
+                        &shading,
                         sampler.as_ref(),
                         id_index,
                         perspective,
@@ -800,7 +800,6 @@ pub fn render_section(
                         &mut ids,
                         &mut surface_depth,
                         &mut normals,
-                        normal_rgb,
                         if group.back { BACK_DEPTH_BIAS } else { 0.0 },
                     );
                 }
@@ -856,8 +855,70 @@ struct TextureFill<'a> {
     image: &'a Image,
     /// UV of the (possibly clipped) triangle's three corners.
     uv: [[f32; 2]; 3],
-    /// Material color times the headlight shade.
+}
+
+/// What one triangle's pixels share: its material color and how a normal
+/// is seen.
+struct Surface<'a> {
+    color: [f32; 3],
+    /// World to camera.
+    view: &'a [[f64; 4]; 3],
+    view_dir: Vec3,
+    /// `-1` when the triangle is seen from behind.
+    side: f64,
+}
+
+/// One pixel's light: the material color times the headlight shade
+/// (0..=1), and the normals pass's bytes.
+#[derive(Clone, Copy)]
+struct Lit {
     tint: [f32; 3],
+    normal: [u8; 3],
+}
+
+impl Surface<'_> {
+    /// Lights a unit world normal. `flat` says the whole triangle has it.
+    fn lit(&self, n: Vec3, flat: bool) -> Lit {
+        // Headlight shade. A flat face is lit from whichever side shows. An
+        // interpolated normal turned from the viewer takes no headlight:
+        // mirroring it back would band the inside of a face.
+        let toward = -self.side * n.dot(self.view_dir);
+        let lambert = if flat { toward.abs() } else { toward.max(0.0) } as f32;
+        let shade = AMBIENT + (1.0 - AMBIENT) * lambert.clamp(0.0, 1.0);
+        // Camera space for the normals pass: x right, y up, z toward the
+        // viewer.
+        let row = |r: usize| {
+            self.side * (self.view[r][0] * n.x + self.view[r][1] * n.y + self.view[r][2] * n.z)
+        };
+        let to_byte = |v: f64| ((v * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+        Lit {
+            tint: self.color.map(|c| c * shade),
+            normal: [to_byte(row(0)), to_byte(row(1)), to_byte(-row(2))],
+        }
+    }
+}
+
+/// The smooth shading of one (possibly clipped) triangle.
+struct Shading<'a> {
+    surface: &'a Surface<'a>,
+    /// Set when every pixel is lit alike.
+    flat: Option<Lit>,
+    /// World normals of the three corners.
+    normals: [Vec3; 3],
+    /// Used where the corner normals cancel out.
+    fallback: Vec3,
+}
+
+impl Shading<'_> {
+    /// The light at a pixel with these corner weights (summing to 1).
+    fn at(&self, w: [f32; 3]) -> Lit {
+        self.flat.unwrap_or_else(|| {
+            let [a, b, c] = self.normals;
+            let n = a * w[0] as f64 + b * w[1] as f64 + c * w[2] as f64;
+            self.surface
+                .lit(n.normalized().unwrap_or(self.fallback), false)
+        })
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -865,7 +926,7 @@ fn fill_triangle(
     a: (f32, f32, f32),
     b: (f32, f32, f32),
     c: (f32, f32, f32),
-    color: [u8; 4],
+    shading: &Shading,
     texture: Option<&TextureFill>,
     id_index: u16,
     perspective: bool,
@@ -876,7 +937,6 @@ fn fill_triangle(
     ids: &mut [u16],
     surface_depth: &mut [f32],
     normals: &mut [u8],
-    normal_rgb: [u8; 3],
     depth_bias: f32,
 ) {
     let min_x = a.0.min(b.0).min(c.0).floor().max(0.0) as i64;
@@ -911,36 +971,29 @@ fn fill_triangle(
             if z - depth_bias * (1.0 + z.abs()) < depth[idx] {
                 depth[idx] = z;
                 ids[idx] = id_index;
-                match texture {
-                    None => rgba[idx * 4..idx * 4 + 4].copy_from_slice(&color),
+                // Corner values are affine in 1/z under perspective: weight
+                // each corner by w/z, then renormalize.
+                let k = if perspective {
+                    let (k0, k1, k2) = (w0 / a.2, w1 / b.2, w2 / c.2);
+                    let inv = 1.0 / (k0 + k1 + k2);
+                    [k0 * inv, k1 * inv, k2 * inv]
+                } else {
+                    [w0, w1, w2]
+                };
+                let lit = shading.at(k);
+                let base = match texture {
+                    None => [1.0; 3],
                     Some(t) => {
-                        // UV is affine in 1/z under perspective: weight each
-                        // corner by w/z, then renormalize.
-                        let (u, v) = if perspective {
-                            let (k0, k1, k2) = (w0 / a.2, w1 / b.2, w2 / c.2);
-                            let inv = 1.0 / (k0 + k1 + k2);
-                            (
-                                (k0 * t.uv[0][0] + k1 * t.uv[1][0] + k2 * t.uv[2][0]) * inv,
-                                (k0 * t.uv[0][1] + k1 * t.uv[1][1] + k2 * t.uv[2][1]) * inv,
-                            )
-                        } else {
-                            (
-                                w0 * t.uv[0][0] + w1 * t.uv[1][0] + w2 * t.uv[2][0],
-                                w0 * t.uv[0][1] + w1 * t.uv[1][1] + w2 * t.uv[2][1],
-                            )
-                        };
+                        let u = k[0] * t.uv[0][0] + k[1] * t.uv[1][0] + k[2] * t.uv[2][0];
+                        let v = k[0] * t.uv[0][1] + k[1] * t.uv[1][1] + k[2] * t.uv[2][1];
                         let texel = t.image.sample(u, v);
-                        let px = [
-                            (texel[0] * t.tint[0] * 255.0).clamp(0.0, 255.0) as u8,
-                            (texel[1] * t.tint[1] * 255.0).clamp(0.0, 255.0) as u8,
-                            (texel[2] * t.tint[2] * 255.0).clamp(0.0, 255.0) as u8,
-                            255,
-                        ];
-                        rgba[idx * 4..idx * 4 + 4].copy_from_slice(&px);
+                        [texel[0], texel[1], texel[2]]
                     }
-                }
+                };
+                let px = [0, 1, 2].map(|i| (base[i] * lit.tint[i] * 255.0).clamp(0.0, 255.0) as u8);
+                rgba[idx * 4..idx * 4 + 4].copy_from_slice(&[px[0], px[1], px[2], 255]);
                 surface_depth[idx] = z;
-                normals[idx * 3..idx * 3 + 3].copy_from_slice(&normal_rgb);
+                normals[idx * 3..idx * 3 + 3].copy_from_slice(&lit.normal);
             }
         }
     }

@@ -300,7 +300,7 @@ pub enum ExtrudeError {
 /// ([`Object::from_follow_me`]) and the document-level path resolution that
 /// feeds it ([`Document::follow_me`](crate::Document::follow_me)). Every
 /// variant leaves the document untouched (the follow-me design §5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FollowMeError {
     /// No path edges were given, or the path has no usable segments (fewer
     /// than 2 points open / 3 points closed).
@@ -373,7 +373,11 @@ pub enum FollowMeError {
     /// An asymmetric silhouette would silently drop the geometry drawn on the
     /// discarded side; a multi-lobe crossing would sever into disjoint shells.
     /// Refused rather than split — revolve a one-sided profile instead.
-    ProfileCrossesAxis,
+    ProfileCrossesAxis {
+        /// The profile points farthest from the axis, one on each side of
+        /// it. `None` where the failure is in splitting a circle.
+        points: Option<[Point3; 2]>,
+    },
     /// A partial sweep (a stop length) was asked of a pole-closing lathe —
     /// a profile touching its revolution axis. The poles exist only in the
     /// closed revolution; cutting it open would leave an uncloseable rim
@@ -393,6 +397,8 @@ pub enum FollowMeError {
     /// loop cannot close its seam (true-curves.md §5.2).
     TwistNeedsOpenPath,
 }
+
+impl Eq for FollowMeError {}
 
 /// Twist and end scale for Follow Me (true-curves.md §5.2, decision I-18).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -918,7 +924,7 @@ impl std::fmt::Display for FollowMeError {
                 "a corner profile inside the loop reaches half a side it runs along; \
                  the sweep would fold into itself"
             }
-            FollowMeError::ProfileCrossesAxis => {
+            FollowMeError::ProfileCrossesAxis { .. } => {
                 "profile crosses the lathe axis and cannot be revolved into one solid; \
                  revolve a one-sided profile instead"
             }
@@ -2129,7 +2135,7 @@ impl Object {
                 else {
                     return Err(FollowMeError::ProfileNotPerpendicular);
                 };
-                ladder(&oriented)
+                ladder(&oriented).map_err(|e| name_drawn_points(e, &oriented, profile))
             }
             // A whole closed sweep does not depend on where its seam sits.
             // A profile on a tangent joint whose ring straddles the joint
@@ -10654,6 +10660,24 @@ fn orient_profile_to_path(
     rebuild_profile(profile, target, move |p| rotate(p) + shift)
 }
 
+/// Restates the points a refusal names on a `moved` copy of a profile as the
+/// matching points of the profile as `drawn`. [`rebuild_profile`] keeps the
+/// vertex order, so the two correspond by index.
+fn name_drawn_points(error: FollowMeError, moved: &Profile, drawn: &Profile) -> FollowMeError {
+    match error {
+        FollowMeError::ProfileCrossesAxis { points } => {
+            let drawn_at = |p: Point3| {
+                let i = moved.outer().iter().position(|&q| q == p)?;
+                drawn.outer().get(i).copied()
+            };
+            FollowMeError::ProfileCrossesAxis {
+                points: points.and_then(|[a, b]| Some([drawn_at(a)?, drawn_at(b)?])),
+            }
+        }
+        other => other,
+    }
+}
+
 /// The profile carried along the straight of a tangent joint it sits on,
 /// to that straight's midpoint: a translation along the profile normal,
 /// since the straight is square to the profile plane. A tangent joint here
@@ -10869,7 +10893,10 @@ fn split_profile_for_pole(
     // never split (a dropped lobe / disjoint shells are worse than a clean
     // refusal, rule 4).
     if !profile.holes().is_empty() || !outer_is_axis_centered_circle(profile, axis) {
-        return Err(FollowMeError::ProfileCrossesAxis);
+        let farthest = |value: f64| outer.iter().copied().find(|&p| radial_of(p) == value);
+        return Err(FollowMeError::ProfileCrossesAxis {
+            points: farthest(min_r).zip(farthest(max_r)).map(|(a, b)| [a, b]),
+        });
     }
     // Sutherland–Hodgman clip to the +radial half-plane, inserting the two
     // axis crossings as poles. A circle centered on the axis is symmetric, so
@@ -10897,7 +10924,7 @@ fn split_profile_for_pole(
         half.pop();
     }
     if half.len() < 3 {
-        return Err(FollowMeError::ProfileCrossesAxis);
+        return Err(FollowMeError::ProfileCrossesAxis { points: None });
     }
     // Orient CCW about the plane normal, then validate as a fresh profile; a
     // degenerate clip is refused typed, never a silently repaired region.
@@ -10909,8 +10936,8 @@ fn split_profile_for_pole(
     if twice_area.dot(n) < 0.0 {
         half.reverse();
     }
-    let mut split =
-        Profile::new(plane, half, vec![]).map_err(|_| FollowMeError::ProfileCrossesAxis)?;
+    let mut split = Profile::new(plane, half, vec![])
+        .map_err(|_| FollowMeError::ProfileCrossesAxis { points: None })?;
     // Carry the parent circle's identity onto the half-profile (design
     // §7c): the split's gate guarantees the outer ring IS one attributed
     // axis-centered circle, so every surviving edge — including the two

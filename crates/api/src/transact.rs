@@ -588,7 +588,32 @@ fn substitute_refs(
                 {
                     let (label, pointer) = reference.split_once('#').expect("checked statically");
                     let index = result_of[label]; // label existence checked statically
-                    return results[index].pointer(pointer).cloned().ok_or_else(|| {
+                    let result = &results[index];
+                    return result.pointer(pointer).cloned().ok_or_else(|| {
+                        // A draw that made several regions has no single
+                        // `region_id`; say how many it made and where the ids are.
+                        if pointer == "/region_id"
+                            && let Some(ids) = result
+                                .get("region_ids")
+                                .and_then(serde_json::Value::as_array)
+                        {
+                            let n = ids.len();
+                            let text = if n == 0 {
+                                format!(
+                                    "'{reference}' does not resolve: the command labeled '{label}' made 0 regions, so region_ids is empty: it closed no loop that was not already there. Only a command that closes a new loop makes a region to reference."
+                                )
+                            } else {
+                                let noun = if n == 1 { "region" } else { "regions" };
+                                format!(
+                                    "'{reference}' does not resolve: the command labeled '{label}' made {n} {noun}, listed in region_ids. Reference one of those ids instead, for example '{label}#/region_ids/0'."
+                                )
+                            };
+                            return Refusal::api("ref_resolution_failed", &text)
+                            .with_detail(serde_json::json!({
+                                "reference": reference,
+                                "region_count": n,
+                            }));
+                        }
                         Refusal::api(
                             "ref_resolution_failed",
                             &format!(

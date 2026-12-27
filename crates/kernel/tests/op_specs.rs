@@ -712,7 +712,10 @@ fn follow_me_asymmetric_axis_crossing_refuses_typed() {
     .unwrap();
     let (path, curves) = attributed_ground_circle(1.0, 24, 0.0);
     let err = Object::from_follow_me(&profile, &path, true, &curves).unwrap_err();
-    assert_eq!(err, kernel::FollowMeError::ProfileCrossesAxis);
+    assert!(matches!(
+        err,
+        kernel::FollowMeError::ProfileCrossesAxis { .. }
+    ));
 }
 
 /// A profile that crosses the axis MORE than once (a dominant lobe plus a
@@ -740,7 +743,10 @@ fn follow_me_multi_lobe_axis_crossing_refuses_and_never_disconnects() {
     .unwrap();
     let (path, curves) = attributed_ground_circle(1.0, 24, 0.0);
     let err = Object::from_follow_me(&profile, &path, true, &curves).unwrap_err();
-    assert_eq!(err, kernel::FollowMeError::ProfileCrossesAxis);
+    assert!(matches!(
+        err,
+        kernel::FollowMeError::ProfileCrossesAxis { .. }
+    ));
 }
 
 /// The faithful-split gate must NOT trust the circle ATTRIBUTION: the public
@@ -790,7 +796,10 @@ fn follow_me_mislabeled_circle_crossing_refuses_typed() {
 
     let (path, curves) = attributed_ground_circle(1.0, n, 0.0);
     let err = Object::from_follow_me(&profile, &path, true, &curves).unwrap_err();
-    assert_eq!(err, kernel::FollowMeError::ProfileCrossesAxis);
+    assert!(matches!(
+        err,
+        kernel::FollowMeError::ProfileCrossesAxis { .. }
+    ));
 }
 
 /// The lathe that was structurally impossible under chord perpendicularity:

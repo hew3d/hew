@@ -76,11 +76,11 @@ use serde_json::Value;
 /// This namespace's slice of the handler table.
 pub(crate) fn handler(name: &str) -> Option<Handler> {
     Some(match name {
-        "hew.sketch.draw_line" => draw_line,
-        "hew.sketch.draw_rect" => draw_rect,
-        "hew.sketch.draw_circle" => draw_circle,
-        "hew.sketch.draw_arc" => draw_arc,
-        "hew.sketch.draw_polygon" => draw_polygon,
+        "hew.sketch.draw_line" => |ctx, p| with_point_detail(ctx, p, draw_line),
+        "hew.sketch.draw_rect" => |ctx, p| with_point_detail(ctx, p, draw_rect),
+        "hew.sketch.draw_circle" => |ctx, p| with_point_detail(ctx, p, draw_circle),
+        "hew.sketch.draw_arc" => |ctx, p| with_point_detail(ctx, p, draw_arc),
+        "hew.sketch.draw_polygon" => |ctx, p| with_point_detail(ctx, p, draw_polygon),
         "hew.sketch.offset" => offset,
         _ => return None,
     })
@@ -104,6 +104,67 @@ fn unknown_entity(id: &str) -> CmdError {
 
 fn sketch_err(e: kernel::SketchError) -> CmdError {
     CmdError::from(kernel::DocumentError::Sketch(e))
+}
+
+/// Runs a draw command and adds `{param, index, distance}` to its plane
+/// refusal (`point_off_plane`, `point_not_on_face`): which of the command's
+/// points is off the plane, and how far. The distance is tested only after
+/// the kernel has refused, so it never decides what is accepted. The kernel's
+/// own index counts within one segment or one run, which names no parameter.
+fn with_point_detail(ctx: &mut Ctx, params: &Value, draw: Handler) -> Result<Value, CmdError> {
+    // Resolved before the draw: a `bbox` point on the sketch being drawn on
+    // moves once the segments ahead of the refused one are in it.
+    let drawn = drawn_points(ctx, params);
+    let mut result = draw(ctx, params);
+    if let Err(CmdError::Refusal(r)) = &mut result
+        && matches!(r.name.as_str(), "point_off_plane" | "point_not_on_face")
+        && let Some(detail) = drawn.and_then(|(plane, points)| off_plane_point(plane, &points))
+    {
+        r.detail = detail;
+    }
+    result
+}
+
+/// A point of a draw command: the parameter that holds it, its index when
+/// that parameter is a list, and where it resolved to.
+type DrawnPoint = (&'static str, Option<usize>, Point3);
+
+/// A draw command's target plane and points. `None` when the target does not
+/// resolve, which the command itself then reports.
+fn drawn_points(ctx: &Ctx, params: &Value) -> Option<(Plane, Vec<DrawnPoint>)> {
+    let plane = match locate::resolve_plane(ctx, params.get("plane")?).ok()? {
+        PlaneTarget::NewPlane(plane) => plane,
+        PlaneTarget::Sketch(id) => ctx.doc.sketch(id)?.plane(),
+        PlaneTarget::Face(face) => draft::face_plane(ctx, face).ok()?,
+    };
+    let listed = params.get("points").and_then(Value::as_array);
+    let listed = listed
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, v)| ("points", Some(i), v));
+    let single = ["corner_a", "corner_b", "center"]
+        .into_iter()
+        .filter_map(|name| params.get(name).map(|v| (name, None, v)));
+    let points = listed
+        .chain(single)
+        .filter_map(|(param, index, v)| Some((param, index, locate::resolve_point(ctx, v).ok()?)))
+        .collect();
+    Some((plane, points))
+}
+
+/// The first of `points` that is off `plane`, as refusal detail.
+fn off_plane_point(plane: Plane, points: &[DrawnPoint]) -> Option<Value> {
+    points.iter().find_map(|&(param, index, p)| {
+        let distance = plane.signed_distance(p).abs();
+        (distance > kernel::tol::PLANE_DIST).then(|| {
+            let mut detail = serde_json::json!({ "param": param, "distance": distance });
+            if let Some(i) = index {
+                detail["index"] = i.into();
+            }
+            detail
+        })
+    })
 }
 
 /// How far (meters) a drawn point may miss an open end of the same sketch

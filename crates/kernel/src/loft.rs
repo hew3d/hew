@@ -8,7 +8,9 @@
 use crate::math::{Plane, Point3, Vec3};
 use crate::shape_error::ShapeError;
 use crate::sketch::CurveGeom;
-use crate::station::{ColumnFade, Fade, Side, SkinSpec, area_centroid, build_skin, rotate_about};
+use crate::station::{
+    ColumnFade, Fade, Side, SkinFault, SkinSpec, area_centroid, build_skin_located, rotate_about,
+};
 use crate::tol;
 use crate::topo::{Object, SurfaceRef};
 use crate::trig;
@@ -18,6 +20,64 @@ use crate::trig;
 /// length tolerance: it identifies the same fraction reached in two
 /// profiles.
 pub const LOFT_PARAM_MERGE: f64 = 1e-12;
+
+/// What made a loft refuse, noted where it failed, for a refusal's detail.
+/// A profile index counts along [`LoftSpec::profiles`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LoftCause {
+    /// The apex lies on the plane of this profile, the last.
+    ApexOnProfilePlane(usize),
+    /// The arcs of this profile do not decide which way they turn.
+    ArcDirectionAmbiguous(usize),
+    /// This profile and the next lie on one plane.
+    CoplanarProfiles(usize),
+    /// This profile and the next share a side.
+    ProfilesShareEdge(usize),
+    /// Both rails touch one column.
+    RailsShareColumn,
+    /// The rails pass through one point between profiles.
+    RailsMeet,
+    /// A station between profiles shrinks to a point.
+    ColumnsCollapse,
+    /// The loft passes through itself near this point.
+    Crossing(Point3),
+}
+
+/// A loft refusal and, where one is known, its cause.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoftFailure {
+    /// The refusal.
+    pub error: ShapeError,
+    /// What caused it.
+    pub cause: Option<LoftCause>,
+}
+
+impl From<ShapeError> for LoftFailure {
+    fn from(error: ShapeError) -> Self {
+        LoftFailure { error, cause: None }
+    }
+}
+
+/// Why [`arc_sweeps`] refused, before the profile is known.
+#[derive(Debug, Clone, Copy)]
+enum SweepError {
+    /// The arcs or the points given on them are invalid.
+    Invalid,
+    /// The profile does not decide which way an arc turns.
+    Ambiguous,
+}
+
+impl SweepError {
+    fn on_profile(self, profile: usize) -> LoftFailure {
+        LoftFailure {
+            error: ShapeError::ShapeDegenerate,
+            cause: match self {
+                SweepError::Invalid => None,
+                SweepError::Ambiguous => Some(LoftCause::ArcDirectionAmbiguous(profile)),
+            },
+        }
+    }
+}
 
 /// Most samples a loft ring may carry.
 const LOFT_MAX_SAMPLES: usize = 4096;
@@ -577,9 +637,9 @@ fn arc_sweeps(
     curves: &[Option<CurveGeom>],
     through: &[Option<Point3>],
     normal: Vec3,
-) -> Result<Vec<Option<f64>>, ShapeError> {
+) -> Result<Vec<Option<f64>>, SweepError> {
     use std::f64::consts::{PI, TAU};
-    let bad = ShapeError::ShapeDegenerate;
+    let bad = SweepError::Invalid;
     let n = points.len();
     // Each attributed edge's counterclockwise angle about its center.
     let mut ccw: Vec<Option<f64>> = Vec::with_capacity(n);
@@ -620,7 +680,7 @@ fn arc_sweeps(
     }
     // The direction a set of edges' given points ask (`None`: none given),
     // refusing two that disagree.
-    let asked = |edges: &[usize]| -> Result<Option<bool>, ShapeError> {
+    let asked = |edges: &[usize]| -> Result<Option<bool>, SweepError> {
         let mut dir = None;
         for &e in edges {
             if let Some(d) = given[e] {
@@ -677,7 +737,7 @@ fn arc_sweeps(
         } else if total > TAU * (edges - 1.0) {
             false
         } else {
-            return Err(bad);
+            return Err(SweepError::Ambiguous);
         };
         for (&e, &a) in run.iter().zip(&angles) {
             out[e] = Some(if counterclockwise { a } else { a - TAU });
@@ -699,7 +759,7 @@ fn arc_sweeps(
             (Some(_), None) => None,
         }
     };
-    let vote = |out: &[Option<f64>], e: usize| -> Result<Option<bool>, ShapeError> {
+    let vote = |out: &[Option<f64>], e: usize| -> Result<Option<bool>, SweepError> {
         let g = curves[e].expect("attributed");
         let (a, b) = (points[e], points[(e + 1) % n]);
         let tangent_at = |p: Point3| normal.cross(p - g.center).normalized().ok();
@@ -717,7 +777,7 @@ fn arc_sweeps(
             [] => Ok(None),
             [v] => Ok(Some(*v)),
             [x, y] if x == y => Ok(Some(*x)),
-            _ => Err(bad),
+            _ => Err(SweepError::Ambiguous),
         }
     };
     let mut undecided = lone;
@@ -755,7 +815,7 @@ fn arc_sweeps(
 /// `n0` (a loop's chord-polygon normal), or its opposite where the loop's
 /// arcs, run as they are drawn, wind it the other way: each arc edge's
 /// middle (by its decided sweep about `n0`) joins the polygon.
-fn arc_aware_normal(p: &LoftProfile, n0: Vec3) -> Result<Vec3, ShapeError> {
+fn arc_aware_normal(p: &LoftProfile, n0: Vec3) -> Result<Vec3, SweepError> {
     let n = p.points.len();
     let curves = if p.curves.is_empty() {
         vec![None; n]
@@ -778,7 +838,7 @@ fn arc_aware_normal(p: &LoftProfile, n0: Vec3) -> Result<Vec3, ShapeError> {
             ring.push(rotate_about(p.points[e], g.center, n0, sw / 2.0));
         }
     }
-    let area = Plane::from_polygon(&ring).map_err(|_| ShapeError::ShapeDegenerate)?;
+    let area = Plane::from_polygon(&ring).map_err(|_| SweepError::Invalid)?;
     Ok(if area.normal().dot(n0) < 0.0 { -n0 } else { n0 })
 }
 
@@ -810,8 +870,8 @@ struct Start {
     ahead: f64,
 }
 
-fn prepare(spec: &LoftSpec) -> Result<Vec<Prepared>, ShapeError> {
-    let bad = ShapeError::ShapeDegenerate;
+fn prepare(spec: &LoftSpec) -> Result<Vec<Prepared>, LoftFailure> {
+    let bad = LoftFailure::from(ShapeError::ShapeDegenerate);
     // Planes and centroids.
     let mut planes = Vec::with_capacity(spec.profiles.len());
     for p in &spec.profiles {
@@ -827,7 +887,10 @@ fn prepare(spec: &LoftSpec) -> Result<Vec<Prepared>, ShapeError> {
     if let Some(apex) = spec.apex {
         let last = planes.last().expect("one profile at least");
         if last.signed_distance(apex).abs() <= tol::PLANE_DIST {
-            return Err(bad);
+            return Err(LoftFailure {
+                cause: Some(LoftCause::ApexOnProfilePlane(planes.len() - 1)),
+                ..bad
+            });
         }
     }
     // Each loop's winding with its arcs as they run (a chord's middle
@@ -837,7 +900,8 @@ fn prepare(spec: &LoftSpec) -> Result<Vec<Prepared>, ShapeError> {
         .profiles
         .iter()
         .zip(&planes)
-        .map(|(p, pl)| arc_aware_normal(p, pl.normal()))
+        .enumerate()
+        .map(|(i, (p, pl))| arc_aware_normal(p, pl.normal()).map_err(|e| e.on_profile(i)))
         .collect::<Result<_, _>>()?;
     let centroids: Vec<Point3> = spec
         .profiles
@@ -889,7 +953,7 @@ fn prepare(spec: &LoftSpec) -> Result<Vec<Prepared>, ShapeError> {
             normal = -normal;
             zero = n - 1;
         }
-        let sweeps = arc_sweeps(&points, &curves, &given, normal)?;
+        let sweeps = arc_sweeps(&points, &curves, &given, normal).map_err(|e| e.on_profile(i))?;
         let corners = (0..n)
             .filter(|&v| corner_at(&points, &curves, &smooth, &sweeps, normal, v))
             .collect();
@@ -1074,7 +1138,7 @@ fn prepare(spec: &LoftSpec) -> Result<Vec<Prepared>, ShapeError> {
         smooth.rotate_left(start);
         given.rotate_left(start);
         let normal = o.normal;
-        let sweeps = arc_sweeps(&points, &curves, &given, normal)?;
+        let sweeps = arc_sweeps(&points, &curves, &given, normal).map_err(|e| e.on_profile(r))?;
         // Lengths along the boundary: an arc edge by its arc (so a circle
         // is parameterized by angle, as it is sampled), a straight edge by
         // its chord.
@@ -1195,11 +1259,39 @@ fn align_coaxial(prepared: &mut [Prepared]) -> Option<(Point3, Vec3)> {
     Some((gs[0].center, n0))
 }
 
+/// Whether a straight side of `a` and one of `b` run along each other for
+/// some length, on the line of one of `segments`.
+fn sides_overlap(a: &Prepared, b: &Prepared, segments: [(Point3, Point3); 2]) -> bool {
+    let straight = |p: &Prepared| -> Vec<(Point3, Point3)> {
+        (0..p.n())
+            .filter(|&e| p.curves[e].is_none())
+            .map(|e| (p.points[e], p.points[(e + 1) % p.n()]))
+            .collect()
+    };
+    let others = straight(b);
+    straight(a).into_iter().any(|(from, to)| {
+        let Ok(dir) = (to - from).normalized() else {
+            return false;
+        };
+        let on = |p: Point3| {
+            let d = p - from;
+            (d - dir * d.dot(dir)).length() <= tol::PLANE_DIST
+        };
+        let at = |p: Point3| (p - from).dot(dir);
+        segments.iter().any(|&(p, q)| on(p) && on(q))
+            && others.iter().any(|&(p, q)| {
+                on(p)
+                    && on(q)
+                    && at(p).max(at(q)).min(at(to)) - at(p).min(at(q)).max(0.0) > tol::POINT_MERGE
+            })
+    })
+}
+
 /// The profiles prepared and, for coaxial circles, turned onto one another
 /// (`align_coaxial`), with the axis.
 type PreparedLoft = (Vec<Prepared>, Option<(Point3, Vec3)>);
 
-fn prepare_aligned(spec: &LoftSpec) -> Result<PreparedLoft, ShapeError> {
+fn prepare_aligned(spec: &LoftSpec) -> Result<PreparedLoft, LoftFailure> {
     let mut prepared = prepare(spec)?;
     let coaxial = align_coaxial(&mut prepared);
     Ok((prepared, coaxial))
@@ -1245,7 +1337,7 @@ fn same_param(a: f64, b: f64) -> bool {
 /// that no choice of starts brings onto one column, is left to
 /// `from_loft`'s column check, which refuses `RailMissesProfile`. Without rails, or where the rail
 /// already runs on one column, the starts are those asked for.
-fn prepare_with_rails(spec: &LoftSpec) -> Result<PreparedLoft, ShapeError> {
+fn prepare_with_rails(spec: &LoftSpec) -> Result<PreparedLoft, LoftFailure> {
     let first = prepare_aligned(spec)?;
     let Some(rail) = spec.rails.first().filter(|r| r.len() >= 2) else {
         return Ok(first);
@@ -1271,7 +1363,7 @@ fn prepare_with_rails(spec: &LoftSpec) -> Result<PreparedLoft, ShapeError> {
     // `c` moves every parameter back by `c`'s: the rail's vertex lands on
     // `target` only from a candidate at its parameter less `target`. A
     // whole circle the prediction misses is turned by `settle`.
-    let place = |s: &mut LoftSpec, r: usize, target: f64| -> Result<(), ShapeError> {
+    let place = |s: &mut LoftSpec, r: usize, target: f64| -> Result<(), LoftFailure> {
         let p = &first.0[r];
         let mut at: Vec<([u64; 3], f64)> = p
             .points
@@ -1322,7 +1414,7 @@ fn prepare_with_rails(spec: &LoftSpec) -> Result<PreparedLoft, ShapeError> {
             }
             turn_params(p, (target - t).rem_euclid(1.0));
         }
-        Ok::<_, ShapeError>(Some((prepared, coaxial)))
+        Ok::<_, LoftFailure>(Some((prepared, coaxial)))
     };
     // The first profile keeps its start; the others come round to it.
     let mut s = spec.clone();
@@ -1359,7 +1451,11 @@ pub fn start_points(spec: &LoftSpec) -> Result<Vec<Vec<Point3>>, ShapeError> {
     if spec.profiles.len() + usize::from(spec.apex.is_some()) < 2 {
         return Err(ShapeError::LoftNeedsTwoProfiles);
     }
-    Ok(prepare(spec)?.into_iter().map(|p| p.candidates).collect())
+    Ok(prepare(spec)
+        .map_err(|f| f.error)?
+        .into_iter()
+        .map(|p| p.candidates)
+        .collect())
 }
 
 impl Object {
@@ -1375,20 +1471,28 @@ impl Object {
     /// (a profile under three points, non-planar, self-crossing, or an apex
     /// on the last profile's plane), [`ShapeError::SelfIntersecting`].
     pub fn from_loft(spec: &LoftSpec) -> Result<Object, ShapeError> {
-        let bad = ShapeError::ShapeDegenerate;
+        Object::from_loft_explained(spec).map_err(|f| f.error)
+    }
+
+    /// [`Object::from_loft`], saying also what caused a refusal.
+    ///
+    /// # Errors
+    /// [`Object::from_loft`]'s, in a [`LoftFailure`].
+    pub fn from_loft_explained(spec: &LoftSpec) -> Result<Object, LoftFailure> {
+        let bad = LoftFailure::from(ShapeError::ShapeDegenerate);
         let rows = spec.profiles.len() + usize::from(spec.apex.is_some());
         if spec.profiles.is_empty() || rows < 2 {
-            return Err(ShapeError::LoftNeedsTwoProfiles);
+            return Err(ShapeError::LoftNeedsTwoProfiles.into());
         }
         if spec.rails.len() > 2 {
-            return Err(ShapeError::LoftTooManyRails);
+            return Err(ShapeError::LoftTooManyRails.into());
         }
         if spec.stations == Some(0)
             || spec.stations.is_some_and(|n| {
                 (n as usize).saturating_mul(rows - 1) > crate::deform::MAX_STATIONS
             })
         {
-            return Err(ShapeError::AmountOutOfRange);
+            return Err(ShapeError::AmountOutOfRange.into());
         }
 
         let (prepared, coaxial) = prepare_with_rails(spec)?;
@@ -1404,7 +1508,7 @@ impl Object {
             }
         }
         if u.len() > LOFT_MAX_SAMPLES {
-            return Err(ShapeError::AmountOutOfRange);
+            return Err(ShapeError::AmountOutOfRange.into());
         }
         let m = u.len();
         let rings: Vec<Vec<Point3>> = prepared
@@ -1463,7 +1567,7 @@ impl Object {
         let mut rail_cols: Vec<(usize, Vec<f64>)> = Vec::new();
         for rail in &spec.rails {
             if rail.len() < 2 {
-                return Err(ShapeError::RailMissesProfile);
+                return Err(ShapeError::RailMissesProfile.into());
             }
             let mut col = None;
             let mut at = Vec::with_capacity(rows);
@@ -1476,10 +1580,10 @@ impl Object {
                     .filter(|(_, (d, _))| *d <= tol::LOFT_RAIL_TOUCH)
                     .min_by(|a, b| a.1.0.total_cmp(&b.1.0));
                 let Some((c, (_, s))) = hit else {
-                    return Err(ShapeError::RailMissesProfile);
+                    return Err(ShapeError::RailMissesProfile.into());
                 };
                 if col.is_some_and(|cc| cc != c) {
-                    return Err(ShapeError::RailMissesProfile);
+                    return Err(ShapeError::RailMissesProfile.into());
                 }
                 col = Some(c);
                 at.push(s);
@@ -1487,7 +1591,7 @@ impl Object {
             if let Some(apex) = spec.apex {
                 let (d, s) = nearest_on_polyline(rail, apex);
                 if d > tol::LOFT_RAIL_TOUCH {
-                    return Err(ShapeError::RailMissesProfile);
+                    return Err(ShapeError::RailMissesProfile.into());
                 }
                 at.push(s);
             }
@@ -1503,7 +1607,7 @@ impl Object {
                 8
             }) as usize;
         if m.saturating_mul((rows - 1).saturating_mul(per)) > crate::deform::MAX_SKIN_QUADS {
-            return Err(ShapeError::AmountOutOfRange);
+            return Err(ShapeError::AmountOutOfRange.into());
         }
         let row_point = |r: usize, j: usize| -> Point3 {
             if r < k {
@@ -1574,12 +1678,24 @@ impl Object {
                             target(&rail_cols[0], &spec.rails[0]),
                             target(&rail_cols[1], &spec.rails[1]),
                         );
-                        let normal = Plane::from_polygon(ring).map_err(|_| bad)?.normal();
+                        // Why two rails cannot place this station.
+                        let blame = |rails_meet: bool| LoftFailure {
+                            cause: if c1 == c2 {
+                                Some(LoftCause::RailsShareColumn)
+                            } else {
+                                rails_meet.then_some(LoftCause::RailsMeet)
+                            },
+                            ..bad
+                        };
+                        let meet = (x2 - x1).length() <= tol::POINT_MERGE;
+                        // A twist can shrink the ring to a point before the
+                        // rails move it, leaving it no plane.
+                        let normal = Plane::from_polygon(ring).map_err(|_| blame(meet))?.normal();
                         let flat = |v: Vec3| v - normal * v.dot(normal);
                         let (a, b) = (flat(ring[c2] - ring[c1]), flat(x2 - x1));
                         let (la, lb) = (a.length(), b.length());
                         if la <= tol::POINT_MERGE || lb <= tol::POINT_MERGE {
-                            return Err(bad);
+                            return Err(blame(meet));
                         }
                         let scale = lb / la;
                         let angle = trig::atan2(a.cross(b).dot(normal), a.dot(b));
@@ -1639,13 +1755,20 @@ impl Object {
             }
         }
 
+        // A station between profiles whose points all coincide.
+        let collapsed = station_rings.iter().enumerate().any(|(s, ring)| {
+            s % per != 0
+                && ring
+                    .iter()
+                    .all(|&p| (p - ring[0]).length() <= tol::POINT_MERGE)
+        });
         let mut stations: Vec<Vec<Vec<Point3>>> =
             station_rings.into_iter().map(|r| vec![r]).collect();
         if let Some(apex) = spec.apex {
             *stations.last_mut().expect("rows ≥ 2") = vec![vec![apex]];
         }
         let n_stations = stations.len();
-        let mut obj = build_skin(&SkinSpec {
+        let mut obj = build_skin_located(&SkinSpec {
             stations,
             column_smooth: vec![hard.iter().map(|&h| !h).collect()],
             station_smooth: vec![true; n_stations],
@@ -1694,6 +1817,41 @@ impl Object {
                     })
                     .collect(),
             }),
+        })
+        .map_err(|(error, fault)| {
+            // What the failed band says about its two profiles. The band to
+            // an apex belongs to one profile only and names none.
+            let flat_band = |band: usize, j: usize| {
+                let r = band / per;
+                if r + 1 >= k {
+                    return None;
+                }
+                let n = prepared[r].normal;
+                let on_plane = rings[r + 1]
+                    .iter()
+                    .all(|&p| (p - rings[r][0]).dot(n).abs() <= tol::PLANE_DIST);
+                if on_plane {
+                    return Some(LoftCause::CoplanarProfiles(r));
+                }
+                let k1 = (j + 1) % m;
+                let same = |c: usize| (rings[r][c] - rings[r + 1][c]).length() <= tol::POINT_MERGE;
+                // Columns slide along a shared side where the two outlines
+                // differ, so the sides themselves are compared, on the line
+                // the failed band lies along.
+                let segments = [r, r + 1].map(|i| (rings[i][j], rings[i][k1]));
+                (same(j) && same(k1) || sides_overlap(&prepared[r], &prepared[r + 1], segments))
+                    .then_some(LoftCause::ProfilesShareEdge(r))
+            };
+            let cause = match fault {
+                Some(SkinFault::Crossing { near }) => Some(LoftCause::Crossing(near)),
+                Some(SkinFault::FlatBand { band, column }) => flat_band(band, column),
+                None => None,
+            }
+            .or_else(|| {
+                (error == ShapeError::ShapeDegenerate && collapsed)
+                    .then_some(LoftCause::ColumnsCollapse)
+            });
+            LoftFailure { error, cause }
         })?;
         // A cap that is a whole circle keeps it on its rim edges (each a
         // chord of that circle), as an extrusion's cap does: the rim's
