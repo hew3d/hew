@@ -5,8 +5,8 @@
 //!
 //! It only ever moves opaque ciphertext: the desktop encrypts before
 //! uploading, the decryption key rides the QR's URL fragment and never
-//! reaches any server, and a drop is forgotten the moment it is read once
-//! (or after its TTL). It deliberately serves no static files — nginx (or
+//! reaches any server, and a drop is forgotten once the phone confirms it has
+//! it, or after its TTL (a `GET` without `keep=1` consumes it as it reads). It deliberately serves no static files — nginx (or
 //! whatever fronts the web app) stays the canonical front and proxies
 //! `/relay/` here (`shells/web/deploy/hew.d/relay.conf`); see
 //! docs/SELF_HOSTING.md.

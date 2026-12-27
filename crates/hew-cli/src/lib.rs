@@ -22,6 +22,8 @@ pub mod print;
 mod replace;
 pub mod run;
 pub mod stdout;
+#[cfg(target_os = "linux")]
+mod xattrs;
 
 pub use host::CliHost;
 

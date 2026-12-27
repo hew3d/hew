@@ -1238,3 +1238,60 @@ describe('Update bar and Review', () => {
     expect(screen.queryByTestId('source-update-bar')).not.toBeInTheDocument()
   })
 })
+
+// ---------------------------------------------------------------------------
+// A damaged sources file: nothing that would add a source can be clicked
+// ---------------------------------------------------------------------------
+
+describe('A damaged sources file', () => {
+  const REASON = /Your list of sources \(\.sources\.json in the Library folder\) is damaged/
+  const damage = (): void => {
+    env.store.readSources = async () => new TextEncoder().encode('{nonsense')
+  }
+
+  it('blocks Add a source, the catalog Add buttons and the preview, and says why', async () => {
+    publishCatalog([{ source: SRC, name: 'Hinges', license: 'MIT', items: 1 }])
+    publishSnapshot(0, 'Hinges', parts(1))
+    damage()
+    await openDialog(bindingFor(env))
+    await screen.findByTestId('library-sources-damaged')
+    const add = screen.getByTestId('library-add-source')
+    expect(add).toBeDisabled()
+    expect(add).toHaveAttribute('title', expect.stringMatching(REASON))
+
+    fireEvent.click(screen.getByTestId('library-browse-catalog'))
+    expect(await screen.findByRole('button', { name: 'Add Hinges' })).toBeDisabled()
+    expect(screen.getByTestId('library-catalog-blocked')).toHaveTextContent(REASON)
+
+    fireEvent.click(screen.getByTestId('library-catalog-row'))
+    await within(await waitFor(sourceGrid)).findByText('Part 1')
+    expect(screen.getByRole('button', { name: 'Add this source' })).toBeDisabled()
+    expect(screen.getByTestId('source-blocked')).toHaveTextContent(REASON)
+    expect(screen.getByRole('button', { name: 'Add to my Library' })).toBeDisabled()
+    fireEvent.keyDown(sourceGrid(), { key: 'Enter' })
+    expect(env.store.writes).toHaveLength(0)
+    expect(env.store.sourceWrites).toHaveLength(0)
+    expect(screen.queryByTestId('source-message')).not.toBeInTheDocument()
+  })
+
+  it('blocks the empty catalog’s Add a source', async () => {
+    publishCatalog([])
+    damage()
+    await openDialog(bindingFor(env))
+    await screen.findByTestId('library-sources-damaged')
+    fireEvent.click(screen.getByTestId('library-browse-catalog'))
+    const empty = await screen.findByTestId('library-catalog-empty')
+    expect(within(empty).getByRole('button', { name: 'Add a source…' })).toBeDisabled()
+  })
+
+  it('blocks Look up in a dialog already open when the file is damaged', async () => {
+    await openDialog(bindingFor(env))
+    fireEvent.click(await screen.findByTestId('library-add-source'))
+    const dialog = await screen.findByTestId('add-source-dialog')
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: SRC } })
+    damage()
+    act(() => notify())
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Look up' })).toBeDisabled())
+    expect(within(dialog).getByTestId('add-source-blocked')).toHaveTextContent(REASON)
+  })
+})

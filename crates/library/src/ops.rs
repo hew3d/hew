@@ -10,7 +10,7 @@ use crate::meta::{self, Category, ItemMeta};
 use crate::naming::{CATEGORY_DIRS, valid_item_name, valid_thumb_key};
 use kernel::ItemSummary;
 use sha2::{Digest, Sha256};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// One fully-listed library item: its relative path, parsed metadata,
@@ -50,19 +50,31 @@ pub struct ListedItem {
 /// missing library folder lists as empty, not an error — nothing has been
 /// saved there yet.
 pub fn list(dir: &LibraryDir) -> Vec<ListedItem> {
-    let mut out = Vec::new();
-    list_into(dir.root(), None, &mut out);
-    for category in CATEGORY_DIRS {
-        list_into(&dir.root().join(category), Some(category), &mut out);
-    }
-    out
+    try_list(dir).unwrap_or_default()
 }
 
-fn list_into(scan_dir: &Path, prefix: Option<&str>, out: &mut Vec<ListedItem>) {
-    let Ok(entries) = std::fs::read_dir(scan_dir) else {
-        return;
+/// [`list`], except that a folder which exists and cannot be read is an
+/// error, so that it is never shown as a Library with nothing saved in it.
+/// Only a folder that does not exist is empty.
+pub fn try_list(dir: &LibraryDir) -> io::Result<Vec<ListedItem>> {
+    dir.check()?;
+    let mut out = Vec::new();
+    list_into(dir.root(), None, &mut out)?;
+    for category in CATEGORY_DIRS {
+        list_into(&dir.root().join(category), Some(category), &mut out)?;
+    }
+    Ok(out)
+}
+
+fn list_into(scan_dir: &Path, prefix: Option<&str>, out: &mut Vec<ListedItem>) -> io::Result<()> {
+    let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", scan_dir.display()));
+    let entries = match std::fs::read_dir(scan_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(named(e)),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(named)?;
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
         }
@@ -133,6 +145,7 @@ fn list_into(scan_dir: &Path, prefix: Option<&str>, out: &mut Vec<ListedItem>) {
             }
         }
     }
+    Ok(())
 }
 
 /// Reads one item's raw bytes by relative path. Refuses (with a plain
@@ -141,6 +154,7 @@ fn list_into(scan_dir: &Path, prefix: Option<&str>, out: &mut Vec<ListedItem>) {
 /// id/path into a concrete listing entry), but the check stays cheap
 /// insurance against a hand-built path ever reaching `Path::join`.
 pub fn read(dir: &LibraryDir, rel_path: &str) -> io::Result<Vec<u8>> {
+    dir.check()?;
     check_name(rel_path)?;
     std::fs::read(dir.root().join(rel_path))
 }
@@ -150,6 +164,7 @@ pub fn read(dir: &LibraryDir, rel_path: &str) -> io::Result<Vec<u8>> {
 /// file in the same directory, then rename, so a crash mid-write can never
 /// leave a torn file.
 pub fn write(dir: &LibraryDir, rel_path: &str, bytes: &[u8]) -> io::Result<()> {
+    dir.check()?;
     check_name(rel_path)?;
     let path = dir.root().join(rel_path);
     let parent = path.parent().unwrap_or(dir.root());
@@ -157,9 +172,35 @@ pub fn write(dir: &LibraryDir, rel_path: &str, bytes: &[u8]) -> io::Result<()> {
     write_atomic(&path, bytes)
 }
 
+/// Keeps a copy of an item's file beside it, under a name the Library does
+/// not list (`<file>.bak`, then `.bak-2`, ...), and returns that relative
+/// path. A file that cannot be read is moved there instead.
+pub fn back_up(dir: &LibraryDir, rel_path: &str) -> io::Result<String> {
+    dir.check()?;
+    check_name(rel_path)?;
+    let from = dir.root().join(rel_path);
+    let mut n = 1;
+    let to = loop {
+        let to = match n {
+            1 => format!("{rel_path}.bak"),
+            _ => format!("{rel_path}.bak-{n}"),
+        };
+        if !dir.root().join(&to).try_exists()? {
+            break to;
+        }
+        n += 1;
+    };
+    match std::fs::read(&from) {
+        Ok(bytes) => write_atomic(&dir.root().join(&to), &bytes)?,
+        Err(_) => std::fs::rename(&from, dir.root().join(&to))?,
+    }
+    Ok(to)
+}
+
 /// Deletes an item. Deleting an already-absent file is not an error — the
 /// caller's goal ("this name is gone") is already satisfied.
 pub fn remove(dir: &LibraryDir, rel_path: &str) -> io::Result<()> {
+    dir.check()?;
     check_name(rel_path)?;
     match std::fs::remove_file(dir.root().join(rel_path)) {
         Ok(()) => Ok(()),
@@ -178,6 +219,7 @@ pub fn thumbnail_path(dir: &LibraryDir, key: &str) -> PathBuf {
 
 /// Reads a cached thumbnail PNG by content-hash key, or `None` if absent.
 pub fn read_thumbnail(dir: &LibraryDir, key: &str) -> io::Result<Option<Vec<u8>>> {
+    dir.check()?;
     if !valid_thumb_key(key) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -193,6 +235,7 @@ pub fn read_thumbnail(dir: &LibraryDir, key: &str) -> io::Result<Option<Vec<u8>>
 
 /// Writes a cached thumbnail PNG, creating `.thumbnails/` on first use.
 pub fn write_thumbnail(dir: &LibraryDir, key: &str, png: &[u8]) -> io::Result<()> {
+    dir.check()?;
     if !valid_thumb_key(key) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -229,8 +272,8 @@ fn check_name(rel_path: &str) -> io::Result<()> {
 }
 
 /// Write `bytes` to `path` atomically: temp file in the same directory,
-/// then rename — mirrors `write_atomic` in
-/// `shells/tauri/src-tauri/src/main.rs`.
+/// flushed to the disk, then rename. Without the flush a power loss could
+/// keep the rename and lose the bytes, leaving an empty file.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // Unique per writer, not just per target path: two concurrent saves to
     // the SAME item name (two `hew-cli` processes, or a `--live` save
@@ -250,7 +293,11 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Some(ext) => format!("{ext}.{unique}.tmp"),
         None => format!("{unique}.tmp"),
     });
-    if let Err(e) = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)) {
+    let written = std::fs::File::create(&tmp).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+    if let Err(e) = written.and_then(|()| std::fs::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }

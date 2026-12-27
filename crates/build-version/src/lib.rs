@@ -305,12 +305,15 @@ fn rerun_paths(dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// For build scripts: prints `cargo:rustc-env=HEW_DERIVED_VERSION=<v>` when
-/// a version can be derived, and the lines that make cargo rerun the build
-/// script when it could change.
+/// For build scripts: exports `HEW_RELEASE_VERSION` and `HEW_DERIVED_VERSION`
+/// to the crate's compile as `cargo:rustc-env` lines, and prints the lines
+/// that make cargo rerun the build script when a version could change.
 ///
-/// With `HEW_RELEASE_VERSION` or `HEW_DERIVED_VERSION` set and non-empty it
-/// prints only the rerun lines: the exported value is used as it is.
+/// The crates read these with `option_env!`, which sees the raw value, so the
+/// exported value is the trimmed one: a whitespace-only variable is exported
+/// empty, which every reader treats as unset, the same rule `nonempty_env`
+/// and the web build apply. A derived version is computed from git only when
+/// neither variable is set and non-empty.
 ///
 /// # Panics
 ///
@@ -319,7 +322,12 @@ pub fn emit(preview: bool) {
     for name in ["HEW_PREVIEW", "HEW_RELEASE_VERSION", "HEW_DERIVED_VERSION"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    if nonempty_env("HEW_RELEASE_VERSION").is_some() {
+    let release = nonempty_env("HEW_RELEASE_VERSION");
+    println!(
+        "cargo:rustc-env=HEW_RELEASE_VERSION={}",
+        release.as_deref().unwrap_or("")
+    );
+    if release.is_some() {
         return;
     }
     if let Some(v) = nonempty_env("HEW_DERIVED_VERSION") {
@@ -328,18 +336,23 @@ pub fn emit(preview: bool) {
             "HEW_DERIVED_VERSION={v} is not a derived version \
              (docs/design/dev-version.md D5)"
         );
-        return;
-    }
-    let Ok(dir) = std::env::var("CARGO_MANIFEST_DIR") else {
-        return;
-    };
-    let dir = Path::new(&dir);
-    for path in rerun_paths(dir) {
-        println!("cargo:rerun-if-changed={}", path.display());
-    }
-    if let Some(v) = read_derived(dir, preview) {
         println!("cargo:rustc-env=HEW_DERIVED_VERSION={v}");
+        return;
     }
+    let derived = match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(dir) => {
+            let dir = Path::new(&dir);
+            for path in rerun_paths(dir) {
+                println!("cargo:rerun-if-changed={}", path.display());
+            }
+            read_derived(dir, preview)
+        }
+        Err(_) => None,
+    };
+    println!(
+        "cargo:rustc-env=HEW_DERIVED_VERSION={}",
+        derived.as_deref().unwrap_or("")
+    );
 }
 
 #[cfg(test)]

@@ -2786,6 +2786,7 @@ impl Registry {
             cmd.refusals = vec![
                 "host_capability_missing",
                 "load_failed",
+                "open_input_limit",
                 "window_not_ready",
                 "dry_run_host_command",
             ];
@@ -2956,7 +2957,20 @@ impl Registry {
                     "format": { "type": "string" },
                     "bytes_base64": { "type": "string" },
                     "simplified": { "type": "array", "items": { "type": "string" }, "description": "present for a .skp: what the file could not hold exactly" },
-                    "writer_notes": { "type": "array", "items": { "type": "string" }, "description": "present for a .skp: what the chosen SketchUp version left out, one entry per kind, naming versions as \"SketchUp 2014\"" }
+                    "writer_notes": { "type": "array", "items": { "type": "string" }, "description": "present for a .skp: what the chosen SketchUp version left out, one entry per kind, naming versions as \"SketchUp 2014\"" },
+                    "omitted_objects": {
+                        "type": "array",
+                        "description": "present when a mesh format left open objects out, since these files hold closed solids only",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string", "description": "the object's id" },
+                                "name": { "type": "string", "description": "its name, when it has one" },
+                                "placements": { "type": "integer", "minimum": 1, "description": "how many of its placements were left out" }
+                            },
+                            "required": ["id", "placements"]
+                        }
+                    }
                 },
                 "required": ["format"]
             });
@@ -3561,6 +3575,11 @@ impl Registry {
                     "normals_path": {
                         "type": "string",
                         "description": "present only when include_normals and path were both given: \"<path>.normals.png\""
+                    },
+                    "undecodable_textures": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "present only when a drawn material's texture image cannot be read: the names of those materials, whose faces are drawn in the material's plain color"
                     }
                 },
                 "required": ["width", "height"]
@@ -3658,7 +3677,7 @@ impl Registry {
                     "pages": { "type": "integer" },
                     "cols": { "type": "integer" },
                     "rows": { "type": "integer" },
-                    "warnings": { "type": "array", "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used.", "items": { "type": "object", "properties": { "code": { "type": "string", "enum": ["pdf_text_not_drawn", "pdf_annotations_not_drawn", "pdf_dpi_reduced"] }, "strings": { "type": "array", "items": { "type": "string" } } }, "required": ["code", "strings"] } }
+                    "warnings": { "type": "array", "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used. pdf_textures_not_drawn: the strings name the materials whose texture image cannot be read, so the shaded pages show their plain color.", "items": { "type": "object", "properties": { "code": { "type": "string", "enum": ["pdf_text_not_drawn", "pdf_annotations_not_drawn", "pdf_dpi_reduced", "pdf_textures_not_drawn"] }, "strings": { "type": "array", "items": { "type": "string" } } }, "required": ["code", "strings"] } }
                 },
                 "required": ["pages", "cols", "rows"]
             });
@@ -3780,6 +3799,7 @@ impl Registry {
                     "material": { "type": "string", "description": "one palette material to save alone as a material item, as the palette's Save to Library does — not with selection" },
                     "profile_chain": { "type": "object", "description": "an open drawn chain saved as a profile item (category profile, implied): {sketch, edges: [<sketch edge id or locator>, …]}, edges in order from the profile's start on the bearing face to its end — not with selection or material", "properties": { "sketch": { "type": "string" }, "edges": { "type": "array", "items": {} } }, "required": ["sketch", "edges"] },
                     "replace": { "type": "string", "description": "the id or path of an existing item to overwrite in place, keeping its id" },
+                    "replace_entry": { "type": "object", "description": "for a host with no Library of its own (hew-cli --live fills it in): replace's item as hew.library.describe lists it; the item is written over as described and nothing is read from the host's Library", "properties": { "path": { "type": "string" }, "category": { "type": "string" }, "id": { "type": "string" }, "keywords": { "type": "array", "items": { "type": "string" } }, "collection": { "type": "string" }, "remote": { "type": "object" } }, "required": ["path", "category"] },
                     "category": { "type": "string", "enum": ["component", "material", "model", "profile"], "description": "defaults to component (a selection), material (a material), or model (the whole document)" },
                     "keywords": { "type": "array", "items": { "type": "string" } },
                     "collection": { "type": "string" },
@@ -3868,7 +3888,7 @@ impl Registry {
             cmd.summary = "Every definition linked to a Library item, and where it stands against the item: in step, newer in the Library, changed here, changed on both sides, different, or the item missing.";
             cmd.params_schema = serde_json::json!({
                 "type": "object",
-                "properties": {},
+                "properties": { "items": { "type": "array", "description": "for a host with no Library of its own (hew-cli --live fills it in): the Library items to read in place of the host's own", "items": { "type": "object", "properties": { "id": { "type": "string" }, "bytes_base64": { "type": "string" }, "content_hash": { "type": "string" } }, "required": ["id", "bytes_base64", "content_hash"], "additionalProperties": false } } },
                 "additionalProperties": false
             });
             cmd.result_schema = serde_json::json!({
@@ -3907,7 +3927,8 @@ impl Registry {
                 "type": "object",
                 "properties": {
                     "definitions": { "type": "array", "items": { "type": "string" }, "description": "linked definition ids to update, whatever their state — exactly one of definitions/all" },
-                    "all": { "type": "boolean", "description": "true updates every linked definition whose state is library_newer (a part also changed here is updated only when named) — exactly one of definitions/all" }
+                    "all": { "type": "boolean", "description": "true updates every linked definition whose state is library_newer (a part also changed here is updated only when named) — exactly one of definitions/all" },
+                    "items": { "type": "array", "description": "for a host with no Library of its own (hew-cli --live fills it in): the Library items to read in place of the host's own", "items": { "type": "object", "properties": { "id": { "type": "string" }, "bytes_base64": { "type": "string" }, "content_hash": { "type": "string" } }, "required": ["id", "bytes_base64", "content_hash"], "additionalProperties": false } }
                 },
                 "additionalProperties": false
             });
@@ -5102,6 +5123,7 @@ impl Registry {
                 "explode_session_scope",
                 "component_expansion_exceeded",
                 "face_not_flat",
+                "singular",
             ];
         }
         {
@@ -5151,6 +5173,7 @@ impl Registry {
                 "explode_session_scope",
                 "component_expansion_exceeded",
                 "face_not_flat",
+                "singular",
             ];
         }
         {
@@ -5249,6 +5272,7 @@ impl Registry {
                 "unknown_component",
                 "explode_session_scope",
                 "face_not_flat",
+                "singular",
             ];
         }
         {
@@ -5406,7 +5430,7 @@ impl Registry {
                 "type": "object",
                 "properties": {
                     "component": { "type": "string" },
-                    "pose": {}
+                    "pose": { "description": "{\"translation\": [x, y, z]} and no other key, or 12 row-major affine numbers to rotate or scale too; default the identity" }
                 },
                 "required": ["component"],
                 "additionalProperties": false
@@ -5568,6 +5592,7 @@ impl Registry {
                 "unknown_instance",
                 "cannot_explode_reflected",
                 "face_not_flat",
+                "singular",
             ];
         }
         {
@@ -5601,6 +5626,7 @@ impl Registry {
                 "invalid_frame",
                 "rebase_during_session",
                 "face_not_flat",
+                "singular",
             ];
 
             let cmd = commands
@@ -5776,7 +5802,7 @@ impl Registry {
                 "properties": {
                     "face": { "description": "a face locator {object | path, at} | {object | path, ray} | {\"$face\"}; through a path the definition's face is painted, so every copy shows it" },
                     "id": { "type": "string", "description": "an object (its base material), an instance (the placement's own material), or a definition (every object it owns)" },
-                    "material": { "type": ["string", "null"] },
+                    "material": { "type": ["string", "null"], "description": "required: a material id, or null to remove the paint" },
                     "scope": { "type": "string", "enum": ["instance", "definition"], "description": "for an instance id: the placement (default) or its definition; a definition id takes only \"definition\"" },
                     "logical": { "type": "boolean" }
                 },
@@ -5797,6 +5823,8 @@ impl Registry {
                 "unknown_material",
                 "locator_missed",
                 "ambiguous_locator",
+                "face_token_unknown",
+                "face_token_stale",
                 "unknown_occurrence",
                 "not_an_object",
                 "explode_session_scope",
@@ -5811,7 +5839,7 @@ impl Registry {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "material": { "type": ["string", "null"] }
+                    "material": { "type": ["string", "null"], "description": "required: a material id, or null to remove the paint" }
                 },
                 "required": ["id", "material"],
                 "additionalProperties": false
@@ -6432,7 +6460,7 @@ impl Registry {
                     "target": attr_target_schema(),
                     "ns": { "type": "string" },
                     "key": { "type": "string" },
-                    "value": {}
+                    "value": { "description": "any JSON, stored as sent; replaced only when the whole value is a $ref to an earlier command of the transaction" }
                 },
                 "required": ["target", "ns", "key", "value"],
                 "additionalProperties": false
@@ -7759,7 +7787,7 @@ impl Registry {
                     },
                     "corners": { "type": "string", "enum": ["rolled", "mitered"], "description": "three-way corners; default \"rolled\"" }
                 },
-                "description": "give edges or corner"
+                "description": "give edges or corner; a corner takes only radius, segments and profile \"round\""
             });
             cmd.result_schema = blend_result_schema.clone();
             cmd.refusals = [
@@ -7792,7 +7820,7 @@ impl Registry {
                     "stops": stops_schema,
                     "corners": { "type": "string", "enum": ["mitered", "flat"], "description": "three-way corners; default \"mitered\"" }
                 },
-                "description": "give edges or corner, and distance, distances, or distance with angle"
+                "description": "give edges or corner, and distance, distances, or distance with angle; a corner takes only distance or distances"
             });
             cmd.result_schema = blend_result_schema.clone();
             cmd.refusals = [common_refusals, vec!["angle_does_not_fit"]].concat();
@@ -7809,12 +7837,12 @@ impl Registry {
                 "type": "object",
                 "properties": {
                     "face": blend_face.clone(),
-                    "radius": { "type": "number", "exclusiveMinimum": 0 },
-                    "distance": { "type": "number", "exclusiveMinimum": 0 },
-                    "distances": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
-                    "width": { "type": "number", "exclusiveMinimum": 0 },
-                    "profile": { "type": "string" },
-                    "segments": { "type": "integer", "minimum": 1, "maximum": 96, "description": "facets across the arc: 2 to 96 for a round, cove or bullnose, 1 to 96 for a profile" }
+                    "radius": { "type": "number", "exclusiveMinimum": 0, "description": "a fillet's size; not with distance or distances" },
+                    "distance": { "type": "number", "exclusiveMinimum": 0, "description": "a chamfer's size, the same on both faces; not with distances, radius, profile, width or segments" },
+                    "distances": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "a chamfer's two sizes; not with distance, radius, profile, width or segments" },
+                    "width": { "type": "number", "exclusiveMinimum": 0, "description": "a profile's width; not with distance or distances" },
+                    "profile": { "type": "string", "description": "the shape to resize to: \"round\" (default), \"cove\", \"bullnose\", a built-in id such as \"builtin:ogee\", or a Library profile's id; not with distance or distances" },
+                    "segments": { "type": "integer", "minimum": 1, "maximum": 96, "description": "facets across the arc: 2 to 96 for a round, cove or bullnose, 1 to 96 for a profile; not with distance or distances" }
                 },
                 "required": ["face"]
             });
@@ -8096,6 +8124,7 @@ impl Registry {
                 "ambiguous_locator",
                 "reflection",
                 "unimplemented",
+                "singular",
             ];
         }
         // ==== end true-curves: shapes ====

@@ -7149,7 +7149,7 @@ describe('App — the native save panel chooses the format', () => {
     })
 
     it('compat on a copy writes skp2026 and does not rebind the document', async () => {
-      expect(await save({ path: '/tmp/c.skp', format: 'skp', compat: true, copy: true })).toEqual({ ok: true })
+      expect(await save({ path: '/tmp/c.skp', format: 'skp', compat: true, copy: true })).toEqual({ ok: true, simplified: [], writer_notes: [] })
       expect(saveSkp()).toHaveBeenCalledWith('skp2026', expect.any(String), false)
     })
   })

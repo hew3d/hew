@@ -19,7 +19,6 @@ import { t } from '@lingui/core/macro'
 import type { DocFormat, ExportFileType, ExportStart, FileHost, FileRef, ImageEntry, ImportPick, OpenPick } from './fileHost'
 import { FileReadError, UnsupportedFileError } from './fileHost'
 import { extensionFor, formatDescription, nameForFormat } from './docFormat'
-import { collapseDoubledExtension } from './savePanel'
 
 /**
  * Write `bytes` to `path` via the raw-IPC-body `write_file_bytes` command
@@ -209,12 +208,13 @@ export class TauriFileHost implements FileHost {
 
   async saveAs(bytes: Uint8Array, suggestedName: string, format: DocFormat = 'hew'): Promise<FileRef | null> {
     const { invoke } = await import('@tauri-apps/api/core')
-    const picked = await invoke<string | null>('pick_save_path', {
+    // The shell settles the name (a doubled extension) before it approves
+    // it: the path it answers is the only one that may be written.
+    const path = await invoke<string | null>('pick_save_path', {
       defaultName: nameForFormat(suggestedName, format),
       filters: [{ name: formatDescription(format), extensions: [extensionFor(format).slice(1)] }],
     })
-    if (picked === null) return null
-    const path = collapseDoubledExtension(picked, extensionFor(format).slice(1))
+    if (path === null) return null
 
     await writeFileBytes(path, bytes)
 
@@ -235,13 +235,12 @@ export class TauriFileHost implements FileHost {
     const dotExt = '.' + fileType.ext
     const { invoke } = await import('@tauri-apps/api/core')
     const directory = start === undefined ? undefined : startFolder(start.near)
-    const picked = await invoke<string | null>('pick_save_path', {
+    const path = await invoke<string | null>('pick_save_path', {
       defaultName: suggestedName.endsWith(dotExt) ? suggestedName : suggestedName + dotExt,
       filters: [{ name: fileType.description, extensions: [fileType.ext] }],
       ...(directory === undefined ? {} : { directory }),
     })
-    if (picked === null) return null
-    const path = collapseDoubledExtension(picked, fileType.ext)
+    if (path === null) return null
 
     await writeFileBytes(path, bytes)
     return path

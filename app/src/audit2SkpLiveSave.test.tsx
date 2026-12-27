@@ -2,7 +2,7 @@
  * The live API's `hew.doc.save` of a SketchUp file (audit ids SKP-3, SKP-16).
  * The mock scene is App.test.tsx's, with the SketchUp save added.
  */
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockScene = {
@@ -225,12 +225,44 @@ describe('live hew.doc.save to a SketchUp file', () => {
   it.each([
     ['as a copy', { path: '/tmp/copy.skp', copy: true }],
     ['to a path', { path: '/tmp/doc.skp' }],
-  ])('sends no loss lists when nothing was lost saving %s', async (_name, args) => {
+  ])('sends both loss lists, empty, when nothing was lost saving %s', async (_name, args) => {
     await renderAndLoad()
     mockScene.save_skp.mockReturnValue({ bytes: new Uint8Array([1]), simplified: [], writer_notes: [] })
     let reply: unknown
     await act(async () => { reply = await liveBridge.runOp!('save', args) })
+    expect(reply).toEqual({ ok: true, simplified: [], writer_notes: [] })
+  })
+
+  it('sends no loss lists for a .hew, which holds everything', async () => {
+    await renderAndLoad()
+    let reply: unknown
+    await act(async () => { reply = await liveBridge.runOp!('save', { path: '/tmp/doc.hew' }) })
     expect(reply).toEqual({ ok: true })
+  })
+
+  it('writes no copy without a path once another document has replaced the one asked about', async () => {
+    await renderAndLoad()
+    await act(async () => { await liveBridge.runOp!('save', { path: '/tmp/doc.hew' }) })
+    let finishWrite: () => void = () => {}
+    save.mockImplementationOnce((_bytes, ref) => new Promise<FileRef>((r) => { finishWrite = () => r(ref) }))
+    let first!: Promise<unknown>
+    let copy!: Promise<unknown>
+    await act(async () => { first = liveBridge.runOp!('save', { path: '/tmp/doc.hew' }) })
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    await act(async () => { copy = liveBridge.runOp!('save', { copy: true }) })
+    // File > New while both wait on the write.
+    const menubar = () => within(screen.getByTestId('menu-bar'))
+    fireEvent.click(screen.getByRole('button', { name: /^file$/i }))
+    await act(async () => { fireEvent.mouseDown(menubar().getByText('New')) })
+    let reply: unknown
+    await act(async () => {
+      finishWrite()
+      await first
+      reply = await copy
+    })
+    expect(mockScene.load).toHaveBeenCalled()
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(reply).toMatchObject({ ok: false, refusal: 'save_failed' })
   })
 
   it('writes a waiting copy in the version the save ahead of it bound', async () => {

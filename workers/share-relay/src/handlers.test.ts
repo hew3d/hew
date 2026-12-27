@@ -597,6 +597,24 @@ describe('handleGetDrop', () => {
     assert.equal(res.status, 404)
   })
 
+  test('GET ?keep=1 keeps the drop until a DELETE confirms it', async () => {
+    const env = makeEnv()
+    const putRes = await handlePutDrop(
+      new Request('https://share.test/drop', { method: 'PUT', body: new Uint8Array([8, 9]) }),
+      env,
+    )
+    const { token } = (await putRes.json()) as { token: string }
+    const get = () => handleRequest(new Request(`https://share.test/relay/drop/${token}?keep=1`), env)
+    for (let i = 0; i < 2; i++) {
+      const res = await get()
+      assert.equal(res.status, 200)
+      assert.deepEqual(Array.from(new Uint8Array(await res.arrayBuffer())), [8, 9])
+    }
+    assert.equal((await handlePeek(token, env)).status, 200)
+    assert.equal((await handleDeleteDrop(token, env)).status, 204)
+    assert.equal((await get()).status, 404)
+  })
+
   test('is one-shot: a second GET for the same token 404s', async () => {
     const env = makeEnv()
     const putRes = await handlePutDrop(

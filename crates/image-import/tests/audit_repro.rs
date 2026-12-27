@@ -10,6 +10,17 @@ const PNG: &[u8] = &[
     1, 0, 0, 0, 1, 8, 6, 0, 0, 0,
 ];
 
+/// A whole 1 x 1 PNG.
+fn whole_png() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, 1, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[10, 20, 30, 255]).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
 #[test]
 fn a_finite_up_direction_near_f64_max_is_refused_or_leaves_a_document_that_reopens() {
     let at = Placement::from_parts(
@@ -18,7 +29,7 @@ fn a_finite_up_direction_near_f64_max_is_refused_or_leaves_a_document_that_reope
         Some([0.0, f64::MAX, f64::MAX]),
         None,
     );
-    let Ok(out) = import(PNG, None, "picture", &at) else {
+    let Ok(out) = import(&whole_png(), None, "picture", &at) else {
         return;
     };
     let mut doc = Document::new();
@@ -30,7 +41,6 @@ fn a_finite_up_direction_near_f64_max_is_refused_or_leaves_a_document_that_reope
 const SOF: &[u8] = &[0xff, 0xc0, 0, 11, 8, 0, 2, 0, 4, 1, 1, 0x11, 0];
 
 #[test]
-#[ignore = "audit2-import I3"]
 fn a_png_with_a_damaged_body_is_not_placed_as_a_blank_face() {
     let mut png = PNG.to_vec();
     // The header's checksum, then picture data that is not compressed data.
@@ -41,7 +51,6 @@ fn a_png_with_a_damaged_body_is_not_placed_as_a_blank_face() {
 }
 
 #[test]
-#[ignore = "audit2-import I3"]
 fn a_jpeg_with_no_picture_data_is_not_placed_as_a_blank_face() {
     let mut jpeg = vec![0xff, 0xd8];
     jpeg.extend_from_slice(SOF);

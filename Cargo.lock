@@ -766,6 +766,7 @@ dependencies = [
  "hlr",
  "image-import",
  "kernel",
+ "libc",
  "library",
  "mesh-export",
  "miniz_oxide 0.9.1",
@@ -1067,6 +1068,7 @@ name = "image-import"
 version = "1.5.2"
 dependencies = [
  "kernel",
+ "png",
  "proptest",
 ]
 

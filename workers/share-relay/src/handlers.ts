@@ -406,15 +406,19 @@ function rpcBatch(chunks: Uint8Array[], from: number): Uint8Array[] {
  *  drop (`dropStore.ts`'s protocol note). `consume()` folds "never existed",
  *  "already consumed", "still uploading", and "expired" into the same `null`
  *  — the receiving phone gets no signal to distinguish those cases, which is
- *  the point (no information leak either way). */
-export async function handleGetDrop(token: string, env: DropEnv): Promise<Response> {
+ *  the point (no information leak either way).
+ *
+ *  With `keep` (`?keep=1`) the same bytes come back through `open`/`read`,
+ *  which claim and delete nothing: the drop stays for a retry until the
+ *  reader's `DELETE` confirms it, or until the TTL. */
+export async function handleGetDrop(token: string, env: DropEnv, keep = false): Promise<Response> {
   if (!isValidToken(token)) {
     return jsonResponse(400, { error: 'invalid token' })
   }
 
   const id = env.SHARE_DROP.idFromName(token)
   const stub = env.SHARE_DROP.get(id)
-  const head = await stub.consume()
+  const head = keep ? await stub.open() : await stub.consume()
 
   if (head === null) {
     return jsonResponse(404, { error: 'not found' })
@@ -423,7 +427,8 @@ export async function handleGetDrop(token: string, env: DropEnv): Promise<Respon
   const bytes = new Uint8Array(head.totalBytes)
   let offset = 0
   for (let from = 0; from < head.chunkCount; from += RPC_BATCH_CHUNKS) {
-    for (const chunk of await stub.take(from, RPC_BATCH_CHUNKS)) {
+    const batch = keep ? stub.read(from, RPC_BATCH_CHUNKS) : stub.take(from, RPC_BATCH_CHUNKS)
+    for (const chunk of await batch) {
       bytes.set(chunk, offset)
       offset += chunk.byteLength
     }
@@ -469,8 +474,8 @@ export async function handlePeek(token: string, env: DropEnv): Promise<Response>
   return new Response(null, { status: exists ? 200 : 404 })
 }
 
-/** `DELETE /drop/<token>` — the desktop dialog's best-effort close-time
- *  invalidation. Always 204, whether or not the token existed (README.md:
+/** `DELETE /drop/<token>` — the phone's confirmation of a `?keep=1` download,
+ *  and the desktop dialog's best-effort close-time invalidation. Always 204, whether or not the token existed (README.md:
  *  "DELETE deletes if present, 204 always") — the caller has already
  *  closed the dialog by the time this fires; there is nothing useful a
  *  different status code could tell it. `ShareDrop.destroy()` is idempotent,
@@ -503,7 +508,11 @@ export async function handleRequest(request: Request, env: DropEnv): Promise<Res
     case 'put':
       return withCors(await handlePutDrop(request, env), origin, allowed)
     case 'get':
-      return withCors(await handleGetDrop(matched.token, env), origin, allowed)
+      return withCors(
+        await handleGetDrop(matched.token, env, url.searchParams.getAll('keep').includes('1')),
+        origin,
+        allowed,
+      )
     case 'peek':
       return withCors(await handlePeek(matched.token, env), origin, allowed)
     case 'delete':

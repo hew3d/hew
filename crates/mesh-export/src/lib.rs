@@ -42,7 +42,8 @@
 //! `hew.doc.export` (the headless CLI and the live-API dispatch command)
 //! always passes `true`: a non-interactive caller has no dialog to warn it
 //! first, so a leaky object is dropped rather than silently handed back in
-//! a file it didn't ask to review (`export_stl`'s long-standing behavior).
+//! a file it didn't ask to review (`export_stl`'s long-standing behavior);
+//! [`open_objects`] names what was dropped, for the command's result.
 //! The desktop app's own `Scene::export` passes `false`, matching what its
 //! retired TypeScript writers always did: the Object Info / solid-gating
 //! dialog (`app/src/App.tsx`'s `collectNonSolidObjects`) WARNS about
@@ -210,6 +211,54 @@ pub fn export_occurrences(
         false,
         cages,
     )
+}
+
+/// An object a `solids_only` export leaves out because it is not a closed
+/// solid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenObject {
+    /// The object, one per entry however often it is placed.
+    pub object: kernel::ObjectId,
+    /// How many of its placements the export leaves out.
+    pub placements: usize,
+}
+
+/// The open objects a `solids_only` export of the same `selection` leaves
+/// out, in export order: what [`export_occurrences`] skips for
+/// `Some(roots)`, and what [`export`] skips for `None`. Empty when the file
+/// holds everything it was asked for.
+pub fn open_objects(
+    doc: &Document,
+    selection: Option<&[RenderRoot]>,
+) -> Result<Vec<OpenObject>, ExportError> {
+    let (doc, roots) = match selection {
+        Some(roots) => (std::borrow::Cow::Borrowed(doc), roots.to_vec()),
+        // As `export`: read with every open session closed.
+        None => {
+            let closed = doc.session_closed();
+            let roots = world_roots(&closed);
+            (closed, roots)
+        }
+    };
+    let mut out: Vec<OpenObject> = Vec::new();
+    let mut at: BTreeMap<kernel::ObjectId, usize> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for root in &roots {
+        for leaf in root_leaves(&doc, root, selection.is_some().then_some(&mut seen))? {
+            if doc.object(leaf.object).is_none() || doc.object_solid(leaf.object) {
+                continue;
+            }
+            let i = *at.entry(leaf.object).or_insert_with(|| {
+                out.push(OpenObject {
+                    object: leaf.object,
+                    placements: 0,
+                });
+                out.len() - 1
+            });
+            out[i].placements += 1;
+        }
+    }
+    Ok(out)
 }
 
 /// The shared body of [`export`] and [`export_occurrences`]. `whole`:

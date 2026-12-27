@@ -623,6 +623,25 @@ mod transport {
             ready
         }
 
+        /// Whether the app has closed its end, asked without waiting.
+        pub fn hung_up(&mut self) -> bool {
+            if !self.reader.buffer().is_empty() || !self.partial.is_empty() {
+                return false;
+            }
+            if self.stream.set_nonblocking(true).is_err() {
+                return false;
+            }
+            let gone = match self.reader.fill_buf() {
+                Ok(bytes) => bytes.is_empty(),
+                Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
+            };
+            if self.stream.set_nonblocking(false).is_err() {
+                let _ = self.stream.shutdown(std::net::Shutdown::Both);
+                return true;
+            }
+            gone
+        }
+
         /// Writes one newline-delimited JSON-RPC frame and blocks for its
         /// reply, also one line. Notifications that arrive first are kept
         /// for [`RawConn::take_events`]; the reply clock covers the whole
@@ -980,6 +999,26 @@ mod transport {
             ok == 0 || available > 0
         }
 
+        /// Whether the app has closed its end, asked without waiting.
+        pub fn hung_up(&mut self) -> bool {
+            if !self.leftover.is_empty() {
+                return false;
+            }
+            let mut available: u32 = 0;
+            // SAFETY: as in `bytes_waiting`.
+            let ok = unsafe {
+                PeekNamedPipe(
+                    self.handle,
+                    ptr::null_mut(),
+                    0,
+                    ptr::null_mut(),
+                    &mut available,
+                    ptr::null_mut(),
+                )
+            };
+            ok == 0
+        }
+
         /// Writes one newline-delimited JSON-RPC frame and blocks for its
         /// reply, also one line — mirrors the unix transport's
         /// `send_receive` exactly, including reply-id correlation and the
@@ -1230,6 +1269,10 @@ mod transport {
         pub fn poll_events(&mut self) -> Vec<Value> {
             Vec::new()
         }
+
+        pub fn hung_up(&mut self) -> bool {
+            false
+        }
     }
 }
 
@@ -1244,6 +1287,8 @@ pub struct LiveSession {
     /// The remote's `hew.meta.hello` reply, verbatim (docs/agents/HEW_API.md
     /// §4.2's app profile, protocol, documents, ...).
     pub hello_response: Response,
+    /// Set once a request could not be carried: the connection is gone.
+    broken: bool,
 }
 
 /// The grant a `hew.meta.hello` result reports (see
@@ -1323,7 +1368,14 @@ impl LiveSession {
             conn,
             instance,
             hello_response,
+            broken: false,
         })
+    }
+
+    /// Whether this connection is gone: a request failed on it, or the app
+    /// has closed it since.
+    pub(crate) fn is_closed(&mut self) -> bool {
+        self.broken || self.conn.hung_up()
     }
 
     /// The grant the remote gave this connection (docs/agents/HEW_API.md
@@ -1406,13 +1458,71 @@ impl LiveSession {
                 return Ok(DispatchOutcome::Reply(response));
             }
         }
-        let response = self.conn.send_receive(&request)?;
+        if let Some(answer) = self.supply_library(&mut request) {
+            return Ok(DispatchOutcome::Reply(answer?));
+        }
+        let response = match self.conn.send_receive(&request) {
+            Ok(response) => response,
+            Err(e) => {
+                self.broken |= matches!(e, LiveError::Closed | LiveError::Io(_));
+                return Err(e);
+            }
+        };
         if is_unrendered_by_live_host(&request.method, &response)
             && let Some(rendered) = self.render_client_side(&request)
         {
             return Ok(DispatchOutcome::Reply(rendered));
         }
         Ok(DispatchOutcome::Reply(response))
+    }
+
+    /// Puts into `request` what the app, which has no filesystem, needs of
+    /// the Library on this side (docs/agents/HEW_API.md §12.1): the item a
+    /// `save` replaces, and the items `status` and `update` read. `Some` is
+    /// the answer to give instead of sending it.
+    fn supply_library(&mut self, request: &mut Request) -> Option<Result<Response, LiveError>> {
+        let params = request.params.clone().unwrap_or_else(|| json!({}));
+        let id = request.id.clone();
+        let answer = |mut response: Box<Response>| {
+            response.id.clone_from(&id);
+            Some(Ok(*response))
+        };
+        let params = match crate::live_library::with_replace_entries(&request.method, params) {
+            Ok(params) => params,
+            Err(response) => return answer(response),
+        };
+        if !crate::live_library::wants_items(&request.method, &params) {
+            if request.params.is_some() {
+                request.params = Some(params);
+            }
+            return None;
+        }
+        // The app says which items the document's definitions name.
+        let probe = Request {
+            jsonrpc: "2.0".to_string(),
+            id: Some(RequestId::Text("live-library-links".to_string())),
+            method: "hew.library.status".to_string(),
+            params: Some(json!({ "items": [] })),
+            document: request.document.clone(),
+        };
+        let response = match self.conn.send_receive(&probe) {
+            Ok(response) => response,
+            Err(e) => {
+                self.broken |= matches!(e, LiveError::Closed | LiveError::Io(_));
+                return Some(Err(e));
+            }
+        };
+        if response.error.is_some() {
+            return answer(Box::new(response));
+        }
+        let links = response.result.unwrap_or(Value::Null);
+        match crate::live_library::with_items(&request.method, params, &links) {
+            Ok(params) => {
+                request.params = Some(params);
+                None
+            }
+            Err(response) => answer(response),
+        }
     }
 
     /// The file the addressed document (`document`, else the attached one)

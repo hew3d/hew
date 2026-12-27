@@ -41,20 +41,42 @@ afterEach(() => {
 })
 
 describe('browser library store', () => {
-  // Finding A-03: binding a folder reports plain success although items were not copied.
-  // Held: finding A-03.
-  it.fails('choosing a folder does not switch silently away from items it could not copy', async () => {
+  // Finding A-03: binding a folder switches, and says what was not copied.
+  it('choosing a folder lists the items it could not copy, and a retry copies them', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const folder = new FullDir('Full Folder')
     const store = makeWebLibraryStore(deps(new FakeDir('opfs'), { pickDirectory: async () => folder as unknown as FileSystemDirectoryHandle }))
     await store.write('chair.hew', bytes(1))
-    const chosen = await store.chooseFolder().catch(() => 'failed')
-    const kept = await store.read('chair.hew').then(
-      (b) => Array.from(b),
-      () => [],
-    )
-    // Either the Library still has the item, or the choice did not report success.
-    expect(chosen !== 'Full Folder' || kept.join() === '1').toBe(true)
+    expect(await store.chooseFolder()).toBe('Full Folder')
+    expect(await store.notCopied!()).toEqual({ from: null, names: ['chair.hew'] })
+    folder.full = false
+    await store.retryCopy!()
+    expect(Array.from(await store.read('chair.hew'))).toEqual([1])
+    expect(await store.notCopied!()).toBeNull()
+  })
+
+  // Finding A-06: a folder that cannot be read is not an empty Library.
+  it('a category folder that cannot be read fails the listing', async () => {
+    const opfs = new FakeDir('opfs')
+    const library = new (class extends FakeDir {
+      override async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+        if (name === 'Components') throw new DOMException('denied', 'NotAllowedError')
+        return super.getDirectoryHandle(name, options)
+      }
+    })('library')
+    opfs.dirs.set('library', library)
+    await expect(makeWebLibraryStore(deps(opfs)).list()).rejects.toThrow('denied')
+  })
+
+  it('a damaged sources file is set aside, not deleted', async () => {
+    const opfs = new FakeDir('opfs')
+    const library = new FakeDir('library')
+    opfs.dirs.set('library', library)
+    library.files.set('.sources.json', { bytes: bytes(123), mtime: 1 })
+    const store = makeWebLibraryStore(deps(opfs))
+    await store.setAsideSources!()
+    expect(await store.readSources()).toBeNull()
+    expect(Array.from(library.files.get('.sources.json.damaged')!.bytes)).toEqual([123])
   })
 
   // Finding A-04: a failed write leaves an empty file that blocks every retry.

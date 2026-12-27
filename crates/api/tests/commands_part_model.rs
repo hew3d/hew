@@ -617,6 +617,7 @@ impl Host for Recording {
             id_palette: Vec::new(),
             depth: None,
             normals_png: None,
+            undecodable_textures: Vec::new(),
         })
     }
     fn line_drawing(

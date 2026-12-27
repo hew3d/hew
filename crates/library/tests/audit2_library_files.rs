@@ -1,6 +1,6 @@
 //! Library file primitives on a real folder.
 
-use library::{LibraryDir, list, merge_source_entry, write};
+use library::{LibraryDir, merge_source_entry, try_list, write};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -21,7 +21,6 @@ fn scratch(tag: &str) -> PathBuf {
 // with nothing saved in it.
 #[cfg(unix)]
 #[test]
-#[ignore = "finding A-06: held, see the audit findings"]
 fn an_unreadable_category_folder_does_not_list_as_an_empty_library() {
     use std::os::unix::fs::PermissionsExt;
     let root = scratch("unreadable");
@@ -36,8 +35,9 @@ fn an_unreadable_category_folder_does_not_list_as_an_empty_library() {
     std::fs::set_permissions(&parts, std::fs::Permissions::from_mode(0o000)).unwrap();
     let denied = std::fs::read_dir(&parts).is_err();
 
-    let unreadable = format!("{:?}", list(&dir));
-    let nothing_saved = format!("{:?}", list(&LibraryDir::at(root.join("no-such-folder"))));
+    let unreadable = try_list(&dir).map(|items| items.len());
+    let nothing_saved =
+        try_list(&LibraryDir::at(root.join("no-such-folder"))).map(|items| items.len());
 
     std::fs::set_permissions(&parts, std::fs::Permissions::from_mode(0o755)).unwrap();
     let _ = std::fs::remove_dir_all(&root);
@@ -45,10 +45,33 @@ fn an_unreadable_category_folder_does_not_list_as_an_empty_library() {
         denied,
         "this test cannot run as a user who ignores permissions"
     );
-    assert_ne!(
-        unreadable, nothing_saved,
+    assert_eq!(nothing_saved.ok(), Some(0));
+    assert!(
+        unreadable.is_err(),
         "a permission error lists exactly like an empty Library"
     );
+}
+
+// A sources file that cannot be parsed is kept under another name, never
+// deleted; one that reads fine is left where it is.
+#[test]
+fn only_a_damaged_sources_file_is_set_aside() {
+    let root = scratch("set-aside");
+    let dir = LibraryDir::at(root.clone());
+    let file = root.join(".sources.json");
+    assert_eq!(library::set_aside_damaged_sources(&dir).unwrap(), None);
+    std::fs::write(&file, br#"{"hew":1,"sources":[]}"#).unwrap();
+    assert_eq!(library::set_aside_damaged_sources(&dir).unwrap(), None);
+    for name in [".sources.json.damaged", ".sources.json.damaged-2"] {
+        std::fs::write(&file, b"{\"hew\":1,").unwrap();
+        assert_eq!(
+            library::set_aside_damaged_sources(&dir).unwrap().as_deref(),
+            Some(name)
+        );
+        assert!(!file.exists());
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"{\"hew\":1,");
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // Finding A-19: a write that fails partway (here a file size limit, as a

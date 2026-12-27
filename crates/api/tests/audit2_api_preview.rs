@@ -58,7 +58,6 @@ fn corner_result(method: &str, extra: Value) -> Option<Vec<[i64; 2]>> {
 
 /// Finding C-08: `angle` on a 2D corner chamfer is honored or rejected.
 #[test]
-#[ignore = "finding C-08: held, see the audit findings"]
 fn a_corner_chamfer_does_not_silently_ignore_its_angle() {
     let plain = corner_result("hew.solid.chamfer", json!({ "distance": 0.2 })).expect("plain");
     let angled = corner_result(
@@ -74,7 +73,6 @@ fn a_corner_chamfer_does_not_silently_ignore_its_angle() {
 
 /// Finding C-09: `profile` on a 2D corner fillet is honored or rejected.
 #[test]
-#[ignore = "finding C-09: held, see the audit findings"]
 fn a_corner_fillet_does_not_silently_ignore_its_profile() {
     let round = corner_result("hew.solid.fillet", json!({ "radius": 0.2 })).expect("round");
     let cove = corner_result(
@@ -90,7 +88,6 @@ fn a_corner_fillet_does_not_silently_ignore_its_profile() {
 
 /// Finding C-14: `radius` beside `distance` is not silently thrown away.
 #[test]
-#[ignore = "finding C-14: held, see the audit findings"]
 fn resizing_a_blend_does_not_silently_discard_the_radius() {
     let mut s = Session::new();
     let drawn = draw_square(&mut s);
@@ -148,7 +145,6 @@ fn plane_of(doc: &kernel::Document, o: kernel::ObjectId, f: kernel::FaceId) -> [
 /// Finding C-04: a face token used after a later command rebuilt the object
 /// must not land on a different face.
 #[test]
-#[ignore = "finding C-04: held, see the audit findings"]
 fn a_face_token_never_paints_a_different_face_after_a_cut() {
     let mut wrong = Vec::new();
     // The cut's diagonal sits `off` from the box's, at several depths.
@@ -246,4 +242,59 @@ fn a_face_token_never_paints_a_different_face_after_a_cut() {
         }
     }
     assert!(wrong.is_empty(), "tokens aliased other faces: {wrong:#?}");
+}
+
+/// Every option a 2D corner cannot take is rejected by name; the ones it can
+/// (`segments`, a `profile` of `"round"`, `distances`) still work.
+#[test]
+fn a_corner_rejects_the_options_it_cannot_take() {
+    let face = json!({ "object": "obj_1", "at": [0.0, 0.0, 0.0] });
+    let cases = [
+        ("hew.solid.fillet", "profile", json!("cove")),
+        ("hew.solid.fillet", "width", json!(0.1)),
+        ("hew.solid.fillet", "propagate", json!("none")),
+        ("hew.solid.fillet", "stops", json!({ "start": 0.1 })),
+        (
+            "hew.solid.fillet",
+            "handles",
+            json!([{ "at": 0.0, "radius": 0.1 }]),
+        ),
+        ("hew.solid.fillet", "corners", json!("rolled")),
+        ("hew.solid.chamfer", "angle", json!(0.5)),
+        ("hew.solid.chamfer", "primary", face),
+        ("hew.solid.chamfer", "propagate", json!("none")),
+        ("hew.solid.chamfer", "stops", json!({ "start": 0.1 })),
+        ("hew.solid.chamfer", "corners", json!("flat")),
+    ];
+    for (method, key, value) in cases {
+        let mut s = Session::new();
+        let drawn = draw_square(&mut s);
+        let size = if method == "hew.solid.fillet" {
+            "radius"
+        } else {
+            "distance"
+        };
+        let mut params = json!({
+            "corner": { "sketch": drawn["sketch"], "at": [0.0, 0.0, 0.0] },
+        });
+        params[size] = json!(0.2);
+        params[key] = value;
+        let e = s
+            .dispatch(method, params)
+            .error
+            .unwrap_or_else(|| panic!("{method} took {key} on a corner"));
+        assert_eq!(e.code, -32602, "{method} {key}");
+        assert!(e.message.contains(key), "{}", e.message);
+    }
+    let plain = corner_result("hew.solid.fillet", json!({ "radius": 0.2 }));
+    assert!(plain.is_some());
+    assert_eq!(
+        corner_result(
+            "hew.solid.fillet",
+            json!({ "radius": 0.2, "profile": "round" })
+        ),
+        plain
+    );
+    assert!(corner_result("hew.solid.fillet", json!({ "radius": 0.2, "segments": 3 })).is_some());
+    assert!(corner_result("hew.solid.chamfer", json!({ "distances": [0.1, 0.2] })).is_some());
 }

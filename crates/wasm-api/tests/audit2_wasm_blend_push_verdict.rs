@@ -123,3 +123,113 @@ fn a_push_beside_a_round_that_the_click_refuses_is_blocked_in_the_preview() {
         assert!(blocked, "not blocked in the preview, then refused: {e}");
     }
 }
+
+/// A unit cube hollowed 0.7 deep from below by a pocket with one corner
+/// jutting into it: a wedge of the solid, 120 degrees wide, whose edge
+/// stands at (0.5, 0.5). On the top a narrower wedge is drawn with its tip
+/// over that edge, running out to the x = 1 side. Pushed in deeper than 0.3
+/// it leaves a flake of the lower wedge on either side, the two touching
+/// only along the edge. Returns the scene, the solid and the drawn wedge.
+fn wedge_over_pocket() -> (Scene, u64, u64) {
+    let mut scene = Scene::new();
+    let sketch = scene.begin_ground_sketch().unwrap();
+    let mut region = None;
+    for (ax, ay, bx, by) in [
+        (0.0, 0.0, 1.0, 0.0),
+        (1.0, 0.0, 1.0, 1.0),
+        (1.0, 1.0, 0.0, 1.0),
+        (0.0, 1.0, 0.0, 0.0),
+    ] {
+        let r = scene
+            .sketch_add_segment(sketch, ax, ay, 0.0, bx, by, 0.0)
+            .unwrap();
+        if let Some(&id) = r.regions_created().first() {
+            region = Some(id);
+        }
+    }
+    scene.extrude_region(sketch, region.unwrap(), 1.0).unwrap();
+
+    let below = |scene: &Scene, x: f64, y: f64| {
+        let hit = scene.pick_face(x, y, -5.0, 0.0, 0.0, 1.0).unwrap();
+        (hit.object(), hit.face())
+    };
+    let rise = 0.1 * 3f64.sqrt();
+    let pocket = [
+        (0.5, 0.5),
+        (0.6, 0.5 + rise),
+        (0.1, 0.8),
+        (0.1, 0.2),
+        (0.6, 0.5 - rise),
+    ];
+    let (obj, face) = below(&scene, 0.95, 0.95);
+    let d = scene.draft_begin_face(obj, face, "Draw").unwrap();
+    for i in 0..pocket.len() {
+        let (a, b) = (pocket[i], pocket[(i + 1) % pocket.len()]);
+        scene
+            .draft_add_segment(d, a.0, a.1, 0.0, b.0, b.1, 0.0)
+            .unwrap();
+    }
+    scene.draft_end(d).unwrap();
+    let (obj, face) = below(&scene, 0.3, 0.5);
+    scene.push_pull(obj, face, -0.7).unwrap();
+
+    let half = 0.5 / 3f64.sqrt();
+    let wedge = [(1.0, 0.5 - half), (0.5, 0.5), (1.0, 0.5 + half)];
+    draw_on_top(&mut scene, 0.95, 0.95, &wedge, false);
+    let (obj, face) = face_at(&scene, 0.9, 0.5);
+    (scene, obj, face)
+}
+
+/// Chamfers the standing edge at (0.5, 0.5), which the drawn wedge's push
+/// only reaches 0.3 down.
+fn chamfer_wedge_edge(scene: &mut Scene, obj: u64) {
+    let mut standing = None;
+    for y in [0.52, 0.48] {
+        // A wall beside the edge, seen from inside the pocket.
+        let hit = scene.pick_face(0.3, y, 0.35, 1.0, 0.0, 0.0).unwrap();
+        for e in scene
+            .face_loop_edges(obj, hit.face(), 0.5, 0.5, 0.35)
+            .unwrap()
+            .edges()
+        {
+            let p = scene.edge_endpoints(obj, e).unwrap();
+            if p.chunks(3)
+                .all(|q| (q[0] - 0.5).abs() < 1e-9 && (q[1] - 0.5).abs() < 1e-9)
+            {
+                standing = Some(e);
+            }
+        }
+    }
+    let edge = standing.expect("the standing edge");
+    let spec = format!(
+        r#"{{"edges":["{edge}"],"profile":{{"kind":"chamfer","setback_a":0.03,"setback_b":0.03}}}}"#
+    );
+    scene.blend_edges(obj, &spec).unwrap();
+}
+
+/// Finding D-04, the rest of it: the chamfer touches nothing of the pushed
+/// face and comes into the push's way only 0.3 down. Every depth the click
+/// refuses must be blocked in the preview, and no other.
+#[test]
+fn a_push_that_meets_a_chamfer_only_deeper_in_is_blocked_where_the_click_refuses() {
+    // The last goes out through the bottom.
+    let depths = [-0.1, -0.29, -0.31, -0.4, -0.5, -0.65, -1.0];
+    let (mut scene, obj, _) = wedge_over_pocket();
+    chamfer_wedge_edge(&mut scene, obj);
+    let (_, face) = face_at(&scene, 0.9, 0.5);
+    let blocked: Vec<bool> = depths
+        .iter()
+        .map(|&d| scene.push_pull_verdict(obj, face, d).unwrap().blocked())
+        .collect();
+    let refused: Vec<bool> = depths
+        .iter()
+        .map(|&d| {
+            let (mut scene, obj, _) = wedge_over_pocket();
+            chamfer_wedge_edge(&mut scene, obj);
+            let (_, face) = face_at(&scene, 0.9, 0.5);
+            scene.push_pull(obj, face, d).is_err()
+        })
+        .collect();
+    assert_eq!(refused, [false, false, true, true, true, true, true]);
+    assert_eq!(blocked, refused, "at {depths:?}");
+}

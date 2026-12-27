@@ -361,6 +361,72 @@ describe('one-shot', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Keep until confirmed: `GET ?keep=1` leaves the drop in place; the phone
+// sends DELETE once the bytes have arrived
+// ---------------------------------------------------------------------------
+
+async function statusAndBytes(url: string, method = 'GET'): Promise<[number, number[]]> {
+  const res = await fetch(url, { method })
+  return [res.status, Array.from(new Uint8Array(await res.arrayBuffer()))]
+}
+
+for (const prefix of PREFIXES) {
+  describe(`keep until confirmed under "${prefix || '/'}"`, () => {
+    test('GET ?keep=1 can be repeated until DELETE confirms it', async () => {
+      const token = await put(new Uint8Array([4, 2]), prefix)
+      const url = `${ORIGIN}${prefix}/drop/${token}`
+      try {
+        assert.deepEqual(await statusAndBytes(`${url}?keep=1`), [200, [4, 2]])
+        assert.equal((await fetch(url, { method: 'HEAD' })).status, 200)
+        assert.deepEqual(await statusAndBytes(`${url}?keep=1`), [200, [4, 2]])
+        assert.equal((await del(token, prefix)).status, 204)
+        assert.equal((await fetch(`${url}?keep=1`)).status, 404)
+        assert.equal((await fetch(url, { method: 'HEAD' })).status, 404)
+      } finally {
+        await del(token, prefix)
+      }
+    })
+
+    test('a plain GET still consumes a drop that was read with ?keep=1', async () => {
+      const token = await put(new Uint8Array([9]), prefix)
+      const url = `${ORIGIN}${prefix}/drop/${token}`
+      assert.deepEqual(await statusAndBytes(`${url}?keep=1`), [200, [9]])
+      assert.deepEqual(await statusAndBytes(url), [200, [9]])
+      assert.equal((await fetch(`${url}?keep=1`)).status, 404)
+    })
+
+    test('only keep=1 keeps the drop', async () => {
+      const token = await put(new Uint8Array([3]), prefix)
+      const url = `${ORIGIN}${prefix}/drop/${token}`
+      assert.deepEqual(await statusAndBytes(`${url}?keep=0`), [200, [3]])
+      assert.equal((await fetch(url)).status, 404)
+    })
+
+    test('GET ?keep=1 of an unknown token is 404, of a malformed one 400', async () => {
+      assert.equal((await fetch(`${ORIGIN}${prefix}/drop/${'B'.repeat(22)}?keep=1`)).status, 404)
+      assert.equal((await fetch(`${ORIGIN}${prefix}/drop/short?keep=1`)).status, 400)
+    })
+  })
+}
+
+describe('keep until confirmed, at the size cap', () => {
+  test('a maxBytes drop reads back byte-for-byte twice (the Worker reads it in batches)', async () => {
+    const input = fillPattern(MAX_BYTES)
+    const token = await put(input)
+    try {
+      for (let i = 0; i < 2; i++) {
+        const res = await fetch(`${ORIGIN}${ROOT}/drop/${token}?keep=1`)
+        assert.equal(res.status, 200)
+        const bytes = new Uint8Array(await res.arrayBuffer())
+        assert.ok(Buffer.compare(bytes, input) === 0, `read ${i + 1} differs`)
+      }
+    } finally {
+      await del(token)
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Size caps
 // ---------------------------------------------------------------------------
 

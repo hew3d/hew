@@ -141,6 +141,14 @@ if lane rust && part workspace; then
   # skp-export and the SketchUp-feature viewer are the `skp` part.
   echo "=== cargo test --workspace --exclude kernel --exclude skp-export (production) ==="
   cargo test --workspace --exclude kernel --exclude skp-export
+
+  # The kernel's format probes (D28 of the future-proof-files design) are on
+  # in every workspace test run; a plain `-p` build must not have them. This
+  # scan is here, not in the wall lane, so the rust lane (which CI and the
+  # full run both reach) checks the CLI a person would install.
+  echo "=== production: no format probe in hew-cli ==="
+  cargo build -p hew-cli
+  node scripts/check-format-probe.mjs --cli "${CARGO_TARGET_DIR:-target}/debug/hew-cli"
 fi
 
 # The SketchUp half: skp-export, and wasm-viewer with its `skp` feature, which
@@ -203,11 +211,6 @@ if [ "$LANE" = "wall" ]; then
   cargo test -p api --test preview_wall
   cargo test -p hew-cli --test preview_wall
   cargo test -p wasm-api --lib preview_wall
-  # The kernel's format probes (D28 of the future-proof-files design) are on
-  # in every workspace test run; a plain `-p` build must not have them.
-  echo "=== production wall: no format probe in hew-cli ==="
-  cargo build -p hew-cli
-  node scripts/check-format-probe.mjs --cli "${CARGO_TARGET_DIR:-target}/debug/hew-cli"
   echo "=== production wall tests (Tauri native menu) ==="
   node shells/tauri/scripts/stage-cli-sidecar.mjs
   cargo test --manifest-path shells/tauri/src-tauri/Cargo.toml preview_menu

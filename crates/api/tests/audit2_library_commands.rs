@@ -179,7 +179,6 @@ fn item_bytes(id: &str, name: &str, category: &str) -> Vec<u8> {
 // Finding A-13: with two files carrying one id, which file a command by id
 // acts on must not depend on the order the folder happens to list them in.
 #[test]
-#[ignore = "finding A-13: held, see the audit findings"]
 fn a_duplicated_item_id_does_not_pick_a_file_by_listing_order() {
     let removed = |reversed: bool| -> Vec<String> {
         let paths = [
@@ -214,7 +213,6 @@ fn a_duplicated_item_id_does_not_pick_a_file_by_listing_order() {
 // Finding A-17: saving over a file this build cannot read must not destroy
 // its bytes (it may be truncated, or written by a newer Hew).
 #[test]
-#[ignore = "finding A-17: held, see the audit findings"]
 fn replacing_an_unreadable_item_keeps_its_old_bytes() {
     let old = b"written by a newer Hew, unreadable here".to_vec();
     let mut host = MemHost::default();
@@ -236,7 +234,6 @@ fn replacing_an_unreadable_item_keeps_its_old_bytes() {
 
 // Finding A-24: renaming a material item renames the material it gives.
 #[test]
-#[ignore = "finding A-24: held, see the audit findings"]
 fn a_renamed_material_item_inserts_a_material_with_the_new_name() {
     let mut host = MemHost::default();
     let mut s = Session::new();
@@ -274,7 +271,6 @@ fn a_renamed_material_item_inserts_a_material_with_the_new_name() {
 // Finding A-25: a component saved or renamed through the API carries the
 // Library name when it is inserted, as one saved by the app does.
 #[test]
-#[ignore = "finding A-25: held, see the audit findings"]
 fn an_inserted_component_carries_the_name_given_in_the_library() {
     let mut host = MemHost::default();
     let mut s = Session::new();
@@ -355,7 +351,6 @@ fn a_failed_transaction_leaves_the_library_as_it_was() {
 // Finding C-10: an empty selection is not "the whole document", and must not
 // write it over an existing item.
 #[test]
-#[ignore = "finding C-10: held, see the audit findings"]
 fn saving_an_empty_selection_does_not_overwrite_an_item_with_the_document() {
     let old = item_bytes("id-house", "House", "model");
     let mut host = MemHost::default();
@@ -372,4 +367,144 @@ fn saving_an_empty_selection_does_not_overwrite_an_item_with_the_document() {
         host.items["Models/house.hew"] == old,
         "the item was overwritten by a save of nothing"
     );
+}
+
+/// Changes the item between the first read of it and the next, as a save
+/// from the app does.
+struct SavedMeanwhile {
+    inner: MemHost,
+    reads: std::cell::Cell<u32>,
+    newer: Vec<u8>,
+}
+
+impl Host for SavedMeanwhile {
+    fn library_list(&self) -> Result<LibraryListing, Refusal> {
+        self.inner.library_list()
+    }
+    fn library_read(&self, path: &str) -> Result<LibraryReadResult, Refusal> {
+        self.reads.set(self.reads.get() + 1);
+        let mut read = self.inner.library_read(path)?;
+        if self.reads.get() > 1 && read.bytes != self.newer {
+            read.bytes = self.newer.clone();
+            read.content_hash = "newer".to_string();
+        } else if read.bytes == self.newer {
+            read.content_hash = "newer".to_string();
+        }
+        Ok(read)
+    }
+    fn library_write(
+        &mut self,
+        target: LibraryWriteTarget,
+        bytes: &[u8],
+    ) -> Result<LibraryWriteResult, Refusal> {
+        self.inner.library_write(target, bytes)
+    }
+}
+
+// Finding A-10: a save that lands while update_meta runs is kept.
+#[test]
+fn update_meta_keeps_a_save_that_landed_while_it_ran() {
+    let path = "Models/house.hew";
+    let mut inner = MemHost::default();
+    inner
+        .items
+        .insert(path.to_string(), item_bytes("id-house", "House", "model"));
+    let mut host = SavedMeanwhile {
+        inner,
+        reads: Default::default(),
+        newer: item_bytes("id-house", "House", "material"),
+    };
+    let mut s = Session::new();
+    s.ok(
+        &mut host,
+        "hew.library.update_meta",
+        json!({ "item": path, "name": "Home" }),
+    );
+    let entry = MemHost::entry(path, &host.inner.items[path]);
+    assert_eq!(entry.name, "Home");
+    assert_eq!(entry.category, "material", "the newer save was undone");
+}
+
+/// The Library name of the item at `path`.
+fn item_name(host: &MemHost, path: &str) -> String {
+    MemHost::entry(path, &host.items[path]).name
+}
+
+// A lock on the only thing in the document blocks neither saving the whole
+// document to the Library nor renaming the item afterwards.
+#[test]
+fn a_locked_sole_object_group_or_component_can_be_saved_and_renamed() {
+    for kind in ["object", "group", "component"] {
+        let mut host = MemHost::default();
+        let mut s = Session::new();
+        s.build_box();
+        let object = s.doc.top_level_nodes()[0];
+        let node = match kind {
+            "object" => object,
+            "group" => kernel::NodeId::Group(s.doc.group_nodes(&[object]).unwrap().0),
+            _ => kernel::NodeId::Instance(s.doc.make_component(&[object]).unwrap().1),
+        };
+        s.doc.set_nodes_locked(&[node], true).unwrap();
+
+        let saved = s.ok(&mut host, "hew.library.save", json!({ "name": "Jig" }));
+        let path = saved["path"].as_str().unwrap().to_string();
+        assert_eq!(item_name(&host, &path), "Jig", "{kind}");
+        s.ok(
+            &mut host,
+            "hew.library.update_meta",
+            json!({ "item": saved["id"], "name": "Fixture" }),
+        );
+        assert_eq!(item_name(&host, &path), "Fixture", "{kind}");
+        let item = Document::load(&host.items[&path]).unwrap();
+        assert!(
+            item.node_locked(item.top_level_nodes()[0]),
+            "{kind}: the item lost its lock"
+        );
+    }
+}
+
+// On a host with its own Library, `replace_entry` never picks the file that
+// is written: alone it makes a new item, and with `replace` the Library's
+// own listing of that item is what counts.
+#[test]
+fn replace_entry_never_picks_the_file_on_a_host_with_a_library() {
+    let house = item_bytes("id-house", "House", "model");
+    let ogee = item_bytes("id-ogee", "Ogee", "profile");
+    let mut host = MemHost::default();
+    for (path, bytes) in [("Models/house.hew", &house), ("Profiles/ogee.hew", &ogee)] {
+        host.items.insert(path.to_string(), bytes.clone());
+    }
+    let mut s = Session::new();
+    s.build_box();
+    let entry = |path: &str| json!({ "path": path, "category": "model", "id": "id-house" });
+
+    for path in ["Models/house.hew", "Profiles/ogee.hew"] {
+        let saved = s.ok(
+            &mut host,
+            "hew.library.save",
+            json!({ "name": "Mine", "replace_entry": entry(path) }),
+        );
+        assert_ne!(saved["path"], path);
+        assert_ne!(saved["id"], "id-house", "a new item has its own id");
+    }
+    assert!(host.items["Models/house.hew"] == house, "house overwritten");
+    assert!(host.items["Profiles/ogee.hew"] == ogee, "ogee overwritten");
+
+    // The profile's real category is read, not the one the caller gives.
+    let reply = s.call(
+        &mut host,
+        "hew.library.save",
+        json!({ "name": "Mine", "replace": "id-ogee", "replace_entry": entry("Profiles/ogee.hew") }),
+    );
+    assert!(reply.error.is_some(), "{reply:?}");
+    assert!(host.items["Profiles/ogee.hew"] == ogee, "ogee overwritten");
+
+    // `replace` names the file; the entry's other path is not touched.
+    let saved = s.ok(
+        &mut host,
+        "hew.library.save",
+        json!({ "name": "Mine", "replace": "id-house", "replace_entry": entry("Profiles/ogee.hew") }),
+    );
+    assert_eq!(saved["path"], "Models/house.hew");
+    assert!(host.items["Profiles/ogee.hew"] == ogee, "ogee overwritten");
 }

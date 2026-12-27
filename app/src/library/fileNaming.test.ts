@@ -42,4 +42,10 @@ describe('itemFileName', () => {
     expect(itemFileName('X', id, 'material')).toMatch(/^Materials\//)
     expect(itemFileName('X', id, 'model')).toMatch(/^Models\//)
   })
+
+  it('folds letters that lower to ASCII as the command line does', () => {
+    // The same rows as crates/library/src/naming.rs.
+    expect(itemFileName('\u212Aitchen', '12345678', 'component')).toBe('Components/kitchen-123456.hew')
+    expect(itemFileName('\u0130nside', '12345678', 'component')).toBe('Components/i-nside-123456.hew')
+  })
 })

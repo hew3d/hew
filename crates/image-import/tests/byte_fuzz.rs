@@ -10,7 +10,31 @@ use image_import::{Placement, import, picture_name, placed};
 use kernel::{Point3, Vec3};
 use proptest::prelude::*;
 
+/// A PNG of this size: its first row's data behind the header, which is all
+/// `import` decodes, or the header alone for a size no row is made for.
 fn png(w: u32, h: u32) -> Vec<u8> {
+    if !(1..=5000).contains(&w) || h == 0 {
+        return png_header(w, h);
+    }
+    let encode = |h: u32, data: Option<&[u8]>| {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        match data {
+            Some(d) => writer.write_chunk(png::chunk::IDAT, d).unwrap(),
+            None => writer.write_image_data(&vec![9; w as usize * 4]).unwrap(),
+        }
+        drop(writer);
+        out
+    };
+    let one_row = encode(1, None);
+    let at = one_row.windows(4).position(|c| c == b"IDAT").unwrap();
+    let len = u32::from_be_bytes(one_row[at - 4..at].try_into().unwrap()) as usize;
+    encode(h, Some(&one_row[at + 4..at + 4 + len]))
+}
+
+fn png_header(w: u32, h: u32) -> Vec<u8> {
     let mut b = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
     b.extend_from_slice(&13u32.to_be_bytes());
     b.extend_from_slice(b"IHDR");
@@ -63,7 +87,14 @@ fn jpeg_seed() -> Vec<u8> {
     b.extend(segment(0xe1, &exif(true, 8, 1, &[(0x0112, 3, 1, 6)])));
     b.extend(segment(0xdb, &[0, 0]));
     b.extend(segment(0xc0, &[8, 1, 0xe0, 2, 0x80, 3, 1, 0x22, 0]));
-    b.extend_from_slice(&[0xff, 0xd9]);
+    b.extend(scan());
+    b
+}
+
+/// A scan header and a few bytes of picture data.
+fn scan() -> Vec<u8> {
+    let mut b = segment(0xda, &[1, 1, 0, 0, 63, 0]);
+    b.extend_from_slice(&[0x5a, 0x5a, 0xff, 0xd9]);
     b
 }
 
@@ -91,11 +122,15 @@ fn jpeg() -> impl Strategy<Value = Vec<u8>> {
     let other = (any::<u8>(), prop::collection::vec(any::<u8>(), 0..12))
         .prop_map(|(m, body)| segment(m, &body));
     let bare = prop::collection::vec(prop_oneof![Just(0xffu8), any::<u8>()], 0..6);
-    prop::collection::vec(
+    let tail = prop_oneof![
+        Just(Vec::new()),
+        Just([segment(0xdb, &[0, 0]), scan()].concat())
+    ];
+    let parts = prop::collection::vec(
         prop_oneof![3 => app1, 3 => frame, 2 => other, 1 => bare],
         0..6,
-    )
-    .prop_map(|parts| [vec![0xff, 0xd8], parts.concat()].concat())
+    );
+    (parts, tail).prop_map(|(parts, tail)| [vec![0xff, 0xd8], parts.concat(), tail].concat())
 }
 
 fn picture() -> impl Strategy<Value = Vec<u8>> {

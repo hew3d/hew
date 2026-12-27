@@ -28,6 +28,8 @@ export interface AddSourceDialogProps {
   onClose(): void
   /** The sources list changed (a source was added). */
   onChanged(): void
+  /** Why no source can be added now; Look up is disabled while set. */
+  blocked?: string | null
 }
 
 /** Best-effort host of what the user typed, for the failure message. */
@@ -41,12 +43,14 @@ function hostOfText(text: string): string | null {
   }
 }
 
-export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onChanged }: AddSourceDialogProps) {
+export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onChanged, blocked = null }: AddSourceDialogProps) {
   const { t } = useLingui()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [found, setFound] = useState<PeekOk | null>(null)
+  // A list damaged outside Hew sends no notice: Look up finds it out.
+  const [foundDamaged, setFoundDamaged] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -59,7 +63,7 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
 
   async function lookUp(): Promise<void> {
     const address = text.trim()
-    if (address === '' || busy) return
+    if (address === '' || busy || blocked !== null) return
     // The one rule a typed address can break before any request: https only.
     if (/^http:\/\//i.test(address)) {
       setError(sourceErrorMessage('not_https'))
@@ -70,15 +74,24 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
     setFound(null)
     const r = await binding.sources.peekSource(address)
     if (!mounted.current) return
-    setBusy(false)
     if ('off' in r) setError(sourcesOffText())
     else if (!r.ok) setError(failureMessage(r, { web: !isTauri, host: hostOfText(address) }).text)
     else if (r.existing && r.needsCheck === true) {
       // Nothing is known about it yet (setting off, no cached listing): the
       // facts below would read "0 items". Open it; its view offers Refresh.
       onDone(r.source)
-    } else setFound(r)
+    } else {
+      const damaged = (await binding.sources.sourcesDamaged?.()) === true
+      if (!mounted.current) return
+      setFoundDamaged(damaged)
+      setFound(r)
+      // The sidebar behind says so too.
+      if (damaged) onChanged()
+    }
+    setBusy(false)
   }
+
+  const addBlocked = blocked ?? (foundDamaged ? sourceErrorMessage('sources_damaged', { host: null, web: false, offline: false }) : null)
 
   /** Add: the source goes into the list now. One already there is just opened. */
   async function confirm(): Promise<void> {
@@ -87,6 +100,8 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
       onDone(found.source)
       return
     }
+    // Enter reaches here past the disabled button.
+    if (addBlocked !== null) return
     setBusy(true)
     setError(null)
     const r = await binding.sources.addSource(text.trim())
@@ -157,6 +172,12 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
           </div>
         )}
 
+        {addBlocked !== null && found?.existing !== true && (
+          <div className="hwlib__action-error" role="status" data-testid="add-source-blocked">
+            {addBlocked}
+          </div>
+        )}
+
         {error !== null && (
           <div className="hwlib__action-error" role="alert" data-testid="add-source-error">
             {error}
@@ -207,14 +228,14 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
             <button
               type="button"
               className="hwlib__btn-primary"
-              disabled={busy || text.trim() === ''}
+              disabled={busy || text.trim() === '' || blocked !== null}
               aria-describedby={text.trim() === '' ? emptyReasonId : undefined}
               onClick={() => void lookUp()}
             >
               <Trans>Look up</Trans>
             </button>
           ) : (
-            <button type="button" className="hwlib__btn-primary" autoFocus disabled={busy} onClick={() => void confirm()}>
+            <button type="button" className="hwlib__btn-primary" autoFocus disabled={busy || (!found.existing && addBlocked !== null)} onClick={() => void confirm()}>
               {found.existing ? t`Done` : t`Add`}
             </button>
           )}

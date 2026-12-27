@@ -17,7 +17,7 @@
 
 use kernel::{
     CurveGeom, Document, DocumentError, NodeId, Plane, Point3, SketchCurveKind, SketchError,
-    SketchId, SketchVertexId, Transform, Vec3,
+    SketchId, SketchVertexId, Transform, TransformError, Vec3,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -307,13 +307,32 @@ fn a_curve_bracket_on_a_non_finite_center_is_refused() {
 
 // ---------------------------------------------------- entering a component
 
+/// Moving `instance`, already at `x`, by `x` again would pass the largest
+/// float: refused as `Singular`, with the document as it was and its save
+/// still opening.
+fn assert_second_far_move_refused(doc: &mut Document, instance: kernel::InstanceId, x: f64) {
+    let before = (doc.state_hash(), doc.save());
+    let r = doc.transform_instance(instance, &tx(x)).map(|_| ());
+    assert_eq!(
+        r,
+        Err(DocumentError::Transform(TransformError::Singular)),
+        "a second move by {x}"
+    );
+    assert!(
+        (doc.state_hash(), doc.save()) == before,
+        "a refused move by {x} changed the document"
+    );
+    Document::load(&doc.save()).expect("the save still opens after a refused move");
+}
+
 #[test]
 fn entering_a_placement_that_would_bake_a_non_finite_sketch_is_refused() {
     // A definition left holding only drawing, so no member solid refuses the
     // pose first.
-    // A non-finite pose is refused at the transform entry now
-    // (`Transform::inverse`), so the pose reaching the open is the finite
-    // pair that overflows when composed.
+    // A pose that is not finite never gets stored, so the pose reaching the
+    // open is finite with an inverse, and only the check of the definition's
+    // drawing can refuse: one segment stands far enough out to pass the
+    // largest float under it.
     {
         let x = 1e308;
         let (mut doc, s) = square_doc();
@@ -327,11 +346,18 @@ fn entering_a_placement_that_would_bake_a_non_finite_sketch_is_refused() {
             .unwrap()
             .add_segment(p(8., 0., 0.), p(9., 0., 0.))
             .unwrap();
+        doc.sketch_mut(drawing)
+            .unwrap()
+            .add_segment(p(1e300, 0., 0.), p(1e300, 1., 0.))
+            .unwrap();
         doc.open_explode_session(instance).unwrap();
         doc.delete_node(NodeId::Object(solid)).unwrap();
         doc.close_explode_session().unwrap();
         doc.transform_instance(instance, &tx(x)).unwrap();
-        let _ = doc.transform_instance(instance, &tx(x));
+        assert_second_far_move_refused(&mut doc, instance, x);
+        // The pose itself is as far as a finite one goes; the drawing baked
+        // through it is what overflows.
+        doc.transform_instance(instance, &tx(f64::MAX - x)).unwrap();
         let before = doc.state_hash();
         let r = catch_unwind(AssertUnwindSafe(|| {
             doc.open_explode_session(instance).map(|_| ())
@@ -441,7 +467,14 @@ fn opening_a_component_with_only_a_nested_instance_at_an_overflowing_pose_is_typ
     let (_, inner, _) = doc.make_component(&[NodeId::Object(solid)]).unwrap();
     let (_, outer, _) = doc.make_component(&[NodeId::Instance(inner)]).unwrap();
     doc.transform_instance(outer, &tx(1e308)).unwrap();
-    let _ = doc.transform_instance(outer, &tx(1e308));
+    assert_second_far_move_refused(&mut doc, outer, 1e308);
+    // A pose with finite entries whose inverse overflows is one the moves
+    // still allow: back home, shrink, and move out again.
+    doc.transform_instance(outer, &tx(-1e308)).unwrap();
+    doc.transform_instance(outer, &Transform::uniform_scale(0.01))
+        .unwrap();
+    doc.transform_instance(outer, &tx(1e307)).unwrap();
+    let before = doc.state_hash();
     let r = catch_unwind(AssertUnwindSafe(|| {
         doc.open_explode_session(outer).map(|_| ())
     }));
@@ -450,4 +483,5 @@ fn opening_a_component_with_only_a_nested_instance_at_an_overflowing_pose_is_typ
         "want a typed error, got {:?}",
         r.map_err(|_| "panic")
     );
+    assert_eq!(doc.state_hash(), before, "a refused entry changed it");
 }

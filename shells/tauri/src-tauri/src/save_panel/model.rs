@@ -141,6 +141,20 @@ pub fn unasked_overwrite(
     ))
 }
 
+/// The path to approve for a name `typed` into a plain save dialog that
+/// appends `extension` to a name already ending in it: the doubled ending
+/// reduced to one, and nothing else changed. When the shorter name is a
+/// file the dialog did not ask about, `typed` is kept as it is: the dialog
+/// did ask about that one.
+pub fn settle_typed_name(typed: &str, extension: &str, exists: impl Fn(&str) -> bool) -> String {
+    let path = collapse_doubled_extension(typed, extension);
+    if path != typed && exists(&path) {
+        typed.to_string()
+    } else {
+        path
+    }
+}
+
 /// `path` with a doubled trailing `.<ext>.<ext>` (any case) reduced to one.
 fn collapse_doubled_extension(path: &str, extension: &str) -> String {
     let dot_ext = format!(".{extension}");
@@ -245,6 +259,23 @@ mod tests {
             None
         );
         assert_eq!(unasked_overwrite("/d/Other", "/d/Other.hew", taken), None);
+    }
+
+    #[test]
+    fn a_typed_name_loses_only_a_doubled_extension() {
+        let free = |_: &str| false;
+        let settle = |p: &str| settle_typed_name(p, "pdf", free);
+        assert_eq!(settle("/d/second.pdf.pdf"), "/d/second.pdf");
+        assert_eq!(settle("/d/plain.pdf"), "/d/plain.pdf");
+        // Unlike the format panel, nothing is added to a name.
+        assert_eq!(settle("/d/notes"), "/d/notes");
+        assert_eq!(settle("/d/notes.txt"), "/d/notes.txt");
+        // The dialog asked about the typed name, not the shorter one.
+        assert_eq!(
+            settle_typed_name("/d/a.pdf.pdf", "pdf", |p| p == "/d/a.pdf"),
+            "/d/a.pdf.pdf"
+        );
+        assert_eq!(settle_typed_name("/d/a.pdf", "pdf", |_| true), "/d/a.pdf");
     }
 
     #[test]

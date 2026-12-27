@@ -5,8 +5,9 @@
 //!
 //! One-shot is atomic under the lock: `take` removes the entry in the same
 //! critical section that reads it, which is the property the Worker gets from
-//! a single-threaded Durable Object. `peek` never mutates a live entry;
-//! `delete` is idempotent. Expiry is checked on every read AND swept by a
+//! a single-threaded Durable Object. `read_for_response` (`GET ?keep=1`)
+//! leaves the entry in place, until a `delete` confirms the download or the
+//! TTL passes. `peek` never mutates a live entry; `delete` is idempotent. Expiry is checked on every read AND swept by a
 //! background task (`sweep`) so an unread drop does not hold memory until
 //! someone asks about it — the memory cap is what makes the sweep matter.
 //!
@@ -15,6 +16,7 @@
 //! count too.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -77,37 +79,45 @@ pub fn generate_token() -> String {
     base64url(&bytes)
 }
 
-struct Entry {
+/// One stored buffer and its charge against the byte budget. The store's
+/// entry and every response still sending the buffer share it, and the charge
+/// is returned when the last of them drops it.
+struct Held {
     bytes: Vec<u8>,
-    expires_at: Instant,
+    total: Arc<AtomicUsize>,
 }
 
-/// Owns an outgoing buffer's quota until the transport drops its last copy.
-/// `Bytes::from_owner` keeps this owner alive even after the response body
-/// hands a frame to hyper, so slow readers cannot free quota prematurely.
-pub struct ResponseBytes {
-    bytes: Vec<u8>,
-    store: Arc<Store>,
-}
-
-impl AsRef<[u8]> for ResponseBytes {
-    fn as_ref(&self) -> &[u8] {
-        &self.bytes
-    }
-}
-
-impl Drop for ResponseBytes {
+impl Drop for Held {
     fn drop(&mut self) {
         let capacity = self.bytes.capacity();
         drop(std::mem::take(&mut self.bytes));
-        self.store.lock().total -= charge(capacity);
+        // No lock: this can run while the store's is held.
+        self.total.fetch_sub(charge(capacity), Ordering::SeqCst);
+    }
+}
+
+struct Entry {
+    held: Arc<Held>,
+    expires_at: Instant,
+}
+
+/// Owns an outgoing buffer's share of the quota until the transport drops its
+/// last copy. `Bytes::from_owner` keeps this owner alive even after the
+/// response body hands a frame to hyper, so slow readers cannot free quota
+/// prematurely.
+pub struct ResponseBytes(Arc<Held>);
+
+impl AsRef<[u8]> for ResponseBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.bytes
     }
 }
 
 struct Inner {
     drops: HashMap<String, Entry>,
     /// Charges for stored drops AND buffers still owned by GET responses.
-    total: usize,
+    /// Raised only under the lock; [`Held`] lowers it without.
+    total: Arc<AtomicUsize>,
     /// Bytes claimed by uploads still streaming in but not yet stored. Both
     /// `total` and `reserved` count against `max_total_bytes`, so N
     /// concurrent in-flight PUT bodies can never collectively buffer past
@@ -141,7 +151,7 @@ impl Store {
         Self {
             inner: Mutex::new(Inner {
                 drops: HashMap::new(),
-                total: 0,
+                total: Arc::default(),
                 reserved: 0,
                 next_sweep: Instant::now(),
             }),
@@ -168,7 +178,7 @@ impl Store {
         let mut inner = self.lock();
         self.sweep_if_due(&mut inner);
         self.max_total_bytes
-            .saturating_sub(inner.total)
+            .saturating_sub(inner.total.load(Ordering::SeqCst))
             .saturating_sub(inner.reserved)
     }
 
@@ -183,6 +193,7 @@ impl Store {
         self.sweep_if_due(&mut inner);
         let total = inner
             .total
+            .load(Ordering::SeqCst)
             .checked_add(inner.reserved)
             .and_then(|v| v.checked_add(n));
         if total.is_none_or(|total| total > self.max_total_bytes) {
@@ -217,11 +228,17 @@ impl Store {
                 break t;
             }
         };
-        inner.total += charge(bytes.capacity());
+        inner
+            .total
+            .fetch_add(charge(bytes.capacity()), Ordering::SeqCst);
+        let held = Arc::new(Held {
+            bytes,
+            total: Arc::clone(&inner.total),
+        });
         inner.drops.insert(
             token.clone(),
             Entry {
-                bytes,
+                held,
                 expires_at: now + self.ttl,
             },
         );
@@ -242,21 +259,22 @@ impl Store {
         Ok(self.put_reserved(bytes, held))
     }
 
-    /// One-shot read that retains the buffer's charge for the
+    /// One-shot read: removes the drop. The buffer stays charged for the
     /// lifetime of the returned transport owner, rather than freeing quota
     /// while a slow reader still holds the allocation.
-    pub fn take_for_response(self: &Arc<Self>, token: &str) -> Option<ResponseBytes> {
+    pub fn take_for_response(&self, token: &str) -> Option<ResponseBytes> {
         let now = Instant::now();
-        let mut inner = self.lock();
-        let entry = inner.drops.remove(token)?;
-        if entry.expires_at <= now {
-            inner.total -= charge(entry.bytes.capacity());
-            return None;
-        }
-        Some(ResponseBytes {
-            bytes: entry.bytes,
-            store: Arc::clone(self),
-        })
+        let entry = self.lock().drops.remove(token)?;
+        (entry.expires_at > now).then(|| ResponseBytes(entry.held))
+    }
+
+    /// Read without consuming: the drop stays until [`Store::delete`] or its
+    /// TTL. Any number of responses share the one stored buffer.
+    pub fn read_for_response(&self, token: &str) -> Option<ResponseBytes> {
+        let now = Instant::now();
+        let inner = self.lock();
+        let entry = inner.drops.get(token)?;
+        (entry.expires_at > now).then(|| ResponseBytes(Arc::clone(&entry.held)))
     }
 
     /// Test-only convenience for consuming and immediately releasing a drop.
@@ -267,13 +285,15 @@ impl Store {
     #[cfg(test)]
     pub fn take(&self, token: &str) -> Option<Vec<u8>> {
         let now = Instant::now();
-        let mut inner = self.lock();
-        let entry = inner.drops.remove(token)?;
-        inner.total -= charge(entry.bytes.capacity());
+        let entry = self.lock().drops.remove(token)?;
         if entry.expires_at <= now {
             return None;
         }
-        Some(entry.bytes)
+        let mut held = Arc::into_inner(entry.held).expect("no response holds it");
+        let bytes = std::mem::take(&mut held.bytes);
+        held.total
+            .fetch_sub(charge(bytes.capacity()), Ordering::SeqCst);
+        Some(bytes)
     }
 
     /// Non-consuming existence check: `true` iff a live, unexpired drop is
@@ -284,8 +304,7 @@ impl Store {
         match inner.drops.get(token) {
             None => false,
             Some(entry) if entry.expires_at <= now => {
-                let dead = inner.drops.remove(token).expect("just found");
-                inner.total -= charge(dead.bytes.capacity());
+                inner.drops.remove(token);
                 false
             }
             Some(_) => true,
@@ -294,10 +313,7 @@ impl Store {
 
     /// Deletes if present — idempotent, no answer either way.
     pub fn delete(&self, token: &str) {
-        let mut inner = self.lock();
-        if let Some(entry) = inner.drops.remove(token) {
-            inner.total -= charge(entry.bytes.capacity());
-        }
+        self.lock().drops.remove(token);
     }
 
     /// Drops every expired entry. Called by the background sweeper and at
@@ -318,16 +334,7 @@ impl Store {
     }
 
     fn sweep_locked(inner: &mut Inner, now: Instant) {
-        let mut freed = 0usize;
-        inner.drops.retain(|_, entry| {
-            if entry.expires_at <= now {
-                freed += charge(entry.bytes.capacity());
-                false
-            } else {
-                true
-            }
-        });
-        inner.total -= freed;
+        inner.drops.retain(|_, entry| entry.expires_at > now);
     }
 
     /// Live drop count — for tests and the shutdown log line only.
@@ -483,6 +490,17 @@ mod tests {
         std::thread::sleep(Duration::from_millis(60));
         store.sweep();
         assert_eq!(store.remaining(), 4 * U);
+    }
+
+    #[test]
+    fn reading_without_consuming_does_not_extend_the_ttl() {
+        let store = Store::new(U, Duration::from_millis(30));
+        let token = store.put(vec![7]).unwrap();
+        assert!(store.read_for_response(&token).is_some());
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(store.read_for_response(&token).is_none());
+        store.sweep();
+        assert_eq!(store.remaining(), U);
     }
 
     #[test]

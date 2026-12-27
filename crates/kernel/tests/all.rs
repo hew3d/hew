@@ -188,6 +188,7 @@ mod imprint_edit_specs;
 mod insert_definition;
 mod insert_generated_specs;
 mod instance_materials;
+mod instance_pose_finite_specs;
 mod kb25_specs;
 mod library_specs;
 mod library_stamp_carry_specs;

@@ -31,14 +31,16 @@
  * LAN-server design, which owned a listening socket) — it best-effort
  * invalidates the uploaded drop with a `DELETE /drop/<token>` instead, so
  * an abandoned QR can't be scanned later. That's advisory, not a security
- * boundary: the drop already expires on its own (10 minutes, or the first
- * successful GET, whichever comes first).
+ * boundary: the drop already expires on its own (10 minutes, or the phone's
+ * confirmation that it has the file, whichever comes first; a phone app that
+ * predates the confirmation consumes it with its GET).
  *
  * Once `ready`, this dialog also polls the relay every `POLL_INTERVAL_MS`
  * with a non-consuming `HEAD /drop/<token>` (`workers/share-relay/src/
  * handlers.ts`'s `handlePeek` — a plain `GET` would race the phone's own
  * pickup GET and could win, destroying the drop the phone was about to
- * read). A 404 means the token is gone; whether that's a genuine pickup or
+ * read). The drop stays present through a phone's download until the phone
+ * confirms it, so one that breaks off is not reported as opened. A 404 means the token is gone; whether that's a genuine pickup or
  * a TTL expiry is told apart purely by elapsed wall-clock time against
  * `TTL_MS` — there is no separate "why" signal from the relay (by design,
  * see its README's "no information leak" note), so this is the best this

@@ -158,19 +158,18 @@ command after the first on the sketch the first one made:
   smooth-shaded.
 - Extrude along the sketch normal to keep circles circular. Tilt the solid
   afterward if you want a lean.
-- Send coordinates at full precision. Points closer than a nanometer
-  (1e-9 m) are the same point, and nothing looser is. A client that rounds
-  to micrometers, as a JSON pretty-printer or `round(v, 6)` will, leaves
-  every line and arc junction open by about 1e-7 m. The loop never closes,
-  and the only sign is an empty `region_ids` on the last call. To catch
-  this early, `draw_line` and `draw_arc` refuse a point that misses an open
-  end of the same sketch by more than a nanometer but less than 0.1 mm,
-  with the refusal `endpoint_near_miss`:
+- Send coordinates at full precision. When a point of `draw_line` or
+  `draw_arc` lands within 0.01 mm of an open end of the same sketch, Hew
+  draws to that end exactly, so coordinates rounded to micrometers, as a
+  JSON pretty-printer or `round(v, 6)` leaves them, still close the loop.
+  Points of the same call are not joined to each other this way. A point
+  that misses an open end by more than 0.01 mm but no more than 0.1 mm is
+  probably a mistake, and the call refuses it with `endpoint_near_miss`:
 
   ```json
   {"refusal": "endpoint_near_miss",
-   "detail": {"gap": 1e-07, "nearest": [0.04, 0.0, 0.0]},
-   "explanation": "This point misses an existing endpoint by 0.100 micrometers. Send coordinates at full precision, or use that endpoint exactly."}
+   "detail": {"gap": 5e-05, "nearest": [0.04, 0.0, 0.0]},
+   "explanation": "This point misses an existing endpoint by 50.000 micrometers. Send coordinates at full precision, or use that endpoint exactly."}
   ```
 
   Nothing is drawn when it refuses. Send the point `nearest` names, or the
@@ -462,6 +461,11 @@ command runs:
 Pointers index into arrays too — `{"$ref": "pair#/ids/0"}` is the first
 id from a copy's result.
 
+The `value` of `hew.attr.set` is your own data, so Hew does not look
+inside it for references. A value that is a reference as a whole is
+replaced; a `$ref` key deeper in it, or one that names no earlier label,
+is stored as you sent it.
+
 Referencing an unknown label, a *later* command, or a malformed pointer
 is rejected before anything runs (`-32602`). A well-formed pointer that
 finds nothing in the result it names is caught at execution and aborts
@@ -730,6 +734,11 @@ have to re-query to find what you just made:
 {"method": "hew.solid.push_pull",
  "params": {"face": {"$face": "hole#face"}, "distance": -0.05}}
 ```
+
+Drawing the circle split the slab's top, so `slab#top` is spent: the
+rest of that face is `hole#parent` from here on. A token whose face was
+split, or whose solid was rebuilt by a later cut, answers
+`face_token_stale`. Moving, painting, and pushing or pulling keep it.
 
 A point locator that lands on the shared edge of two candidate faces is
 refused as ambiguous. Hew never guesses which one you meant.

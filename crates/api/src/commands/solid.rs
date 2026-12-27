@@ -345,7 +345,7 @@ pub(super) fn push_pull(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError
 /// object's own frame, as `hew.query.raycast` reports them). Refuses
 /// `explode_session_scope` while a definition on the path is open for
 /// editing. Any other locator passes through unchanged.
-fn face_through_path(ctx: &Ctx, face: &Value) -> Result<Value, CmdError> {
+pub(crate) fn face_through_path(ctx: &Ctx, face: &Value) -> Result<Value, CmdError> {
     let Some(object) = face.get("object").filter(|o| o.is_object()) else {
         return Ok(face.clone());
     };

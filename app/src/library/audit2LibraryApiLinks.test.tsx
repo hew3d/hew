@@ -17,9 +17,8 @@ const item = (print: string): Uint8Array =>
   )
 
 describe('library link check', () => {
-  // Finding A-26: the desktop scan cache serves old prints for a same-size, same-mtime replacement.
-  // Held: finding A-26.
-  it.fails('a file replaced with the same size and time is read again', async () => {
+  // Finding A-26: a same-size, same-mtime replacement must not be answered from the scan cache.
+  it('a file replaced with the same size and time is read again', async () => {
     const mtimeMs = Date.now()
     let bytes = item('p1:t')
     vi.mocked(libraryStore).mockReturnValue({

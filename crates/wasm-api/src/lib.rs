@@ -1707,6 +1707,72 @@ fn history_origin_json(origin: &HistoryOrigin) -> serde_json::Value {
     }
 }
 
+/// A tag's segments as a JSON array of strings, as they are stored.
+fn tag_segments_json(segments: &[String]) -> String {
+    serde_json::json!(segments).to_string()
+}
+
+impl Scene {
+    /// The known tag (or tag folder) that reads `joined` when its segments
+    /// are joined with `/`. The plain split wins where a tag has it; next a
+    /// tag, or a folder of one, whose own names hold a `/`.
+    fn known_tag(&self, joined: &str) -> Option<Vec<String>> {
+        let plain: Vec<String> = joined.split('/').map(str::to_string).collect();
+        let mut stored: Option<Vec<String>> = None;
+        // Answers true once the plain split is found: nothing can beat it.
+        let mut look = |tag: &[String]| -> bool {
+            for n in 1..=tag.len() {
+                let head = &tag[..n];
+                if head == plain {
+                    stored = Some(plain.clone());
+                    return true;
+                }
+                if stored.is_none() && head.join("/") == joined {
+                    stored = Some(head.to_vec());
+                }
+            }
+            false
+        };
+        let nodes = || {
+            (self
+                .doc
+                .visible_object_ids()
+                .into_iter()
+                .map(NodeId::Object))
+            .chain(self.doc.group_ids().into_iter().map(NodeId::Group))
+            .chain(self.doc.instance_ids().into_iter().map(NodeId::Instance))
+        };
+        let _ = self.doc.tag_meta().any(|(tag, _)| look(tag))
+            || nodes().any(|n| self.doc.node_tags(n).iter().any(|tag| look(tag)));
+        stored
+    }
+
+    /// [`Scene::known_tag`], or the plain split for a tag nothing holds yet.
+    fn stored_tag(&self, joined: &str) -> Vec<String> {
+        self.known_tag(joined)
+            .unwrap_or_else(|| joined.split('/').map(str::to_string).collect())
+    }
+
+    /// The joined form of `path` where that names the same tag again, so a
+    /// recording of it still replays on a build that has only the joined
+    /// calls; `None` where only the segments tell it.
+    fn recorded_tag(&self, path: &[String]) -> Option<String> {
+        let joined = path.join("/");
+        (self.stored_tag(&joined) == path).then_some(joined)
+    }
+
+    fn apply_tag_hidden(&mut self, segments: Vec<String>, hidden: bool) {
+        let changed = self.doc.tag_hidden(&segments) != hidden;
+        self.doc.set_tag_hidden(segments, hidden);
+        // A guide or a drawing hides with its tags: what snaps follows at
+        // once. A toggle to the value the tag already has changes nothing.
+        if changed {
+            self.reregister_guides();
+            self.reregister_shown_sketches();
+        }
+    }
+}
+
 fn tag_batch_label(verb: &str, n: usize) -> String {
     format!("{verb} {n} {}", if n == 1 { "object" } else { "objects" })
 }
@@ -1948,6 +2014,10 @@ pub fn update_item_meta(bytes: &[u8], meta_json: &str) -> Result<Vec<u8>, JsErro
             let _ = item.set_component_name(cids[0], Some(name.clone()));
         } else if let Some(&root) = item.top_level_nodes().first() {
             let _ = item.set_node_name(root, Some(name.clone()));
+        } else {
+            // A palette item: the name is its one material's.
+            api::library_print::name_item_content(&mut item, name)
+                .map_err(|e| JsError::new(&doc_err(e).0))?;
         }
     }
     Ok(item.save())
@@ -9801,10 +9871,9 @@ impl Scene {
     ///
     /// Each tag path (a root-first list of folder segments, e.g.
     /// `["Structure","Roof"]`) is joined with `/` into a single string
-    /// (e.g. `"Structure/Roof"`). The UI should split on `/` to recover the
-    /// segments. **Known limitation**: tag or folder names that themselves
-    /// contain `/` will round-trip incorrectly — SketchUp tag names with `/`
-    /// are rare in practice and the extra engineering is deferred.
+    /// (e.g. `"Structure/Roof"`). A tag whose own name holds a `/` (a
+    /// SketchUp layer `Doors/Windows`) reads the same as one nested in a
+    /// folder; [`Scene::node_tag_segments`] tells them apart.
     ///
     /// Returns an empty `Vec` if the node is stale, hidden, or has no tags.
     ///
@@ -9820,17 +9889,45 @@ impl Scene {
         Ok(tags)
     }
 
+    /// The same tags as [`Scene::node_tags`], in the same order, each as a
+    /// JSON array of its segments exactly as stored (`["Doors/Windows"]`,
+    /// `["Structure","Roof"]`), so a name holding a `/` or outer spaces
+    /// comes through whole. Pass the segments back to
+    /// [`Scene::set_tag_hidden_at`], [`Scene::delete_tag_at`] or
+    /// [`Scene::rename_tag_at`].
+    ///
+    /// `kind`: 0 = object, 1 = group, 2 = instance.
+    pub fn node_tag_segments(&self, kind: u8, id: u64) -> Result<Vec<String>, ApiError> {
+        let node = node_id(kind, id)?;
+        Ok(self
+            .doc
+            .node_tags(node)
+            .iter()
+            .map(|segments| tag_segments_json(segments))
+            .collect())
+    }
+
     /// The tag metadata registry: every KNOWN tag path (registered by
     /// import or [`Scene::set_tag_hidden`]), `/`-joined and sorted. The
     /// parallel hidden flags come from [`Scene::tag_meta_hidden`] — two
     /// primitive vecs keep the FFI free of ad-hoc JSON. Includes tags no
     /// node carries (an imported `.skp` layer list survives in full).
     ///
-    /// Same `/`-join limitation as [`Scene::node_tags`].
+    /// Joined like [`Scene::node_tags`]; [`Scene::tag_meta_segments`] has
+    /// the segments as stored.
     pub fn tag_meta_paths(&self) -> Vec<String> {
         self.doc
             .tag_meta()
             .map(|(segments, _)| segments.join("/"))
+            .collect()
+    }
+
+    /// The same tags as [`Scene::tag_meta_paths`], in the same order, each
+    /// as a JSON array of its segments like [`Scene::node_tag_segments`].
+    pub fn tag_meta_segments(&self) -> Vec<String> {
+        self.doc
+            .tag_meta()
+            .map(|(segments, _)| tag_segments_json(segments))
             .collect()
     }
 
@@ -9843,21 +9940,26 @@ impl Scene {
     }
 
     /// Sets (registering if unknown) a tag's hidden-by-default flag. `path`
-    /// is `/`-joined like [`Scene::node_tags`]. View state, not undoable;
-    /// persisted with the document (manifest v5) so hidden `.skp` layers
-    /// stay hidden across save/load.
+    /// is `/`-joined like [`Scene::node_tags`], and names the tag that reads
+    /// that way ([`Scene::set_tag_hidden_at`] takes the segments). View
+    /// state, not undoable; persisted with the document (manifest v5) so
+    /// hidden `.skp` layers stay hidden across save/load.
     pub fn set_tag_hidden(&mut self, path: String, hidden: bool) -> Result<(), ApiError> {
         self.ensure_not_busy()?;
-        let segments: Vec<String> = path.split('/').map(str::to_string).collect();
-        let changed = self.doc.tag_hidden(&segments) != hidden;
-        self.doc.set_tag_hidden(segments, hidden);
-        // A guide or a drawing hides with its tags: what snaps follows at
-        // once. A toggle to the value the tag already has changes nothing.
-        if changed {
-            self.reregister_guides();
-            self.reregister_shown_sketches();
-        }
+        self.apply_tag_hidden(self.stored_tag(&path), hidden);
         recording::record(recording::RecordedCall::SetTagHidden { path, hidden });
+        Ok(())
+    }
+
+    /// [`Scene::set_tag_hidden`] for the tag with exactly these segments.
+    pub fn set_tag_hidden_at(&mut self, path: Vec<String>, hidden: bool) -> Result<(), ApiError> {
+        self.ensure_not_busy()?;
+        let joined = self.recorded_tag(&path);
+        self.apply_tag_hidden(path.clone(), hidden);
+        recording::record(match joined {
+            Some(path) => recording::RecordedCall::SetTagHidden { path, hidden },
+            None => recording::RecordedCall::SetTagHiddenAt { path, hidden },
+        });
         Ok(())
     }
 
@@ -9866,37 +9968,76 @@ impl Scene {
     /// metadata (dropping its hidden-by-default flag) and unassigns it from
     /// every node that carries it. Geometry is never deleted or modified.
     /// No-op (no undo entry) for an unknown path. `path` is `/`-joined like
-    /// [`Scene::node_tags`].
+    /// [`Scene::node_tags`], and names the tag that reads that way
+    /// ([`Scene::delete_tag_at`] takes the segments).
     pub fn delete_tag(&mut self, path: String) -> Result<(), ApiError> {
         self.ensure_not_busy()?;
-        let segments: Vec<String> = path.split('/').map(str::to_string).collect();
+        let segments = self.stored_tag(&path);
         let change = self.doc.delete_tag(&segments).map_err(doc_err)?;
         self.reconcile(&change);
         recording::record(recording::RecordedCall::DeleteTag { path });
         Ok(())
     }
 
+    /// [`Scene::delete_tag`] for the tag with exactly these segments.
+    pub fn delete_tag_at(&mut self, path: Vec<String>) -> Result<(), ApiError> {
+        self.ensure_not_busy()?;
+        let joined = self.recorded_tag(&path);
+        let change = self.doc.delete_tag(&path).map_err(doc_err)?;
+        self.reconcile(&change);
+        recording::record(match joined {
+            Some(path) => recording::RecordedCall::DeleteTag { path },
+            None => recording::RecordedCall::DeleteTagAt { path },
+        });
+        Ok(())
+    }
+
     /// Rename a tag path (and every registered tag nested under it) to
     /// `new_path` — undoable, identity-preserving (same stable id, hidden
     /// flag, and attributes; a Scene's captured hidden tags follow). Both
-    /// paths are `/`-joined like [`Scene::delete_tag`]'s. Refuses a
-    /// collision (`DuplicateTag`) or an empty / self-nested target
-    /// (`InvalidTagPath`).
+    /// paths are `/`-joined like [`Scene::delete_tag`]'s; folders the two
+    /// share keep their stored names. Refuses a collision (`DuplicateTag`)
+    /// or an empty / self-nested target (`InvalidTagPath`).
     pub fn rename_tag(&mut self, path: String, new_path: String) -> Result<(), ApiError> {
         self.ensure_not_busy()?;
-        let from: Vec<String> = path
-            .split('/')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        let to: Vec<String> = new_path
-            .split('/')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let split = |joined: &str| -> Vec<String> {
+            joined
+                .split('/')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+        let from = self
+            .known_tag(&path)
+            .or_else(|| self.known_tag(&split(&path).join("/")))
+            .unwrap_or_else(|| split(&path));
+        let folders = from.split_last().map_or(&[][..], |(_, folders)| folders);
+        let to = match new_path.strip_prefix(&format!("{}/", folders.join("/"))) {
+            Some(name) if !folders.is_empty() => {
+                folders.iter().cloned().chain(split(name)).collect()
+            }
+            _ => split(&new_path),
+        };
         let change = self.doc.rename_tag(&from, to).map_err(doc_err)?;
         self.reconcile(&change);
         recording::record(recording::RecordedCall::RenameTag { path, new_path });
+        Ok(())
+    }
+
+    /// [`Scene::rename_tag`] for the tag with exactly the segments `path`,
+    /// to exactly the segments `new_path`.
+    pub fn rename_tag_at(
+        &mut self,
+        path: Vec<String>,
+        new_path: Vec<String>,
+    ) -> Result<(), ApiError> {
+        self.ensure_not_busy()?;
+        let change = self
+            .doc
+            .rename_tag(&path, new_path.clone())
+            .map_err(doc_err)?;
+        self.reconcile(&change);
+        recording::record(recording::RecordedCall::RenameTagAt { path, new_path });
         Ok(())
     }
 
@@ -11514,9 +11655,11 @@ impl Scene {
     /// object (`WouldVanish`), a push all the way through that
     /// would make two holes touch along a line (`TouchingHolesThrough`),
     /// and a push short of the far side that would leave a sliver joined
-    /// to the solid only along lines (`NonManifoldResult`). `object` may be a component member, named
-    /// by its own handle. Every other answer, refusals included, is
-    /// unblocked: the push itself reports those as before.
+    /// to the solid only along lines (`NonManifoldResult`). Where the push
+    /// meets a blend, beside the face or only deeper in, both are judged on
+    /// the solid without it, as the push is. `object` may be a component
+    /// member, named by its own handle. Every other answer, refusals
+    /// included, is unblocked: the push itself reports those as before.
     ///
     /// # Errors
     /// None today: an unknown object or face is an unblocked verdict.
@@ -11562,14 +11705,15 @@ impl Scene {
             }
             // Short of the far side the check refuses only the sliver a
             // blind sweep would leave beside a hole; its copy is the
-            // `NonManifoldResult/sliver` entry of the UI table. Short of or
-            // past it is read on the solid the check judged, without the
-            // blends the push lifts.
+            // `NonManifoldResult/sliver` entry of the UI table. With a blend
+            // in the way the kernel judged the solid without it and found
+            // that sliver there; the blended solid's own far side says
+            // nothing about it.
             Err(e @ kernel::PushPullError::NonManifoldResult)
-                if self
-                    .doc
-                    .object(object_id(object))
-                    .is_some_and(|o| !o.push_pull_judged_overshoots(face_id, distance)) =>
+                if self.doc.object(object_id(object)).is_some_and(|o| {
+                    !o.push_pull_overshoots(face_id, distance)
+                        || o.push_involves_blend(face_id, distance)
+                }) =>
             {
                 let code = format!("{e:?}");
                 let reason = api::refusal::explanation_for(&format!(
@@ -15257,6 +15401,24 @@ impl Scene {
         Ok(out.into())
     }
 
+    /// Whether [`Scene::place_image`] can read this picture (a PNG or JPEG
+    /// file's bytes), asked before the placement is armed so a damaged file
+    /// is refused then and not after the clicks. Changes nothing.
+    ///
+    /// # Errors
+    /// `"ImageUnreadable: message"` for bytes that are not a PNG or JPEG or
+    /// that hold no picture that can be shown; `"ImageTooLarge: message"`
+    /// past 64 megapixels.
+    pub fn check_image(&self, image: &[u8]) -> Result<(), ApiError> {
+        match image_import::check_contents(image) {
+            Ok(_) => Ok(()),
+            Err(e @ image_import::ImageError::TooLarge { .. }) => {
+                Err(ApiError::new("ImageTooLarge", &e.to_string()))
+            }
+            Err(e) => Err(ApiError::new("ImageUnreadable", &e.to_string())),
+        }
+    }
+
     /// [`Scene::place_image`] minus the JS-value plumbing.
     #[allow(clippy::too_many_arguments)]
     fn place_image_core(
@@ -16935,6 +17097,9 @@ impl Scene {
                 RenameTag { path, new_path } => {
                     self.rename_tag(path, new_path)?;
                 }
+                RenameTagAt { path, new_path } => {
+                    self.rename_tag_at(path, new_path)?;
+                }
                 RemoveNodeTag { kind, id, path } => {
                     self.remove_node_tag(kind, id, path)?;
                 }
@@ -16950,8 +17115,14 @@ impl Scene {
                 SetTagHidden { path, hidden } => {
                     self.set_tag_hidden(path, hidden)?;
                 }
+                SetTagHiddenAt { path, hidden } => {
+                    self.set_tag_hidden_at(path, hidden)?;
+                }
                 DeleteTag { path } => {
                     self.delete_tag(path)?;
+                }
+                DeleteTagAt { path } => {
+                    self.delete_tag_at(path)?;
                 }
                 SetNodeUserHidden { kind, id, hidden } => {
                     self.set_node_user_hidden(kind, id, hidden)?;
@@ -17345,7 +17516,8 @@ impl Scene {
                 ImportOmitted { of, len } => {
                     return Err(ApiError(format!(
                         "recording cannot replay {of}: its {len}-byte source file was \
-                         too large to embed"
+                         too large to embed, or came after the session's imports \
+                         had filled the recording"
                     )));
                 }
                 ImportStl {
@@ -23244,6 +23416,47 @@ mod tests {
         scene.stop_recording();
         let golden = scene.state_hash();
         let json = scene.take_recording();
+        let mut replayed = Scene::new();
+        assert_eq!(replayed.replay(&json).unwrap(), golden);
+        assert_eq!(replayed.save(), scene.save());
+    }
+
+    /// A tag its joined name does not tell apart is recorded by segments,
+    /// one it does by the joined name older builds replay.
+    #[test]
+    fn record_then_replay_covers_tags_named_with_a_slash() {
+        recording::reset();
+        let mut scene = Scene::new();
+        scene.start_recording();
+        let (s1, r1) = ground_unit_square_at(&mut scene, 0.0, 0.0);
+        let a = scene.extrude_region(s1, r1, 1.0).unwrap();
+        let tag =
+            |segments: &[&str]| -> Vec<String> { segments.iter().map(|s| s.to_string()).collect() };
+        for t in [tag(&["A/B"]), tag(&["A", "B"]), tag(&["C/D"]), tag(&["E"])] {
+            scene.add_node_tag(0, a, t).unwrap();
+        }
+        scene.set_tag_hidden_at(tag(&["A/B"]), true).unwrap();
+        scene.set_tag_hidden_at(tag(&["C/D"]), true).unwrap();
+        scene.rename_tag_at(tag(&["C/D"]), tag(&["C/D "])).unwrap();
+        scene.delete_tag_at(tag(&["A/B"])).unwrap();
+        scene.delete_tag_at(tag(&["E"])).unwrap();
+        assert_eq!(
+            scene.node_tag_segments(0, a).unwrap(),
+            [r#"["A","B"]"#, r#"["C/D "]"#]
+        );
+        scene.stop_recording();
+        let golden = scene.state_hash();
+        let json = scene.take_recording();
+        for method in [
+            "set_tag_hidden_at",
+            "set_tag_hidden",
+            "rename_tag_at",
+            "delete_tag_at",
+            "delete_tag",
+        ] {
+            let needle = format!(r#""method":"{method}""#);
+            assert_eq!(json.matches(&needle).count(), 1, "{method}: {json}");
+        }
         let mut replayed = Scene::new();
         assert_eq!(replayed.replay(&json).unwrap(), golden);
         assert_eq!(replayed.save(), scene.save());
@@ -33339,9 +33552,12 @@ mod tests {
         );
     }
 
-    /// The minimal valid PNG header a placement needs (only the size is
-    /// read; the palette keeps the bytes verbatim).
+    /// A PNG of this size, or its header alone when it is over the 64
+    /// megapixels a placement takes.
     fn png_stub(w: u32, h: u32) -> Vec<u8> {
+        if w * h <= 1_000_000 {
+            return softrender::png::encode(&vec![200; (w * h * 4) as usize], w, h);
+        }
         let mut b = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
         b.extend_from_slice(&13u32.to_be_bytes());
         b.extend_from_slice(b"IHDR");
@@ -33349,6 +33565,38 @@ mod tests {
         b.extend_from_slice(&h.to_be_bytes());
         b.extend_from_slice(&[8, 6, 0, 0, 0]);
         b
+    }
+
+    /// A picture with a good header and nothing behind it is refused in the
+    /// same words before the placement and at it, and leaves no trace.
+    #[test]
+    fn a_picture_with_damaged_contents_is_refused_before_it_is_placed() {
+        let mut scene = Scene::new();
+        let whole = png_stub(300, 100);
+        assert!(scene.check_image(&whole).is_ok());
+        let header = &whole[..33];
+        let before = scene.save();
+        let asked = scene.check_image(header).unwrap_err().0;
+        let Err(placed) = scene.place_image_core(
+            header,
+            0,
+            "wall".into(),
+            &[0.0; 3],
+            &[1.0, 0.0, 0.0],
+            &[0.0, 1.0, 0.0],
+            1.0,
+        ) else {
+            panic!("a picture that cannot be shown is refused");
+        };
+        assert_eq!(asked, placed.0);
+        assert!(
+            asked.starts_with("ImageUnreadable: the picture can't be read ("),
+            "{asked}"
+        );
+        assert_eq!(scene.save(), before);
+        assert_eq!(scene.undo_depth(), 0);
+        let huge = scene.check_image(&png_stub(9000, 9000)).unwrap_err().0;
+        assert!(huge.starts_with("ImageTooLarge: "), "{huge}");
     }
 
     /// One placement is one undo step: undo removes the instance (and its

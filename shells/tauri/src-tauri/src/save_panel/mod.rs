@@ -13,7 +13,7 @@
 //! depends on the format picked.
 
 mod model;
-pub use model::{PanelFormat, PanelRequest, PanelResult};
+pub use model::{settle_typed_name, PanelFormat, PanelRequest, PanelResult};
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod gtk;

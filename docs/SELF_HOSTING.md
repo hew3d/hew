@@ -52,8 +52,8 @@ handles all this, but here's the list if you go your own way:
 "Open on Phone" — the QR handoff from the desktop app to Shop Mode — is a
 second, optional service: `hew-relay`, a small one-shot ciphertext dead-drop
 that the desktop uploads an encrypted document to and the phone downloads
-it from once. It holds nothing on disk, keeps a drop in memory for at most
-ten minutes or until it's read once (whichever comes first), and never sees
+it from. It holds nothing on disk, keeps a drop in memory until the phone
+confirms it has it or for ten minutes (whichever comes first), and never sees
 a decryption key or a plaintext byte — the desktop encrypts before
 uploading and the key rides the QR code's URL fragment, which never reaches
 any server (`workers/share-relay/README.md`'s "Security model" section is
@@ -803,6 +803,11 @@ A catalog of your own is a checkout with the same three list files as
 `hew3d/catalog`, built with `hew-cli catalog build <checkout> --out <dir>`.
 Serve the output over `https` with `Access-Control-Allow-Origin: *`, or
 the browser cannot read it.
+
+The build spends at most 20 minutes of requests, 1 GiB of downloads and 25
+failed requests on any one source. A source that reaches a limit is read no
+further: it keeps its last snapshot, marked stale (or is left out if it has
+none), the build names it on stderr, and the other sources go on.
 
 ## HTTPS and certificates
 

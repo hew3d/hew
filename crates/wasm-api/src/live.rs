@@ -620,19 +620,29 @@ impl Host for LiveHost {
                 outcome.writer_notes = exported.writer_notes;
                 exported.bytes
             }
-            _ => match selection {
-                Some(roots) => mesh_export::export_occurrences(
-                    doc,
-                    roots,
-                    format,
-                    segments_per_turn,
-                    true,
-                    cages,
-                )
-                .map_err(export_refusal)?,
-                None => mesh_export::export(doc, format, segments_per_turn, true, cages)
-                    .map_err(export_refusal)?,
-            },
+            _ => {
+                let bytes = match selection {
+                    Some(roots) => mesh_export::export_occurrences(
+                        doc,
+                        roots,
+                        format,
+                        segments_per_turn,
+                        true,
+                        cages,
+                    ),
+                    None => mesh_export::export(doc, format, segments_per_turn, true, cages),
+                }
+                .map_err(export_refusal)?;
+                outcome.omitted_objects = mesh_export::open_objects(doc, selection)
+                    .map_err(export_refusal)?
+                    .into_iter()
+                    .map(|o| api::OmittedObject {
+                        object: o.object,
+                        placements: o.placements,
+                    })
+                    .collect();
+                bytes
+            }
         };
         outcome.bytes = Some(bytes);
         Ok(outcome)
@@ -1406,6 +1416,48 @@ mod tests {
         );
     }
 
+    /// A live mesh export says which open objects its file is missing.
+    #[test]
+    fn a_live_export_names_the_open_objects_it_left_out() {
+        let mut doc = box_document();
+        let sheet = kernel::MeshRecipe {
+            name: "Sheet".to_string(),
+            positions: vec![
+                kernel::Point3::new(3.0, 0.0, 0.0),
+                kernel::Point3::new(4.0, 0.0, 0.0),
+                kernel::Point3::new(4.0, 1.0, 0.0),
+            ],
+            faces: vec![vec![0, 1, 2]],
+            face_materials: vec![kernel::serialize::NO_MATERIAL],
+            face_uv_frames: vec![None],
+            face_holes: vec![Vec::new()],
+            base_material: kernel::serialize::NO_MATERIAL,
+            tags: Vec::new(),
+            extra: Default::default(),
+        };
+        let scene = kernel::ImportScene {
+            materials: Vec::new(),
+            defs: Vec::new(),
+            roots: vec![kernel::ImportNode::Mesh(sheet)],
+            guides: Vec::new(),
+            tags: Vec::new(),
+            camera: None,
+            scenes: Vec::new(),
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        };
+        doc.ingest(scene, Vec::new()).expect("ingest a sheet");
+        let out = LiveHost::default()
+            .export_document(&doc, "glb", None, 0, None, None, false)
+            .expect("the box exports");
+        assert_eq!(out.omitted_objects.len(), 1);
+        let left_out = out.omitted_objects[0];
+        assert_eq!(doc.object_name(left_out.object), Some("Sheet"));
+        assert_eq!(left_out.placements, 1);
+    }
+
     /// A `path` is the one part of export this boundary genuinely cannot
     /// honor — refused specifically, not the whole command.
     #[test]
@@ -1981,12 +2033,7 @@ mod tests {
     /// that wipes the redo and leaves the picture's material behind.
     #[test]
     fn a_picture_the_kernel_would_not_build_is_refused_before_anything_changes() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        png.extend_from_slice(&13u32.to_be_bytes());
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&300u32.to_be_bytes());
-        png.extend_from_slice(&100u32.to_be_bytes());
-        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let png = softrender::png::encode(&[200; 300 * 100 * 4], 300, 100);
         let recipe = || {
             image_import::import(&png, None, "speck", &image_import::Placement::ground(1.0))
                 .unwrap()

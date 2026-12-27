@@ -617,6 +617,18 @@ pub enum RecordedCall {
     DeleteTag { path: String },
     /// `rename_tag(path, new_path)` — undoable, identity-preserving.
     RenameTag { path: String, new_path: String },
+    /// `set_tag_hidden_at(path, hidden)`, recorded only for a tag its joined
+    /// name does not tell apart (a name holding a `/`). Additive variant, as
+    /// are the next two.
+    SetTagHiddenAt { path: Vec<String>, hidden: bool },
+    /// `delete_tag_at(path)`, recorded like
+    /// [`RecordedCall::SetTagHiddenAt`].
+    DeleteTagAt { path: Vec<String> },
+    /// `rename_tag_at(path, new_path)`.
+    RenameTagAt {
+        path: Vec<String>,
+        new_path: Vec<String>,
+    },
     /// `set_node_user_hidden(kind, id, hidden)` — persisted view state
     /// (manifest v6), same rationale as [`RecordedCall::SetTagHidden`].
     SetNodeUserHidden { kind: u8, id: u64, hidden: bool },
@@ -957,8 +969,8 @@ pub enum RecordedCall {
     ImportGltf { bytes: Vec<u8> },
     /// `import_skp(bytes)` — embeds the .skp file.
     ImportSkp { bytes: Vec<u8> },
-    /// An import whose source file was too large to embed
-    /// ([`EMBED_CAP`]): the recording keeps the fact and the size, so a
+    /// An import whose source file was too large to embed ([`EMBED_CAP`]),
+    /// or came after the session's imports used up [`IMPORT_BUDGET`]: the recording keeps the fact and the size, so a
     /// replay fails loudly at this step instead of diverging silently, and
     /// a bug report is not doubled by a copy of a several-hundred-megabyte
     /// model the browser kernel is already holding. Additive variant (the
@@ -1700,12 +1712,16 @@ thread_local! {
     /// One buffer per open compound, innermost last ([`push_buffer`]):
     /// while one exists, [`record`] appends to it instead of to `CALLS`.
     static BUFFERS: RefCell<Vec<Vec<RecordedCall>>> = const { RefCell::new(Vec::new()) };
+    /// Bytes of imported files embedded since the recording began, held
+    /// under [`IMPORT_BUDGET`].
+    static IMPORTED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Begins capture, discarding any prior in-progress recording. The caller should
 /// be on a fresh/empty document for the golden to be replayable from `Scene::new`.
 pub fn start() {
     CALLS.with(|c| c.borrow_mut().clear());
+    IMPORTED.with(|n| n.set(0));
     ENABLED.with(|e| e.set(true));
 }
 
@@ -1740,22 +1756,39 @@ pub struct RecordedLibraryItem {
 /// imports record as [`RecordedCall::ImportOmitted`].
 pub const EMBED_CAP: usize = 64 << 20;
 
+/// The most imported-file bytes one recording holds: two files of the
+/// largest embedded size. The recording lives as long as the session, and a
+/// report copies it and then writes each byte as up to four characters of
+/// JSON, so a full budget costs that report about 800 MB of the kernel's
+/// memory for a moment. The import that would pass the budget, and every
+/// import after it, records as [`RecordedCall::ImportOmitted`]: a replay
+/// stops at the first omitted file, so a later one would be held for
+/// nothing.
+pub const IMPORT_BUDGET: usize = 2 * EMBED_CAP;
+
 /// Records an import of `bytes` under `method`: embedded through `embed`
-/// when the file fits [`EMBED_CAP`], as [`RecordedCall::ImportOmitted`]
-/// otherwise. The copy is only made when capture is active.
+/// when the file fits [`EMBED_CAP`] and what is left of [`IMPORT_BUDGET`],
+/// as [`RecordedCall::ImportOmitted`] otherwise. The copy is only made when
+/// capture is active.
 pub fn record_import(method: &str, bytes: &[u8], embed: impl FnOnce(Vec<u8>) -> RecordedCall) {
     record_import_sized(method, bytes.len(), || embed(bytes.to_vec()));
 }
 
 /// [`record_import`] for an import whose embedded payload is more than one
 /// byte buffer (a COLLADA file plus its images): `total_len` is the sum the
-/// cap applies to, and `embed` builds the call — and makes its copies —
-/// only when capture is active and the total fits.
+/// cap and the budget apply to, and `embed` builds the call — and makes its
+/// copies — only when capture is active and the total fits.
 pub fn record_import_sized(method: &str, total_len: usize, embed: impl FnOnce() -> RecordedCall) {
     if !is_active() {
         return;
     }
-    if total_len > EMBED_CAP {
+    let held = IMPORTED.with(Cell::get).saturating_add(total_len);
+    // One file over the cap leaves the budget as it was; one that passes the
+    // budget uses it up.
+    if total_len <= EMBED_CAP {
+        IMPORTED.with(|n| n.set(held.min(IMPORT_BUDGET + 1)));
+    }
+    if total_len > EMBED_CAP || held > IMPORT_BUDGET {
         record(RecordedCall::ImportOmitted {
             of: method.to_string(),
             len: total_len as u64,
@@ -1799,6 +1832,7 @@ pub fn pop_buffer() -> Vec<RecordedCall> {
 
 /// Takes the captured calls, clearing the buffer.
 pub fn take_calls() -> Vec<RecordedCall> {
+    IMPORTED.with(|n| n.set(0));
     CALLS.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
@@ -1887,6 +1921,7 @@ pub fn reset() {
     ENABLED.with(|e| e.set(false));
     CALLS.with(|c| c.borrow_mut().clear());
     BUFFERS.with(|b| b.borrow_mut().clear());
+    IMPORTED.with(|n| n.set(0));
 }
 
 #[cfg(test)]
@@ -1909,6 +1944,47 @@ mod tests {
         let calls = take_calls();
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0], RecordedCall::BeginGroundSketch);
+    }
+
+    /// Imports past the session budget are recorded by name and size only,
+    /// and so is every import after the first that did not fit.
+    #[test]
+    fn imports_past_the_session_budget_are_recorded_by_name() {
+        reset();
+        start();
+        // The size is what the budget counts; the payload stands in for it.
+        let import = |len: usize| {
+            record_import_sized("import_skp", len, || RecordedCall::ImportSkp {
+                bytes: vec![1],
+            });
+        };
+        let kept = |calls: &[RecordedCall]| -> Vec<bool> {
+            calls
+                .iter()
+                .map(|c| matches!(c, RecordedCall::ImportSkp { .. }))
+                .collect()
+        };
+        import(EMBED_CAP + 1); // too large on its own: takes no budget
+        import(EMBED_CAP);
+        import(EMBED_CAP - 10);
+        import(10);
+        import(1); // the budget is full
+        assert_eq!(kept(&peek_calls()), [false, true, true, true, false]);
+        assert_eq!(
+            take_calls().last(),
+            Some(&RecordedCall::ImportOmitted {
+                of: "import_skp".to_string(),
+                len: 1
+            })
+        );
+
+        // The calls were handed over: the budget is whole again.
+        import(EMBED_CAP);
+        import(EMBED_CAP - 10);
+        import(20);
+        import(5); // would fit, but follows one that did not
+        assert_eq!(kept(&take_calls()), [true, true, false, false]);
+        reset();
     }
 
     #[test]

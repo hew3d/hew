@@ -12,6 +12,7 @@
 
 import { horizontalSign } from '../../i18n/direction'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { plural } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { isTauri } from '../../io/fileHost'
 import { sortListItems, type ListSortColumn, type ListSortDirection } from '../../library/libraryModel'
@@ -59,6 +60,8 @@ export interface SourceBrowserProps {
   onOpenSource(source: string): void
   /** The source was removed from the list. */
   onRemoved(): void
+  /** Why no source can be added now. */
+  blocked?: string | null
 }
 
 interface Loaded {
@@ -221,10 +224,17 @@ export function SourceBrowser(props: SourceBrowserProps) {
   const afterAdd = (out: { ok: boolean }): void => {
     if (out.ok && target.kind === 'preview') props.onOpenSource(sourceRef)
   }
+  // A preview's source is not in the list; while none can be added, every
+  // control that would add it is disabled.
+  const blockedReason = isPreview ? (props.blocked ?? null) : null
+  const blocked = blockedReason !== null
+
   function addRow(row: ItemRow): void {
+    if (blocked) return
     void actions.addItem(targetOf(row)).then(afterAdd)
   }
   function insertRow(row: ItemRow): void {
+    if (blocked) return
     void actions.insertItem(targetOf(row)).then(afterAdd)
   }
   function defaultAction(row: ItemRow): void {
@@ -308,9 +318,15 @@ export function SourceBrowser(props: SourceBrowserProps) {
             <div className="hwlib__src-warning" role="alert" data-testid="source-load-error">{loadMessage.text}</div>
           )}
 
+          {blocked && (
+            <div className="hwlib__src-warning" role="status" data-testid="source-blocked">
+              {blockedReason}
+            </div>
+          )}
+
           <div className="hwlib__src-buttons">
             {isPreview ? (
-              <button type="button" className="hwlib__btn-primary" disabled={lockedUi} onClick={() => void actions.addListedSource(target.entry).then(afterAdd)}>
+              <button type="button" className="hwlib__btn-primary" disabled={lockedUi || blocked} onClick={() => void actions.addListedSource(target.entry).then(afterAdd)}>
                 <Trans>Add this source</Trans>
               </button>
             ) : (
@@ -486,7 +502,7 @@ export function SourceBrowser(props: SourceBrowserProps) {
         native={native}
         removed={removed !== null}
         removedText={removedText}
-        busy={lockedUi}
+        busy={lockedUi || blocked}
         error={isPreview ? (actions.message?.text ?? null) : null}
         onAdd={() => selectedRow !== null && addRow(selectedRow)}
         onInsert={() => selectedRow !== null && insertRow(selectedRow)}
@@ -515,12 +531,21 @@ function RunLine({ actions, run }: { actions: UseSourceActions; run: NonNullable
   const s = run.summary
   const added = s?.added ?? 0
   const failed = s?.failed ?? 0
+  const unreadable = s?.unreadable ?? 0
   return (
     <div role="status" data-testid="source-run-summary">
       {s !== null && (
         <div className="hwlib__src-summary">
           <span>{t`${added} added, ${failed} failed`}</span>
           {s.cancelled && <span><Trans>Stopped.</Trans></span>}
+          {unreadable > 0 && (
+            <span data-testid="source-unreadable">
+              {plural(unreadable, {
+                one: '# not added: your Library has it in a file Hew cannot read, perhaps one made by a newer Hew.',
+                other: '# not added: your Library has them in files Hew cannot read, perhaps ones made by a newer Hew.',
+              })}
+            </span>
+          )}
           {s.retry.length > 0 && (
             <button type="button" className="hwlib__btn-secondary" data-testid="source-retry" onClick={() => void actions.retryRun()}>
               <Trans>Retry</Trans>

@@ -8,67 +8,176 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `std::fs::write`, atomic wherever the destination allows it: the bytes go
-/// to a new file in the same directory, which then takes the destination's
-/// name.
+/// to a temp file beside it, which then takes the destination's name. Every
+/// file `hew-cli` writes for a user goes through here.
 ///
-/// Every destination `std::fs::write` can write is still written. A symbolic
-/// link is written through, and an existing file keeps its permissions and
-/// owner. Where a replacement cannot stand in for the file (a pipe or a
-/// device, a file with other hard links, a directory that takes no new
-/// files), the bytes go straight into it.
+/// A symbolic link is written through, including one whose target does not
+/// exist yet, and an existing file keeps its permissions and owner, and its
+/// extended attributes and ACLs (on Windows, whatever a file copy carries).
+///
+/// Where a rename cannot do that, the file is written in place as
+/// `std::fs::write` would: not a regular file, a file with other hard links,
+/// a directory that takes no new entries, an owner this user cannot give the
+/// replacement, a file system that does not support setting permissions or
+/// syncing, or a rename the system refuses. An open file named through
+/// `/dev` or `/proc` (`/dev/stdout` redirected to a file) is written as
+/// [`write_open_file`] says.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let (target, old) = match std::fs::metadata(path) {
-        Ok(meta) => {
-            if meta.is_file() && names_an_open_file(path) {
-                return write_open_file(path, bytes);
-            }
-            if !meta.is_file() || has_other_names(&meta) {
-                return std::fs::write(path, bytes);
-            }
-            // Replacing a file needs no access to the file itself, so ask
-            // for the access a plain write needs.
-            drop(OpenOptions::new().write(true).open(path)?);
-            let Some(target) = through_links(path) else {
-                return std::fs::write(path, bytes);
-            };
-            (target, Some(meta))
+    #[cfg(unix)]
+    if let Some(number @ (1 | 2)) = own_descriptor(path)
+        && let Some(held) = crate::stdout::original(number)
+    {
+        return write_through(held?, bytes);
+    }
+    let old = match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() && names_an_open_file(path) => {
+            return write_open_file(path, bytes);
         }
-        // A link to a file that does not exist yet creates that file.
-        Err(e) if e.kind() == ErrorKind::NotFound && !is_link(path) => (path.to_path_buf(), None),
-        Err(_) => return std::fs::write(path, bytes),
+        Ok(meta) if !meta.is_file() || has_other_names(&meta) => {
+            return write_in_place(path, bytes);
+        }
+        Ok(meta) => {
+            // A rename would replace a read-only file, which a plain write
+            // refuses to do.
+            drop(OpenOptions::new().write(true).open(path)?);
+            Some(meta)
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(_) => return write_in_place(path, bytes),
     };
+    let Some(target) = link_target(path) else {
+        return write_in_place(path, bytes);
+    };
+    // A link that names no real path (`/proc/self/fd/…`) is only reachable
+    // through itself.
+    if old.is_some() && std::fs::metadata(&target).is_err() {
+        return write_in_place(path, bytes);
+    }
     let Some(name) = target.file_name() else {
-        return std::fs::write(path, bytes);
+        return write_in_place(path, bytes);
     };
+    // The copy of an existing file is private until it has that file's own
+    // mode; a new file gets what any new file does.
     let (temp, mut file) = match create_temp(&target, name, old.is_some()) {
         Ok(created) => created,
-        Err(e) if replacing_refused(e.kind()) => return std::fs::write(path, bytes),
+        Err(e) if replacing_refused(e.kind()) => return write_in_place(path, bytes),
         Err(e) => return Err(e),
     };
-    // Before the bytes, so they are never readable by more people than the
-    // old file was.
-    if let Some(old) = &old
-        && copy_access(old, &file).is_err()
-    {
+    if old.is_some() {
+        // Start from a copy of the old file for the metadata a plain write
+        // would have kept (on macOS, extended attributes and ACLs). Best
+        // effort: its content is cut off again below. Linux copies no
+        // attributes this way, so it has [`crate::xattrs`] instead.
+        // Windows will not copy over a file that is held open.
+        #[cfg(windows)]
         drop(file);
-        let _ = std::fs::remove_file(&temp);
-        return std::fs::write(path, bytes);
+        #[cfg(not(target_os = "linux"))]
+        let _ = std::fs::copy(&target, &temp);
+        #[cfg(windows)]
+        {
+            file = match OpenOptions::new().write(true).open(&temp) {
+                Ok(file) => file,
+                Err(_) => {
+                    let _ = std::fs::remove_file(&temp);
+                    return write_in_place(path, bytes);
+                }
+            };
+        }
     }
-    let written = file.write_all(bytes).and_then(|()| sync(&file));
+    let written = file
+        .set_len(0)
+        .and_then(|()| file.write_all(bytes))
+        .and_then(|()| {
+            let finish = || -> Result<bool> {
+                let keeps_owner = match &old {
+                    Some(meta) => {
+                        let owned = keep_owner(&file, meta)?;
+                        file.set_permissions(meta.permissions())?;
+                        #[cfg(target_os = "linux")]
+                        crate::xattrs::carry_over(&target, &file);
+                        owned
+                    }
+                    None => true,
+                };
+                file.sync_all()?;
+                Ok(keeps_owner)
+            };
+            // Where these cannot be done at all, write in place instead.
+            match finish() {
+                Err(e) if is_unsupported(&e) => Ok(false),
+                other => other,
+            }
+        });
     drop(file);
-    if let Err(e) = written {
+    let renamed = match written {
+        // Replaces an existing file on Windows too.
+        Ok(true) => std::fs::rename(&temp, &target),
+        Ok(false) => Err(ErrorKind::PermissionDenied.into()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            return Err(e);
+        }
+    };
+    if let Err(e) = renamed {
         let _ = std::fs::remove_file(&temp);
-        return Err(e);
-    }
-    // Replaces an existing file on Windows too.
-    if let Err(e) = std::fs::rename(&temp, &target) {
-        let _ = std::fs::remove_file(&temp);
+        // A full disk would truncate the old file and fail again.
         if replacing_refused(e.kind()) {
-            return std::fs::write(path, bytes);
+            return write_in_place(path, bytes);
         }
         return Err(e);
     }
     Ok(())
+}
+
+/// Whether an error from setting permissions or syncing says the file system
+/// cannot do it, as opposed to a write that failed.
+pub(crate) fn is_unsupported(e: &std::io::Error) -> bool {
+    // macOS has an ENOTSUP of its own beside EOPNOTSUPP.
+    (cfg!(target_os = "macos") && e.raw_os_error() == Some(45))
+        || matches!(
+            e.kind(),
+            ErrorKind::Unsupported | ErrorKind::PermissionDenied | ErrorKind::InvalidInput
+        )
+}
+
+/// The path a write to `path` lands on, following symlinks, including one
+/// whose target does not exist yet. `None` for a chain too long to follow.
+fn link_target(path: &Path) -> Option<PathBuf> {
+    let mut at = path.to_path_buf();
+    for _ in 0..40 {
+        match std::fs::read_link(&at) {
+            Ok(to) => at = at.parent().unwrap_or(Path::new("")).join(to),
+            Err(_) => return Some(at),
+        }
+    }
+    None
+}
+
+/// Writes into the file itself. Where that file is this process's own stdout
+/// or stderr (`> out.stl` while exporting to `out.stl`), the bytes go through
+/// the descriptor, as [`write_open_file`] does.
+#[cfg(unix)]
+fn write_in_place(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    if let Ok(meta) = std::fs::metadata(path)
+        && meta.is_file()
+    {
+        for fd in [1, 2] {
+            let held = descriptor(fd)?;
+            if held
+                .metadata()
+                .is_ok_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino()))
+            {
+                return write_through(held, bytes);
+            }
+        }
+    }
+    std::fs::write(path, bytes)
+}
+
+#[cfg(not(unix))]
+fn write_in_place(path: &Path, bytes: &[u8]) -> Result<()> {
+    std::fs::write(path, bytes)
 }
 
 /// Whether an error means the file cannot be replaced although it may still
@@ -83,20 +192,6 @@ fn replacing_refused(kind: ErrorKind) -> bool {
             | ErrorKind::CrossesDevices
             | ErrorKind::InvalidFilename
     )
-}
-
-fn is_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
-}
-
-/// The file `path` names once links are followed. A path that is no link is
-/// kept as given: some Windows volumes cannot canonicalize.
-fn through_links(path: &Path) -> Option<PathBuf> {
-    if is_link(path) {
-        std::fs::canonicalize(path).ok()
-    } else {
-        Some(path.to_path_buf())
-    }
 }
 
 /// Whether `path` leads through `/dev` or `/proc`, as `/dev/stdout` does.
@@ -134,28 +229,39 @@ pub(crate) fn names_an_open_file(_path: &Path) -> bool {
 /// ([`names_an_open_file`]). Where it is this process's own stdout or stderr,
 /// the bytes go through that descriptor, so whatever is written there next
 /// follows them; opening the path again does that on macOS but not on Linux,
-/// where the next write would land over the bytes. A later JSON reply stays
-/// out of a file that was stdout ([`crate::stdout::holds_a_file`]).
+/// where the next write would land over the bytes. Nothing more that this
+/// process prints goes into the file ([`crate::stdout::holds_a_file`]).
 #[cfg(unix)]
-pub(crate) fn write_open_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::{Seek, SeekFrom};
-    use std::os::fd::AsFd;
-
-    let held = match own_descriptor(path) {
-        Some(1) => std::io::stdout().as_fd().try_clone_to_owned()?,
-        Some(2) => std::io::stderr().as_fd().try_clone_to_owned()?,
-        _ => return std::fs::write(path, bytes),
-    };
-    let mut held = File::from(held);
-    crate::stdout::holds_a_file(&held);
-    held.set_len(0)?;
-    held.seek(SeekFrom::Start(0))?;
-    held.write_all(bytes)
+fn write_open_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    match own_descriptor(path) {
+        Some(fd @ (1 | 2)) => write_through(descriptor(fd)?, bytes),
+        _ => std::fs::write(path, bytes),
+    }
 }
 
 #[cfg(not(unix))]
-pub(crate) fn write_open_file(path: &Path, bytes: &[u8]) -> Result<()> {
+fn write_open_file(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::write(path, bytes)
+}
+
+/// This process's stdout (1) or stderr (2), as a file of its own to close.
+#[cfg(unix)]
+fn descriptor(number: u32) -> Result<File> {
+    use std::os::fd::AsFd;
+    let owned = match number {
+        1 => std::io::stdout().as_fd().try_clone_to_owned()?,
+        _ => std::io::stderr().as_fd().try_clone_to_owned()?,
+    };
+    Ok(File::from(owned))
+}
+
+#[cfg(unix)]
+fn write_through(mut held: File, bytes: &[u8]) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    crate::stdout::holds_a_file(&held)?;
+    held.set_len(0)?;
+    held.seek(SeekFrom::Start(0))?;
+    held.write_all(bytes)
 }
 
 /// The number of this process's descriptor that `path` names, following
@@ -216,34 +322,19 @@ fn create_temp(target: &Path, name: &OsStr, replacing: bool) -> Result<(PathBuf,
     }
 }
 
-/// Gives `file` the owner and permissions of the file it replaces.
+/// Gives the replacement `file` the owner and group of the file it replaces;
+/// `false` when this user may not.
 #[cfg(unix)]
-fn copy_access(old: &Metadata, file: &File) -> Result<()> {
+fn keep_owner(file: &File, old: &Metadata) -> Result<bool> {
     use std::os::unix::fs::{MetadataExt, fchown};
     let new = file.metadata()?;
-    if (new.uid(), new.gid()) != (old.uid(), old.gid()) {
-        fchown(file, Some(old.uid()), Some(old.gid()))?;
-    }
-    if file.metadata()?.mode() != old.mode() {
-        file.set_permissions(old.permissions())?;
-    }
-    Ok(())
+    Ok((new.uid(), new.gid()) == (old.uid(), old.gid())
+        || fchown(file, Some(old.uid()), Some(old.gid())).is_ok())
 }
 
-/// A writable Windows file has no permission bits to carry over.
 #[cfg(not(unix))]
-fn copy_access(_old: &Metadata, _file: &File) -> Result<()> {
-    Ok(())
-}
-
-/// Puts the bytes on the disk before the file takes the old one's name.
-/// Some network and FUSE file systems have no such call; a plain write never
-/// needed it, so that is not a failure.
-fn sync(file: &File) -> Result<()> {
-    match file.sync_all() {
-        Err(e) if matches!(e.kind(), ErrorKind::Unsupported | ErrorKind::InvalidInput) => Ok(()),
-        done => done,
-    }
+fn keep_owner(_: &File, _: &Metadata) -> Result<bool> {
+    Ok(true)
 }
 
 #[cfg(all(test, unix))]
@@ -373,5 +464,101 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         assert_eq!(entries(&dir), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_file_keeps_its_extended_attributes_and_acl() {
+        let dir = scratch("xattrs");
+        let path = dir.join("model.hew");
+        std::fs::write(&path, b"old").unwrap();
+        // An ACL: owner rw, user 12345 rw, group r, mask rw, others none.
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (tag, perm, id) in [
+            (0x01u16, 6u16, u32::MAX),
+            (0x02, 6, 12345),
+            (0x04, 4, u32::MAX),
+            (0x10, 6, u32::MAX),
+            (0x20, 0, u32::MAX),
+        ] {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(perm.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        if !set_xattr(&path, c"user.hew.test", b"kept")
+            || !set_xattr(&path, c"system.posix_acl_access", &acl)
+        {
+            // This file system holds neither.
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        }
+        let inode = std::fs::metadata(&path).unwrap().ino();
+        write(&path, b"new").unwrap();
+        assert_ne!(std::fs::metadata(&path).unwrap().ino(), inode);
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(get_xattr(&path, c"user.hew.test"), Some(b"kept".to_vec()));
+        assert_eq!(get_xattr(&path, c"system.posix_acl_access"), Some(acl));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A directory's default ACL gives a new file one; the replacement of a
+    /// file that had none does not take it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replacement_does_not_gain_the_directorys_default_acl() {
+        let dir = scratch("default-acl");
+        let path = dir.join("model.hew");
+        std::fs::write(&path, b"old").unwrap();
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (tag, perm, id) in [
+            (0x01u16, 6u16, u32::MAX),
+            (0x02, 6, 12345),
+            (0x04, 4, u32::MAX),
+            (0x10, 6, u32::MAX),
+            (0x20, 0, u32::MAX),
+        ] {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(perm.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        if set_xattr(&dir, c"system.posix_acl_default", &acl) {
+            write(&path, b"new").unwrap();
+            assert_eq!(get_xattr(&path, c"system.posix_acl_access"), None);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn set_xattr(path: &Path, name: &std::ffi::CStr, value: &[u8]) -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: NUL-terminated strings and a value with its own length.
+        unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            ) == 0
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn get_xattr(path: &Path, name: &std::ffi::CStr) -> Option<Vec<u8>> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let mut buf = vec![0u8; 256];
+        // SAFETY: NUL-terminated strings and a buffer with its own length.
+        let got = unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        buf.truncate(usize::try_from(got).ok()?);
+        Some(buf)
     }
 }

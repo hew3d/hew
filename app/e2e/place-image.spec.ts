@@ -209,3 +209,55 @@ test('Place Image: drop a picture, place it with two clicks, resize it with the 
   await expect.poll(() => columns(page, 8), { timeout: 10_000 }).toEqual(COLUMNS)
   if (process.env.HEW_PLACE_IMAGE_SHOTS) await page.screenshot({ path: `${process.env.HEW_PLACE_IMAGE_SHOTS}/reopened.png` })
 })
+
+test('Place Image: a picture with a good header and damaged contents is refused before any click', async ({ page, browserName }) => {
+  await page.goto('/')
+  await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 15_000 })
+  const ctx = await aim(page)
+  const at = px(ctx, 1, 1, 0)
+  // A real 64 x 32 PNG of noise, cut half way, or zeroed from
+  // its header on.
+  const drop = (name: string, keep: 'half' | 'header') =>
+    page.evaluate(async ({ at, name, keep }) => {
+      const c = document.createElement('canvas')
+      c.width = 64
+      c.height = 32
+      const g = c.getContext('2d')!
+      const pixels = g.createImageData(64, 32)
+      for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : (i * 7919) % 251
+      g.putImageData(pixels, 0, 0)
+      const blob: Blob = await new Promise((res) => c.toBlob((b) => res(b!), 'image/png'))
+      let bytes = new Uint8Array(await blob.arrayBuffer())
+      if (keep === 'half') bytes = bytes.slice(0, bytes.length / 2)
+      if (keep === 'header') bytes.fill(0, 33)
+      const dt = new DataTransfer()
+      dt.items.add(new File([bytes], name, { type: 'image/png' }))
+      const target = document.querySelector('canvas') as HTMLCanvasElement
+      target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }))
+    }, { at, name, keep })
+
+  await drop('Broken.png', 'header')
+  await expect(page.locator("text=Hew can't read that picture").first()).toBeVisible({ timeout: 5000 })
+  // Nothing is armed, and two clicks place nothing.
+  await expect(page.locator('text=Click the first corner of')).toHaveCount(0)
+  await clickWorld(page, ctx, 0, 0, 0)
+  await clickWorld(page, ctx, 4, 0.7, 0)
+  expect(await page.evaluate(pictures)).toEqual([])
+
+  // A picture cut short part way: Chromium cannot draw it, so it is refused
+  // too. Firefox and WebKit show what there is of it, so it places there.
+  await drop('Cut.png', 'half')
+  if (browserName === 'chromium') {
+    await expect(page.locator('text=Click the first corner of')).toHaveCount(0)
+    await clickWorld(page, ctx, 0, 0, 0)
+    await clickWorld(page, ctx, 4, 0.7, 0)
+    // The refusal is what is left to wait on: the read is asynchronous.
+    await expect(page.locator("text=Hew can't read that picture").first()).toBeVisible({ timeout: 5000 })
+    expect(await page.evaluate(pictures)).toEqual([])
+    return
+  }
+  await expect(page.locator('text=Click the first corner of "Cut"').first()).toBeVisible({ timeout: 5000 })
+  await clickWorld(page, ctx, 0, 0, 0)
+  await clickWorld(page, ctx, 4, 0.7, 0)
+  expect(await page.evaluate(pictures)).toEqual(['Cut'])
+})

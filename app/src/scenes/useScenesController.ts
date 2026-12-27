@@ -27,6 +27,7 @@ import { friendlyErrorText } from '../kernelErrors'
 import { nodeKey } from '../panels/treeModel'
 import type { NodeRef } from '../panels/treeModel'
 import { tagPathKey } from '../panels/tagModel'
+import { hiddenTagPathsOf } from '../panels/tagPaths'
 import { buildFrameThumbnail } from '../viewport/frameThumbnail'
 import { setKernelHidden } from '../tools/planeUnits'
 import { getSceneTransitions, SCENE_TRANSITION_MS, subscribe as subscribeTransitions } from '../settings/sceneTransitions'
@@ -263,6 +264,7 @@ export function useScenesController(deps: ScenesControllerDeps): ScenesControlle
       hidden_instance_ids(): BigUint64Array
       has_hidden_tags(): boolean
       hidden_tag_paths(): string[]
+      hidden_tag_segments?(): string[]
       has_hidden_nodes(): boolean
       hidden_node_kinds(): Uint8Array
       hidden_node_ids(): BigUint64Array
@@ -280,10 +282,7 @@ export function useScenesController(deps: ScenesControllerDeps): ScenesControlle
         // Panel state first (cheap), then the renderer/kernel leaf sets.
         const hiddenState: { hiddenKeys?: Set<string>; hiddenTagPaths?: Set<string> } = {}
         if (resolved.has_hidden_tags()) {
-          const paths = resolved.hidden_tag_paths()
-          hiddenState.hiddenTagPaths = new Set(
-            paths.map((p) => tagPathKey(p.split('/').map((seg) => seg.trim()).filter((seg) => seg.length > 0))),
-          )
+          hiddenState.hiddenTagPaths = new Set(hiddenTagPathsOf(resolved).map(tagPathKey))
         }
         if (resolved.has_hidden_nodes()) {
           const kinds = resolved.hidden_node_kinds()

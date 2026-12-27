@@ -167,6 +167,7 @@ object_not_solid
 obstructed
 offset_collapsed
 offset_too_small
+open_input_limit
 open_profile
 operand_face_not_flat
 operand_not_solid

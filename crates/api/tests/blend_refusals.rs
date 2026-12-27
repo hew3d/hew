@@ -444,6 +444,53 @@ fn a_size_just_above_the_merge_tolerance_is_not_a_parameter_error() {
     }
 }
 
+/// `hew.solid.resize_blend` with a chamfer's size and `key` too: a parameter
+/// error that names `key`, and the model unchanged. The size alone still
+/// resizes.
+fn a_chamfer_size_refuses(key: &str, value: Value) {
+    let (mut api, _, face) = a_box_with_a_round();
+    let hash = api.doc.state_hash();
+    for (size, v) in [
+        ("distance", json!(0.05)),
+        ("distances", json!([0.05, 0.08])),
+    ] {
+        let mut params = json!({ "face": face });
+        params[size] = v;
+        let alone = params.clone();
+        params[key] = value.clone();
+        let e = api
+            .call("hew.solid.resize_blend", params)
+            .error
+            .unwrap_or_else(|| panic!("{key} beside {size} went through"));
+        assert_eq!(e.code, codes::INVALID_PARAMS, "{key} beside {size}: {e:?}");
+        assert!(
+            e.message.contains(key),
+            "{key} beside {size}: {}",
+            e.message
+        );
+        assert_eq!(api.doc.state_hash(), hash, "{key} beside {size}");
+        api.ok("hew.solid.resize_blend", alone);
+        api.doc.undo().unwrap();
+        assert_eq!(api.doc.state_hash(), hash, "{size} undone");
+    }
+}
+
+#[test]
+fn resizing_to_a_chamfer_refuses_a_profile() {
+    a_chamfer_size_refuses("profile", json!("builtin:ogee"));
+    a_chamfer_size_refuses("profile", json!("round"));
+}
+
+#[test]
+fn resizing_to_a_chamfer_refuses_a_width() {
+    a_chamfer_size_refuses("width", json!(0.1));
+}
+
+#[test]
+fn resizing_to_a_chamfer_refuses_segments() {
+    a_chamfer_size_refuses("segments", json!(6));
+}
+
 // ------------------------------------------------------- a round's own rail
 
 /// The ends of every rail of the blends on `o`: a tangent edge with a blend

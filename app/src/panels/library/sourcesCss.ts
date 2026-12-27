@@ -56,6 +56,9 @@ export const SOURCES_CSS = `
   cursor: pointer;
 }
 .hwlib__src-buttons button:disabled, .hwlib__src-dialog button:disabled { opacity: 0.5; cursor: default; }
+.hwlib__btn-primary:disabled, .hwlib__btn-secondary:disabled,
+.hwlib__src-row:disabled, .hwlib__catalog-add:disabled { opacity: 0.5; cursor: default; }
+.hwlib__src-row:disabled:hover { background: none; }
 .hwlib__src-warning {
   padding: 6px 8px; border-radius: var(--radius-control);
   border: 1px solid var(--warning-border, #8a6d1f);

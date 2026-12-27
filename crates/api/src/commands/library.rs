@@ -19,7 +19,7 @@
 use super::doc::{decode_base64, encode_base64};
 use super::entity::resolve_node;
 use super::{CmdError, Ctx, Handler};
-use crate::host::{LibraryItemEntry, LibraryWriteTarget};
+use crate::host::{Host, LibraryItemEntry, LibraryReadResult, LibraryWriteTarget};
 use crate::refusal::Refusal;
 use kernel::{
     AttrTarget, AttrValue, ComponentId, Document, EntityRef, InsertOptions, LibraryProvenance,
@@ -89,16 +89,37 @@ fn parse_category(command: &str, s: &str) -> Result<&'static str, CmdError> {
 /// The entry whose `path` or `id` equals `item` — path checked first (a
 /// path can never collide with a minted UUID in practice, but checking it
 /// first is the deterministic tie-break either way).
-fn find_item<'a>(entries: &'a [LibraryItemEntry], item: &str) -> Option<&'a LibraryItemEntry> {
+fn find_item<'a>(
+    host: &dyn Host,
+    entries: &'a [LibraryItemEntry],
+    item: &str,
+) -> Option<&'a LibraryItemEntry> {
     entries
         .iter()
         .find(|e| e.path == item)
-        .or_else(|| entries.iter().find(|e| e.id.as_deref() == Some(item)))
+        .or_else(|| find_by_id(host, entries, item))
+}
+
+/// The entry holding `id`. Of several (a copied item file): the one named
+/// as the host would name it, else the first by path, so the choice never
+/// depends on the order the folder is listed in.
+fn find_by_id<'a>(
+    host: &dyn Host,
+    entries: &'a [LibraryItemEntry],
+    id: &str,
+) -> Option<&'a LibraryItemEntry> {
+    entries
+        .iter()
+        .filter(|e| e.id.as_deref() == Some(id))
+        .min_by_key(|e| {
+            let own = host.library_file_name(&e.category, &e.name, id);
+            (own.as_deref() != Some(e.path.as_str()), e.path.as_str())
+        })
 }
 
 pub(super) fn resolve_entry(ctx: &Ctx, item: &str) -> Result<LibraryItemEntry, CmdError> {
     let listing = ctx.host.library_list().map_err(CmdError::Refusal)?;
-    find_item(&listing.items, item)
+    find_item(ctx.host, &listing.items, item)
         .cloned()
         .ok_or_else(|| unknown_library_item(item))
 }
@@ -296,16 +317,9 @@ fn load_failed(e: kernel::LoadError) -> CmdError {
     ))
 }
 
-fn update_meta(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
-    let p: UpdateMetaParams = parse(params)?;
-    let entry = resolve_entry(ctx, &p.item)?;
-    crate::preview::value_allowed("hew.library.update_meta", "category", &entry.category)
-        .map_err(CmdError::Refusal)?;
-    let read = ctx
-        .host
-        .library_read(&entry.path)
-        .map_err(CmdError::Refusal)?;
-    let mut item_doc = Document::load(&read.bytes).map_err(load_failed)?;
+/// The item in `bytes` with `p`'s changes made to it.
+fn item_with_meta(bytes: &[u8], p: &UpdateMetaParams) -> Result<Document, CmdError> {
+    let mut item_doc = Document::load(bytes).map_err(load_failed)?;
 
     if let Some(name) = &p.name {
         item_doc.attr_set(
@@ -314,6 +328,7 @@ fn update_meta(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             "name",
             AttrValue::Text(name.clone()),
         )?;
+        crate::library_print::name_item_content(&mut item_doc, name)?;
     }
     if let Some(keywords) = &p.keywords {
         let list = AttrValue::List(keywords.iter().cloned().map(AttrValue::Text).collect());
@@ -331,7 +346,33 @@ fn update_meta(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     // a rename leaves them as they were, and an item saved before they
     // existed gains them here.
     crate::library_print::stamp_item_prints(&mut item_doc)?;
+    Ok(item_doc)
+}
 
+fn update_meta(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let p: UpdateMetaParams = parse(params)?;
+    let entry = resolve_entry(ctx, &p.item)?;
+    crate::preview::value_allowed("hew.library.update_meta", "category", &entry.category)
+        .map_err(CmdError::Refusal)?;
+    // The app may save the same item while this runs: the change is applied
+    // again to the newer file rather than written over it.
+    let mut read = ctx
+        .host
+        .library_read(&entry.path)
+        .map_err(CmdError::Refusal)?;
+    let mut tries = 0;
+    let item_doc = loop {
+        let item_doc = item_with_meta(&read.bytes, &p)?;
+        let now = ctx
+            .host
+            .library_read(&entry.path)
+            .map_err(CmdError::Refusal)?;
+        tries += 1;
+        if now.content_hash == read.content_hash || tries == 5 {
+            break item_doc;
+        }
+        read = now;
+    };
     let bytes = item_doc.save();
     ctx.host
         .library_write(LibraryWriteTarget::Existing { path: &entry.path }, &bytes)
@@ -567,6 +608,14 @@ struct SaveParams {
     /// its id.
     #[serde(default)]
     replace: Option<String>,
+    /// `replace`'s item as a client that holds the Library itself lists it
+    /// (`hew-cli --live`, whose app has no filesystem): the item is written
+    /// over as this describes it, and nothing is read from this host's
+    /// Library. The client keeps the old file's bytes when it cannot read
+    /// them. Read only with `replace` and only by a host with no Library: any
+    /// other host finds `replace`'s item in its own listing.
+    #[serde(default)]
+    replace_entry: Option<ReplaceEntry>,
     name: String,
     #[serde(default)]
     category: Option<String>,
@@ -587,10 +636,36 @@ struct SaveParams {
     source_doc: Option<String>,
 }
 
+/// The members of a `hew.library.describe` row that a replace carries over.
+#[derive(Debug, Deserialize)]
+struct ReplaceEntry {
+    path: String,
+    category: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    keywords: Vec<String>,
+    #[serde(default)]
+    collection: Option<String>,
+    #[serde(default)]
+    remote: Option<Value>,
+}
+
+/// Whether `host` has a Library of its own, readable or not.
+fn has_library(host: &dyn crate::host::Host) -> bool {
+    !matches!(host.library_list(), Err(r) if r.name == "host_capability_missing")
+}
+
 fn save_item(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let p: SaveParams = parse(params)?;
 
-    let selection = p.selection.filter(|s| !s.is_empty());
+    // An empty list names nothing: it must not save the whole document.
+    if p.selection.as_ref().is_some_and(Vec::is_empty) {
+        return Err(CmdError::Params(
+            "selection must name at least one entity".to_string(),
+        ));
+    }
+    let selection = p.selection;
     if p.profile_chain.is_some() && (selection.is_some() || p.material.is_some()) {
         return Err(CmdError::Params(
             "library.save takes one of \"selection\", \"material\" or \"profile_chain\"".into(),
@@ -654,10 +729,29 @@ fn save_item(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         ));
     }
 
+    // Which file is written over is the caller's word only where there is
+    // no Library to look it up in.
+    let replace_entry = p
+        .replace_entry
+        .as_ref()
+        .filter(|_| p.replace.is_some() && !has_library(ctx.host));
     // Replacing keeps the item's own id and writes over its file.
-    let replaced = match &p.replace {
-        Some(item) => Some(resolve_entry(ctx, item)?),
-        None => None,
+    let replaced = match (replace_entry, &p.replace) {
+        (Some(e), _) => Some(LibraryItemEntry {
+            path: e.path.clone(),
+            id: e.id.clone(),
+            name: String::new(),
+            category: e.category.clone(),
+            keywords: e.keywords.clone(),
+            collection: e.collection.clone(),
+            saved_at: None,
+            size: 0,
+            mtime_ms: 0,
+            summary: None,
+            error: None,
+        }),
+        (None, Some(item)) => Some(resolve_entry(ctx, item)?),
+        (None, None) => None,
     };
     // A production build does not write over an item of a Preview
     // feature's category (a fillet profile), whatever replaces it.
@@ -677,6 +771,8 @@ fn save_item(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         Some(id) => id,
         None => mint_item_id(ctx.host),
     };
+    // A profile item holds neither; a new name reaches the one thing saved.
+    crate::library_print::name_item_content(&mut item_doc, &p.name)?;
     let mut set = |key: &str, value: AttrValue| -> Result<(), CmdError> {
         item_doc
             .attr_set(AttrTarget::Document, "hew.library", key, value)
@@ -732,7 +828,14 @@ fn save_item(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     if carried {
         item_doc.attr_delete(AttrTarget::Document, "hew.library", Some("remote"))?;
     }
-    if let Some(mut note) = replaced.as_ref().and_then(entry_remote_note) {
+    let old_note = match replace_entry {
+        Some(e) => e
+            .remote
+            .as_ref()
+            .and_then(|r| remote_note_of(&serde_json::json!({ "remote": r }))),
+        None => replaced.as_ref().and_then(entry_remote_note),
+    };
+    if let Some(mut note) = old_note {
         note["edited"] = Value::Bool(true);
         // A note read back from a valid item always loads; one that does
         // not is simply not carried.
@@ -762,6 +865,21 @@ fn save_item(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             id: &id,
         },
     };
+    // A file this build cannot read (damaged, or written by a newer Hew)
+    // is kept beside the item before it is written over.
+    if let Some(old) = &replaced
+        && replace_entry.is_none()
+    {
+        let readable = ctx
+            .host
+            .library_read(&old.path)
+            .is_ok_and(|read| Document::load(&read.bytes).is_ok());
+        if !readable {
+            ctx.host
+                .library_back_up(&old.path)
+                .map_err(CmdError::Refusal)?;
+        }
+    }
     let write = ctx
         .host
         .library_write(target, &bytes)
@@ -796,9 +914,83 @@ fn save_item(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 
 // ----------------------------------------------------- hew.library.status
 
+/// One Library item sent with a command, for a host with no Library of its
+/// own: the client (`hew-cli --live`) reads it where the Library is.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StatusParams {}
+struct SuppliedItem {
+    id: String,
+    bytes_base64: String,
+    content_hash: String,
+}
+
+/// The Library `status` and `update` read: the host's own, or the items
+/// sent with the command.
+struct Shelf {
+    listing: crate::host::LibraryListing,
+    /// The sent items, by the path their listing row carries.
+    sent: Option<BTreeMap<String, LibraryReadResult>>,
+}
+
+impl Shelf {
+    fn open(ctx: &Ctx, items: Option<&[SuppliedItem]>) -> Result<Shelf, CmdError> {
+        let Some(items) = items else {
+            return Ok(Shelf {
+                listing: ctx.host.library_list().map_err(CmdError::Refusal)?,
+                sent: None,
+            });
+        };
+        let mut listing = crate::host::LibraryListing {
+            folder: String::new(),
+            items: Vec::new(),
+        };
+        let mut sent = BTreeMap::new();
+        for item in items {
+            let bytes = decode_base64(&item.bytes_base64)
+                .ok_or_else(|| CmdError::Params("bytes_base64 is not valid base64".into()))?;
+            let path = format!("sent/{}", item.id);
+            listing.items.push(LibraryItemEntry {
+                path: path.clone(),
+                id: Some(item.id.clone()),
+                name: String::new(),
+                category: String::new(),
+                keywords: Vec::new(),
+                collection: None,
+                saved_at: None,
+                size: bytes.len() as u64,
+                mtime_ms: 0,
+                summary: kernel::read_item_summary(&bytes).ok(),
+                error: None,
+            });
+            sent.insert(
+                path.clone(),
+                LibraryReadResult {
+                    path,
+                    bytes,
+                    content_hash: item.content_hash.clone(),
+                },
+            );
+        }
+        Ok(Shelf {
+            listing,
+            sent: Some(sent),
+        })
+    }
+
+    fn read(&self, ctx: &Ctx, path: &str) -> Result<LibraryReadResult, Refusal> {
+        match self.sent.as_ref().and_then(|s| s.get(path)) {
+            Some(item) => Ok(item.clone()),
+            None => ctx.host.library_read(path),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusParams {
+    #[serde(default)]
+    items: Option<Vec<SuppliedItem>>,
+}
 
 /// What the Library says about the items `wanted` names (OW-2): each item
 /// the Library holds, by id, with its content prints: the ones its
@@ -808,16 +1000,12 @@ struct StatusParams {}
 /// read "item missing").
 fn library_prints(
     ctx: &Ctx,
-    listing: &crate::host::LibraryListing,
+    shelf: &Shelf,
     wanted: &BTreeSet<String>,
 ) -> BTreeMap<String, BTreeMap<u64, String>> {
     let mut out = BTreeMap::new();
     for id in wanted {
-        let Some(entry) = listing
-            .items
-            .iter()
-            .find(|e| e.id.as_deref() == Some(id.as_str()))
-        else {
+        let Some(entry) = find_by_id(ctx.host, &shelf.listing.items, id) else {
             continue;
         };
         let stored = entry
@@ -827,7 +1015,7 @@ fn library_prints(
         let prints = match stored {
             Some(p) => p,
             None => {
-                let Ok(read) = ctx.host.library_read(&entry.path) else {
+                let Ok(read) = shelf.read(ctx, &entry.path) else {
                     continue;
                 };
                 let Ok(doc) = Document::load(&read.bytes) else {
@@ -850,9 +1038,9 @@ fn linked_item_ids(doc: &Document) -> BTreeSet<String> {
 }
 
 fn library_status(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
-    let _: StatusParams = parse(params)?;
-    let listing = ctx.host.library_list().map_err(CmdError::Refusal)?;
-    let prints = library_prints(ctx, &listing, &linked_item_ids(ctx.doc));
+    let p: StatusParams = parse(params)?;
+    let shelf = Shelf::open(ctx, p.items.as_deref())?;
+    let prints = library_prints(ctx, &shelf, &linked_item_ids(ctx.doc));
     // A part open for editing is reported as a save would write it.
     let links = ctx
         .doc
@@ -896,6 +1084,8 @@ struct UpdateParams {
     definitions: Option<Vec<String>>,
     #[serde(default)]
     all: Option<bool>,
+    #[serde(default)]
+    items: Option<Vec<SuppliedItem>>,
 }
 
 /// One part an update left as it was, for the result's `skipped`.
@@ -958,11 +1148,11 @@ fn update_from_library(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError>
             }
         }
     }
-    let listing = ctx.host.library_list().map_err(CmdError::Refusal)?;
+    let shelf = Shelf::open(ctx, p.items.as_deref())?;
     let targets: Vec<ComponentId> = if all {
         // Every part the Library has a newer version of. A part changed
         // here as well is updated only when it is named.
-        let prints = library_prints(ctx, &listing, &linked_item_ids(ctx.doc));
+        let prints = library_prints(ctx, &shelf, &linked_item_ids(ctx.doc));
         ctx.doc
             .library_links(&prints, crate::library_print::sha256_digest)
             .into_iter()
@@ -986,21 +1176,18 @@ fn update_from_library(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError>
         let at = match items.iter().position(|(id, _)| *id == stamp.source_id) {
             Some(at) => at,
             None => {
-                let entry = listing
+                let entry = shelf
+                    .listing
                     .items
                     .iter()
                     .find(|e| e.id.as_deref() == Some(stamp.source_id.as_str()));
                 let loaded: LoadedItem = match entry {
                     None => Err(None),
-                    Some(entry) => {
-                        ctx.host
-                            .library_read(&entry.path)
-                            .map_err(Some)
-                            .and_then(|read| {
-                                Document::load(&read.bytes)
-                                    .map(|doc| (doc, read.content_hash))
-                                    .map_err(|e| {
-                                        Some(Refusal::api(
+                    Some(entry) => shelf.read(ctx, &entry.path).map_err(Some).and_then(|read| {
+                        Document::load(&read.bytes)
+                            .map(|doc| (doc, read.content_hash))
+                            .map_err(|e| {
+                                Some(Refusal::api(
                                     "load_failed",
                                     &crate::newer::load_failure_text(&e).unwrap_or_else(|| {
                                         format!(
@@ -1008,9 +1195,8 @@ fn update_from_library(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError>
                                         )
                                     }),
                                 ))
-                                    })
                             })
-                    }
+                    }),
                 };
                 items.push((stamp.source_id.clone(), loaded));
                 items.len() - 1
@@ -1144,7 +1330,7 @@ pub(super) fn library_profile(
         )
     };
     let listing = ctx.host.library_list().map_err(|_| unknown())?;
-    let entry = find_item(&listing.items, item).ok_or_else(unknown)?;
+    let entry = find_item(ctx.host, &listing.items, item).ok_or_else(unknown)?;
     let read = ctx
         .host
         .library_read(&entry.path)

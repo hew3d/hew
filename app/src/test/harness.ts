@@ -35,6 +35,8 @@ import { buildPdfFromSpec, setPdfPlanTap, type PdfSpec } from '../print/pdf'
 import type { ViewportApi } from '../viewport/Viewport'
 import { setRealisticMaterials as setRealisticMaterialsSetting } from '../settings/view'
 import type { IsolationTarget } from '../viewport/isolation'
+import { tagPathKey } from '../panels/tagModel'
+import { knownTagPaths } from '../panels/tagPaths'
 import { nodeKindToNumber, type NodeKind, type NodeRef, type SelItem } from '../panels/treeModel'
 import { worldBoundsForSelection } from '../panels/objectBounds'
 import { curveRunsView, imprintView } from './drawingView'
@@ -2114,11 +2116,11 @@ export function installTestHarness(deps: HarnessDeps): () => void {
     isTagHidden: (path) => {
       const scene = deps.getScene()
       if (scene === null) throw new Error('__hew_test: scene not ready')
-      const paths = scene.tag_meta_paths()
+      const paths = knownTagPaths(scene)
       const hidden = scene.tag_meta_hidden()
-      const key = path.join('/')
+      const key = tagPathKey(path)
       for (let i = 0; i < paths.length; i++) {
-        if (paths[i] === key) return hidden[i] === 1
+        if (tagPathKey(paths[i]) === key) return hidden[i] === 1
       }
       return false
     },

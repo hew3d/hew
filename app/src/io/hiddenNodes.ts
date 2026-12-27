@@ -8,10 +8,12 @@
 
 import { collectLeafIds, nodeKey, nodeKindToNumber, nodeRefFromJs, type NodeRef } from '../panels/nodeModel'
 import { isPathUnder, tagPathKey } from '../panels/tagModel'
+import { knownTagPaths, nodeTagPaths } from '../panels/tagPaths'
 
 /** The slice of a kernel `Scene` these read. */
 export interface HiddenScene {
   tag_meta_paths(): string[]
+  tag_meta_segments?(): string[]
   tag_meta_hidden(): Uint8Array
   user_hidden_kinds(): Uint8Array
   user_hidden_ids(): BigUint64Array
@@ -20,6 +22,7 @@ export interface HiddenScene {
   instance_ids(): BigUint64Array
   group_members(group: bigint): { readonly kind: string; readonly id: bigint }[]
   node_tags(kind: number, id: bigint): string[]
+  node_tag_segments?(kind: number, id: bigint): string[]
 }
 
 /**
@@ -31,13 +34,12 @@ export interface HiddenScene {
  * only state it reads.
  */
 export function seedHiddenTagPathsFromRegistry(scene: HiddenScene): Set<string> {
-  const paths = scene.tag_meta_paths()
+  const paths = knownTagPaths(scene)
   const hidden = scene.tag_meta_hidden()
   const seeded = new Set<string>()
   for (let i = 0; i < paths.length; i++) {
     if (hidden[i] !== 1) continue
-    const path = paths[i].split('/').map((s) => s.trim()).filter((s) => s.length > 0)
-    if (path.length > 0) seeded.add(tagPathKey(path))
+    if (paths[i].length > 0) seeded.add(tagPathKey(paths[i]))
   }
   return seeded
 }
@@ -119,13 +121,8 @@ export function unionHiddenLeafIds(
     for (const raw of allNodes) {
       const node: NodeRef = raw as NodeRef
       const kindNum = nodeKindToNumber(node.kind)
-      const rawTags = kindNum >= 0 ? scene.node_tags(kindNum, node.id) : []
-      for (const rawTag of rawTags) {
-        const path = rawTag.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
-        if (path.length > 0) {
-          tagged.push({ node, path })
-        }
-      }
+      if (kindNum < 0) continue
+      for (const path of nodeTagPaths(scene, kindNum, node.id)) tagged.push({ node, path })
     }
 
     // For each hidden tag path, collect all nodes whose tag path is at or

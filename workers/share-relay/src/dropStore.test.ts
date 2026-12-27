@@ -235,6 +235,48 @@ describe('DropStore schema upgrade', () => {
   })
 })
 
+describe('DropStore.open / read (keep until confirmed)', () => {
+  async function readAll(drop: DropStore): Promise<number[] | null> {
+    const head = await drop.open()
+    if (head === null) return null
+    const out: number[] = []
+    for (let from = 0; from < head.chunkCount; from += RPC_BATCH_CHUNKS) {
+      for (const chunk of await drop.read(from, RPC_BATCH_CHUNKS)) out.push(...chunk)
+    }
+    return out
+  }
+
+  test('reads across batches any number of times without consuming', async () => {
+    const { drop } = makeDrop()
+    const chunks = Array.from({ length: RPC_BATCH_CHUNKS + 2 }, (_, i) => new Uint8Array([i]))
+    await storeAll(drop, 'x', chunks)
+    const expected = chunks.map((c) => c[0])
+    assert.deepEqual(await readAll(drop), expected)
+    assert.deepEqual(await readAll(drop), expected)
+    assert.deepEqual(await drop.peek(), { exists: true })
+  })
+
+  test('a claimed, destroyed, expired, or never-stored drop does not open', async () => {
+    const claimed = makeDrop().drop
+    await storeAll(claimed, 'x', [new Uint8Array([1])])
+    await claimed.consume()
+    assert.equal(await claimed.open(), null)
+
+    const destroyed = makeDrop().drop
+    await storeAll(destroyed, 'x', [new Uint8Array([1])])
+    await destroyed.destroy()
+    assert.equal(await destroyed.open(), null)
+    assert.deepEqual(await destroyed.read(0, RPC_BATCH_CHUNKS), [])
+
+    const { drop: old, storage } = makeDrop()
+    await storeAll(old, 'x', [new Uint8Array([1])])
+    storage.sql.exec('UPDATE meta SET uploadedAt = ?', Date.now() - TTL_MS - 1)
+    assert.equal(await old.open(), null)
+
+    assert.equal(await makeDrop().drop.open(), null)
+  })
+})
+
 describe('DropStore TTL / expiry', () => {
   test('consume of a drop whose uploadedAt is backdated past TTL_MS returns null', async () => {
     const { drop, storage } = makeDrop()

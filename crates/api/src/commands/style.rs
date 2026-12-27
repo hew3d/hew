@@ -170,6 +170,7 @@ fn material_create(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
 struct PaintParams {
     #[serde(default)]
     face: Option<Value>,
+    #[serde(deserialize_with = "required_or_null")]
     material: Option<String>,
     /// Paint the whole logical face (default) or only the picked facet.
     #[serde(default)]
@@ -179,6 +180,13 @@ struct PaintParams {
     /// only `definition`; nothing else takes a scope.
     #[serde(default)]
     scope: Option<String>,
+}
+
+/// A material id, or an explicit `null` for none. Serde reads a missing
+/// `Option` field as `None`; through this it is a missing-field error, so
+/// leaving `material` out never removes paint.
+fn required_or_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    serde::Deserialize::deserialize(d)
 }
 
 fn resolve_optional_material(
@@ -281,6 +289,7 @@ fn paint_id(ctx: &mut Ctx, id: &str, p: &PaintParams) -> Result<(), CmdError> {
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetDefaultParams {
+    #[serde(deserialize_with = "required_or_null")]
     material: Option<String>,
 }
 

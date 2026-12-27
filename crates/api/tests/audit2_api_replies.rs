@@ -124,7 +124,6 @@ fn a_region_id_still_names_its_shape_after_another_shape_is_deleted() {
 /// Finding C-05: whatever a huge move of a component instance answers, the
 /// saved file must still open.
 #[test]
-#[ignore = "finding C-05: held, see the audit findings"]
 fn a_document_with_a_very_far_moved_instance_still_reopens() {
     let mut s = Session::new();
     let b = add_box(&mut s, 0.0, 1.0);
@@ -163,7 +162,6 @@ fn updating_a_scene_with_a_camera_stores_the_camera() {
 
 /// Finding C-11: leaving `material` out must not silently remove the paint.
 #[test]
-#[ignore = "finding C-11: held, see the audit findings"]
 fn painting_without_naming_a_material_does_not_remove_the_paint() {
     for method in ["hew.material.paint", "hew.material.set_default"] {
         let mut s = Session::new();
@@ -195,7 +193,6 @@ fn painting_without_naming_a_material_does_not_remove_the_paint() {
 
 /// Finding C-15: a `pose` key is applied or reported, never dropped.
 #[test]
-#[ignore = "finding C-15: held, see the audit findings"]
 fn placing_a_component_does_not_drop_part_of_the_pose() {
     let mut s = Session::new();
     let b = add_box(&mut s, 0.0, 1.0);
@@ -280,7 +277,7 @@ fn inserting_a_two_part_item_under_a_name_keeps_the_name() {
 /// Finding C-20: the id of a deleted object is not handed to a new one
 /// after save and reload.
 #[test]
-#[ignore = "finding C-20: held, see the audit findings"]
+#[ignore = "finding C-20: a documented limit (HEW_API.md section 5.1), not planned to change"]
 fn a_deleted_objects_id_is_not_reissued_after_reload() {
     let mut s = Session::new();
     add_box(&mut s, 0.0, 1.0);
@@ -296,7 +293,6 @@ fn a_deleted_objects_id_is_not_reissued_after_reload() {
 /// Finding C-21: an attribute value may hold a `$ref` key, as JSON Schema
 /// data does.
 #[test]
-#[ignore = "finding C-21: held, see the audit findings"]
 fn an_attribute_value_with_a_dollar_ref_key_can_be_written() {
     let mut s = Session::new();
     let b = add_box(&mut s, 0.0, 1.0);
@@ -309,7 +305,167 @@ fn an_attribute_value_with_a_dollar_ref_key_can_be_written() {
     let got = ok(
         &mut s,
         "hew.attr.get",
-        json!({ "target": b, "ns": "com.example", "key": "schema" }),
+        json!({ "target": b, "ns": "com.example" }),
     );
     assert!(got.to_string().contains("#/defs/door"), "{got}");
+}
+
+/// The value of one attribute key.
+fn stored(s: &mut Session, target: &Value) -> Value {
+    ok(
+        s,
+        "hew.attr.get",
+        json!({ "target": target, "ns": "com.example" }),
+    )
+}
+
+/// A label from an earlier command as a whole attribute value is still a
+/// reference; anything else in an attribute value is data, stored as sent.
+#[test]
+fn an_attribute_value_is_a_reference_only_as_a_whole() {
+    let mut s = Session::new();
+    let b = add_box(&mut s, 0.0, 1.0);
+    let set =
+        |value: &Value| json!({ "target": b, "ns": "com.example", "key": "k", "value": value });
+    let data = [
+        json!({ "$ref": "#/defs/door" }),
+        json!({ "$ref": "g" }),
+        json!({ "$ref": 7 }),
+        json!({ "$ref": "nobody#/group" }),
+        json!({ "$ref": "g#/group", "title": "Door" }),
+        json!({ "$face": "g#top" }),
+        json!({ "properties": { "door": { "$ref": "g#/group" } }, "list": [{ "$face": "x" }] }),
+    ];
+    for value in &data {
+        ok(&mut s, "hew.attr.set", set(value));
+        assert_eq!(stored(&mut s, &json!(b))["com.example"]["k"], *value);
+        ok(
+            &mut s,
+            "hew.doc.transact",
+            json!({ "commands": [
+                { "method": "hew.group.create", "as": "g", "params": { "members": [b] } },
+                { "method": "hew.attr.set", "params": set(value) },
+            ] }),
+        );
+        assert_eq!(
+            stored(&mut s, &json!(b))["com.example"]["k"],
+            *value,
+            "in a transaction"
+        );
+        ok(&mut s, "hew.history.undo", json!({}));
+    }
+
+    // The whole value naming an earlier command is that command's value.
+    let r = s.dispatch(
+        "hew.doc.transact",
+        json!({ "commands": [
+            { "method": "hew.group.create", "as": "g", "params": { "members": [b] } },
+            { "method": "hew.attr.set", "params": set(&json!({ "$ref": "g#/group" })) },
+        ] }),
+    );
+    let group = r.result.expect("runs")["results"][0]["group"].clone();
+    assert!(group.is_string());
+    assert_eq!(stored(&mut s, &json!(b))["com.example"]["k"], group);
+
+    // The other parameters keep the static check, and a pointer that names
+    // nothing still refuses.
+    let r = s.dispatch(
+        "hew.attr.set",
+        json!({ "target": { "$ref": "g#/group" }, "ns": "com.example", "key": "k", "value": 1 }),
+    );
+    assert_eq!(r.error.expect("rejected").code, -32602);
+    let r = s.dispatch(
+        "hew.doc.transact",
+        json!({ "commands": [
+            { "method": "hew.group.create", "as": "g", "params": { "members": [b] } },
+            { "method": "hew.attr.set", "params": set(&json!({ "$ref": "g#/nothing" })) },
+        ] }),
+    );
+    let data = r.error.expect("refused").data.expect("data");
+    assert_eq!(data["refusal"], "ref_resolution_failed");
+}
+
+/// Leaving `material` out is an invalid call; an explicit `null` unpaints.
+#[test]
+fn only_an_explicit_null_material_unpaints() {
+    for method in ["hew.material.paint", "hew.material.set_default"] {
+        let mut s = Session::new();
+        let b = add_box(&mut s, 0.0, 1.0);
+        let oak = ok(
+            &mut s,
+            "hew.material.create",
+            json!({ "name": "Oak", "color": [180, 140, 90] }),
+        );
+        ok(
+            &mut s,
+            method,
+            json!({ "id": b, "material": oak["material"] }),
+        );
+        let e = s
+            .dispatch(method, json!({ "id": b }))
+            .error
+            .expect("rejected");
+        assert_eq!(e.code, -32602);
+        assert!(e.message.contains("material"), "{}", e.message);
+        ok(&mut s, method, json!({ "id": b, "material": null }));
+        let EntityRef::Object(o) = entity(&s.doc, &b) else {
+            panic!("an object")
+        };
+        assert_eq!(s.doc.object(o).unwrap().default_material(), None);
+    }
+}
+
+/// A pose object takes `translation` and nothing else.
+#[test]
+fn a_pose_object_with_an_unknown_key_is_invalid() {
+    let mut s = Session::new();
+    let b = add_box(&mut s, 0.0, 1.0);
+    let made = ok(&mut s, "hew.component.create", json!({ "members": [b] }));
+    for key in ["rotation", "scale", "translate"] {
+        let mut pose = json!({ "translation": [5.0, 0.0, 0.0] });
+        pose[key] = json!([2.0, 2.0, 2.0]);
+        let e = s
+            .dispatch(
+                "hew.component.place",
+                json!({ "component": made["component"], "pose": pose }),
+            )
+            .error
+            .expect("rejected");
+        assert_eq!(e.code, -32602);
+        assert!(e.message.contains(key), "{}", e.message);
+    }
+    ok(
+        &mut s,
+        "hew.component.place",
+        json!({ "component": made["component"], "pose": { "translation": [5.0, 0.0, 0.0] } }),
+    );
+}
+
+/// Moving or copying a placement past the largest float refuses `singular`
+/// and changes nothing.
+#[test]
+fn a_placement_never_takes_an_infinite_pose() {
+    let mut s = Session::new();
+    let b = add_box(&mut s, 0.0, 1.0);
+    let made = ok(&mut s, "hew.component.create", json!({ "members": [b] }));
+    let instance = text(&made["instance"]);
+    let far = json!([1e308, 0.0, 0.0]);
+    ok(
+        &mut s,
+        "hew.entity.move",
+        json!({ "ids": [instance], "translation": far }),
+    );
+    let before = s.doc.save();
+    for params in [
+        json!({ "ids": [instance], "translation": far }),
+        json!({ "ids": [instance], "translation": far, "copy": {} }),
+        json!({ "ids": [instance], "copy": { "grid": [{ "count": 2, "step": far }] } }),
+    ] {
+        let e = s
+            .dispatch("hew.entity.move", params.clone())
+            .error
+            .unwrap_or_else(|| panic!("{params} answered ok"));
+        assert_eq!(e.data.expect("data")["refusal"], "singular", "{params}");
+        assert_eq!(s.doc.save(), before, "{params} changed the document");
+    }
 }

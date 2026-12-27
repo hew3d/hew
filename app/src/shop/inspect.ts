@@ -36,6 +36,7 @@ import {
   resolveLabel,
   type NodeRef,
 } from '../panels/treeModel'
+import { nodeTagPaths } from '../panels/tagPaths'
 
 export type InspectResult =
   | { kind: 'edge'; lengthM: number; partLabel: string }
@@ -94,12 +95,8 @@ function nodeLabelAndTag(scene: WasmScene, node: NodeRef): { label: string; tagL
   // narrowing is safe despite NodeKind's wider sketch-scoped union.
   const label = resolveLabel(nameFromScene, defName, node.kind as 'object' | 'group' | 'instance', idx)
 
-  const rawTags = kindNum >= 0 ? scene.node_tags(kindNum, node.id) : []
-  const firstTag = rawTags[0]
-  const tagLabel =
-    firstTag === undefined
-      ? null
-      : firstTag.split('/').map((s) => s.trim()).filter((s) => s.length > 0).join(' / ') || null
+  const firstTag = kindNum >= 0 ? nodeTagPaths(scene, kindNum, node.id)[0] : undefined
+  const tagLabel = firstTag?.join(' / ').trim() || null
 
   return { label, tagLabel }
 }

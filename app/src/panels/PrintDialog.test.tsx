@@ -581,6 +581,13 @@ describe('PrintDialog', () => {
     expect(readout.getAttribute('title')).toContain('11 mm')
   })
 
+  it('says why a PDF was not saved, not that the print dialog failed', async () => {
+    const savePdf = vi.fn().mockRejectedValue('Permission denied')
+    renderDialog({ savePdf })
+    fireEvent.click(screen.getByRole('button', { name: /Save PDF/ }))
+    await waitFor(() => expect(screen.getByTestId('print-summary')).toHaveTextContent('Save PDF failed: Permission denied'))
+  })
+
   it('shows the browser-print fallback link on a driver error', async () => {
     const printPrint = vi.fn().mockRejectedValue(new Error('no driver'))
     const fallbackPrint = vi.fn().mockResolvedValue(undefined)

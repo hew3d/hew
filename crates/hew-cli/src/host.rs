@@ -5,13 +5,16 @@
 //! rule 1) stops at `crates/api`'s door; this crate is the host on the
 //! other side of it.
 
+use crate::replace::write as replace_file;
 use api::{
     DocFormat, ExportOutcome, Host, LibraryItemEntry, LibraryListing, LibraryReadResult,
     LibraryWriteResult, LibraryWriteTarget, LineDrawingParams, LineDrawingResult, PrintPdfParams,
     PrintPdfResult, Refusal, SaveOutcome, SnapshotParams, SnapshotResult,
 };
 use kernel::Document;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Headless host: real file I/O, plus `hew.view.snapshot` rendered through
 /// `crates/softrender` — the pure software rasterizer
@@ -123,8 +126,7 @@ impl Host for CliHost {
     }
 
     fn open_document(&mut self, doc: &mut Document, path: &str) -> Result<(), Refusal> {
-        let bytes = std::fs::read(path)
-            .map_err(|e| Refusal::api("load_failed", &format!("{path}: {e}")))?;
+        let bytes = read_document_file(path, MAX_OPEN_BYTES, PIPE_IDLE)?;
         let mut in_part = false;
         if has_skp_extension(Path::new(path)) {
             let (loaded, format, source, partly) = open_skp(&bytes, path)?;
@@ -289,19 +291,29 @@ impl Host for CliHost {
                 outcome.writer_notes = exported.writer_notes;
                 exported.bytes
             }
-            _ => match selection {
-                Some(roots) => mesh_export::export_occurrences(
-                    doc,
-                    roots,
-                    format,
-                    segments_per_turn,
-                    true,
-                    cages,
-                )
-                .map_err(export_refusal)?,
-                None => mesh_export::export(doc, format, segments_per_turn, true, cages)
-                    .map_err(export_refusal)?,
-            },
+            _ => {
+                let bytes = match selection {
+                    Some(roots) => mesh_export::export_occurrences(
+                        doc,
+                        roots,
+                        format,
+                        segments_per_turn,
+                        true,
+                        cages,
+                    ),
+                    None => mesh_export::export(doc, format, segments_per_turn, true, cages),
+                }
+                .map_err(export_refusal)?;
+                outcome.omitted_objects = mesh_export::open_objects(doc, selection)
+                    .map_err(export_refusal)?
+                    .into_iter()
+                    .map(|o| api::OmittedObject {
+                        object: o.object,
+                        placements: o.placements,
+                    })
+                    .collect();
+                bytes
+            }
         };
         match path {
             Some(p) => {
@@ -374,7 +386,8 @@ impl Host for CliHost {
         let dir = library::LibraryDir::resolve(None);
         Ok(LibraryListing {
             folder: dir.root().to_string_lossy().into_owned(),
-            items: library::list(&dir)
+            items: library::try_list(&dir)
+                .map_err(|e| Refusal::api("load_failed", &format!("the library: {e}")))?
                 .into_iter()
                 .map(listed_to_entry)
                 .collect(),
@@ -417,6 +430,17 @@ impl Host for CliHost {
             content_hash: library::sha256_hex(bytes),
             path,
         })
+    }
+
+    fn library_file_name(&self, category: &str, name: &str, id: &str) -> Option<String> {
+        let category = library::Category::parse(category)?;
+        Some(library::item_file_name(name, id, category))
+    }
+
+    fn library_back_up(&mut self, path: &str) -> Result<String, Refusal> {
+        let dir = library::LibraryDir::resolve(None);
+        library::back_up(&dir, path)
+            .map_err(|e| Refusal::api("save_failed", &format!("{path}: {e}")))
     }
 
     fn library_remove(&mut self, path: &str) -> Result<(), Refusal> {
@@ -519,6 +543,100 @@ fn unit_scale(units: &str) -> Option<f64> {
     }
 }
 
+// ----------------------------------------------------------------- document
+
+/// The most a headless open reads, from a file or a pipe: what one entry of a
+/// `.hew` container may hold (crates/kernel/src/serialize.rs
+/// `MAX_ENTRY_BYTES`).
+const MAX_OPEN_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// How long a headless open waits on a pipe that sends nothing, whether for a
+/// writer to appear or for its next bytes.
+const PIPE_IDLE: Duration = Duration::from_secs(15);
+
+/// Reads the file `hew.doc.open` names: at most `cap` bytes, and from
+/// anything that is not a regular file (a pipe, a device) only while bytes
+/// keep coming within `idle` of each other. Past either limit it refuses
+/// `open_input_limit`; any other failure is `load_failed`.
+fn read_document_file(path: &str, cap: u64, idle: Duration) -> Result<Vec<u8>, Refusal> {
+    let failed =
+        |why: &dyn std::fmt::Display| Refusal::api("load_failed", &format!("{path}: {why}"));
+    let past_limit = |why: String, detail: serde_json::Value| {
+        Refusal::api("open_input_limit", &format!("{path}: {why}")).with_detail(detail)
+    };
+    let too_big = || {
+        past_limit(
+            format!(
+                "more than the {} MiB a model to open may be.",
+                cap / (1024 * 1024)
+            ),
+            serde_json::json!({ "limit": "bytes", "max": cap }),
+        )
+    };
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            if meta.len() > cap {
+                return Err(too_big());
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|f| f.take(cap + 1).read_to_end(&mut bytes))
+                .map_err(|e| failed(&e))?;
+            if bytes.len() as u64 > cap {
+                return Err(too_big());
+            }
+            Ok(bytes)
+        }
+        Ok(meta) if meta.is_dir() => std::fs::read(path).map_err(|e| failed(&e)),
+        // A pipe or a device, or (on Windows) a named pipe that has no
+        // metadata. Opening one can block for ever, so it is read on a thread
+        // of its own, which is left behind if it never comes back.
+        _ => {
+            let (send, receive) = std::sync::mpsc::sync_channel(1);
+            let from = PathBuf::from(path);
+            std::thread::spawn(move || {
+                let mut file = match std::fs::File::open(from) {
+                    Ok(file) => file,
+                    Err(e) => return drop(send.send(Err(e))),
+                };
+                let mut chunk = vec![0; 64 * 1024];
+                loop {
+                    let got = match file.read(&mut chunk) {
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        got => got.map(|n| chunk[..n].to_vec()),
+                    };
+                    let done = !matches!(&got, Ok(c) if !c.is_empty());
+                    if send.send(got).is_err() || done {
+                        return;
+                    }
+                }
+            });
+            let mut bytes = Vec::new();
+            loop {
+                let chunk = receive
+                    .recv_timeout(idle)
+                    .map_err(|_| {
+                        past_limit(
+                            format!(
+                                "no data arrived from the pipe for {} seconds.",
+                                idle.as_secs_f32()
+                            ),
+                            serde_json::json!({ "limit": "seconds", "max": idle.as_secs_f32() }),
+                        )
+                    })?
+                    .map_err(|e| failed(&e))?;
+                if chunk.is_empty() {
+                    return Ok(bytes);
+                }
+                if (bytes.len() + chunk.len()) as u64 > cap {
+                    return Err(too_big());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ texture
 
 /// Reads a texture image for `hew.material.create {texture: {path}}`: the
@@ -540,7 +658,6 @@ pub(crate) fn read_texture_file(path: &str) -> Result<Vec<u8>, Refusal> {
 /// at most `cap` bytes however the file reports its size. `limit` finishes
 /// the too-large message: "{n} MiB is more than the {cap} MiB {limit}".
 fn read_input_file(path: impl AsRef<Path>, cap: u64, limit: &str) -> Result<Vec<u8>, Refusal> {
-    use std::io::Read;
     let path = path.as_ref();
     let failed = |why: &dyn std::fmt::Display| {
         Refusal::api("load_failed", &format!("{}: {why}", path.display()))
@@ -603,187 +720,6 @@ fn skp_target(format: DocFormat) -> Result<skp_export::Target, Refusal> {
 fn write_file(target: &Path, bytes: &[u8]) -> Result<(), Refusal> {
     replace_file(target, bytes)
         .map_err(|e| Refusal::api("save_failed", &format!("{}: {e}", target.display())))
-}
-
-/// Writes a file the user names so that a failure part way leaves the old
-/// one whole: the bytes go to a temp file beside it, which is then renamed
-/// over it. A symlink is written through, and an existing file keeps its
-/// permissions and owner, and whatever else a file copy carries (on macOS,
-/// extended attributes and ACLs).
-///
-/// Where a rename cannot do that, the file is written in place as
-/// `std::fs::write` would: not a regular file, a file with other hard links,
-/// a directory that takes no new entries, an owner this user cannot give the
-/// replacement, a filesystem that does not support setting permissions or
-/// syncing, or a rename the system refuses. An open file named through
-/// `/dev` or `/proc` (`/dev/stdout` redirected to a file) is written as
-/// [`crate::replace::write_open_file`] says.
-fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::{ErrorKind, Write};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-    let in_place = || std::fs::write(path, bytes);
-
-    let old = match std::fs::metadata(path) {
-        Ok(meta) if meta.is_file() && crate::replace::names_an_open_file(path) => {
-            return crate::replace::write_open_file(path, bytes);
-        }
-        Ok(meta) if !meta.is_file() || crate::replace::has_other_names(&meta) => {
-            return in_place();
-        }
-        Ok(meta) => {
-            // A rename would replace a read-only file, which a plain write
-            // refuses to do.
-            std::fs::OpenOptions::new().write(true).open(path)?;
-            Some(meta)
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    let Some(target) = link_target(path) else {
-        return in_place();
-    };
-    // A link that names no real path (`/proc/self/fd/…`) is only reachable
-    // through itself.
-    if old.is_some() && std::fs::metadata(&target).is_err() {
-        return in_place();
-    }
-    let Some(name) = target.file_name() else {
-        return in_place();
-    };
-    // Cut so that the suffix still fits in one file name.
-    let stem: String = name.to_string_lossy().chars().take(32).collect();
-    let (temp, mut file) = loop {
-        let temp = target.with_file_name(format!(
-            "{stem}.{}.{}.tmp",
-            std::process::id(),
-            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        // The copy of an existing file is private until it has that file's
-        // own mode; a new file gets what any new file does.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(if old.is_some() { 0o600 } else { 0o666 });
-        }
-        match options.open(&temp) {
-            Ok(file) => break (temp, file),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
-                ) =>
-            {
-                return in_place();
-            }
-            Err(e) => return Err(e),
-        }
-    };
-    if old.is_some() {
-        // Start from a copy of the old file for the metadata a plain write
-        // would have kept. Best effort: its content is cut off again below.
-        // Windows will not copy over a file that is held open.
-        #[cfg(windows)]
-        drop(file);
-        let _ = std::fs::copy(&target, &temp);
-        #[cfg(windows)]
-        {
-            file = match std::fs::OpenOptions::new().write(true).open(&temp) {
-                Ok(file) => file,
-                Err(_) => {
-                    let _ = std::fs::remove_file(&temp);
-                    return in_place();
-                }
-            };
-        }
-    }
-    let written = file
-        .set_len(0)
-        .and_then(|()| file.write_all(bytes))
-        .and_then(|()| {
-            let finish = || -> std::io::Result<bool> {
-                let keeps_owner = match &old {
-                    Some(meta) => {
-                        let owned = keep_owner(&file, meta)?;
-                        file.set_permissions(meta.permissions())?;
-                        owned
-                    }
-                    None => true,
-                };
-                file.sync_all()?;
-                Ok(keeps_owner)
-            };
-            // Where these cannot be done at all, write in place instead.
-            match finish() {
-                Err(e) if is_unsupported(&e) => Ok(false),
-                other => other,
-            }
-        });
-    drop(file);
-    let renamed = match written {
-        Ok(true) => std::fs::rename(&temp, &target),
-        Ok(false) => Err(ErrorKind::PermissionDenied.into()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&temp);
-            return Err(e);
-        }
-    };
-    match renamed {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&temp);
-            // A full disk would truncate the old file and fail again.
-            if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) {
-                Err(e)
-            } else {
-                in_place()
-            }
-        }
-    }
-}
-
-/// Whether an error from setting permissions or syncing says the filesystem
-/// cannot do it, as opposed to a write that failed.
-fn is_unsupported(e: &std::io::Error) -> bool {
-    use std::io::ErrorKind;
-    // macOS has an ENOTSUP of its own beside EOPNOTSUPP.
-    (cfg!(target_os = "macos") && e.raw_os_error() == Some(45))
-        || matches!(
-            e.kind(),
-            ErrorKind::Unsupported | ErrorKind::PermissionDenied | ErrorKind::InvalidInput
-        )
-}
-
-/// The path a write to `path` lands on, following symlinks, including one
-/// whose target does not exist yet. `None` for a chain too long to follow.
-fn link_target(path: &Path) -> Option<PathBuf> {
-    let mut at = path.to_path_buf();
-    for _ in 0..40 {
-        match std::fs::read_link(&at) {
-            Ok(to) => at = at.parent().unwrap_or(Path::new("")).join(to),
-            Err(_) => return Some(at),
-        }
-    }
-    None
-}
-
-/// Gives the replacement `file` the owner and group of the file it replaces;
-/// `false` when this user may not.
-#[cfg(unix)]
-fn keep_owner(file: &std::fs::File, old: &std::fs::Metadata) -> std::io::Result<bool> {
-    use std::os::unix::fs::{MetadataExt, fchown};
-    let new = file.metadata()?;
-    Ok((new.uid(), new.gid()) == (old.uid(), old.gid())
-        || fchown(file, Some(old.uid()), Some(old.gid())).is_ok())
-}
-
-#[cfg(not(unix))]
-fn keep_owner(_: &std::fs::File, _: &std::fs::Metadata) -> std::io::Result<bool> {
-    Ok(true)
 }
 
 /// Opens a `.skp` as a working document: imports it, makes opening not an
@@ -1214,6 +1150,7 @@ fn report_to_json(report: &kernel::ImportReport, warnings: &[String]) -> serde_j
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replace::is_unsupported;
 
     #[cfg(unix)]
     #[test]
@@ -1347,6 +1284,115 @@ mod tests {
         assert_eq!(std::fs::read(&other).unwrap(), b"new");
         assert_eq!(std::fs::metadata(&file).unwrap().ino(), inode);
         assert_eq!(std::fs::metadata(&file).unwrap().nlink(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The text of an open that must be refused `open_input_limit`.
+    fn open_failure(path: &Path, cap: u64, idle: Duration) -> String {
+        let refusal = read_document_file(path.to_str().unwrap(), cap, idle).unwrap_err();
+        assert_eq!(refusal.name, "open_input_limit");
+        refusal.explanation
+    }
+
+    #[test]
+    fn an_open_reads_no_more_than_its_cap() {
+        let dir = scratch("open-cap");
+        let file = dir.join("big.hew");
+        std::fs::write(&file, [7u8; 100]).unwrap();
+        let idle = Duration::from_secs(5);
+        // Not a limit: the read itself failed.
+        let missing = dir.join("none.hew");
+        assert_eq!(
+            read_document_file(missing.to_str().unwrap(), 100, idle)
+                .unwrap_err()
+                .name,
+            "load_failed"
+        );
+        assert_eq!(
+            read_document_file(file.to_str().unwrap(), 100, idle)
+                .unwrap()
+                .len(),
+            100
+        );
+        assert!(open_failure(&file, 99, idle).contains("a model to open may be"));
+        #[cfg(unix)]
+        assert!(
+            open_failure(Path::new("/dev/zero"), 1 << 20, idle).contains("a model to open may be")
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_open_waits_on_a_pipe_only_while_bytes_keep_coming() {
+        use std::io::Write;
+        let dir = scratch("open-pipe");
+        let pipe = dir.join("in");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let idle = Duration::from_millis(500);
+        // No writer at all.
+        assert!(open_failure(&pipe, 1 << 20, idle).contains("no data arrived"));
+        // Release the reader that was left behind.
+        drop(std::fs::OpenOptions::new().write(true).open(&pipe).unwrap());
+
+        // Slower in total than the limit, never silent for that long.
+        let pipe2 = dir.join("slow");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe2)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let writer = std::thread::spawn({
+            let pipe = pipe2.clone();
+            move || {
+                let mut to = std::fs::OpenOptions::new().write(true).open(pipe).unwrap();
+                for _ in 0..5 {
+                    std::thread::sleep(Duration::from_millis(150));
+                    to.write_all(b"ab").unwrap();
+                }
+                to
+            }
+        });
+        let slow = Duration::from_millis(600);
+        let held = {
+            let reading = std::thread::spawn({
+                let pipe = pipe2.to_str().unwrap().to_string();
+                move || read_document_file(&pipe, 1 << 20, slow)
+            });
+            let held = writer.join().unwrap();
+            // The writer stays open and says nothing more.
+            let refusal = reading.join().unwrap().unwrap_err();
+            assert_eq!(refusal.name, "open_input_limit");
+            assert!(refusal.explanation.contains("no data arrived"));
+            held
+        };
+        drop(held);
+
+        let pipe3 = dir.join("whole");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe3)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let writer = std::thread::spawn({
+            let pipe = pipe3.clone();
+            move || std::fs::write(pipe, b"all of it").unwrap()
+        });
+        assert_eq!(
+            read_document_file(pipe3.to_str().unwrap(), 1 << 20, slow).unwrap(),
+            b"all of it"
+        );
+        writer.join().unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1525,12 +1571,7 @@ mod tests {
     /// given frame and width (its height from its proportions).
     #[test]
     fn importing_a_picture_places_it_at_the_given_frame() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        png.extend_from_slice(&13u32.to_be_bytes());
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&200u32.to_be_bytes());
-        png.extend_from_slice(&100u32.to_be_bytes());
-        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let png = softrender::png::encode(&[200; 200 * 100 * 4], 200, 100);
         let mut doc = Document::new();
         let options = api::ImportOptions {
             bytes: Some(png),
@@ -1559,12 +1600,7 @@ mod tests {
     /// minimum, and the document is left as it was.
     #[test]
     fn importing_a_picture_too_small_to_place_is_refused() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        png.extend_from_slice(&13u32.to_be_bytes());
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&300u32.to_be_bytes());
-        png.extend_from_slice(&100u32.to_be_bytes());
-        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let png = softrender::png::encode(&[200; 300 * 100 * 4], 300, 100);
         let mut doc = Document::new();
         let options = api::ImportOptions {
             bytes: Some(png),
@@ -1587,12 +1623,7 @@ mod tests {
     /// `ingest_picture`. Shrunk ten times less, the picture builds.
     #[test]
     fn a_picture_the_kernel_would_not_build_is_refused_before_anything_changes() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        png.extend_from_slice(&13u32.to_be_bytes());
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&300u32.to_be_bytes());
-        png.extend_from_slice(&100u32.to_be_bytes());
-        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let png = softrender::png::encode(&[200; 300 * 100 * 4], 300, 100);
         let at = |width: f64| api::ImportOptions {
             bytes: Some(png.clone()),
             width: Some(width),

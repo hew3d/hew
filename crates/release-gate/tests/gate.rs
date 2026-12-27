@@ -145,11 +145,20 @@ fn stream() -> Vec<(String, Vec<u8>)> {
     // The ten fixtures (unknown `future-` features), carried through this
     // tree's loader and written back out by its writer. The two this tree
     // refuses (container 35, geometry 13) are not files it writes.
+    // Any other fixture that fails to load is a regression in this tree's
+    // loader, so it is asserted against here rather than dropped silently.
+    let mut refused = Vec::new();
     for fx in ff::all() {
-        if let Ok(doc) = kernel::Document::load(&fx.bytes) {
-            push(format!("fixture-{}", fx.name), &doc);
+        match kernel::Document::load(&fx.bytes) {
+            Ok(doc) => push(format!("fixture-{}", fx.name), &doc),
+            Err(_) => refused.push(fx.name),
         }
     }
+    assert_eq!(
+        refused,
+        ["container-35", "geometry-13"],
+        "this tree must load every future-feature fixture except the two it refuses"
+    );
 
     // Probe files: this tree knows the probe features, so it writes their
     // data itself (a masked load carries them as a newer build would).
@@ -462,7 +471,8 @@ fn the_tag_file_names_the_previous_kernels_reach() {
 fn the_previous_release_reads_or_is_deliberately_shut_out() {
     let g = gate();
     let files = stream();
-    assert!(files.len() >= 10, "the stream is not empty");
+    // 4 baselines, rich, empty, 8 loadable fixtures, 4 probe files.
+    assert!(files.len() >= 18, "the stream is missing files: {}", files.len());
     let mut failures = Vec::new();
     let mut tally = Tally::default();
     let mut seen: BTreeSet<u32> = BTreeSet::new();

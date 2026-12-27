@@ -219,16 +219,20 @@ impl Document {
         // Bake on copies, then commit: one target refusing leaves all of
         // them as they were.
         let (baked_objects, baked_sketches) = self.scaled_copies(&objects, &sketches, t)?;
+        let posed = self.composed_poses(&instances, t)?;
         for (id, object) in baked_objects {
             self.objects[id].object = object;
         }
         for (id, sketch) in baked_sketches {
             self.sketches[id] = sketch;
         }
-        // Instance poses last: cannot fail once `t` is known invertible.
-        let instance_prevs: Vec<(InstanceId, Transform)> = instances
-            .iter()
-            .map(|&i| (i, self.compose_instance_pose(i, t)))
+        // Instance poses last: composed and checked above.
+        let instance_prevs: Vec<(InstanceId, Transform)> = posed
+            .into_iter()
+            .map(|(i, next)| {
+                let prev = std::mem::replace(&mut self.instances[i].pose, next);
+                (i, prev)
+            })
             .collect();
 
         let touched: Vec<NodeId> = objects

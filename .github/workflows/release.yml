@@ -99,6 +99,21 @@ jobs:
             echo "::error::Tag '$TAG' is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-pre.LABEL (a number or a name such as plugin-m1) — refusing to release."
             exit 1
           fi
+          # Each core number must fit a u64 (the Rust build-version grammar and
+          # the desktop shell's semver parse both stop there) and carry no
+          # leading zero. Equal-length digit strings compare as numbers.
+          core="${TAG#v}"; core="${core%%-*}"
+          IFS=. read -r major minor patch <<< "$core"
+          for n in "$major" "$minor" "$patch"; do
+            if [[ "$n" =~ ^0[0-9] ]]; then
+              echo "::error::Tag '$TAG' has a leading zero in '$n' — refusing to release."
+              exit 1
+            fi
+            if (( ${#n} > 20 )) || { (( ${#n} == 20 )) && [[ "$n" > "18446744073709551615" ]]; }; then
+              echo "::error::Tag '$TAG' has '$n', past the largest u64 (18446744073709551615) — refusing to release."
+              exit 1
+            fi
+          done
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       # A preview build's release is a pre-release from the moment it
@@ -513,7 +528,10 @@ jobs:
       - name: Check the production artifacts
         if: ${{ !contains(github.ref_name, '-pre.') }}
         shell: bash
-        run: node scripts/check-production-artifacts.mjs --dist app/dist --dts app/src/wasm/pkg/wasm_api.d.ts
+        run: |
+          # The staged sidecar is the hew-cli this bundle ships; any of the
+          # staged binaries carries the same kernel, so the first will do.
+          node scripts/check-production-artifacts.mjs --dist app/dist --dts app/src/wasm/pkg/wasm_api.d.ts --cli "$(ls shells/tauri/src-tauri/binaries/hew-cli-* | head -n 1)"
 
       # The bundler sweeps the build distro's libwayland into the AppImage
       # as a GTK dependency, and that stale copy breaks EGL display creation

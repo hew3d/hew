@@ -90,6 +90,8 @@ export interface PrintController {
   status: PrintStatus
   progress: { done: number; total: number } | null
   error: string | null
+  /** `error` is why Save PDF failed, not why Print did. */
+  saveFailed: boolean
   busy: boolean
   canPrint: boolean
   /** Every page of the job for the preview, drawing pages then cut list. */
@@ -377,6 +379,8 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   statusRef.current = status
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The failure in `error` was Save PDF's, not Print's.
+  const [saveFailed, setSaveFailed] = useState(false)
   const [savedName, setSavedName] = useState<string | null>(null)
   /** The print root's content, captured when the job was rendered — never
    * the live plan, which may have moved on. */
@@ -860,6 +864,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       const release = store?.hold?.() ?? null
       setStatus('rendering')
       setError(null)
+      setSaveFailed(false)
       const drawingTotal = drawingOn ? job.totalPages : 0
       setProgress({ done: 0, total: drawingTotal })
       try {
@@ -948,6 +953,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       console.error('[print] save pdf failed:', err)
       if (mountedRef.current) {
         setStatus('error')
+        setSaveFailed(true)
         setError(err instanceof Error ? err.message : String(err))
       }
     } finally {
@@ -1047,6 +1053,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     status,
     progress,
     error,
+    saveFailed,
     busy,
     canPrint,
     previewPages,

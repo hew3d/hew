@@ -107,14 +107,23 @@ describe('TauriFileHost.exportBinary start folder (Save PDF)', () => {
 })
 
 describe('TauriFileHost.saveAs', () => {
-  it('writes a doubled extension from the dialog back as a single one', async () => {
-    mockInvoke.mockResolvedValueOnce('/d/kb10test.hew.hew') // pick_save_path
+  it('writes the path the shell approved, unchanged', async () => {
+    // The shell settles a doubled extension before approving the path, so
+    // the answer is written as it is: any other name would be refused.
+    mockInvoke.mockResolvedValueOnce('/d/kb10test.hew') // pick_save_path
     mockInvoke.mockResolvedValueOnce(undefined) // write_file_bytes
     const ref = await new TauriFileHost().saveAs(new Uint8Array([1]), 'Untitled.hew', 'hew')
     expect(ref).toMatchObject({ name: 'kb10test.hew', handle: '/d/kb10test.hew' })
     expect(mockInvoke).toHaveBeenLastCalledWith('write_file_bytes', new Uint8Array([1]), {
       headers: { path: encodeURIComponent('/d/kb10test.hew') },
     })
+  })
+
+  it.each(['/d/a.pdf', '/d/second.pdf.pdf'])('never renames %s after the pick', async (picked) => {
+    mockInvoke.mockResolvedValueOnce(picked)
+    mockInvoke.mockResolvedValueOnce(undefined)
+    const pdf = { description: 'PDF', ext: 'pdf', mime: 'application/pdf' }
+    expect(await new TauriFileHost().exportBinary(new Uint8Array([1]), 'a.pdf', pdf)).toBe(picked)
   })
 })
 

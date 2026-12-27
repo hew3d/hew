@@ -146,6 +146,9 @@ export const config: WebdriverIO.Config = {
         XDG_CACHE_HOME: resolve(appHome, 'cache'),
         HEW_PLUGIN_DIR: pluginDir,
         HEW_LIBRARY_DIR: libraryDir,
+        // Keeps the Library setting out of the installed app's config on
+        // every platform, `Change…` included.
+        HEW_LIBRARY_CONFIG_DIR: resolve(appHome, 'library-config'),
       },
     })
     tauriDriver.once('error', (e) => {

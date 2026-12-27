@@ -61,6 +61,16 @@ export class ShareDrop extends DurableObject<DropEnv> {
     return this.store_.take(from, count)
   }
 
+  /** RPC — `handlers.ts` `handleGetDrop` with `?keep=1`. */
+  open(): Promise<DropHead | null> {
+    return this.store_.open()
+  }
+
+  /** RPC — `handlers.ts` `handleGetDrop` with `?keep=1`, one batch. */
+  read(from: number, count: number): Promise<Uint8Array[]> {
+    return this.store_.read(from, count)
+  }
+
   /** RPC — `handlers.ts` `handlePeek` (non-consuming existence check). */
   peek(): Promise<{ exists: boolean }> {
     return this.store_.peek()

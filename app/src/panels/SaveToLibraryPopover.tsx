@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { isComposingKey } from '../input/keyboard'
+import { LibrarySettingUnreadable, useLibrarySettingUnreadable } from './library/LibrarySettingUnreadable'
 
 export interface SaveToLibraryPopoverProps {
   /** Pre-filled, fully-selected starting value for the name field. */
@@ -61,6 +62,9 @@ export interface SaveToLibraryPopoverProps {
    *  update it: no button, one line saying what to do instead. */
   updateInLibraryBlocked?: { name: string; linkedSet?: boolean }
   onUpdateInLibrary?: () => void
+  /** The prompt saves into the Library (not "Make component"): while the
+   *  Library setting cannot be read it says so and saves nothing. */
+  savesToLibrary?: boolean
 }
 
 /** The placement tool's origin-marker yellow (`LibraryPlaceTool.ts`'s
@@ -136,6 +140,7 @@ export function SaveToLibraryPopover({
   updateInLibrary,
   onUpdateInLibrary,
   updateInLibraryBlocked,
+  savesToLibrary = false,
 }: SaveToLibraryPopoverProps) {
   const { t } = useLingui()
   const heading = title ?? t`Save to Library`
@@ -143,6 +148,8 @@ export function SaveToLibraryPopover({
   const updateName = updateInLibrary?.name ?? ''
   const blockedName = updateInLibraryBlocked?.name ?? ''
   const [confirming, setConfirming] = useState(false)
+  const settingUnreadable = useLibrarySettingUnreadable()
+  const blocked = savesToLibrary && settingUnreadable
   const [name, setName] = useState(defaultName)
   const inputRef = useRef<HTMLInputElement>(null)
   // Where the dialog sits over its dock button; null = not measured (or no
@@ -210,6 +217,7 @@ export function SaveToLibraryPopover({
   }, [handleKeyDown])
 
   function commit() {
+    if (blocked) return
     const trimmed = name.trim()
     onSave(trimmed !== '' ? trimmed : defaultName)
   }
@@ -263,6 +271,7 @@ export function SaveToLibraryPopover({
         >
           {title ?? <Trans>Save to Library</Trans>}
         </div>
+        {blocked && <LibrarySettingUnreadable />}
         {updateInLibraryBlocked !== undefined && (
           <div data-testid="update-in-library-blocked" style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
             {updateInLibraryBlocked.linkedSet === false ? (
@@ -289,7 +298,7 @@ export function SaveToLibraryPopover({
                   <button type="button" onClick={() => setConfirming(false)} style={{ ...SECONDARY_BUTTON_STYLE, flex: 1 }}>
                     <Trans>Cancel</Trans>
                   </button>
-                  <button type="button" data-testid="update-in-library-replace" onClick={onUpdateInLibrary} style={{ ...PRIMARY_BUTTON_STYLE, flex: 1 }}>
+                  <button type="button" data-testid="update-in-library-replace" disabled={blocked} onClick={onUpdateInLibrary} style={{ ...PRIMARY_BUTTON_STYLE, flex: 1 }}>
                     <Trans>Replace it</Trans>
                   </button>
                 </div>
@@ -299,6 +308,7 @@ export function SaveToLibraryPopover({
                 <button
                   type="button"
                   data-testid="update-in-library"
+                  disabled={blocked}
                   onClick={() => (updateInLibrary.confirm ? setConfirming(true) : onUpdateInLibrary())}
                   style={PRIMARY_BUTTON_STYLE}
                 >
@@ -347,6 +357,7 @@ export function SaveToLibraryPopover({
         {replace !== undefined && (
           <button
             type="button"
+            disabled={blocked}
             onClick={() => {
               const trimmed = name.trim()
               onSave(trimmed !== '' ? trimmed : defaultName, { replace: true })
@@ -365,7 +376,7 @@ export function SaveToLibraryPopover({
             <Trans>Replace “{replaceName}”</Trans>
           </button>
         )}
-        <button type="button" onClick={commit} style={updateInLibrary !== undefined ? SECONDARY_BUTTON_STYLE : PRIMARY_BUTTON_STYLE}>
+        <button type="button" onClick={commit} disabled={blocked} style={{ ...(blocked ? { opacity: 0.5 } : {}), ...(updateInLibrary !== undefined ? SECONDARY_BUTTON_STYLE : PRIMARY_BUTTON_STYLE) }}>
           {buttonLabel ?? (updateInLibrary !== undefined ? <Trans>Save as a new item</Trans> : <Trans>Save</Trans>)}
         </button>
         {hint !== null && !hideOriginHint && (

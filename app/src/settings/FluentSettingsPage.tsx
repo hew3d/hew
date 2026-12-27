@@ -20,6 +20,7 @@
  */
 
 import { Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { LibraryNotCopied } from '../panels/library/LibraryNotCopied'
 import { paneAllowed, previewBuild } from '../preview'
 import { usePluginsSwitch } from '../preview/usePluginsSwitch'
 import { PluginsSettings } from '../preview/loaderRoots'
@@ -684,6 +685,7 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
               {t`Change…`}
             </button>
           </div>
+          <LibraryNotCopied />
 
           <SettingsCard
             title={t`Check the Library for newer parts`}

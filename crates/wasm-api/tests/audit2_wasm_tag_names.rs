@@ -25,7 +25,6 @@ fn cube(scene: &mut Scene) -> u64 {
 /// Finding D-01: a tag named with a "/" must be the tag that Rename, Delete
 /// and Show act on, addressed by the path the boundary itself reports.
 #[test]
-#[ignore = "finding D-01: held, see the audit findings"]
 fn a_tag_with_a_slash_in_its_name_can_be_renamed_deleted_and_shown() {
     let mut failures = Vec::new();
     let tagged = || {
@@ -67,4 +66,83 @@ fn a_tag_with_a_slash_in_its_name_can_be_renamed_deleted_and_shown() {
     }
 
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Two tags that read the same when joined, and one with outer spaces, each
+/// managed by its segments without touching the other.
+#[test]
+fn tags_are_managed_by_the_segments_they_are_stored_with() {
+    let tag =
+        |segments: &[&str]| -> Vec<String> { segments.iter().map(|s| s.to_string()).collect() };
+    let mut scene = Scene::new();
+    let o = cube(&mut scene);
+    for t in [
+        tag(&["Doors/Windows"]),
+        tag(&["Doors", "Windows"]),
+        tag(&[" Trim "]),
+    ] {
+        scene.add_node_tag(0, o, t).unwrap();
+    }
+    assert_eq!(
+        scene.node_tag_segments(0, o).unwrap(),
+        [
+            r#"["Doors/Windows"]"#,
+            r#"["Doors","Windows"]"#,
+            r#"[" Trim "]"#
+        ]
+    );
+    scene
+        .set_tag_hidden_at(tag(&["Doors/Windows"]), true)
+        .unwrap();
+    scene.set_tag_hidden_at(tag(&[" Trim "]), true).unwrap();
+    let shown: Vec<(String, u8)> = scene
+        .tag_meta_segments()
+        .into_iter()
+        .zip(scene.tag_meta_hidden())
+        .collect();
+    // Only a tag with a visibility of its own is listed: Windows inside
+    // Doors was not touched.
+    assert_eq!(
+        shown,
+        [
+            (r#"[" Trim "]"#.to_string(), 1),
+            (r#"["Doors/Windows"]"#.to_string(), 1),
+        ]
+    );
+    assert_eq!(
+        scene.tag_meta_segments().len(),
+        scene.tag_meta_paths().len()
+    );
+
+    scene
+        .rename_tag_at(tag(&["Doors/Windows"]), tag(&["Glazing/Doors"]))
+        .unwrap();
+    scene.delete_tag_at(tag(&[" Trim "])).unwrap();
+    assert_eq!(
+        scene.node_tag_segments(0, o).unwrap(),
+        [r#"["Glazing/Doors"]"#, r#"["Doors","Windows"]"#]
+    );
+}
+
+/// The joined calls reach a tag inside a folder whose name holds a "/", and
+/// a rename keeps that folder.
+#[test]
+fn a_joined_path_reaches_a_tag_under_a_folder_with_a_slash() {
+    let mut scene = Scene::new();
+    let o = cube(&mut scene);
+    scene
+        .add_node_tag(0, o, vec!["Doors/Windows".to_string(), "Oak".to_string()])
+        .unwrap();
+    scene
+        .rename_tag(
+            "Doors/Windows/Oak".to_string(),
+            "Doors/Windows/Ash".to_string(),
+        )
+        .unwrap();
+    assert_eq!(
+        scene.node_tag_segments(0, o).unwrap(),
+        [r#"["Doors/Windows","Ash"]"#]
+    );
+    scene.delete_tag("Doors/Windows".to_string()).unwrap();
+    assert!(scene.node_tags(0, o).unwrap().is_empty());
 }

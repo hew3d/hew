@@ -8,7 +8,7 @@
  */
 
 import { Trans, useLingui } from '@lingui/react/macro'
-import { sourcesOffText } from '../../library/sourceMessages'
+import { sourceErrorMessage, sourcesOffText } from '../../library/sourceMessages'
 import type { SourceViewTarget } from '../../library/sourceModel'
 import type { SourceStatus } from '../../library/sources'
 
@@ -20,9 +20,14 @@ export interface SourcesBlockProps {
   onOpenCatalog(): void
   onOpenSource(source: string): void
   onAddSource(): void
+  /** The sources file cannot be read. */
+  damaged?: boolean
+  onStartNewList?(): void
+  /** Why no source can be added now; Add a source is disabled while set. */
+  blocked?: string | null
 }
 
-export function SourcesBlock({ off, catalogEnabled, statuses, active, onOpenCatalog, onOpenSource, onAddSource }: SourcesBlockProps) {
+export function SourcesBlock({ off, catalogEnabled, statuses, active, onOpenCatalog, onOpenSource, onAddSource, damaged, onStartNewList, blocked = null }: SourcesBlockProps) {
   const { t } = useLingui()
   return (
     <>
@@ -32,6 +37,15 @@ export function SourcesBlock({ off, catalogEnabled, statuses, active, onOpenCata
           <div className="hwlib__src-off" data-testid="library-sources-off">{sourcesOffText()}</div>
         ) : (
           <>
+            {damaged === true && (
+              <div className="hwlib__src-warning" role="alert" data-testid="library-sources-damaged">
+                <div>{sourceErrorMessage('sources_damaged', { host: null, web: false, offline: false })}</div>
+                <button type="button" className="hwlib__btn-secondary" data-testid="library-sources-start-new" onClick={onStartNewList}>
+                  <Trans>Start a new list</Trans>
+                </button>
+                <div><Trans>The damaged file is kept beside it under another name.</Trans></div>
+              </div>
+            )}
             {statuses.map((s) => {
               const isActive = active?.kind === 'source' && active.source === s.entry.source
               const removedReason = s.removed?.reason
@@ -78,7 +92,14 @@ export function SourcesBlock({ off, catalogEnabled, statuses, active, onOpenCata
                 <Trans>Browse the catalog</Trans>
               </button>
             )}
-            <button type="button" className="hwlib__src-row hwlib__src-action" data-testid="library-add-source" onClick={onAddSource}>
+            <button
+              type="button"
+              className="hwlib__src-row hwlib__src-action"
+              data-testid="library-add-source"
+              disabled={blocked !== null}
+              title={blocked ?? undefined}
+              onClick={onAddSource}
+            >
               <Trans>Add a source…</Trans>
             </button>
           </>

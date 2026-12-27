@@ -43,6 +43,7 @@ import { Trans, useLingui } from '@lingui/react/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { MATERIAL_SENTINEL } from '../tools/PaintTool'
 import { libraryStore } from '../io/libraryStore'
+import { useLibrarySettingUnreadable } from './library/LibrarySettingUnreadable'
 import { isComposingKey } from '../input/keyboard'
 import { compareNames } from './nameSort'
 import { pulseBusy } from '../api/busyState'
@@ -212,6 +213,7 @@ export function MaterialPalette({
   const { t, i18n } = useLingui()
   const busyReason = useBusyReason()
   const busy = busyReason !== undefined
+  const librarySettingUnreadable = useLibrarySettingUnreadable()
   // Suppress the docRev-triggers-re-render lint — we intentionally use it to
   // re-query material_ids from the WASM scene on each document change.
   void docRev
@@ -887,8 +889,8 @@ export function MaterialPalette({
       {selectedMaterialInfo !== undefined && onSaveToLibrary !== undefined && libraryStore().available() && (
         <button
           style={BTN_STYLE}
-          disabled={busy}
-          title={busyReason}
+          disabled={busy || librarySettingUnreadable}
+          title={librarySettingUnreadable ? t`Hew could not read the Library setting` : busyReason}
           onClick={() => onSaveToLibrary(currentMaterialId)}
         >
           <Trans>Save to Library</Trans>

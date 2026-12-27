@@ -62,6 +62,23 @@ lands at `src-tauri/target/debug/<name>` and `wdio.conf.ts` finds it (override
 with `HEW_DESKTOP_BIN`). Without it, the run fails fast in `onPrepare` telling you
 to build.
 
+## Keeping a run away from the installed app
+
+The test build has the installed app's identifier, so by default it shares
+that app's Library setting (`library.json`), and `Change…` in a test build
+would repoint the installed app. `HEW_LIBRARY_CONFIG_DIR` names another
+directory for the setting; with no folder chosen there, the Library is the
+`Hew Library` folder inside it. `wdio.conf.ts` sets it. Set it too when
+driving the app by hand or with a script:
+
+```sh
+HEW_LIBRARY_CONFIG_DIR=/tmp/hew-drive-config <path to the test binary>
+```
+
+`HEW_LIBRARY_DIR` still wins over the setting, so leave it unset for a run
+that tests `Change…`. `hew-cli` reads both variables the same way. Preview
+builds need `HEW_PLUGIN_DIR` for the plugin store as well.
+
 ## CI
 
 Heavier than the web E2E (a full desktop Rust build + Xvfb + the native driver),

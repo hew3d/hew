@@ -44,6 +44,10 @@ mod preview_only;
 #[cfg(hew_preview)]
 const PACKAGE_OPENED_EVENT: &str = "plugin-package-opened";
 mod version;
+/// Shared with `hew-cli`, which replaces the user's files the same way.
+#[cfg(target_os = "linux")]
+#[path = "../../../../crates/hew-cli/src/xattrs.rs"]
+mod xattrs;
 
 // The desktop half of `--live` (docs/agents/HEW_API.md §11.2): the local socket
 // transport, the discovery file, and the token gate. See live.rs's
@@ -785,8 +789,15 @@ fn write_atomic_with(
         };
         let write_result = (|| {
             writer.take().expect("writer called once")(&mut file)?;
+            // A saved document keeps the old one's ACL and other attributes.
+            #[cfg(target_os = "linux")]
+            let carries = kind == WriteKind::Document && permissions.is_some();
             if let Some(permissions) = permissions.filter(|_| !fresh_mode) {
                 file.set_permissions(permissions)?;
+            }
+            #[cfg(target_os = "linux")]
+            if carries {
+                xattrs::carry_over(path, &file);
             }
             file.sync_all()
         })();
@@ -2952,6 +2963,10 @@ fn start_directory(directory: Option<&str>) -> Option<&Path> {
 /// record write approval before returning the path (same trust model as
 /// `pick_open_path`). `directory` only sets where the dialog opens; the
 /// path the user confirms is the one approved.
+///
+/// A dialog may append the extension to a name typed with it. That is
+/// settled here, before approval (`save_panel::settle_typed_name`), so the
+/// path approved is the path the webview writes.
 #[tauri::command]
 async fn pick_save_path(
     app: tauri::AppHandle,
@@ -2972,7 +2987,11 @@ async fn pick_save_path(
         .await
         .ok()
         .flatten()?;
-    let path = picked.into_path().ok()?;
+    let mut path = picked.into_path().ok()?;
+    let extension = filters.first().and_then(|f| f.extensions.first());
+    if let (Some(typed), Some(extension)) = (path.to_str(), extension) {
+        path = save_panel::settle_typed_name(typed, extension, |p| Path::new(p).exists()).into();
+    }
     approve_file(&app, &path, true);
     Some(path.to_string_lossy().into_owned())
 }
@@ -3606,28 +3625,6 @@ fn clear_recent(app: tauri::AppHandle) -> Result<(), String> {
 // gives it, so the two directions can never resolve to different files).
 // ---------------------------------------------------------------------------
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct LibraryConfig {
-    dir: String,
-}
-
-/// Persist the configured library folder to `library::config_path()` — the
-/// exact file `library::LibraryDir::resolve` reads back.
-fn save_library_dir(dir: &Path) -> Result<(), String> {
-    let Some(path) = library::config_path() else {
-        return Err("could not resolve the app config directory".into());
-    };
-    let Some(config_dir) = path.parent() else {
-        return Err("could not resolve the app config directory".into());
-    };
-    std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
-    let config = LibraryConfig {
-        dir: dir.to_string_lossy().into_owned(),
-    };
-    let text = serde_json::to_string(&config).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| e.to_string())
-}
-
 /// The effective library folder: `HEW_LIBRARY_DIR` (documented override,
 /// shared with `hew-cli`), else the configured one, else `$HOME/Hew
 /// Library` — `library::LibraryDir::resolve`'s own fallback chain. Never
@@ -3636,10 +3633,21 @@ fn resolved_library_dir() -> PathBuf {
     library::LibraryDir::resolve(None).root().to_path_buf()
 }
 
-/// The configured (or default) library folder as a display path.
+/// A refusal the webview knows by name, as the whole of a command's error.
+fn refusal(name: &str) -> String {
+    name.to_owned()
+}
+
+/// The configured (or default) library folder as a display path. Errs with
+/// the literal `"library_setting_unreadable"` when `library.json` cannot be
+/// read, which `tauriLibraryStore.ts` shows as a blocked Library.
 #[tauri::command]
-fn library_get_dir() -> String {
-    resolved_library_dir().to_string_lossy().into_owned()
+fn library_get_dir() -> Result<String, String> {
+    let dir = library::LibraryDir::resolve(None);
+    if dir.setting_unreadable() {
+        return Err(refusal("library_setting_unreadable"));
+    }
+    Ok(dir.root().to_string_lossy().into_owned())
 }
 
 /// Show a native folder picker; on a pick, persist it as the library folder
@@ -3661,7 +3669,7 @@ async fn library_choose_dir(app: tauri::AppHandle) -> Result<Option<String>, Str
         return Ok(None);
     };
     let path = picked.into_path().map_err(|e| e.to_string())?;
-    save_library_dir(&path)?;
+    library::save_configured_dir(&path).map_err(|e| e.to_string())?;
     let _ = app.emit(
         "settings-changed",
         serde_json::json!({ "key": "libraryFolder" }),
@@ -3688,16 +3696,17 @@ struct LibraryEntry {
 /// own `libraryModel.ts` is what turns that into an error tile, so this
 /// stays a bare listing exactly as it was before the switch.
 #[tauri::command]
-fn library_list() -> Vec<LibraryEntry> {
+fn library_list() -> Result<Vec<LibraryEntry>, String> {
     let dir = library::LibraryDir::resolve(None);
-    library::list(&dir)
+    Ok(library::try_list(&dir)
+        .map_err(|e| format!("library_list failed: {e}"))?
         .into_iter()
         .map(|item| LibraryEntry {
             name: item.rel_path,
             size: item.size,
             mtime_ms: item.mtime_ms,
         })
-        .collect()
+        .collect())
 }
 
 /// Read a library item's raw bytes. Same `tauri::ipc::Response` shape as
@@ -3755,6 +3764,7 @@ fn library_reveal(name: String) -> Result<(), String> {
         return Err(format!("library_reveal: invalid item name {name:?}"));
     }
     let dir = library::LibraryDir::resolve(None);
+    dir.check().map_err(|e| e.to_string())?;
     tauri_plugin_opener::reveal_item_in_dir(dir.root().join(&name)).map_err(|e| e.to_string())
 }
 
@@ -3776,6 +3786,7 @@ fn library_item_path(
     edit: Option<bool>,
 ) -> Result<String, String> {
     let dir = library::LibraryDir::resolve(None);
+    dir.check().map_err(|e| e.to_string())?;
     library_item_in(&app, dir.root(), &name, edit == Some(true))
 }
 
@@ -3825,6 +3836,7 @@ fn library_name_within(root: &std::path::Path, path: &std::path::Path) -> Option
 #[tauri::command]
 fn library_name_for_path(path: String) -> Option<String> {
     let dir = library::LibraryDir::resolve(None);
+    dir.check().ok()?;
     library_name_within(dir.root(), std::path::Path::new(&path))
 }
 
@@ -3900,6 +3912,17 @@ fn library_sources_write(
     library_sources_write_to(&dir, &source, entry.as_ref(), &mut |event| {
         let _ = app.emit(event, ());
     })
+}
+
+/// Renames a damaged `.sources.json` aside so a new list can be started.
+/// Returns the name it now has, or `None` when the file reads fine.
+#[tauri::command]
+fn library_sources_set_aside(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let dir = library::LibraryDir::resolve(None);
+    let name = library::set_aside_damaged_sources(&dir)
+        .map_err(|e| format!("library_sources_set_aside failed: {e}"))?;
+    let _ = app.emit(LIBRARY_SOURCES_CHANGED_EVENT, ());
+    Ok(name)
 }
 
 /// `.sources/<key>` bytes; `Err("not_found")` when absent.
@@ -4360,6 +4383,7 @@ fn main() {
             library_thumb_write,
             library_sources_read,
             library_sources_write,
+            library_sources_set_aside,
             library_source_cache_read,
             library_source_cache_write,
             library_source_cache_remove,
@@ -7699,6 +7723,76 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_saved_document_keeps_its_extended_attributes_and_acl() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = save_test_dir("xattrs");
+        let path = dir.join("model.hew");
+        std::fs::write(&path, b"original document").unwrap();
+        // An ACL: owner rw, user 12345 rw, group r, mask rw, others none.
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (tag, perm, id) in [
+            (0x01u16, 6u16, u32::MAX),
+            (0x02, 6, 12345),
+            (0x04, 4, u32::MAX),
+            (0x10, 6, u32::MAX),
+            (0x20, 0, u32::MAX),
+        ] {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(perm.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        if !set_xattr(&path, c"user.hew.test", b"kept")
+            || !set_xattr(&path, c"system.posix_acl_access", &acl)
+        {
+            // This file system holds neither.
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        }
+        let inode = std::fs::metadata(&path).unwrap().ino();
+        write_document(&path, b"new").unwrap();
+        assert_ne!(std::fs::metadata(&path).unwrap().ino(), inode);
+        assert_eq!(get_xattr(&path, c"user.hew.test"), Some(b"kept".to_vec()));
+        assert_eq!(get_xattr(&path, c"system.posix_acl_access"), Some(acl));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn set_xattr(path: &Path, name: &std::ffi::CStr, value: &[u8]) -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: NUL-terminated strings and a value with its own length.
+        unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            ) == 0
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn get_xattr(path: &Path, name: &std::ffi::CStr) -> Option<Vec<u8>> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let mut buf = vec![0u8; 256];
+        // SAFETY: NUL-terminated strings and a buffer with its own length.
+        let got = unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        buf.truncate(usize::try_from(got).ok()?);
+        Some(buf)
+    }
+
     #[cfg(unix)]
     #[test]
     fn documents_with_names_near_the_length_limit_save() {
@@ -8474,7 +8568,7 @@ mod tests {
         // Nothing saved yet: an empty listing, not an error — the same
         // "missing folder lists as empty" contract `library_list` (above)
         // promises.
-        assert!(library_list().is_empty());
+        assert!(library_list().unwrap().is_empty());
 
         let lib_dir = library::LibraryDir::resolve(None);
         assert_eq!(lib_dir.root(), dir.as_path());
@@ -8487,7 +8581,7 @@ mod tests {
         let item_bytes = b"not a real .hew container, and that's fine here".to_vec();
         library::write(&lib_dir, "Models/scratch-item.hew", &item_bytes).unwrap();
 
-        let listed = library_list();
+        let listed = library_list().unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "Models/scratch-item.hew");
         assert_eq!(listed[0].size, item_bytes.len() as u64);

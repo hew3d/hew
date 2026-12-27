@@ -166,6 +166,7 @@ Copy nodes along a sketch curve or face loop, with an optional scale ramp.
 - `ambiguous_locator`
 - `reflection`
 - `unimplemented`
+- `singular` — That transform would scale the object down to nothing, so it was refused.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -415,7 +416,9 @@ Write one attribute key.
         }
       ]
     },
-    "value": {}
+    "value": {
+      "description": "any JSON, stored as sent; replaced only when the whole value is a $ref to an earlier command of the transaction"
+    }
   },
   "required": [
     "target",
@@ -679,6 +682,7 @@ Bake an instance into world geometry.
 - `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `cannot_explode_reflected`
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
+- `singular` — That transform would scale the object down to nothing, so it was refused.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -985,7 +989,9 @@ Place an instance of a definition at a pose.
     "component": {
       "type": "string"
     },
-    "pose": {}
+    "pose": {
+      "description": "{\"translation\": [x, y, z]} and no other key, or 12 row-major affine numbers to rotate or scale too; default the identity"
+    }
   },
   "required": [
     "component"
@@ -1161,6 +1167,7 @@ Re-express a definition in a new frame; every placement is compensated, so nothi
 - `invalid_frame` — That frame is not a valid right-handed set of axes. Give three unit-length, mutually perpendicular directions.
 - `rebase_during_session` — Finish editing the component before changing its axes.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
+- `singular` — That transform would scale the object down to nothing, so it was refused.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -4460,6 +4467,32 @@ Export the attached document — STL, 3MF, glTF/GLB, USDZ (solids only), or a Sk
     "format": {
       "type": "string"
     },
+    "omitted_objects": {
+      "description": "present when a mesh format left open objects out, since these files hold closed solids only",
+      "items": {
+        "properties": {
+          "id": {
+            "description": "the object's id",
+            "type": "string"
+          },
+          "name": {
+            "description": "its name, when it has one",
+            "type": "string"
+          },
+          "placements": {
+            "description": "how many of its placements were left out",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "placements"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "simplified": {
       "description": "present for a .skp: what the file could not hold exactly",
       "items": {
@@ -5241,6 +5274,7 @@ Open a .hew or SketchUp .skp document. The desktop app opens it in a new window 
 
 - `host_capability_missing`
 - `load_failed` — The Library item couldn't be read, so the part wasn't updated. The Library file may be damaged.
+- `open_input_limit`
 - `window_not_ready`
 - `dry_run_host_command`
 - `document_busy` — A plugin is still working on this model. Wait for it to finish, or cancel it from the notice at the top of the window.
@@ -6090,6 +6124,7 @@ Translate (with copy/array forms) by vector or from→to points; ids may be path
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
+- `singular` — That transform would scale the object down to nothing, so it was refused.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -6317,6 +6352,7 @@ Rotate about a pivot and axis by an angle; ids may be paths to members of one de
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
+- `singular` — That transform would scale the object down to nothing, so it was refused.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -6429,6 +6465,7 @@ Scale about an anchor with per-axis factors; a negative factor mirrors. ids may 
 - `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
+- `singular` — That transform would scale the object down to nothing, so it was refused.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -8407,6 +8444,37 @@ Save a selection, one material, or the whole document to the library. Records no
       "description": "the id or path of an existing item to overwrite in place, keeping its id",
       "type": "string"
     },
+    "replace_entry": {
+      "description": "for a host with no Library of its own (hew-cli --live fills it in): replace's item as hew.library.describe lists it; the item is written over as described and nothing is read from the host's Library",
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "collection": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "keywords": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "path",
+        "category"
+      ],
+      "type": "object"
+    },
     "return_bytes": {
       "description": "also return the saved item's bytes base64",
       "type": "boolean"
@@ -8486,7 +8554,32 @@ Every definition linked to a Library item, and where it stands against the item:
 ```json
 {
   "additionalProperties": false,
-  "properties": {},
+  "properties": {
+    "items": {
+      "description": "for a host with no Library of its own (hew-cli --live fills it in): the Library items to read in place of the host's own",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes_base64": {
+            "type": "string"
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "bytes_base64",
+          "content_hash"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
   "type": "object"
 }
 ```
@@ -8592,6 +8685,30 @@ Replace linked definitions' contents with their Library items' (Update from Libr
       "description": "linked definition ids to update, whatever their state — exactly one of definitions/all",
       "items": {
         "type": "string"
+      },
+      "type": "array"
+    },
+    "items": {
+      "description": "for a host with no Library of its own (hew-cli --live fills it in): the Library items to read in place of the host's own",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes_base64": {
+            "type": "string"
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "bytes_base64",
+          "content_hash"
+        ],
+        "type": "object"
       },
       "type": "array"
     }
@@ -8917,6 +9034,7 @@ Paint a face (by default its whole logical face: a fillet, a cylinder wall; `log
       "type": "boolean"
     },
     "material": {
+      "description": "required: a material id, or null to remove the paint",
       "type": [
         "string",
         "null"
@@ -8958,6 +9076,8 @@ Paint a face (by default its whole logical face: a fillet, a cylinder wall; `log
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locator_missed`
 - `ambiguous_locator`
+- `face_token_unknown`
+- `face_token_stale`
 - `unknown_occurrence`
 - `not_an_object`
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
@@ -9146,6 +9266,7 @@ Set an object's default material.
       "type": "array"
     },
     "material": {
+      "description": "required: a material id, or null to remove the paint",
       "type": [
         "string",
         "null"
@@ -10409,14 +10530,15 @@ Print the document to a PDF the way Save PDF in File ▸ Print… does: standard
       "type": "integer"
     },
     "warnings": {
-      "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used.",
+      "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used. pdf_textures_not_drawn: the strings name the materials whose texture image cannot be read, so the shaded pages show their plain color.",
       "items": {
         "properties": {
           "code": {
             "enum": [
               "pdf_text_not_drawn",
               "pdf_annotations_not_drawn",
-              "pdf_dpi_reduced"
+              "pdf_dpi_reduced",
+              "pdf_textures_not_drawn"
             ],
             "type": "string"
           },
@@ -15897,7 +16019,7 @@ Chamfer the edges of a solid, or chamfer a 2D corner, as the Fillet tool's Chamf
 
 ```json
 {
-  "description": "give edges or corner, and distance, distances, or distance with angle",
+  "description": "give edges or corner, and distance, distances, or distance with angle; a corner takes only distance or distances",
   "properties": {
     "angle": {
       "description": "radians measured from the primary face; with `distance`",
@@ -16449,7 +16571,7 @@ Round, cove, bullnose or profile the edges of a solid, or round a 2D corner, as 
 
 ```json
 {
-  "description": "give edges or corner",
+  "description": "give edges or corner; a corner takes only radius, segments and profile \"round\"",
   "properties": {
     "corner": {
       "description": "a 2D corner instead of solid edges: {sketch: <sketch id>, at: [x,y,z]} for a drawn corner, or {face: <face locator>, at: [x,y,z]} for a corner of a shape drawn on a face",
@@ -18312,10 +18434,12 @@ Resize a fillet or chamfer (or switch it between round and chamfer) by naming an
 {
   "properties": {
     "distance": {
+      "description": "a chamfer's size, the same on both faces; not with distances, radius, profile, width or segments",
       "exclusiveMinimum": 0,
       "type": "number"
     },
     "distances": {
+      "description": "a chamfer's two sizes; not with distance, radius, profile, width or segments",
       "items": {
         "type": "number"
       },
@@ -18328,19 +18452,22 @@ Resize a fillet or chamfer (or switch it between round and chamfer) by naming an
       "type": "object"
     },
     "profile": {
+      "description": "the shape to resize to: \"round\" (default), \"cove\", \"bullnose\", a built-in id such as \"builtin:ogee\", or a Library profile's id; not with distance or distances",
       "type": "string"
     },
     "radius": {
+      "description": "a fillet's size; not with distance or distances",
       "exclusiveMinimum": 0,
       "type": "number"
     },
     "segments": {
-      "description": "facets across the arc: 2 to 96 for a round, cove or bullnose, 1 to 96 for a profile",
+      "description": "facets across the arc: 2 to 96 for a round, cove or bullnose, 1 to 96 for a profile; not with distance or distances",
       "maximum": 96,
       "minimum": 1,
       "type": "integer"
     },
     "width": {
+      "description": "a profile's width; not with distance or distances",
       "exclusiveMinimum": 0,
       "type": "number"
     }
@@ -21530,6 +21657,13 @@ Render the attached document to PNG, rendered by the host's software rasterizer,
     "png_base64": {
       "description": "present only when path was not given",
       "type": "string"
+    },
+    "undecodable_textures": {
+      "description": "present only when a drawn material's texture image cannot be read: the names of those materials, whose faces are drawn in the material's plain color",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
     },
     "width": {
       "type": "integer"

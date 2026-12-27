@@ -22,6 +22,7 @@ pub mod commands;
 pub mod dispatch;
 pub mod envelope;
 pub mod events;
+mod face_names;
 pub mod geom;
 pub mod grant;
 pub mod health;
@@ -55,10 +56,10 @@ pub use host::{
     ContextEntry, ContextKind, DepthPass, DocFormat, ExportOutcome, Host, ImportImage,
     ImportOptions, IsolationEntry, LENGTH_FORMATS, LibraryItemEntry, LibraryListing,
     LibraryReadResult, LibraryWriteResult, LibraryWriteTarget, LineDrawingFormat,
-    LineDrawingParams, LineDrawingResult, NoHost, PrintPdfParams, PrintPdfResult, PrintPdfWarning,
-    SKP_VERSIONS, SaveOutcome, SelectMode, SelectionEntry, SelectionState, SnapshotCamera,
-    SnapshotParams, SnapshotProjection, SnapshotResult, StandardView, ViewCameraSpec, apply_compat,
-    resolve_document, takes_compat,
+    LineDrawingParams, LineDrawingResult, NoHost, OmittedObject, PrintPdfParams, PrintPdfResult,
+    PrintPdfWarning, SKP_VERSIONS, SaveOutcome, SelectMode, SelectionEntry, SelectionState,
+    SnapshotCamera, SnapshotParams, SnapshotProjection, SnapshotResult, StandardView,
+    ViewCameraSpec, apply_compat, resolve_document, takes_compat,
 };
 pub use ids::IdResolver;
 pub use refusal::Refusal;

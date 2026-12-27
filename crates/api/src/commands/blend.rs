@@ -453,6 +453,18 @@ fn corner_segments(radius: f64, given: Option<u32>) -> u32 {
         .clamp(1, 1024)
 }
 
+/// Rejects (invalid params) the options a 2D corner cannot take, given as
+/// `(name, was it given)`: dropping one would answer ok with another shape
+/// than the one asked for.
+fn corner_takes_only_a_size(options: &[(&str, bool)]) -> Result<(), CmdError> {
+    match options.iter().find(|&&(_, given)| given) {
+        None => Ok(()),
+        Some((name, _)) => Err(CmdError::Params(format!(
+            "{name} does not apply to a corner; it works with edges"
+        ))),
+    }
+}
+
 // ------------------------------------------------------------- fillet
 
 /// `hew.solid.fillet`: rounds, coves, bullnoses or profiles edges (or
@@ -489,6 +501,18 @@ fn fillet(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
                 "give either edges or corner, not both".into(),
             ));
         }
+        corner_takes_only_a_size(&[
+            // A corner is rounded, which `"round"` names too.
+            (
+                "profile",
+                p.profile.as_deref().is_some_and(|n| n != "round"),
+            ),
+            ("width", p.width.is_some()),
+            ("propagate", p.propagate.is_some()),
+            ("stops", p.stops.is_some()),
+            ("handles", p.handles.is_some()),
+            ("corners", p.corners.is_some()),
+        ])?;
         let radius = need("radius", p.radius)?;
         let profile = CornerProfile::Round {
             radius,
@@ -579,6 +603,13 @@ fn chamfer(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
                 "give either edges or corner, not both".into(),
             ));
         }
+        corner_takes_only_a_size(&[
+            ("angle", p.angle.is_some()),
+            ("primary", p.primary.is_some()),
+            ("propagate", p.propagate.is_some()),
+            ("stops", p.stops.is_some()),
+            ("corners", p.corners.is_some()),
+        ])?;
         let (a, b) = match (p.distance, p.distances) {
             (Some(d), None) => (finite("distance", d)?, finite("distance", d)?),
             (None, Some([a, b])) => (finite("distances", a)?, finite("distances", b)?),
@@ -701,6 +732,25 @@ fn resize_blend(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         segments: Option<u32>,
     }
     let p: P = parse_params(params)?;
+    if p.radius.is_some() && (p.distance.is_some() || p.distances.is_some()) {
+        return Err(CmdError::Params(
+            "give radius for a fillet, or distance or distances for a chamfer, not both".into(),
+        ));
+    }
+    if p.distance.is_some() || p.distances.is_some() {
+        // A chamfer has no other option: dropping one would answer ok with
+        // another shape than the one asked for.
+        let extra = [
+            ("profile", p.profile.is_some()),
+            ("width", p.width.is_some()),
+            ("segments", p.segments.is_some()),
+        ];
+        if let Some((name, _)) = extra.iter().find(|&&(_, given)| given) {
+            return Err(CmdError::Params(format!(
+                "{name} does not apply to a chamfer; give distance or distances without it"
+            )));
+        }
+    }
     let (object, blend, kind) = blend_of(ctx, &p.face)?;
     let profile = match (p.distance, p.distances) {
         (Some(d), None) => BlendProfile::Chamfer {

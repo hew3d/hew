@@ -203,6 +203,7 @@ impl Host for FakeHost {
                 id_palette: Vec::new(),
                 depth: None,
                 normals_png: None,
+                undecodable_textures: Vec::new(),
             })
         })
     }
@@ -236,6 +237,7 @@ impl Host for RendersButCannotWriteHost {
             id_palette: Vec::new(),
             depth: None,
             normals_png: None,
+            undecodable_textures: Vec::new(),
         })
     }
 }
@@ -1095,6 +1097,7 @@ fn export_reports_simplified_and_writer_notes_for_a_skp() {
             writer_notes: vec![
                 "SketchUp 2022 does not hold physically based materials; 1 left out".to_string(),
             ],
+            ..ExportOutcome::default()
         })),
         ..Default::default()
     };
@@ -1354,6 +1357,7 @@ fn snapshot_includes_id_buffer_and_palette_when_requested() {
             id_palette: vec!["obj_1".to_string()],
             depth: None,
             normals_png: None,
+            undecodable_textures: Vec::new(),
         })),
         ..Default::default()
     };
@@ -1417,6 +1421,7 @@ fn snapshot_with_path_and_include_ids_writes_an_id_buffer_sidecar() {
             id_palette: vec!["obj_1".to_string()],
             depth: None,
             normals_png: None,
+            undecodable_textures: Vec::new(),
         })),
         ..Default::default()
     };

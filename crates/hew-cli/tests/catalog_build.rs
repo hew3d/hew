@@ -6,7 +6,8 @@ mod common;
 
 use common::Fixture;
 use hew_cli::catalog::{
-    FetchPolicy, HttpFetcher, auth_header_for, build_catalog, resolve_previous, snapshot_slug,
+    FetchPolicy, HttpFetcher, SourceLimits, auth_header_for, build_catalog, resolve_previous,
+    snapshot_slug,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -515,4 +516,70 @@ fn the_binary_builds_an_empty_catalog() {
     );
     let cat = sources::parse_catalog(&std::fs::read(out.join("catalog.json")).unwrap()).unwrap();
     assert!(cat.sources.is_empty());
+}
+
+// ------------------------------------------- per-source limits
+
+fn limited(change: impl FnOnce(&mut SourceLimits)) -> FetchPolicy {
+    let mut p = policy(0);
+    change(&mut p.source_limits);
+    p
+}
+
+#[test]
+fn a_source_over_its_byte_limit_is_read_no_further_and_stays_stale() {
+    let (a, b) = two();
+    let co = common::checkout(&[a.reference(), b.reference()], &[], serde_json::json!([]));
+    let first = common::scratch("limit-first");
+    build(&co, &first, None, &policy(0), BUILT);
+
+    // Under what either source sends in all, over its index alone.
+    let index = a.server.body(&a.index_path()).len() as u64;
+    a.server.clear_requests();
+    let second = common::scratch("limit-second");
+    let report = build(
+        &co,
+        &second,
+        Some(&first),
+        &limited(|l| l.bytes = index),
+        BUILT,
+    );
+    assert_eq!(a.server.requests().len(), 1, "hew.json and nothing after");
+    assert_eq!(report.stale.len(), 2);
+    assert_eq!(report.over_limit.len(), 2);
+    assert!(report.over_limit[0].1.contains("bytes"));
+    let cat = catalog_json(&second);
+    assert_eq!(entry(&cat, &a.reference())["stale"], true);
+}
+
+#[test]
+fn a_source_over_its_failure_limit_is_read_no_further_and_others_go_on() {
+    let (a, b) = two();
+    a.server.set_status(&a.item_path(0), 404);
+    a.server.set_status(&a.thumb_path(0), 404);
+    let co = common::checkout(&[a.reference(), b.reference()], &[], serde_json::json!([]));
+    let out = common::scratch("limit-failures");
+    let report = build(&co, &out, None, &limited(|l| l.failures = 1), BUILT);
+    assert_eq!(report.failed, vec![a.reference()]);
+    assert_eq!(report.fresh, vec![b.reference()]);
+    assert_eq!(report.over_limit.len(), 1);
+    assert_eq!(report.over_limit[0].0, a.reference());
+    assert_eq!(a.server.requests().len(), 2, "hew.json and the first 404");
+}
+
+#[test]
+fn a_source_out_of_time_is_not_requested_again() {
+    let (a, _) = two();
+    let co = common::checkout(&[a.reference()], &[], serde_json::json!([]));
+    let out = common::scratch("limit-time");
+    let report = build(
+        &co,
+        &out,
+        None,
+        &limited(|l| l.time = Duration::from_nanos(1)),
+        BUILT,
+    );
+    assert_eq!(a.server.requests().len(), 1);
+    assert_eq!(report.failed, vec![a.reference()]);
+    assert!(report.over_limit[0].1.contains("seconds of requests"));
 }

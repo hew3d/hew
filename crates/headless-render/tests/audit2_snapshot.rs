@@ -72,9 +72,8 @@ fn ids(r: &SnapshotResult) -> Vec<u16> {
         .collect()
 }
 
-// RND-1: waits for a ruling, it would add a call site for a refusal.
+// RND-1: the eye on the target names no view.
 #[test]
-#[ignore]
 fn a_camera_whose_eye_sits_on_its_target_is_refused_as_the_line_drawing_refuses_it() {
     let mut doc = Document::new();
     add_box(&mut doc, 0.0, 1.0);

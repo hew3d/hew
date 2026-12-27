@@ -31,6 +31,8 @@ const probe = vi.hoisted(() => {
     writeApproved: new Set<string>(),
     fileWrites: [] as string[],
     fileBytes: new Uint8Array(),
+    /** The file the item was opened from, once its folder is not the Library. */
+    openedBytes: new Uint8Array(),
     scene: undefined as any,
     material: undefined as bigint | undefined,
     sample: undefined as ((id: bigint) => void) | undefined,
@@ -69,6 +71,7 @@ const probe = vi.hoisted(() => {
         if (!state.writeApproved.has(path)) throw new Error(`write_file_bytes: "${path}" is not a user-approved path`)
         state.fileWrites.push(path)
         state.fileBytes = new Uint8Array(args)
+        if (path === OPENED) state.openedBytes = state.fileBytes
         return undefined
       }
       case 'library_name_for_path':
@@ -78,7 +81,7 @@ const probe = vi.hoisted(() => {
         state.reads.push(args.path)
         if (args.path.startsWith('/lib-b/')) return buffer(state.library.get(args.path.slice(7))!)
         if (state.deleted) throw new Error('read_file: no such file')
-        return buffer(state.library.get(ITEM)!)
+        return buffer(state.openedIsInLibrary ? state.library.get(ITEM)! : state.openedBytes)
       case 'write_file':
         state.documentWrites.push(String(args?.path ?? options?.headers?.path ?? ''))
         return undefined
@@ -180,6 +183,7 @@ beforeEach(() => {
   probe.reads.length = 0
   probe.writeApproved.clear()
   probe.fileWrites.length = 0
+  probe.libraryWrites = 0
 })
 
 const OTHER_ID = '22222222-2222-4222-8222-222222222222'
@@ -202,6 +206,7 @@ function addBox(scene: Scene): bigint {
 /** A window with the Library item open for editing. */
 async function editingWindow(bytes = itemBytes('2026-01-01T00:00:00.000Z')) {
   probe.library.set(ITEM, bytes)
+  probe.openedBytes = new Uint8Array(bytes)
   const view = render(<App />)
   await waitFor(() => {
     expect(probe.windowEvents.has('library-action')).toBe(true)
@@ -254,6 +259,41 @@ describe('saving a Library item after an unrelated folder was chosen', () => {
     expect(item.meta.name).toBe('Chair')
     expect(probe.libraryWrites).toBe(0)
     expect(probe.library.get(ITEM)).toEqual(newer)
+  })
+
+  it('stamps the saved time on every save, as it does in the Library folder', async () => {
+    await editingWindow()
+    probe.openedIsInLibrary = false
+    probe.library.set(ITEM, itemBytes('2026-06-01T00:00:00.000Z', new Scene(), OTHER_ID))
+    const savedAt = async (): Promise<string> => {
+      const item = buildLibraryItem({ fileName: ITEM, size: probe.fileBytes.length, mtimeMs: 0 }, await readItemSummary(probe.fileBytes), '')
+      expect(item.meta.id).toBe('11111111-1111-4111-8111-111111111111')
+      return item.meta.savedAt!
+    }
+    const before = new Date().toISOString()
+    await save()
+    const first = await savedAt()
+    expect(first >= before).toBe(true)
+    act(() => {
+      addBox(probe.scene)
+      probe.changed!()
+    })
+    await settle()
+    await save()
+    expect(await savedAt() > first).toBe(true)
+    expect(probe.fileWrites).toEqual([OPENED, OPENED])
+    expect(probe.libraryWrites).toBe(0)
+  })
+
+  it('keeps its own name in the title, not that of the same-named item there', async () => {
+    await editingWindow()
+    expect(document.title).toContain('Chair')
+    probe.openedIsInLibrary = false
+    probe.library.set(ITEM, new Uint8Array(new Scene().extract_document_item(JSON.stringify({ id: OTHER_ID, name: 'Leg' }))))
+    act(() => probe.events.get('library-changed')!({ payload: undefined }))
+    await settle(600)
+    expect(document.title).not.toContain('Leg')
+    expect(document.title).toContain('Chair')
   })
 })
 

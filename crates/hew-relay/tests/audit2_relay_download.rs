@@ -64,7 +64,6 @@ fn read_all(mut s: TcpStream) -> String {
 
 /// Finding B-09: a download that breaks off partway can be tried again.
 #[test]
-#[ignore = "finding B-09: held, see the audit findings"]
 fn a_broken_off_download_can_be_retried() {
     let relay = relay();
     // Far more than the socket buffers hold, so the transfer cannot finish.
@@ -77,7 +76,7 @@ fn a_broken_off_download_can_be_retried() {
         .unwrap_or_else(|| panic!("no token: {put}"))
         .to_string();
 
-    let mut first = send(&relay.addr, &format!("GET /drop/{token}"), &[]);
+    let mut first = send(&relay.addr, &format!("GET /drop/{token}?keep=1"), &[]);
     let mut start = [0u8; 4096];
     first.read_exact(&mut start).unwrap();
     assert!(start.starts_with(b"HTTP/1.1 200"));
@@ -85,7 +84,7 @@ fn a_broken_off_download_can_be_retried() {
     drop(first);
     std::thread::sleep(Duration::from_millis(500));
 
-    let mut retry = send(&relay.addr, &format!("GET /drop/{token}"), &[]);
+    let mut retry = send(&relay.addr, &format!("GET /drop/{token}?keep=1"), &[]);
     let mut status = [0u8; 12];
     retry.read_exact(&mut status).unwrap();
     assert_eq!(

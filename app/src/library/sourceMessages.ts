@@ -124,6 +124,10 @@ export function sourceErrorMessage(code: SourceErrorCode, ctx: SourceErrorContex
       return t`This item cannot be updated from this source.`
     case 'needs_confirm':
       return t`This needs your answer first.`
+    case 'sources_damaged':
+      return t`Your list of sources (.sources.json in the Library folder) is damaged, so Hew cannot show your sources.`
+    case 'unreadable_in_library':
+      return t`Your Library has this item in a file Hew cannot read, perhaps one made by a newer Hew. Hew did not add it again.`
     case 'write_failed':
       return t`Hew could not save to your Library. Check that the folder is available and try again.`
   }

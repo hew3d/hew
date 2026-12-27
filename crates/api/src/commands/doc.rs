@@ -421,8 +421,32 @@ fn export_doc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     if skp_format.is_some() {
         out["simplified"] = serde_json::json!(outcome.simplified);
         out["writer_notes"] = serde_json::json!(outcome.writer_notes);
+    } else {
+        // A mesh export writes closed solids only: name what it left out.
+        let omitted: Vec<Value> = outcome
+            .omitted_objects
+            .iter()
+            .filter_map(|o| omitted_object(ctx.doc, o))
+            .collect();
+        if !omitted.is_empty() {
+            out["omitted_objects"] = Value::Array(omitted);
+        }
     }
     Ok(out)
+}
+
+/// One `omitted_objects` entry: the object's id, its name when it has one,
+/// and how many of its placements the file is missing.
+fn omitted_object(doc: &kernel::Document, o: &crate::host::OmittedObject) -> Option<Value> {
+    let entity = kernel::EntityRef::Object(o.object);
+    let mut out = serde_json::json!({
+        "id": crate::ids::public_id(&entity, doc.sid_of(&entity)?),
+        "placements": o.placements,
+    });
+    if let Some(name) = doc.object_name(o.object) {
+        out["name"] = Value::String(name.to_string());
+    }
+    Some(out)
 }
 
 // ----------------------------------------------------------- hew.doc.import
@@ -1034,7 +1058,7 @@ fn snapshot(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     // The inline PNG (and, worse, the id-buffer) can exceed an MCP
     // client's tool-result budget at any useful resolution — `path` is
     // how a caller avoids that entirely.
-    match &snapshot_params.path {
+    let mut out = match &snapshot_params.path {
         Some(path) => {
             ctx.host
                 .write_snapshot(path, &result.png)
@@ -1067,7 +1091,7 @@ fn snapshot(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
                     .map_err(CmdError::Refusal)?;
                 out["normals_path"] = Value::String(normals_path);
             }
-            Ok(out)
+            out
         }
         None => {
             let mut out = serde_json::json!({
@@ -1086,9 +1110,14 @@ fn snapshot(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             if let Some(normals) = &result.normals_png {
                 out["normals_png_base64"] = Value::String(encode_base64(normals));
             }
-            Ok(out)
+            out
         }
+    };
+    // Absent when every texture was drawn, in both shapes.
+    if !result.undecodable_textures.is_empty() {
+        out["undecodable_textures"] = serde_json::json!(result.undecodable_textures);
     }
+    Ok(out)
 }
 
 /// The metric range and depth of a depth pass, the same fields whether the

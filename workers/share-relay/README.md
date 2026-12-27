@@ -5,7 +5,8 @@ Phone" handoff: a one-shot, end-to-end-encrypted ciphertext dead-drop. The
 desktop app encrypts a document in the webview, uploads the ciphertext
 here, and shows a QR code encoding a URL that carries both the drop's
 token and its decryption key. This Worker never sees the key, never sees
-plaintext, and forgets the ciphertext the moment it's been read once.
+plaintext, and forgets the ciphertext as soon as the phone confirms it has
+it, or after ten minutes.
 
 ## Why this exists
 
@@ -35,8 +36,9 @@ and the beta host gets the same pair (`beta.hew3d.com/relay/*` and
 | `/` (also `/relay`, `/relay/`) | `GET` | — | `200 {"service":"hew-relay","contract":1,"maxBytes":33554432,"ttlMs":600000,"auth":"none"\|"bearer"}` — the identity route a desktop's *Test connection* hits, `cache-control: no-store` |
 | `/drop` | `PUT` | opaque ciphertext, ≤32 MiB | `200 {"token": "…"}` / `413` if too large / `400` if empty / `401 {"error":"unauthorized"}` when an upload key is configured and the `Authorization: Bearer <key>` header is missing or wrong |
 | `/drop/<token>` | `GET` | — | `200` ciphertext bytes (one-shot — deleted on read) / `404` if unknown, expired, or already consumed |
+| `/drop/<token>?keep=1` | `GET` | — | `200` ciphertext bytes, and the drop stays / `404` as above (see below) |
 | `/drop/<token>` | `HEAD` | — | `200` empty body if a drop is present and unexpired / `404` otherwise — never consumes it (see below) |
-| `/drop/<token>` | `DELETE` | — | `204` always (deletes if present; best-effort client-side invalidation) |
+| `/drop/<token>` | `DELETE` | — | `204` always (deletes if present; the phone's confirmation of a kept download, and the desktop's best-effort invalidation) |
 | any path | `OPTIONS` | — | CORS preflight (`204` for an allowed origin, `403` otherwise) |
 
 Every other path/method is a `404`. `hew-relay` additionally answers `PUT
@@ -51,6 +53,16 @@ is the bound, and its free-tier limits fail closed).
   Durable Object (below) arms a self-destruct alarm for that instant when
   the drop is written, so an upload nobody ever fetches cleans itself up
   with no cron, no sweep, and no separate backstop process needed.
+- **Keep until confirmed**: the phone app downloads with `GET
+  /drop/<token>?keep=1`, which reads the drop without consuming it, and
+  sends `DELETE /drop/<token>` once the bytes have arrived and decrypted. A
+  download that breaks off can be tried again until the drop expires, and
+  `HEAD` keeps answering `200` until the confirmation, so the desktop does
+  not report a pickup that never happened. A `GET` without `keep=1` is the
+  one-shot read below, which is what phone apps that predate the
+  confirmation send. A relay that predates `keep` ignores the query and
+  consumes the drop on that `GET`; the `DELETE` that follows is a `204`
+  that does nothing. The contract number stays 1.
 - **One-shot, genuinely atomic**: `GET` calls the drop's Durable Object
   `consume()` method, which reads and wipes the drop's storage in one
   request. A Durable Object instance is single-threaded per id, so two
@@ -117,8 +129,9 @@ side, not here:
   `app.hew3d.com`'s own server, not to any CDN or proxy in between. Only
   client-side JavaScript on the receiving page ever sees it.
 - **A stolen/leaked/forged token is a bounded, self-healing problem**: it's
-  only useful during a ≤10-minute window, only until SOME reader consumes
-  it (after which it's already gone), and — even if redeemed — decrypting
+  only useful during a ≤10-minute window, only until a reader consumes
+  or confirms it (after which it's gone; a `keep=1` reader that never
+  confirms leaves it readable for the rest of the window), and — even if redeemed — decrypting
   a forged drop's ciphertext still needs the matching key from the same
   fragment, and loading the result on a phone still needs either a real
   scan or an explicit "Open" tap past the confirmation gate above.
@@ -209,7 +222,8 @@ it could not see this; the black-box conformance suite against real
 and a drop is invisible to `GET`/`HEAD` until every declared chunk row is
 present; the download rides `consume()` (the one-shot claim, below) then
 `take(from, count)*`, each of which deletes what it returns and the last
-of which wipes the drop. Chunks are COPIED at the RPC boundary — they are
+of which wipes the drop. A `keep=1` download uses `open()` and `read(from,
+count)*`, the same two steps without the claim or the deletes. Chunks are COPIED at the RPC boundary — they are
 `subarray` views of the one upload buffer, and structured clone of a view
 ships its whole backing buffer.
 
@@ -235,7 +249,7 @@ on a foundation that's actually atomic instead of merely narrowed.
   storage/namespace surface this Worker touches, instead of depending on
   `@cloudflare/workers-types`. Keeps the unit suite dependency-free.
 - `src/shareDrop.ts` — the `ShareDrop` Durable Object class: `store`,
-  `consume`, `peek`, `destroy`, and the `alarm` handler. This is the drop
+  `consume`, `open`, `peek`, `destroy`, and the `alarm` handler. This is the drop
   store itself; see "Storage" above for the design.
 - `src/handlers.ts` — all the HTTP-facing logic (routing, CORS, the three
   `/drop` operations), written as plain functions over a `DropEnv` binding
@@ -272,6 +286,7 @@ which pull in the real `wrangler` CLI.
 
 `contract/relay.contract.test.ts` exercises the contract table above over
 real HTTP against whatever `HEW_RELAY_URL` points at — one-shot consume,
+keep until confirmed,
 HEAD peek, DELETE idempotence, token grammar, both size caps, CORS with
 allowed/denied/absent origins, prefix and no-prefix routing, the identity
 route with and without its slash, the bearer key on and off, plus (server

@@ -7,8 +7,10 @@
  * popover. It runs after a document opens, when the Library changes, when the
  * Library or the Components panel opens, and once the model has been quiet
  * after an edit (a debounce, never a timer that polls). Everything after the
- * first `await` is off the click that caused it, and the Library is read
- * through a cache so a file is read and hashed once per session.
+ * first `await` is off the click that caused it. A check that scans the Library
+ * reads and hashes each file it looks at, once, and parses it only when the
+ * hash differs from the remembered one: a file replaced by one of the same
+ * size and time is still noticed.
  *
  * The kernel answers for a part that is open for editing as it would be
  * saved, so the markers follow an edit while you are still inside the part.
@@ -130,16 +132,25 @@ export function useLibraryLinks({ scene, docRev, docGeneration, enabled, session
   panelOpenRef.current = openedKey !== 0
   const [storeTick, setStoreTick] = useState(0)
 
-  /** Read, parse and hash one Library file, through the cache. Null when it
-   *  cannot be read (it holds no item the model could be linked to). */
-  const entryFor = useCallback(async (f: { fileName: string; size: number; mtimeMs: number }): Promise<FileEntry | null> => {
+  /** Read and hash one Library file, and parse it unless the cache already
+   *  holds this content. The bytes come back too, so the caller need not read
+   *  the file again. A file that cannot be read now keeps its remembered entry
+   *  (when it has a modification time to be remembered by); null when there is
+   *  none, or the content holds no item the model could be linked to. */
+  const entryFor = useCallback(async (f: { fileName: string; size: number; mtimeMs: number }): Promise<{ entry: FileEntry; bytes?: Uint8Array } | null> => {
     const store = libraryStore()
     const cache = cacheRef.current
     const key = `${f.fileName}|${f.size}|${f.mtimeMs}`
     const hit = cache.get(key)
-    if (hit !== undefined && f.mtimeMs !== 0) return hit
+    let bytes: Uint8Array
     try {
-      const bytes = await store.read(f.fileName)
+      bytes = await store.read(f.fileName)
+    } catch {
+      return hit !== undefined && f.mtimeMs !== 0 ? { entry: hit } : null
+    }
+    try {
+      const hash = await sha256Hex(bytes)
+      if (hit?.hash === hash) return { entry: hit, bytes }
       const summary = await readItemSummary(bytes)
       const raw = summary.doc_attrs?.['hew.library']
       const item = buildLibraryItem(f, summary, '')
@@ -149,14 +160,16 @@ export function useLibraryLinks({ scene, docRev, docGeneration, enabled, session
         id: item.meta.id,
         name: item.displayName,
         meta: item.meta,
-        hash: await sha256Hex(bytes),
+        hash,
         firstSid: summary.first_component_sid ?? undefined,
         mtimeMs: f.mtimeMs,
       }
       if (prints !== undefined) entry.prints = prints
       cache.set(key, entry)
-      return entry
+      return { entry, bytes }
     } catch {
+      // Different content that does not parse: what was remembered is stale.
+      cache.delete(key)
       return null
     }
   }, [])
@@ -166,14 +179,18 @@ export function useLibraryLinks({ scene, docRev, docGeneration, enabled, session
    * that can hold one of `wanted` are read: first those whose name carries
    * the id's short suffix (how every save names its file), then, only for an
    * id still unfound, the rest. Two files claiming one id (a copied item):
-   * the first in the Library's own listing order wins, which is the file the
-   * API's `hew.library.*` commands pick, so the app and the console agree.
+   * the first found wins, so a file named as a save names it comes before a
+   * copy of it, as with the API's `hew.library.*` commands.
+   *
+   * `bytes` holds what was read of the items that have no prints yet, for
+   * `buildRequest`.
    */
   const scanLibrary = useCallback(
-    async (wanted: ReadonlySet<string>): Promise<Map<string, FileEntry>> => {
+    async (wanted: ReadonlySet<string>): Promise<{ items: Map<string, FileEntry>; bytes: Map<string, Uint8Array> }> => {
       const store = libraryStore()
       const out = new Map<string, FileEntry>()
-      if (!store.available() || wanted.size === 0) return out
+      const unprinted = new Map<string, Uint8Array>()
+      if (!store.available() || wanted.size === 0) return { items: out, bytes: unprinted }
       const files = await store.list()
       // Entries of files that are gone leave the cache, so it cannot grow without bound.
       const live = new Set(files.map((f) => `${f.fileName}|${f.size}|${f.mtimeMs}`))
@@ -185,18 +202,23 @@ export function useLibraryLinks({ scene, docRev, docGeneration, enabled, session
         for (const f of group) {
           // Everything the model names is found: the rest of the folder stays unread.
           if ([...wanted].every((id) => out.has(id))) break
-          const entry = await entryFor(f)
-          if (entry?.id !== undefined && wanted.has(entry.id) && !out.has(entry.id)) out.set(entry.id, entry)
+          const found = await entryFor(f)
+          if (found === null) continue
+          const { entry, bytes } = found
+          if (entry.id === undefined || !wanted.has(entry.id) || out.has(entry.id)) continue
+          out.set(entry.id, entry)
+          if (bytes !== undefined && entry.prints === undefined && entry.computed === undefined) unprinted.set(entry.id, bytes)
         }
       }
-      return out
+      return { items: out, bytes: unprinted }
     },
     [entryFor],
   )
 
   /** What the kernel is asked: each item's prints (the manifest's, or ones
-   *  computed before), or its bytes for a pre-1.5 item. */
-  const buildRequest = useCallback(async (items: ReadonlyMap<string, FileEntry>) => {
+   *  computed before), or its bytes for a pre-1.5 item (those the scan just
+   *  read, when it did). */
+  const buildRequest = useCallback(async (items: ReadonlyMap<string, FileEntry>, read?: ReadonlyMap<string, Uint8Array>) => {
     const request: Record<string, { prints?: Record<string, string>; bytes?: Uint8Array }> = {}
     for (const [id, entry] of items) {
       const prints = entry.prints ?? entry.computed
@@ -206,7 +228,7 @@ export function useLibraryLinks({ scene, docRev, docGeneration, enabled, session
       }
       // A pre-1.5 item: the kernel computes its prints from the bytes, once.
       try {
-        request[id] = { bytes: await libraryStore().read(entry.fileName) }
+        request[id] = { bytes: read?.get(id) ?? (await libraryStore().read(entry.fileName)) }
       } catch {
         // Unreadable now: it reads as missing, which says nothing.
       }
@@ -260,16 +282,17 @@ export function useLibraryLinks({ scene, docRev, docGeneration, enabled, session
       if (mySeq === seqRef.current) setLinks(EMPTY)
       return EMPTY
     }
-    let items: Map<string, FileEntry>
+    let scanned: Awaited<ReturnType<typeof scanLibrary>>
     try {
-      items = await scanLibrary(wanted)
+      scanned = await scanLibrary(wanted)
     } catch {
       // The Library cannot be listed right now: say nothing rather than guess.
       return EMPTY
     }
     // A newer check, or a different document, took over while the files were read.
     if (mySeq !== seqRef.current || sceneRef.current !== s) return EMPTY
-    const request = await buildRequest(items)
+    const { items } = scanned
+    const request = await buildRequest(items, scanned.bytes)
     if (mySeq !== seqRef.current || sceneRef.current !== s) return EMPTY
     let status
     try {

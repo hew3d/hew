@@ -4,8 +4,8 @@ The self-hostable "Open on Phone" relay for Hew: a one-shot, in-memory,
 end-to-end-encrypted dead-drop. The desktop app encrypts a document in
 its own process, uploads the ciphertext here, and shows a QR code whose
 URL carries the decryption key in its fragment — so this server never
-sees a key or a plaintext byte, and forgets the ciphertext the moment the
-phone reads it once (or after ten minutes).
+sees a key or a plaintext byte, and forgets the ciphertext as soon as the
+phone confirms it has it (or after ten minutes).
 
 It speaks exactly the contract of the public relay Worker
 (`workers/share-relay/README.md` in the Hew repository is the reference;
@@ -14,6 +14,14 @@ is meant to sit behind the same web server that serves the Hew web app,
 under `/relay/` on the same origin. Full setup — nginx, Docker, Proxmox,
 HTTPS, and the desktop's *Settings ▸ Advanced ▸ Server* setting — is in
 `docs/SELF_HOSTING.md`.
+
+A phone downloads with `GET /drop/<token>?keep=1`, which leaves the drop
+in place, and sends `DELETE /drop/<token>` once it has the file. A download
+that breaks off can be tried again until the drop expires. A `GET` without
+`keep=1`, which is what older phone apps send, deletes the drop as it reads
+it. A relay older than this ignores `keep` and does the same, so either
+side can be updated first. Until both are, a download that breaks off is
+lost.
 
 ## Running
 
@@ -58,8 +66,9 @@ limit. An upload with a `Content-Length` never holds more than that length
 - While a response waits for the client to read, the connection must
   accept another 1 MiB every 2 minutes, or it is closed and its budget
   released. A client that reads the bare minimum can hold a 32 MiB
-  document for up to 64 minutes, well past the drop's TTL. A download
-  that is cut off cannot be retried, because a drop is gone once read.
+  document for up to 64 minutes, well past the drop's TTL. A `keep=1`
+  download that is cut off can be retried while the drop lasts. Downloads of
+  one drop share the stored copy, so repeating them takes no extra budget.
 
   A client reading steadily at 16 KiB/s or faster is not cut off, however
   large the document, on a host with Linux's default send buffer limit

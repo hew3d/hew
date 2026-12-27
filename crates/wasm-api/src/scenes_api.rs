@@ -384,6 +384,16 @@ impl ResolvedSceneJs {
             .unwrap_or_default()
     }
 
+    /// The same tags as [`ResolvedSceneJs::hidden_tag_paths`], each as a
+    /// JSON array of its segments like [`crate::Scene::node_tag_segments`].
+    pub fn hidden_tag_segments(&self) -> Vec<String> {
+        self.inner
+            .hidden_tag_paths
+            .as_ref()
+            .map(|v| v.iter().map(|p| crate::tag_segments_json(p)).collect())
+            .unwrap_or_default()
+    }
+
     /// True when the Scene captures the hidden-objects property.
     pub fn has_hidden_nodes(&self) -> bool {
         self.inner.hidden_nodes.is_some()

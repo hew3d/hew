@@ -9,6 +9,7 @@
 //! canonical §4.4 shape with the failing index.
 
 use crate::commands::{self, CmdError, Ctx, FaceTokens};
+use crate::face_names::Watched;
 use crate::grant::Grant;
 use crate::host::Host;
 use crate::refusal::Refusal;
@@ -149,7 +150,7 @@ pub fn run(
                 return Err(TxError::NotPermitted(0));
             }
             path_check(grant, &cmd.method, &cmd.params, 0)?;
-            check_refs(&cmd.params, &[], 0)?;
+            check_refs(&cmd.method, &cmd.params, &[], 0)?;
             let params = cmd.params.clone().unwrap_or(serde_json::json!({}));
             let handler =
                 commands::resolve(&cmd.method, &params).map_err(|refusal| TxError::Refused {
@@ -318,7 +319,7 @@ fn static_pass(
             _ => {}
         }
         // $ref / $face references must name an EARLIER label.
-        check_refs(&cmd.params, &labels, i)?;
+        check_refs(&cmd.method, &cmd.params, &labels, i)?;
         if let Some(label) = &cmd.label {
             if labels.contains(&label.as_str()) {
                 return Err(TxError::Invalid(format!(
@@ -353,7 +354,8 @@ fn execute(
 
     for (i, cmd) in parsed.commands.iter().enumerate() {
         // Substitute $refs against earlier results (dispatch-time — §6.2).
-        let params = substitute_refs(
+        let params = substitute_params(
+            &cmd.method,
             cmd.params.clone().unwrap_or(serde_json::json!({})),
             &result_of,
             &results,
@@ -377,8 +379,10 @@ fn execute(
             grant,
             imported_bytes: &mut imported_bytes,
         };
+        let watched = Watched::new(&ctx, &cmd.method, &params);
         match handler(&mut ctx, &params) {
             Ok(result) => {
+                watched.forget_reshaped(ctx.doc, ctx.face_tokens, cmd.label.as_deref());
                 if let Some(label) = &cmd.label {
                     result_of.insert(label.clone(), results.len());
                 }
@@ -489,7 +493,7 @@ pub(crate) fn static_checks(
     index: usize,
 ) -> Result<(), TxError> {
     path_check(grant, method, params, index)?;
-    check_refs(params, &[], index)
+    check_refs(method, params, &[], index)
 }
 
 /// A restricted grant may not set a path parameter (docs/agents/HEW_API.md
@@ -516,9 +520,50 @@ fn path_check(
     Ok(())
 }
 
+/// The parameter of `method` that carries client data, in which `$ref` and
+/// `$face` keys are data too (§6.2): an attribute's value (§8).
+fn data_param(method: &str) -> Option<&'static str> {
+    (method == "hew.attr.set").then_some("value")
+}
+
+/// Whether a [`data_param`] value is a reference after all: as a whole
+/// exactly `{"$ref": "<label>#<json-pointer>"}` with an earlier command's
+/// label.
+fn is_whole_ref(value: &serde_json::Value, is_label: impl Fn(&str) -> bool) -> bool {
+    value
+        .as_object()
+        .filter(|map| map.len() == 1)
+        .and_then(|map| map.get("$ref"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|text| text.split_once('#'))
+        .is_some_and(|(label, pointer)| !pointer.is_empty() && is_label(label))
+}
+
+/// [`substitute_refs`] over one command's params, a [`data_param`] left as
+/// sent unless the whole of it is a reference.
+fn substitute_params(
+    method: &str,
+    mut params: serde_json::Value,
+    result_of: &std::collections::BTreeMap<String, usize>,
+    results: &[serde_json::Value],
+) -> Result<serde_json::Value, Refusal> {
+    let data = data_param(method).and_then(|key| {
+        let map = params.as_object_mut()?;
+        let keep = !is_whole_ref(map.get(key)?, |label| result_of.contains_key(label));
+        if keep { map.remove_entry(key) } else { None }
+    });
+    let mut params = substitute_refs(params, result_of, results)?;
+    if let (Some((key, value)), Some(map)) = (data, params.as_object_mut()) {
+        map.insert(key, value);
+    }
+    Ok(params)
+}
+
 /// Static `$ref`/`$face` label checks: every reference names an earlier
-/// label (§6.2 — forward references and unknown labels are `-32602`).
+/// label (§6.2 — forward references and unknown labels are `-32602`). A
+/// [`data_param`] is not searched: what is no reference there is data.
 fn check_refs(
+    method: &str,
     params: &Option<serde_json::Value>,
     labels: &[&str],
     index: usize,
@@ -568,9 +613,14 @@ fn check_refs(
         }
         Ok(())
     }
-    match params {
-        Some(v) => walk(v, labels, index),
-        None => Ok(()),
+    match (params, data_param(method)) {
+        (Some(serde_json::Value::Object(map)), Some(data)) if map.contains_key(data) => {
+            let mut rest = map.clone();
+            rest.remove(data);
+            walk(&serde_json::Value::Object(rest), labels, index)
+        }
+        (Some(v), _) => walk(v, labels, index),
+        (None, _) => Ok(()),
     }
 }
 

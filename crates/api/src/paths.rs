@@ -4,8 +4,9 @@
 //! the user's own pickers. First-party connections are unaffected.
 
 /// (method, JSON pointer into params) pairs a restricted grant may not set.
-/// `hew.library.save` has no path parameter (it writes inside the
-/// library), so it is not listed.
+/// `hew.library.save` is not listed: it writes inside the library, and its
+/// `replace_entry.path` is read only by a host that has no Library and so
+/// writes no file.
 pub const PATH_PARAMS: &[(&str, &str)] = &[
     ("hew.doc.open", "/path"),
     ("hew.doc.save", "/path"),

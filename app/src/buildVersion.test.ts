@@ -41,9 +41,23 @@ describe('resolveBuildStamp', () => {
     for (const v of [undefined, '', '  ']) {
       expect(resolveBuildStamp('1.4.0', undefined, v).version).toBe('1.4.0')
     }
-    for (const v of ['v1.5.0', '1.5', '1.5.0+x', 'latest', '01.5.0', '1.05.0-pre.1']) {
+    for (const v of [
+      'v1.5.0',
+      '1.5',
+      '1.5.0+x',
+      'latest',
+      '01.5.0',
+      '1.05.0-pre.1',
+      // A core number past u64 is refused here, as the Rust side and the
+      // release tag guard refuse it (release.yml, "Parse and guard the tag").
+      '99999999999999999999.0.0',
+      '1.18446744073709551616.0',
+    ]) {
       expect(() => resolveBuildStamp('1.4.0', undefined, v)).toThrow(/HEW_RELEASE_VERSION/)
     }
+    expect(resolveBuildStamp('1.4.0', undefined, '18446744073709551615.0.0').version).toBe(
+      '18446744073709551615.0.0',
+    )
   })
 
   it('takes a derived version over package.json, and the release version over both', () => {

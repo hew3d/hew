@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 kernel.workspace = true
+# Whether a PNG's contents decode at all; the version softrender pins.
+png.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

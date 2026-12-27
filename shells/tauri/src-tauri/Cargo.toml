@@ -106,6 +106,9 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 gtk = "0.18"
 webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+# A save carries the old file's extended attributes, ACLs among them, to its
+# replacement (crates/hew-cli/src/xattrs.rs). Already in the tree through gtk.
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # The save panel's common item dialog (src/save_panel/windows.rs):

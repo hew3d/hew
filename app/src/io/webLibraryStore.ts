@@ -41,7 +41,7 @@
 
 import { t } from '@lingui/core/macro'
 import type { LibraryFileEntry } from '../library/types'
-import type { LibraryStore } from './libraryStore'
+import type { LibraryStore, NotCopied } from './libraryStore'
 import { originRoot, readFileIn, subdir, writeFileIn } from './opfs'
 
 /* oxlint-disable lingui/no-unlocalized-strings -- on-disk folder names and storage keys, identifiers */
@@ -71,11 +71,21 @@ const DB_NAME = 'hew-library'
 const CONFIG_STORE = 'config'
 const KEY_MODE = 'mode'
 const KEY_FOLDER_HANDLE = 'folderHandle'
+const KEY_NOT_COPIED = 'notCopied'
 /* oxlint-enable lingui/no-unlocalized-strings */
 
 const BROADCAST_CHANNEL = 'hew-library'
 
 type Mode = 'browser' | 'folder'
+
+/** The stored form of {@link NotCopied}: `from` is the old folder's handle,
+ * null for browser storage. */
+interface NotCopiedRecord {
+  from: FileSystemDirectoryHandle | null
+  names: string[] | null
+  /** What earlier changes left in other folders. */
+  earlier?: NotCopiedRecord[]
+}
 
 /** True when this browser can host a library at all. Sync on purpose — the
  * facade's `available()` is sync. */
@@ -257,6 +267,20 @@ function isValidItemName(name: string): boolean {
   }
 }
 
+/** The subfolder `name`, or null when there is none. A folder that cannot
+ * be read throws: it must not look like one with nothing in it. */
+async function existingSubdir(
+  root: FileSystemDirectoryHandle,
+  name: string,
+): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    return await root.getDirectoryHandle(name)
+  } catch (err) {
+    if (isNotFound(err)) return null
+    throw err
+  }
+}
+
 /** List the `.hew` files directly inside `dir`, names prefixed with
  * `prefix` (`''` or `'Components/'` …). */
 async function listHewIn(
@@ -364,6 +388,7 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
       return
     }
     configLoaded = null
+    notCopiedRecord = undefined
     notifyLocal()
   })
   const notifyAll = (): void => {
@@ -383,6 +408,8 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
       /* a closed channel must never break a write */
     }
   }
+  // Undefined until read from the config.
+  let notCopiedRecord: NotCopiedRecord | null | undefined
   // Writes to the sources file run one at a time inside this tab, so two
   // quick writes cannot interleave their re-read and write.
   let sourcesWrites: Promise<unknown> = Promise.resolve()
@@ -457,7 +484,7 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
   async function listAll(r: FileSystemDirectoryHandle): Promise<LibraryFileEntry[]> {
     const out = await listHewIn(r, '')
     for (const cat of CATEGORY_DIRS) {
-      const d = await subdir(r, cat, false)
+      const d = await existingSubdir(r, cat)
       if (d !== null) out.push(...(await listHewIn(d, `${cat}/`)))
     }
     return out
@@ -468,24 +495,44 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
    * the CURRENT root (browser storage, or the previously-bound folder), so
    * re-binding carries the library along instead of stranding it in the
    * old folder. Existing files in the target always win; nothing is
-   * overwritten. Per-item failures are logged, never silent-fatal — the
-   * source copy stays in place either way. */
-  async function migrateInto(target: FileSystemDirectoryHandle): Promise<void> {
+   * overwritten. The source copy stays in place either way; what could not
+   * be copied is returned (null: the source could not be read at all). */
+  async function migrateInto(
+    target: FileSystemDirectoryHandle,
+    source: FileSystemDirectoryHandle | null,
+    only: ReadonlySet<string> | null = null,
+  ): Promise<string[] | null> {
+    if (source === null) return null
+    let entries: LibraryFileEntry[]
     try {
-      const source = await root()
-      if (source === null) return // old folder lost permission — leave it be
-      const existing = new Set((await listAll(target)).map((e) => e.fileName))
-      for (const entry of await listAll(source)) {
-        if (existing.has(entry.fileName)) continue
-        const from = await dirFor(source, entry.fileName, false)
-        const to = await dirFor(target, entry.fileName, true)
-        if (from === null || to === null) continue
+      entries = await listAll(source)
+    } catch (err) {
+      console.warn('hew library: could not read the old folder', err)
+      return null
+    }
+    const failed: string[] = []
+    try {
+      for (const entry of entries) {
+        if (only !== null && !only.has(entry.fileName)) continue
         try {
+          const from = await dirFor(source, entry.fileName, false)
+          const to = await dirFor(target, entry.fileName, true)
+          if (from === null) continue
+          if (to === null) throw new Error('cannot create the folder')
+          // Asked file by file: a target that cannot be listed as a whole
+          // must not look empty. Only "not there" allows the write.
+          const there = await to.dir.getFileHandle(to.base).then(
+            () => true,
+            (err: unknown) => {
+              if (isNotFound(err)) return false
+              throw err
+            },
+          )
+          if (there) continue
           await writeFileIn(to.dir, to.base, await readFileIn(from.dir, from.base))
         } catch (err) {
-          // Best effort per item — the source copy remains — but never
-          // silent: the console names exactly what was left behind.
           console.warn(`hew library: could not copy ${entry.fileName} to the new folder`, err)
+          failed.push(entry.fileName)
         }
       }
       const srcThumbs = await subdir(source, THUMB_DIR, false)
@@ -514,11 +561,15 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
       // target already has wins.
       try {
         await readFileIn(target, SOURCES_FILE)
-      } catch {
-        try {
-          await writeFileIn(target, SOURCES_FILE, await readFileIn(source, SOURCES_FILE))
-        } catch {
-          /* no sources file to carry over */
+      } catch (err) {
+        // Only "not there" allows the write: a list that cannot be read
+        // may still hold the person's sources.
+        if (isNotFound(err)) {
+          try {
+            await writeFileIn(target, SOURCES_FILE, await readFileIn(source, SOURCES_FILE))
+          } catch {
+            /* no sources file to carry over */
+          }
         }
       }
       const srcCache = await subdir(source, SOURCES_CACHE_DIR, false)
@@ -539,9 +590,38 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
           }
         }
       }
-    } catch {
-      /* no source library yet — nothing to migrate */
+    } catch (err) {
+      // The items are copied by now; what is left is cache.
+      console.warn('hew library: could not copy the thumbnails or sources', err)
     }
+    return failed
+  }
+
+  /** A record and the earlier ones kept under it, newest first. */
+  const eachNotCopied = (record: NotCopiedRecord | null): NotCopiedRecord[] =>
+    record === null ? [] : [{ from: record.from, names: record.names }, ...(record.earlier ?? [])]
+
+  const packNotCopied = ([first, ...earlier]: NotCopiedRecord[]): NotCopiedRecord | null =>
+    first === undefined ? null : earlier.length === 0 ? first : { ...first, earlier }
+
+  async function sameFolder(
+    a: FileSystemDirectoryHandle | null,
+    b: FileSystemDirectoryHandle | null,
+  ): Promise<boolean> {
+    if (a === null || b === null || a === b) return a === b
+    return (await a.isSameEntry?.(b).catch(() => false)) ?? false
+  }
+
+  async function saveNotCopied(record: NotCopiedRecord | null): Promise<void> {
+    notCopiedRecord = record
+    await configSet(deps.idb, KEY_NOT_COPIED, record)
+  }
+
+  async function loadNotCopied(): Promise<NotCopiedRecord | null> {
+    if (notCopiedRecord === undefined) {
+      notCopiedRecord = (await configGet<NotCopiedRecord | null>(deps.idb, KEY_NOT_COPIED)) ?? null
+    }
+    return notCopiedRecord
   }
 
   return {
@@ -564,7 +644,16 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
         return null // cancelled
       }
       await loadConfig()
-      await migrateInto(picked)
+      const from = mode === 'folder' ? folderHandle : null
+      const failed = await migrateInto(picked, await root().catch(() => null))
+      // Items an earlier change left elsewhere are still not here. This
+      // change covers its own source again, and the new folder has its own.
+      const earlier: NotCopiedRecord[] = []
+      for (const old of eachNotCopied(await loadNotCopied())) {
+        if (!(await sameFolder(old.from, from)) && !(await sameFolder(old.from, picked))) earlier.push(old)
+      }
+      const left = failed === null || failed.length > 0 ? [{ from, names: failed }] : []
+      await saveNotCopied(packNotCopied([...left, ...earlier]))
       mode = 'folder'
       folderHandle = picked
       needsReconnect = false
@@ -572,6 +661,52 @@ export function makeWebLibraryStore(overrides: WebLibraryDeps = {}): LibraryStor
       await configSet(deps.idb, KEY_FOLDER_HANDLE, picked)
       notifyAll()
       return picked.name
+    },
+
+    notCopied: async (): Promise<NotCopied | null> => {
+      const [first, ...earlier] = eachNotCopied(await loadNotCopied()).map((r) => ({
+        from: r.from?.name ?? null,
+        names: r.names,
+      }))
+      if (first === undefined) return null
+      return earlier.length === 0 ? first : { ...first, earlier }
+    },
+
+    retryCopy: async () => {
+      // Cached by the time anything shows this, so the permission request
+      // below still has the click behind it.
+      const records = eachNotCopied(await loadNotCopied())
+      if (records.length === 0) return
+      const left: NotCopiedRecord[] = []
+      for (const record of records) {
+        const source =
+          record.from === null
+            ? await (await deps.opfsRoot()).getDirectoryHandle(OPFS_LIBRARY_DIR, { create: true })
+            : (await ensureFolderPermission(record.from))
+              ? record.from
+              : null
+        const target = await rootOrThrow()
+        const failed = await migrateInto(target, source, record.names === null ? null : new Set(record.names))
+        if (failed === null || failed.length > 0) left.push({ from: record.from, names: failed ?? record.names })
+      }
+      await saveNotCopied(packNotCopied(left))
+      notifyAll()
+    },
+
+    dismissNotCopied: async () => {
+      await saveNotCopied(null)
+      notifyAll()
+    },
+
+    setAsideSources: async () => {
+      const r = await rootOrThrow()
+      const old = await readFileIn(r, SOURCES_FILE)
+      let n = 1
+      let name = `${SOURCES_FILE}.damaged`
+      while (await r.getFileHandle(name).then(() => true, () => false)) name = `${SOURCES_FILE}.damaged-${++n}`
+      await writeFileIn(r, name, old)
+      await r.removeEntry(SOURCES_FILE)
+      notifySourcesAll()
     },
 
     list: async () => {

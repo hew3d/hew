@@ -37,6 +37,8 @@
  *   read:   consume() claims the drop (one-shot happens HERE, synchronously)
  *           and returns its shape → take(from, count)* reads AND deletes each
  *           batch of chunk rows, wiping the drop after the last one.
+ *   keep:   open() returns the shape without claiming → read(from, count)*,
+ *           which deletes nothing (`GET ?keep=1`; `destroy` confirms it).
  *
  * One-shot atomicity is a property of the DO wrapper, not this class: a
  * Durable Object instance is single-threaded per id, so `consume()`'s
@@ -75,7 +77,7 @@ interface ChunkRow {
   data: ArrayBuffer
 }
 
-/** What `consume()` hands back: the drop's shape, so the caller can `take`
+/** What `consume()` and `open()` hand back: the drop's shape, so the caller can `take`
  *  its chunk rows in RPC-sized batches. The bytes themselves never ride a
  *  single RPC return value. */
 export interface DropHead {
@@ -250,6 +252,18 @@ export class DropStore {
    *  still uploading — see `store`) and for one already past `TTL_MS`, which
    *  it wipes on the way out. */
   async consume(): Promise<DropHead | null> {
+    return this.head(true)
+  }
+
+  /** `consume` without the claim: the shape of a drop that stays readable
+   *  until `destroy` or the TTL. `null` in the same cases as `consume`. */
+  async open(): Promise<DropHead | null> {
+    return this.head(false)
+  }
+
+  /** `consume` and `open`. Nothing is awaited between the check and the
+   *  claim: an `await` there would let a second `consume` in between. */
+  private async head(claim: boolean): Promise<DropHead | null> {
     if (!this.ensureSchema()) return null
     const meta = this.readMeta()
     if (meta === null) return null
@@ -260,7 +274,7 @@ export class DropStore {
     }
     if (!this.isPresent(meta)) return null
 
-    this.storage.sql.exec('UPDATE meta SET claimed = 1 WHERE id = 0')
+    if (claim) this.storage.sql.exec('UPDATE meta SET claimed = 1 WHERE id = 0')
     return { name: meta.name, totalBytes: meta.totalBytes, chunkCount: meta.chunkCount }
   }
 
@@ -283,15 +297,26 @@ export class DropStore {
     if (meta.claimed === 0) {
       throw new Error('ShareDrop.take: drop is not claimed')
     }
-    const rows = this.storage.sql
-      .exec<ChunkRow>('SELECT idx, data FROM chunk WHERE idx >= ? AND idx < ? ORDER BY idx ASC', from, from + count)
-      .toArray()
-    const out = rows.map((row) => new Uint8Array(row.data))
+    const out = this.selectChunks(from, count)
     this.storage.sql.exec('DELETE FROM chunk WHERE idx >= ? AND idx < ?', from, from + count)
     if (this.storedChunkCount() === 0) {
       await this.destroy()
     }
     return out
+  }
+
+  /** `take` for a drop opened with `open`: the rows stay. A drop that
+   *  vanished since answers an empty array, as `take` does. */
+  async read(from: number, count: number): Promise<Uint8Array[]> {
+    if (!this.ensureSchema()) return []
+    return this.selectChunks(from, count)
+  }
+
+  private selectChunks(from: number, count: number): Uint8Array[] {
+    return this.storage.sql
+      .exec<ChunkRow>('SELECT idx, data FROM chunk WHERE idx >= ? AND idx < ? ORDER BY idx ASC', from, from + count)
+      .toArray()
+      .map((row) => new Uint8Array(row.data))
   }
 
   /** Non-consuming existence check: the same "complete, unclaimed, and not

@@ -79,3 +79,32 @@ describe('TagsPanel — reveal while a filter hides the row', () => {
     expect((screen.getByLabelText('Filter tags') as HTMLInputElement).value).toBe('oak')
   })
 })
+
+describe('TagsPanel — names holding a slash or outer spaces', () => {
+  it('shows one row per stored tag, and acts on it by its stored name', () => {
+    const paths = [['Doors/Windows'], [' Trim ']]
+    const scene = {
+      ...makeScene({ 1: ['Doors/Windows'] }),
+      node_tag_segments: () => ['["Doors/Windows"]'],
+      tag_meta_segments: () => paths.map((p) => JSON.stringify(p)),
+    } as unknown as WasmScene
+    const onToggleTagPath = vi.fn()
+    const onDeleteTag = vi.fn()
+    const onRenameTag = vi.fn(() => null)
+    render(
+      <TagsPanel {...baseProps} scene={scene} onToggleTagPath={onToggleTagPath} onDeleteTag={onDeleteTag} onRenameTag={onRenameTag} />,
+    )
+    const rows = screen.getAllByTestId('tag-row')
+    expect(rows).toHaveLength(2)
+    const row = screen.getByText('Doors/Windows').closest('[data-testid="tag-row"]') as HTMLElement
+    fireEvent.click(row.querySelector('[title="Hide tagged objects"]')!)
+    expect(onToggleTagPath).toHaveBeenCalledWith(['Doors/Windows'])
+    fireEvent.click(screen.getByRole('button', { name: 'Delete tag Doors/Windows' }))
+    expect(onDeleteTag).toHaveBeenCalledWith(['Doors/Windows'])
+    // Opening the editor on a name with outer spaces and leaving it as it is
+    // renames nothing.
+    fireEvent.doubleClick(rows.find((r) => r !== row)!)
+    fireEvent.blur(screen.getByLabelText('Tag name'))
+    expect(onRenameTag).not.toHaveBeenCalled()
+  })
+})

@@ -61,7 +61,7 @@ pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResul
         .map(softrender::DocumentItem::as_render_item)
         .collect();
 
-    let camera = resolve_camera(doc, sdoc, params, scene.as_ref(), &hidden, &items);
+    let camera = resolve_camera(doc, sdoc, params, scene.as_ref(), &hidden, &items)?;
     let section = crate::view::hlr_section(doc, scene.as_ref()).map(|s| (s.origin, s.normal));
     let rendered = softrender::render_section(
         &render_items,
@@ -119,6 +119,11 @@ pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResul
         id_palette,
         depth,
         normals_png,
+        // One texture set is shared by every item.
+        undecodable_textures: items
+            .first()
+            .map(|i| i.textures.undecodable.clone())
+            .unwrap_or_default(),
     })
 }
 
@@ -144,7 +149,7 @@ fn resolve_camera(
     scene: Option<&kernel::ResolvedScene>,
     hidden: &softrender::HiddenLeaves,
     items: &[softrender::DocumentItem],
-) -> softrender::Camera {
+) -> Result<softrender::Camera, Refusal> {
     let fitted = || match &params.selection {
         Some(_) => softrender::items_bbox(items)
             .unwrap_or_else(|| softrender::document_bbox_hiding(sdoc, hidden)),
@@ -154,20 +159,26 @@ fn resolve_camera(
         return build_camera(cam);
     }
     if let Some(view) = params.view {
-        return softrender::Camera::standard_view(to_softrender_view(view), fitted());
+        return Ok(softrender::Camera::standard_view(
+            to_softrender_view(view),
+            fitted(),
+        ));
     }
     if params.selection.is_some() {
-        return softrender::Camera::standard_view(softrender::StandardView::Iso, fitted());
+        return Ok(softrender::Camera::standard_view(
+            softrender::StandardView::Iso,
+            fitted(),
+        ));
     }
     if let Some(resolved) = scene
         && let Some(cam) = resolved.camera
     {
-        return softrender::Camera::from_kernel(&cam);
+        return Ok(softrender::Camera::from_kernel(&cam));
     }
-    match doc.camera_state() {
+    Ok(match doc.camera_state() {
         Some(state) => softrender::Camera::from_kernel(&state),
         None => softrender::Camera::standard_view(softrender::StandardView::Iso, fitted()),
-    }
+    })
 }
 
 /// An explicit `camera` param resolved to a `softrender::Camera`
@@ -176,9 +187,11 @@ fn resolve_camera(
 /// derived from the eye-target distance and that same fov, mirroring
 /// `softrender::Camera::from_kernel`'s own parallel derivation so a
 /// parallel snapshot frames the same way a parallel document camera would.
-fn build_camera(cam: &SnapshotCamera) -> softrender::Camera {
+/// An eye on its target is refused, as the line drawing refuses it.
+fn build_camera(cam: &SnapshotCamera) -> Result<softrender::Camera, Refusal> {
     let eye = Point3::new(cam.eye[0], cam.eye[1], cam.eye[2]);
     let target = Point3::new(cam.target[0], cam.target[1], cam.target[2]);
+    crate::view::view_direction(eye, target)?;
     let up = cam.up.unwrap_or([0.0, 0.0, 1.0]);
     let fov_deg = kernel::CameraState::usable_fov(cam.fov_deg.unwrap_or(35.0));
     let projection = match cam.projection.unwrap_or(SnapshotProjection::Perspective) {
@@ -198,12 +211,12 @@ fn build_camera(cam: &SnapshotCamera) -> softrender::Camera {
             }
         }
     };
-    softrender::Camera {
+    Ok(softrender::Camera {
         eye,
         target,
         up: kernel::Vec3::new(up[0], up[1], up[2]),
         projection,
-    }
+    })
 }
 
 fn to_softrender_view(view: StandardView) -> softrender::StandardView {

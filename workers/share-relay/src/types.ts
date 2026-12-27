@@ -60,13 +60,15 @@ export interface DurableObjectId {
  *  of this file. Real Durable Object RPC (compatibility date ≥
  *  2024-04-03, comfortably true for this Worker's pinned date) exposes any
  *  public method on a DO class as an async call on its stub — this
- *  interface is exactly `ShareDrop`'s six public methods (`dropStore.ts`'s
+ *  interface is exactly `ShareDrop`'s eight public methods (`dropStore.ts`'s
  *  batched write/read protocol — no single call ever carries a whole drop). */
 export interface ShareDropStub {
   store(name: string, chunkCount: number, totalBytes: number, chunks: Uint8Array[]): Promise<void>
   append(chunks: Uint8Array[]): Promise<void>
   consume(): Promise<{ name: string; totalBytes: number; chunkCount: number } | null>
   take(from: number, count: number): Promise<Uint8Array[]>
+  open(): Promise<{ name: string; totalBytes: number; chunkCount: number } | null>
+  read(from: number, count: number): Promise<Uint8Array[]>
   destroy(): Promise<void>
   peek(): Promise<{ exists: boolean }>
 }

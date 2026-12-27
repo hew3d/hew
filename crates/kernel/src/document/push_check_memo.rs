@@ -36,13 +36,30 @@ struct PushCheckEntry {
     /// [`Object::push_sweep_wall_line_start`] by face (a push only: a pull
     /// never meets a wall line).
     wall_starts: BTreeMap<crate::ids::FaceId, Option<f64>>,
-    /// The same on the solid without the blends beside the face.
-    sharp_wall_starts: BTreeMap<crate::ids::FaceId, Option<f64>>,
+    /// The same on the solid without the blends the push takes off.
+    sharp_scans: BTreeMap<crate::ids::FaceId, SharpScan>,
     /// How deep a push of a face reaches through the solid without the
     /// blends it meets, by face (`None`: it meets none).
     sharp_reaches: BTreeMap<crate::ids::FaceId, Option<f64>>,
     /// [`Object::wall_touch_prep`] by face.
     wall_touches: BTreeMap<crate::ids::FaceId, std::sync::Arc<WallTouchPrep>>,
+}
+
+/// The wall-line scans of one face on the solid without the blends in its
+/// way ([`PushCheckMemo::sharp_meets_wall_line`]).
+#[derive(Clone)]
+struct SharpScan {
+    /// The solid without the blends touching the face, and the face there;
+    /// `None` when none does, and the object itself is that solid.
+    beside: Option<std::sync::Arc<(Object, crate::ids::FaceId)>>,
+    /// Its wall-line start.
+    start: Option<f64>,
+    /// The wall-line start without the blends the push meets only deeper
+    /// in as well, by which blends those are. Taking blends off is the slow
+    /// part (from a fraction of a millisecond to a second for a plate full
+    /// of them), so a drag pays it once per blend it comes to, not at every
+    /// pointer move.
+    deeper: BTreeMap<std::collections::BTreeSet<crate::topo::BlendId>, Option<f64>>,
 }
 
 /// The scans, served again while the object still has the stamp it had
@@ -52,7 +69,8 @@ struct PushCheckEntry {
 /// even where a face keeps its id), so a remembered scan is the one a
 /// fresh call would make, and the verdict built on it is the same. One
 /// entry, for the object asked about last; the stamp holds no table's
-/// contents. A clone starts empty.
+/// contents, and of solids only the ones without blends are kept. A clone
+/// starts empty.
 #[derive(Default)]
 pub(super) struct PushCheckMemo(std::sync::Mutex<Option<PushCheckEntry>>);
 
@@ -94,7 +112,7 @@ impl PushCheckMemo {
                 stamp: obj.stamp(),
                 overshoots: BTreeMap::new(),
                 wall_starts: BTreeMap::new(),
-                sharp_wall_starts: BTreeMap::new(),
+                sharp_scans: BTreeMap::new(),
                 sharp_reaches: BTreeMap::new(),
                 wall_touches: BTreeMap::new(),
             });
@@ -159,9 +177,11 @@ impl PushCheckMemo {
         Object::wall_line_within(start, distance)
     }
 
-    /// [`PushCheckMemo::meets_wall_line`] on the solid without the blends
-    /// beside `face`, whose corners stand where the blends took them off.
-    /// A face that touches no blend is scanned as it stands.
+    /// [`PushCheckMemo::meets_wall_line`] on the solid without the blends a
+    /// push of `face` by `distance` takes off ([`Object::sharp_for_push`]):
+    /// those beside the face, and those it meets only deeper in. Their
+    /// corners stand there where the blends took them off. A push that
+    /// meets no blend is scanned on the object as it stands.
     pub(super) fn sharp_meets_wall_line(
         &self,
         object: ObjectId,
@@ -172,23 +192,50 @@ impl PushCheckMemo {
         if distance.is_nan() || distance >= 0.0 {
             return false;
         }
+        let start_without = |lifted: &Option<(Object, crate::ids::FaceId)>| match lifted {
+            Some((sharp, target)) => sharp.push_sweep_wall_line_start(*target),
+            None => obj.push_sweep_wall_line_start(face),
+        };
         let held = self
             .lock()
             .as_ref()
             .filter(|e| e.object == object && obj.has_stamp(&e.stamp))
-            .and_then(|e| e.sharp_wall_starts.get(&face).copied());
-        let start = held.unwrap_or_else(|| {
+            .and_then(|e| e.sharp_scans.get(&face).cloned());
+        let scan = held.unwrap_or_else(|| {
             #[cfg(test)]
             count_scan();
-            let start = match obj.sharp_for_push(face, -tol::POINT_MERGE) {
-                Some((sharp, target)) => sharp.push_sweep_wall_line_start(target),
-                None => obj.push_sweep_wall_line_start(face),
+            let lifted = obj.sharp_for_push(face, -tol::POINT_MERGE);
+            let scan = SharpScan {
+                start: start_without(&lifted),
+                beside: lifted.map(std::sync::Arc::new),
+                deeper: BTreeMap::new(),
             };
             Self::current(&mut self.lock(), object, obj)
-                .sharp_wall_starts
-                .insert(face, start);
-            start
+                .sharp_scans
+                .insert(face, scan.clone());
+            scan
         });
+        let (sharp, target) = scan
+            .beside
+            .as_deref()
+            .map_or((obj, face), |(sharp, target)| (sharp, *target));
+        let reached = sharp.blends_in_sweep(target, distance);
+        let start = if reached.is_empty() {
+            scan.start
+        } else if let Some(&start) = scan.deeper.get(&reached) {
+            start
+        } else {
+            #[cfg(test)]
+            count_scan();
+            let start = start_without(&obj.sharp_for_push(face, distance));
+            if let Some(s) = Self::current(&mut self.lock(), object, obj)
+                .sharp_scans
+                .get_mut(&face)
+            {
+                s.deeper.insert(reached, start);
+            }
+            start
+        };
         Object::wall_line_within(start, distance)
     }
 

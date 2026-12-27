@@ -41,6 +41,7 @@ import { MeasurementBox } from '../viewport/MeasurementBox'
 import { CAMERA_HANDOFF_TOOL_NAMES } from '../panels/cameraHandoffTools'
 import { nodeKey, type NodeRef, type SelectMode } from '../panels/treeModel'
 import { tagPathKey } from '../panels/tagModel'
+import { hiddenTagPathsOf } from '../panels/tagPaths'
 import { makeFileHost, UnsupportedFileError, type ImportReport, type OpenPick } from '../io/fileHost'
 import { ImportReportDialog } from '../panels/ImportReportDialog'
 import { anchorDownload, anchorDownloadAs } from '../io/webFileHost'
@@ -1284,12 +1285,17 @@ export function ShopApp() {
   // "link") for the failure toasts below rather than telling a link-arrived
   // failure to go "scan the QR again".
   const receiveDrop = useCallback(async (params: RecvParams, source: 'scanner' | 'link') => {
+    const drop = `${phoneRelayBase()}/drop/${params.token}`
     let ciphertext: Uint8Array
     try {
       // The relay lives next to THIS page — `<origin>/relay/` (io/shareRelay.ts):
       // a self-hosted PWA reads from its own relay, the public one from the
       // Workers route on app.hew3d.com (beta.hew3d.com likewise). Same origin, so no CORS either way.
-      const response = await fetch(`${phoneRelayBase()}/drop/${params.token}`)
+      // `keep=1`: the relay holds on to the model until this phone confirms
+      // it has it, so a download that breaks off can be tried again. A relay
+      // that predates it ignores the query and deletes on this read.
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- URL query, not copy
+      const response = await fetch(`${drop}?keep=1`)
       if (!response.ok) {
         // A 404 here means the token was already consumed, expired (10
         // minutes — share-relay's own TTL), or never existed — from the
@@ -1313,9 +1319,8 @@ export function ShopApp() {
       // SubtleCrypto's AES-GCM auth-tag check failed (shareCrypto.ts's
       // `decrypt` doc comment) — a wrong/mangled key, almost certainly from
       // a QR that didn't decode cleanly (or a link that got mangled in
-      // transit). Nothing to recover from client-side (the ciphertext is
-      // already consumed — share-relay's one-shot GET — so even a retry
-      // can't help); point back at the desktop for a fresh one.
+      // transit). Not confirmed, so a good copy of the code still works; this
+      // one won't, so point back at the desktop for a fresh one.
       showToast(
         source === 'scanner'
           ? t`That code could not be decrypted — ask for a fresh one from the desktop.`
@@ -1323,7 +1328,11 @@ export function ShopApp() {
       )
       return
     }
-    // The drop is one-shot: a command that began during the fetch delays the
+    // It arrived whole (the auth tag checked out): the relay can delete it,
+    // and the desktop's dialog can say it was opened. Best effort — the drop
+    // expires on its own.
+    void fetch(drop, { method: 'DELETE', keepalive: true }).catch(() => {})
+    // The drop is gone: a command that began during the fetch delays the
     // load, it does not discard it.
     await whenFree()
     const liveScene = sceneRef.current
@@ -1886,6 +1895,7 @@ export function ShopApp() {
     has_hidden(): boolean
     has_hidden_tags(): boolean
     hidden_tag_paths(): string[]
+    hidden_tag_segments?(): string[]
     has_hidden_nodes(): boolean
     hidden_node_kinds(): Uint8Array
     hidden_node_ids(): BigUint64Array
@@ -1893,9 +1903,7 @@ export function ShopApp() {
     let nextHiddenKeys = hiddenKeys
     let nextHiddenTagPaths = hiddenTagPaths
     if (resolved.has_hidden_tags()) {
-      nextHiddenTagPaths = new Set(
-        resolved.hidden_tag_paths().map((p) => tagPathKey(p.split('/').map((seg) => seg.trim()).filter((seg) => seg.length > 0))),
-      )
+      nextHiddenTagPaths = new Set(hiddenTagPathsOf(resolved).map(tagPathKey))
       setHiddenTagPaths(nextHiddenTagPaths)
     }
     if (resolved.has_hidden_nodes()) {

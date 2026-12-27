@@ -13,6 +13,19 @@ pub(crate) fn png_header(w: u32, h: u32) -> Vec<u8> {
     b
 }
 
+/// A whole PNG `w` x `h` pixels: what a placement needs.
+fn whole_png(w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&vec![200; (w * h * 4) as usize])
+        .unwrap();
+    writer.finish().unwrap();
+    out
+}
+
 /// A JPEG header: SOI, an optional Exif APP1 with `orientation`, a DQT-ish
 /// filler segment, then a baseline SOF0 of `w` x `h`.
 fn jpeg_header(w: u16, h: u16, orientation: Option<u16>, big_endian: bool) -> Vec<u8> {
@@ -230,7 +243,7 @@ fn refuses_a_placement_that_cannot_hold_a_picture() {
 /// instance whose pose is the placement frame.
 #[test]
 fn builds_one_painted_face_in_a_definition_placed_once() {
-    let png = png_header(400, 300);
+    let png = whole_png(400, 300);
     let place = Placement {
         origin: Point3::new(1.0, 0.0, 0.5),
         u: Vec3::new(1.0, 0.0, 0.0),
@@ -277,7 +290,7 @@ fn refuses_a_picture_too_small_for_its_face_to_build() {
     assert_eq!(err.code(), "ImageTooSmall");
     assert!(err.to_string().contains("0.000001 m"), "{err}");
     // Both sides at the minimum place.
-    let square = png_header(100, 100);
+    let square = whole_png(100, 100);
     let out = import(&square, None, "x", &Placement::ground(MIN_SIDE)).unwrap();
     assert_eq!((out.width, out.height), (MIN_SIDE, MIN_SIDE));
     // And the kernel builds that face: the minimum is on the safe side.
@@ -367,7 +380,7 @@ fn a_damaged_exif_block_leaves_the_picture_unturned() {
 /// refuse, it is 50 nm wide and checks clean now.
 #[test]
 fn check_refuses_a_recipe_the_kernel_would_not_build() {
-    let png = png_header(300, 100);
+    let png = whole_png(300, 100);
     let shrunk = |k: f64| {
         let mut out = import(&png, None, "x", &Placement::ground(1.0)).unwrap();
         let kernel::ImportNode::Mesh(mesh) = &mut out.scene.defs[0].children[0] else {
@@ -424,7 +437,7 @@ fn refuses_a_picture_too_big_with_its_own_error() {
         "{err:?}"
     );
     // Both sides at the limit still place.
-    let square = png_header(100, 100);
+    let square = whole_png(100, 100);
     let out = import(&square, None, "x", &Placement::ground(MAX_SIDE)).unwrap();
     assert_eq!((out.width, out.height), (MAX_SIDE, MAX_SIDE));
     // And the kernel builds that face.

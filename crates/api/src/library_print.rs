@@ -22,6 +22,39 @@ pub fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+/// Gives the one thing a Library item holds the item's name: its only
+/// material when it is a palette item, otherwise its only top-level object,
+/// group or component. An item holding more is left as it is, and so is
+/// content that is locked or holds data from a newer Hew: the item's name is
+/// in its `hew.library` metadata, so neither blocks a save or a rename.
+pub fn name_item_content(item: &mut Document, name: &str) -> Result<(), DocumentError> {
+    if name.trim().is_empty() {
+        return Ok(());
+    }
+    let nodes = item.top_level_nodes();
+    let components = item.component_ids();
+    let named = match nodes.as_slice() {
+        [] if components.is_empty() => {
+            let materials: Vec<_> = item.materials().iter().map(|(id, _)| id).collect();
+            match materials.as_slice() {
+                [only] => item.set_material_name(*only, name.to_string()).map(|_| ()),
+                _ => Ok(()),
+            }
+        }
+        [root] => if let [component] = components.as_slice() {
+            item.set_component_name(*component, Some(name.to_string()))
+        } else {
+            item.set_node_name(*root, Some(name.to_string()))
+        }
+        .map(|_| ()),
+        _ => Ok(()),
+    };
+    match named {
+        Err(DocumentError::LockedNode { .. } | DocumentError::NewerNode { .. }) => Ok(()),
+        other => other,
+    }
+}
+
 /// Definition `def`'s content print, `p1:<hex>`.
 ///
 /// # Errors

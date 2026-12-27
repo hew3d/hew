@@ -517,7 +517,7 @@ receives its frames on its port.
 Objects, Sketches, Groups, Component definitions, Instances, Guides,
 Materials, Tags, and Annotations (dimensions and leader texts, `ann_…`)
 are addressed by opaque string identifiers (`"obj_5f3a"` above is
-illustrative; clients must not parse ids). `hew.query.describe` answers
+illustrative; clients must not parse ids). `hew.query.entity` answers
 an annotation id with its kind, anchors, offset and text;
 `hew.entity.delete` removes one.
 
@@ -547,6 +547,14 @@ kernel's own entry points take a sketch and a region separately. They
 keep the derived, identity-stable semantics the kernel maintains for
 them (ARCHITECTURE.md §2.6), stable within an open document session;
 clients re-resolve them after open or attach.
+
+One limit: a deleted entity's id is retired for as long as the document
+stays open, not forever. The file does not record ids that are no longer
+in use, and loading continues numbering after the highest id it finds. If
+the newest entity is deleted and the document is saved and opened again,
+the next entity created takes the deleted one's id. A client that keeps
+ids across a reload checks that each one still names what it expects
+(`hew.query.entity`) before it acts on it.
 
 **Scenes are not entities.** A Scene (§7.1) carries a kernel stable id
 minted from the same shared counter as every entity's, but it is not an
@@ -593,7 +601,15 @@ or edge take a **locator** instead — the API's equivalent of pointing:
   returned by an earlier command *in the same transaction* (§6.2); the
   key after `#` names one of the faces that command's registry entry
   documents (§5.4). Tokens are transaction-scoped and expire with it;
-  they are ergonomics, not identity.
+  they are ergonomics, not identity. A token names its face for as long as
+  that face is plainly the same one: through a Push/Pull of it or of a face
+  beside it, a move, turn or scale of the solid, and paint. A later command
+  that splits the face (a shape drawn on it included), or rebuilds the
+  solid so that the face can no longer be told, ends the token, and using
+  it refuses `face_token_stale`. The command that split the face names the
+  parts (`cut#face` and `cut#parent`, say), and a by-point locator always
+  works. Moving or resizing a drawn shape within the face around it leaves
+  that face's token good.
 
 **Edge sets.** Commands that blend edges (`hew.solid.fillet`,
 `hew.solid.chamfer`) take `edges`, an array of edge-set locators, all on
@@ -847,6 +863,14 @@ command of the same transaction may be the object
 `{"$ref": "<label>#<json-pointer>"}`, which is replaced by the value at
 that JSON Pointer in the labeled command's result before dispatch — and
 `{"$face": "<label>#<key>"}` for face tokens (§5.2).
+
+The `value` of `hew.attr.set` (§8) is client data and is not searched for
+references. It is replaced only when the whole value is a `$ref` object
+naming an earlier label. Every other value is stored exactly as sent: a
+`$ref` or `$face` key deeper in it, one beside other keys, and one that
+names no earlier label (`{"$ref": "#/defs/door"}`, as JSON Schema writes
+it) included. To store an id made earlier in the same transaction, give it
+as the whole value of a key of its own.
 
 Failure splits by when it is knowable. Statically checkable defects — a
 reference to an unknown label, a *forward* reference to a later command,
@@ -1430,6 +1454,11 @@ Semantics notes, normative:
   the headless host refuses it `path_required`, and a live one to the app
   answers as for a never-saved document, handing the `.hew` bytes back and
   writing no file (§12.2). When nothing of such a file can be read it refuses `load_failed`.
+- A headless host reads at most 1 GiB for `hew.doc.open`, and refuses a
+  larger file `open_input_limit`. The path may be a pipe: it is read to its
+  end, and refused `open_input_limit` if 15 seconds pass with no data,
+  whether no writer ever opens it or one falls silent. The refusal's
+  `detail` says which limit it was: `{limit: "bytes" | "seconds", max}`.
 - `hew.doc.save` and `hew.doc.export` still take the `compat` boolean, which is deprecated: name the version instead. Where the format is `"skp"`, named or implied, `compat: true` writes `"skp2026"`, and a save binds the document to it (not with `copy`). With `"skp2021"` to `"skp2027"` it has no effect and that version is written. With `"hew"`, or `"skp3"` to `"skp8"` or `"skp2013"` to `"skp2020"`, it is refused: `invalid_params` when the format is named, `format_mismatch` when a save takes the format from the path or the working file. To hand a file to SketchUp 2021 to 2025, name that version (`"skp2021"` to `"skp2025"`).
 - `hew.doc.save` takes an optional `format`: `"hew"`, `"skp"`, or a
   SketchUp version by its name: `"skp2013"` to `"skp2027"` and `"skp3"`
@@ -1453,8 +1482,8 @@ Semantics notes, normative:
   `.skp`, `simplified` (what the file could not hold exactly) and
   `writer_notes` (what the chosen SketchUp version left out, one entry
   per kind, each naming the version as "SketchUp 2014"), both arrays of
-  strings. `hew.doc.export` returns the same two lists for a SketchUp
-  format.
+  strings, empty when nothing was. `hew.doc.export` returns the same two
+  lists for a SketchUp format.
   In the desktop app a live save runs the app's own Save (Save As with a
   `path`, a saved copy with `copy`), so a `.skp` path or format writes
   exactly what File ▸ Save would. A live host that would only hand the
@@ -1476,6 +1505,12 @@ Semantics notes, normative:
   it to the window like `hew.doc.save`.
 - `hew.doc.export` takes every version name `save` takes (`"skp"`, `"skp2027"` down to `"skp2013"`, and `"skp8"` down to `"skp3"`), as `save` does
   but never changing the document's own file or source.
+- `hew.doc.export` to a mesh format (`stl`, `3mf`, `glb`, `gltf`, `usdz`)
+  writes closed solids only. The result's `omitted_objects` lists the open
+  objects it left out, `[{id, name?, placements}]`: one entry per object,
+  with how many of its placements are missing from the file. The field is
+  absent when nothing was left out. When every object is open there is no file, and
+  the export refuses `nothing_to_export`.
 - A SketchUp file carries display units (SketchUp's Model Info > Units).
   `hew.doc.save` and `hew.doc.export` take an optional `units`, one of
   `hew.view.units`'s formats (`"m"|"cm"|"mm"|"arch"|"frac_in"|"dec_in"`),
@@ -1510,8 +1545,9 @@ Semantics notes, normative:
   `u`), and `width` its width in meters; the height follows from the
   picture's proportions. Defaults: the ground at the world origin, `u`
   `[1,0,0]`, `v` `[0,1,0]`, 1 m wide. The bytes are kept as they are; a
-  picture over 64 megapixels, or one whose size cannot be read, refuses
-  `load_failed`. The report adds `picture: {width, height}`.
+  picture over 64 megapixels, one whose size cannot be read, or one with
+  nothing behind its header that can be shown refuses `load_failed`. The
+  report adds `picture: {width, height}`.
 - `hew.component.import_definition` `{bytes_base64 | path, format,
   name?, units?, images?}` turns a file into one **unplaced** component
   definition and answers `{definition, reused, report: {objects,
@@ -1663,7 +1699,10 @@ Semantics notes, normative:
   an arc length, round only) and `corners` (`"rolled"` or `"mitered"`).
   Chamfer takes `distance`, or `distances` `[a, b]` with a `primary`
   face locator that takes `a`, or `distance` with `angle` (radians from
-  the primary face); `corners` is `"mitered"` or `"flat"`. A result names
+  the primary face); `corners` is `"mitered"` or `"flat"`. A 2D corner
+  takes only its size: `radius` and `segments` (and `profile: "round"`)
+  for a fillet, `distance` or `distances` for a chamfer. Any other option
+  beside `corner` is `-32602`. A result names
   `object_id`, `blend_ids`, `faces` and the applied `size`; a 2D corner
   names `sketch_id` or `object_id`. A size that does not fit refuses
   `radius_too_large` with `detail: {max, limited_by}` (`limited_by` is
@@ -1740,9 +1779,11 @@ Semantics notes, normative:
 - `hew.solid.resize_blend` and `hew.solid.remove_blend` take a `face`
   locator naming any face of the blend (`unknown_blend` when it has
   none). `resize_blend` takes the same size fields as `fillet` and
-  `chamfer` (`radius`, `distance`, `distances`, `width` with `profile`)
-  and may switch a fillet to a chamfer or back; a resize keeps the
-  blend's stops and scales its radius handles with the size. A blend
+  `chamfer` (`radius`, `distance`, `distances`, `width` with `profile`;
+  `radius`, `profile`, `width` or `segments` beside `distance` or
+  `distances` is `-32602`, since a chamfer takes only its size) and may
+  switch a fillet to a chamfer or back; a resize keeps the blend's stops
+  and scales its radius handles with the size. A blend
   made since blends record what they replaced is removed or resized by
   replaying its record, with a later blend that ran into it taken off and
   put back (if that later blend cannot be put back after the change, the
@@ -1938,11 +1979,16 @@ Semantics notes, normative:
     which. Other commands that refuse `self_intersecting` send no
     `near`.
 - `hew.sketch.draw_line` and `hew.sketch.draw_arc` on an existing sketch
-  refuse `endpoint_near_miss` when a point misses an open end (a vertex
-  with a single edge) of that sketch by more than `1e-9` m and no more
-  than `1e-4` m. The 0.1 mm limit is a heuristic about client input (a
-  rounded coordinate leaves a gap of about `1e-7` m that never closes a
-  loop), not a kernel tolerance. Nothing is drawn on a refusal.
+  compare each point with the open ends (vertices with a single edge) of
+  that sketch. A point no more than `1e-5` m (0.01 mm) from the nearest
+  one joins it: the line or arc is drawn to that end exactly, so a
+  coordinate rounded to micrometers still closes a loop. An arc moves as a
+  whole to meet the ends it joins, by a few hundredths of a millimeter at
+  most, so it stays a true arc; its stored center and radius can differ
+  from the ones sent by as much. A point farther
+  than that but no more than `1e-4` m (0.1 mm) from it refuses
+  `endpoint_near_miss`. The 0.1 mm limit is a heuristic about client
+  input, not a kernel tolerance. Nothing is drawn on a refusal.
 - `hew.solid.mend {object, weld?, folds?, split?, fill?, require_solid?}`
   is Model Health's Mend: merge points closer than `weld` meters (omitted
   or `true` = the object's default distance, `false`/`null` = none), remove
@@ -2095,7 +2141,9 @@ Semantics notes, normative:
   to its target) — a long
   ceiling sheet that reaches behind a close camera is clipped to it, not
   dropped — in every pass; a render that draws nothing returns an
-  all-background depth image over a zero range.
+  all-background depth image over a zero range. A material whose texture
+  image cannot be read is drawn in its plain color, and the result then
+  names those materials in `undecodable_textures` (absent otherwise).
 - `hew.history.undo`/`redo` act on the shared document history — the
   topmost entry, whoever authored it. Because that is a blunt instrument
   in a `--live` session, `undo` accepts an optional `expected_label`,
@@ -2411,7 +2459,23 @@ Semantics notes, normative:
   A live `.skp` export opens in this preference unless it names units.
 - `hew.library.*` addresses an item by its stable `id` (the `hew.library`
   metadata's UUID) or by its library-relative path — either works
-  anywhere an `item` parameter appears. `hew.library.insert` goes through
+  anywhere an `item` parameter appears. When two files hold one id (a
+  copied item file), an id means the one named as the Library would name
+  it, else the first by path. A Library folder that exists and cannot be
+  read is an error (`load_failed`), not an empty listing. So is a
+  desktop Library setting (`library.json`) that is there and cannot be
+  read: nothing is read from or saved into the default folder instead.
+  `HEW_LIBRARY_DIR` names the folder outright;
+  `HEW_LIBRARY_CONFIG_DIR` names another directory for the setting file,
+  for runs that must not touch an installed app's.
+  `hew.library.save` and `update_meta` give their `name` to the one thing
+  the item holds (its only material, or its only top-level object, group
+  or component), so an insert carries it. `save` refuses an empty
+  `selection` (`invalid_params`). A `replace` of an item this build cannot
+  read (damaged, or written by a newer Hew) keeps the old bytes beside it
+  as `<file>.bak`, which the Library does not list. `update_meta` applies
+  its change again if the file changes while it runs.
+  `hew.library.insert` goes through
   the same `Document::insert_document` the UI's own library-insert flow
   uses: giving a provenance-bearing `item` (or `bytes_base64` with a
   `content_hash`) makes a second insert of the same item version reuse
@@ -2703,7 +2767,9 @@ prints one line on stderr, with or without `--live`; MCP and `hew-cli
 run` return the field only. Only text drawn in the title block can warn
 (the document name or `title`, and `scale_label`), so only with
 `title_block` on; the PDF's `/Title` metadata never does. The same holds under `--live`: the client
-renders the copy it fetched.
+renders the copy it fetched. Another warning, `pdf_textures_not_drawn`, names in
+`strings` the materials whose texture image cannot be read; shaded pages
+show those in their plain color, as a snapshot does.
 
 Both commands are `Host`-implemented and headless-renderable, so — like
 `hew.view.snapshot` — the `core` profile grants them even though they
@@ -2717,7 +2783,9 @@ underlying command (§13).
 
 Refusals: `host_capability_missing` (a host with no render path — should
 not occur for `core`/`app`, both of which always grant a render route),
-`nothing_to_render` (an empty document, or a degenerate camera),
+`nothing_to_render` (an empty document, or a camera whose eye sits on its
+target, which `hew.view.snapshot` refuses the same way for a `camera` it
+is given),
 `too_complex` (the `hlr` vector pass, on both commands — see above),
 `save_failed` (a `path` the host couldn't write), `unknown_scene`.
 
@@ -3255,7 +3323,8 @@ rule).
   objects, not nested components' geometry) as one undo entry. `scope`
   is `"instance"` (the default for an instance id) or `"definition"`; a
   component id takes only `"definition"` and an object id none, else
-  `-32602`. `material: null` clears. Refuses `unknown_instance` /
+  `-32602`. `material: null` clears; leaving `material` out is `-32602`,
+  here and in `hew.material.set_default`. Refuses `unknown_instance` /
   `unknown_component` for a stale target, `unknown_material`.
 - `hew.material.replace` without `object` also switches every instance
   whose own material is `from` (a material only: `from: null` never
@@ -3526,6 +3595,8 @@ round-trips, and never interprets.
 - Values are arbitrary JSON (finite numbers only), read and written at
   key granularity: `hew.attr.set {target, ns, key, value}`,
   `hew.attr.get {target, ns?}`, `hew.attr.delete {target, ns, key?}`.
+  `$ref` and `$face` keys inside a value are data; only a value that is a
+  reference as a whole is replaced (§6.2).
 - `target` is an entity's public id or `"document"`, or a solid's face or
   edge by locator: `{"face": <face locator>}` or `{"edge": <edge
   locator>}` (§5.2: `{object, at}`, and for faces `{object, ray}` or
@@ -4105,7 +4176,18 @@ One binary, two modes, chosen per invocation:
   the client is now working on the document the user has open, in the
   user's undo history, in front of the user's eyes. With `--launch`, a
   desktop instance is started first and its socket awaited, for the
-  agent-opens-the-app flow. Several live instances at once are an error
+  agent-opens-the-app flow. When the app closes a `mcp --live` connection
+  (it does after a request outlasts its time limit), the next tool call
+  connects to the same running instance again and attaches the same
+  document. The request that failed is not sent again. If that document
+  cannot be attached, `close`, `save`, `revert`, and `attach` that name no
+  document name it, so none of them reaches the front window instead.
+  After an `attach`, `new`, or `open` that got no answer, which document is
+  meant is not known, so the new connection attaches none: an `attach` that
+  names a document, a `new`, or an `open` puts the session to work again,
+  and until then `close`, `save`, `revert`, and `attach` that name no
+  document are refused `unknown_document` without being sent. An app
+  restarted since is not reconnected to. Several live instances at once are an error
   listing the candidates, unless `--instance <id>` disambiguates. Live
   connections are granted the `app` profile by the application.
   `--document <ref>` (an id, path, label, or title; §4.2) attaches to
@@ -4197,6 +4279,24 @@ for every live entry point (`dispatch --live`, `run --live`, `mcp
   which is exactly why `hew-cli` takes the returned bytes and writes them
   to its OWN library folder, then reports the local `path` in place of
   the placeholder.
+
+- `save {replace}` also needs the item it writes over: `hew-cli` adds
+  `replace_entry`, that item as `describe` lists it, so the app keeps its
+  id, keywords, collection, and remote note without reading a Library.
+  `replace_entry` counts only beside `replace`, and only on a host with no
+  Library. A host with one (headless) ignores it and finds `replace` in its
+  own listing, and `hew-cli` drops an entry the caller sent.
+  `hew-cli` then writes over that item's file, first keeping a file this
+  build cannot read beside it as headless does. An item the Library does
+  not hold is refused `unknown_library_item` before anything is sent.
+- `status` and `update` need the document, which the app holds, and the
+  items, which `hew-cli` holds. `hew-cli` first asks
+  `hew.library.status {items: []}` which items the document's definitions
+  name, then sends those (and any the same envelope inserts) as `items`:
+  `{id, bytes_base64, content_hash}` each. A command given `items` reads
+  only those, so an item left out reads as missing. A `status` in the same
+  transaction as the `save` that first created an item does not see that
+  item, whose file is written after the reply.
 
 Either shape a mutating command can arrive in — bare, or as the sole
 command of a one-command `hew.doc.transact` (§6.4's canonical MCP

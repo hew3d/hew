@@ -12,6 +12,14 @@
 /** A release version: `1.5.0` or `1.5.0-pre.2`, no build metadata and no
  *  leading zeros in the numbers (the kernel's semver parser refuses them). */
 const RELEASE_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+const U64_MAX = 18446744073709551615n
+
+/** Whether every number of the core fits a u64, as the Rust build-version
+ *  grammar and the release tag guard require. */
+function coreFitsU64(version: string): boolean {
+  const core = version.split('-')[0] ?? ''
+  return core.split('.').every((n) => BigInt(n) <= U64_MAX)
+}
 
 /* oxlint-disable lingui/no-unlocalized-strings -- regex source fragments, not copy */
 const NUM = '(?:0|[1-9]\\d*)'
@@ -69,7 +77,7 @@ export function resolveBuildStamp(
   const derived = derivedVersion?.trim() ?? ''
   let version = pkgVersion
   if (stamped !== '') {
-    if (!RELEASE_RE.test(stamped)) {
+    if (!RELEASE_RE.test(stamped) || !coreFitsU64(stamped)) {
       throw new Error(
         `HEW_RELEASE_VERSION must look like 1.5.0 or 1.5.0-pre.2 (got ${JSON.stringify(stamped)}).`,
       )

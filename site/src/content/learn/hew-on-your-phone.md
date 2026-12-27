@@ -29,7 +29,7 @@ Three ways, depending on what's already open:
 
 ![The Open on Phone dialog showing the QR code and handoff URL](/docs/open-on-phone-dialog.webp)
 
-The encryption key never leaves the QR code itself — the relay only ever handles opaque ciphertext, and it forgets it the moment your phone has fetched it once (or after ten minutes, whichever comes first). There's no account and nothing left behind on either machine afterward.
+The encryption key never leaves the QR code itself — the relay only ever handles opaque ciphertext, and it forgets it once your phone confirms it has it (or after ten minutes, whichever comes first). If the download breaks off, scan the code again. There's no account and nothing left behind on either machine afterward.
 
 Scan it from **inside Shop Mode**: open Shop Mode on your phone, tap **From your desktop…** on the empty-state screen (or **Open from desktop…** in the **⋯** menu), and point the camera at the code — Shop Mode decodes it itself and loads the model directly, no trip through the Photos or Camera app. Scanning with your phone's regular camera app still works too, but it opens the code in Safari first, which then hands off into Shop Mode a step later — the in-app scanner is faster and stays in one place, so it's the one worth reaching for by default. Either way, a couple of things worth knowing:
 

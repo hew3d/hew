@@ -14,19 +14,34 @@
 // A release build exports HEW_RELEASE_VERSION; spawnSync inherits the
 // environment, so cargo sees it and hew-cli's `--version` reports the tag's
 // version (see crates/hew-cli/src/lib.rs). Unset, it reports the crate's.
+//
+// The build flag is resolved the way tauri-policy.mjs resolves it for the
+// shell beside this sidecar: `dev` defaults to a preview build, anything else
+// to production, and HEW_PREVIEW overrides either. Pass --dev from the `dev`
+// script. Otherwise a preview shell and a production sidecar would report
+// different versions and command sets.
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, copyFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { previewFlag } from "../../csp/policy.mjs";
 
 const tauriDir = dirname(dirname(fileURLToPath(import.meta.url))); // shells/tauri/
 const repoRoot = dirname(dirname(tauriDir));
 const binariesDir = join(tauriDir, "src-tauri", "binaries");
 
-function run(cmd, args) {
+// The cargo environment: HEW_PREVIEW set to 1 for a preview build and absent
+// for a production one, whatever the caller's shell held (verify.sh's rule).
+const preview = previewFlag(process.env.HEW_PREVIEW, process.argv.includes("--dev"));
+const cargoEnv = { ...process.env };
+if (preview) cargoEnv.HEW_PREVIEW = "1";
+else delete cargoEnv.HEW_PREVIEW;
+
+function run(cmd, args, env = process.env) {
   const result = spawnSync(cmd, args, {
     cwd: repoRoot,
+    env,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     stdio: ["ignore", "pipe", "inherit"],
@@ -42,8 +57,8 @@ function run(cmd, args) {
   return result.stdout;
 }
 
-console.log("[stage-cli-sidecar] building hew-cli (release)…");
-const messages = run("cargo", ["build", "--release", "-p", "hew-cli", "--message-format=json-render-diagnostics"]);
+console.log(`[stage-cli-sidecar] building hew-cli (release, ${preview ? "preview" : "production"})…`);
+const messages = run("cargo", ["build", "--release", "-p", "hew-cli", "--message-format=json-render-diagnostics"], cargoEnv);
 // Cargo reports the actual executable, including custom target directories.
 const artifact = messages.split("\n").filter(Boolean).map(line => JSON.parse(line))
   .find(message => message.reason === "compiler-artifact" && message.target.name === "hew-cli" && message.executable);

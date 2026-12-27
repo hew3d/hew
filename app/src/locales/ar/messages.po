@@ -1386,6 +1386,10 @@ msgstr "{ttlMin} دقيقة TTL"
 msgid "{unitLabel} (default)"
 msgstr "{unitLabel} (افتراضي)"
 
+#: src/panels/library/SourceBrowser.tsx
+msgid "{unreadable, plural, one {# not added: your Library has it in a file Hew cannot read, perhaps one made by a newer Hew.} other {# not added: your Library has them in files Hew cannot read, perhaps ones made by a newer Hew.}}"
+msgstr ""
+
 #: src/plugins/PluginsSettings.tsx
 #: src/plugins/PluginsSide.tsx
 msgid "{updates, plural, one {# update} other {# updates}}"
@@ -2456,6 +2460,7 @@ msgid "Browse the Hew plugin list"
 msgstr "تصفّح قائمة إضافات Hew"
 
 #: src/io/webLibraryStore.ts
+#: src/panels/library/LibraryNotCopied.tsx
 msgid "Browser storage"
 msgstr "تخزين المتصفح"
 
@@ -2796,6 +2801,7 @@ msgstr "اختيار لون"
 msgid "Choose color…"
 msgstr "اختيار لون…"
 
+#: src/panels/library/LibrarySettingUnreadable.tsx
 #: src/plugins/DevRequestNotice.tsx
 msgid "Choose Folder…"
 msgstr "اختيار مجلد…"
@@ -4346,6 +4352,7 @@ msgstr "تجاهل الكل"
 msgid "discard changes"
 msgstr "تجاهل التغييرات"
 
+#: src/panels/library/LibraryNotCopied.tsx
 #: src/panels/NewerDataBar.tsx
 #: src/panels/OpenNoticeBar.tsx
 #: src/panels/SkpLossNotice.tsx
@@ -5975,9 +5982,19 @@ msgstr "تعذّر على Hew الوصول إلى هذا الموقع. تحقق 
 msgid "Hew could not reach this source the last time it checked."
 msgstr "تعذّر على Hew الوصول إلى هذا المصدر في آخر مرة تحقق فيها."
 
+#: src/panels/library/LibraryNotCopied.tsx
+msgid "Hew could not read “{from}”, so nothing was copied to the new folder. Your items are still there."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "Hew could not read the catalog right now."
 msgstr "تعذّر على Hew قراءة الكتالوج الآن."
+
+#: src/panels/library/LibrarySettingUnreadable.tsx
+#: src/panels/LibraryDialog.tsx
+#: src/panels/MaterialPalette.tsx
+msgid "Hew could not read the Library setting"
+msgstr ""
 
 #: src/plugins/errorCopy.ts
 #: src/plugins/pluginIndex.ts
@@ -8662,6 +8679,10 @@ msgstr "لا شيء محدد."
 msgid "Nothing matches your search."
 msgstr "لا شيء يطابق بحثك."
 
+#: src/panels/library/LibraryNotCopied.tsx
+msgid "Nothing more could be copied."
+msgstr ""
+
 #: src/library/libraryUpdates.ts
 msgid "Nothing needed updating."
 msgstr "لم يحتج شيء إلى تحديث."
@@ -11159,6 +11180,10 @@ msgid "Save failed: {reason}"
 msgstr "فشل الحفظ: {reason}"
 
 #: src/panels/PrintDialog.tsx
+msgid "Save PDF failed: {saveError}"
+msgstr ""
+
+#: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
 msgid "Save PDF…"
 msgstr "حفظ PDF…"
@@ -12319,6 +12344,10 @@ msgstr "عرض قياسي: علوي"
 msgid "Standard Views"
 msgstr "طرق عرض قياسية"
 
+#: src/panels/library/SourcesBlock.tsx
+msgid "Start a new list"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "Start a new, blank document."
 msgstr "بدء مستند جديد فارغ."
@@ -13095,6 +13124,10 @@ msgstr "يحتاج القطع إلى نقطتين على الأقل. انقر ع
 msgid "The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again."
 msgstr "يمرّ القطع قريبًا جدًا من زاوية أو حافة بحيث يترك قطعة أرق من أن يُحتفظ بها. حرّك أحد الكائنين قليلًا جدًا (يكفي جزء من مئة من المليمتر) وحاول مرة أخرى."
 
+#: src/panels/library/SourcesBlock.tsx
+msgid "The damaged file is kept beside it under another name."
+msgstr ""
+
 #: src/plugins/errorCopy.ts
 msgid "The download did not match the plugin list. Try again later."
 msgstr "لم يطابق التنزيل قائمة الإضافات. حاول لاحقًا."
@@ -13646,6 +13679,10 @@ msgstr "هذه ليست بالشكل نفسه."
 #: src/kernelErrors.ts
 msgid "These faces touch along more than one separate edge run, which merge can't dissolve yet. Merge along one shared run at a time."
 msgstr "تتلامس هذه الأوجه على طول أكثر من مسار حواف منفصل، وهو ما لا يمكن للدمج إذابته بعد. ادمج على طول مسار مشترك واحد في كل مرة."
+
+#: src/panels/library/LibraryNotCopied.tsx
+msgid "These items were not copied to the new folder. They are still in “{from}”."
+msgstr ""
 
 #: src/tools/LineTool.ts
 msgid "These lines do not lie on one plane, so no face formed."
@@ -14692,6 +14729,7 @@ msgstr "الدرج"
 msgid "tri {triangles}"
 msgstr "مثلث {triangles}"
 
+#: src/panels/library/LibraryNotCopied.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Try again"
 msgstr "حاول مجدداً"
@@ -15760,6 +15798,14 @@ msgstr "تحتوي مكتبتك بالفعل على “{name}”. استبدال
 #: src/panels/LibraryDialog.tsx
 msgid "Your library folder needs permission again."
 msgstr "يحتاج مجلد مكتبتك إلى إذن مجدداً."
+
+#: src/library/sourceMessages.ts
+msgid "Your Library has this item in a file Hew cannot read, perhaps one made by a newer Hew. Hew did not add it again."
+msgstr ""
+
+#: src/library/sourceMessages.ts
+msgid "Your list of sources (.sources.json in the Library folder) is damaged, so Hew cannot show your sources."
+msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Your reply"

@@ -324,6 +324,8 @@ longer replay.
 | `set_tag_hidden` | `path` (`/`-joined), `hidden` | set a tag's hidden-by-default flag (persisted view state) |
 | `delete_tag` | `path` (`/`-joined) | delete a tag — and its sub-tags — everywhere |
 | `rename_tag` | `path`, `new_path` | rename a tag path and every tag nested under it, keeping each tag's identity (undoable) |
+| `set_tag_hidden_at` / `delete_tag_at` | `path[]` (segments), `hidden` (the first only) | the same two calls by segments, recorded only for a tag its joined path does not tell apart, such as one whose name holds a `/` |
+| `rename_tag_at` | `path[]`, `new_path[]` (segments) | `rename_tag` by segments |
 | `set_node_user_hidden` | `kind`, `id`, `hidden` | set a node's persisted user-hidden flag |
 | `set_camera_state` | `projection`, `fov_deg`, `parallel_height`, `eye[3]`, `target[3]`, `up[3]` | set the camera's working view (persisted with the document, not undoable) |
 | `set_section_plane` | `origin[3]`, `normal[3]`, `active` | set the document's section plane (persisted view state) |
@@ -369,7 +371,7 @@ longer replay.
 | `import_gltf` | `bytes[]` | additive glTF/GLB import (embeds the file) |
 | `import_skp` | `bytes[]` | additive `.skp` import (embeds the file) |
 | `import_stl` | `bytes[]`, `unit_scale`, `name` (string or null) | additive STL import (embeds the file); `unit_scale` is meters-per-STL-unit since STL carries no units of its own, and `name` is the file stem the Objects are named from (STL carries no names) — both embedded so replay reproduces the same geometry size and Object names |
-| `import_omitted` | `of`, `len` | placeholder for an import whose source file was too large to embed; replay fails with an error at this step |
+| `import_omitted` | `of`, `len` | placeholder for an import whose source file was not embedded: it is over 64 MiB, or it came after the session's imports passed 128 MiB together; replay fails with an error at this step |
 | `place_text` | `sketch`, `regions[]`, `distance`, `name`, `group` | extrude the fill regions, fold them into one component, and place one instance; the glyph-injection gesture before it joins the same undo step |
 | `place_image` | `image[]`, `format`, `name`, `origin[3]`, `u[3]`, `v[3]`, `width` | place a PNG or JPEG picture as a new image component, sized by `width` on the frame `origin`, `u`, `v` |
 | `insert_item` | `bytes[]`, `affine[12]`, `source_id`, `content_hash`, `origin` | place a library item or paste: embeds the item file, the placement pose, and the provenance that drives definition reuse |
@@ -396,7 +398,11 @@ Calls that carry file or image payloads (`import_*`, `load`,
 `add_texture_material`) embed the raw bytes so a recording stays
 self-contained and replayable from a fresh document; recordings that span
 imports, mid-session opens, or texture additions are correspondingly
-larger.
+larger. The recording is held in memory for the whole session, so it embeds
+at most 64 MiB of one imported file and 128 MiB of imported files in all
+(`EMBED_CAP` and `IMPORT_BUDGET` in `crates/wasm-api/src/recording.rs`).
+The import that would pass the total, and every import after it, is
+recorded as `import_omitted`, by name and size only.
 
 Coverage grows over time under a deliberately **additive posture**
 (ratified with the true-curves work): adding a new `method` variant is a

@@ -8,6 +8,16 @@ import { t } from '@lingui/core/macro'
 import type { LibraryFileEntry } from '../library/types'
 import { isTauri } from './fileHost'
 
+/** Items a change of folder left in the old one. */
+export interface NotCopied {
+  /** The old folder's name, or null for browser storage. */
+  from: string | null
+  /** The files not copied, or null when the old folder could not be read. */
+  names: string[] | null
+  /** What earlier changes left in other folders, newest first. */
+  earlier?: Omit<NotCopied, 'earlier'>[]
+}
+
 /** Storage for the library folder. File names are relative names inside
  * the folder — either bare (a legacy flat item) or one category subfolder
  * down (`Components/`, `Materials/`, `Models/`, e.g.
@@ -24,7 +34,9 @@ export interface LibraryStore {
    * path on desktop (`~/Hew Library`), a label on the web ("Browser
    * storage", or the bound folder's name); null when there is nothing to
    * show. Shown in the modal footer and the Folders settings pane. */
-  folderInfo(): Promise<{ path: string | null }>
+  /** `unreadable` (desktop): the folder setting cannot be read, so there is
+   *  no folder to read or save into until one is chosen. */
+  folderInfo(): Promise<{ path: string | null; unreadable?: boolean }>
   /** Open a native folder picker and persist the choice. Resolves to the
    * new path, or null if cancelled/unsupported. */
   chooseFolder(): Promise<string | null>
@@ -81,6 +93,15 @@ export interface LibraryStore {
   subscribeSources(listener: () => void): () => void
   /** Item names currently open for editing in any window/tab. */
   editingNames(): Promise<string[]>
+  /** Rename a damaged `.sources.json` aside, so a new list can be started.
+   * The old bytes are kept. */
+  setAsideSources?(): Promise<void>
+  /** Web only: what the last change of folder did not copy, or null. */
+  notCopied?(): Promise<NotCopied | null>
+  /** Web only: copy those again. Must run from a user gesture. */
+  retryCopy?(): Promise<void>
+  /** Web only: stop saying what was not copied. */
+  dismissNotCopied?(): Promise<void>
   /** Desktop only: register / drop this window's open-for-editing item. */
   registerEdit?(name: string): Promise<void>
   unregisterEdit?(name: string): Promise<void>
@@ -171,6 +192,10 @@ function makeWebFacade(): LibraryStore {
     readSourceCache: (k) => load().then((b) => b.readSourceCache(k)),
     writeSourceCache: (k, bytes) => load().then((b) => b.writeSourceCache(k, bytes)),
     removeSourceCache: (k) => load().then((b) => b.removeSourceCache(k)),
+    setAsideSources: () => load().then((b) => b.setAsideSources!()),
+    notCopied: () => load().then((b) => b.notCopied!()),
+    retryCopy: () => load().then((b) => b.retryCopy!()),
+    dismissNotCopied: () => load().then((b) => b.dismissNotCopied!()),
     subscribeSources: (l) => {
       sourceListeners.add(l)
       return () => sourceListeners.delete(l)
@@ -236,6 +261,7 @@ export function libraryStore(): LibraryStore {
     readSourceCache: (k) => load().then((b) => b.readSourceCache(k)),
     writeSourceCache: (k, bytes) => load().then((b) => b.writeSourceCache(k, bytes)),
     removeSourceCache: (k) => load().then((b) => b.removeSourceCache(k)),
+    setAsideSources: () => load().then((b) => b.setAsideSources!()),
     subscribeSources: (l) => {
       sourceListeners.add(l)
       return () => sourceListeners.delete(l)

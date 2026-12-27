@@ -868,6 +868,9 @@ fn catalog_subcommand(args: &[String]) -> i32 {
                         report.removed.len(),
                         report.failed.len()
                     ));
+                    for (s, why) in &report.over_limit {
+                        eprintln!("over its limit, not read to the end: {s}: {why}");
+                    }
                     for s in &report.stale {
                         eprintln!("stale (kept the last snapshot): {s}");
                     }

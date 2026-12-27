@@ -20368,6 +20368,8 @@ impl Document {
     /// are remembered per face and sign of the object's current state (its
     /// [`crate::topo::ObjectStamp`]): a drag pays them once, and any edit
     /// of the object, an undo or a redo included, makes them run again.
+    /// Beside a blend they run on the solid without the blends in the way,
+    /// and again for each blend the push comes to deeper in.
     ///
     /// # Errors
     /// - [`PushPullError::TouchingHolesThrough`] as above.
@@ -20416,9 +20418,7 @@ impl Document {
         // that reaches one; only the plain push is judged here, but for a
         // cylinder wall below.
         let facet = obj.blend_of_face(face).is_some();
-        let plain = !facet
-            && !obj.face_borders_blend(face)
-            && (obj.is_flat_sub_face(face) || !obj.push_meets_blend(face, distance));
+        let plain = !obj.push_involves_blend(face, distance);
         // A cylinder wall's push offsets the whole wall (a sub-face drawn on
         // a facet extrudes in place, and a blend facet is resized). A depth
         // at which two loops of a reshaped face would touch at a point they
@@ -22668,6 +22668,7 @@ impl Document {
             .map(|&s| (s, self.sketches[s].clone()))
             .collect();
         let (baked, baked_sketches) = self.scaled_copies(&leaves, &owned, t)?;
+        let posed = self.composed_poses(&instances, t)?;
         for (id, object) in baked {
             self.objects[id].object = object;
         }
@@ -22681,14 +22682,11 @@ impl Document {
         // node) is carried by `t` exactly as one anchored to a leaf object
         // would be. Include every group in the subtree, not just `group`
         // itself, so a nested subgroup anchor re-anchors too.
-        // Compose `t` into instance poses last — cannot fail once `t` is
-        // known invertible, so no rollback is reachable past this point
-        // (same posture as `transform_selection`).
+        // Instance poses last: composed and checked above, so no rollback is
+        // reachable past this point (same posture as `transform_selection`).
         let mut instance_prevs: Vec<(InstanceId, Transform)> = Vec::with_capacity(instances.len());
-        for &inst in &instances {
-            let rec = &mut self.instances[inst];
-            let prev = rec.pose;
-            rec.pose = prev.then(t);
+        for (inst, next) in posed {
+            let prev = std::mem::replace(&mut self.instances[inst].pose, next);
             instance_prevs.push((inst, prev));
         }
 
@@ -22930,6 +22928,7 @@ impl Document {
         // a face too small to reopen) leaves every target as it was — the
         // strong guarantee without a computed-inverse rollback.
         let (baked_objects, baked_sketches) = self.scaled_copies(&objects, &sketch_targets, t)?;
+        let posed = self.composed_poses(&instances, t)?;
         for (id, object) in baked_objects {
             self.objects[id].object = object;
         }
@@ -22937,13 +22936,11 @@ impl Document {
             self.sketches[id] = sketch;
         }
 
-        // Compose into instance poses last — cannot fail once `t` is known
-        // invertible, so no rollback is reachable past this point.
+        // Instance poses last: composed and checked above, so no rollback is
+        // reachable past this point.
         let mut instance_prevs: Vec<(InstanceId, Transform)> = Vec::with_capacity(instances.len());
-        for &inst in &instances {
-            let rec = &mut self.instances[inst];
-            let prev = rec.pose;
-            rec.pose = prev.then(t);
+        for (inst, next) in posed {
+            let prev = std::mem::replace(&mut self.instances[inst].pose, next);
             instance_prevs.push((inst, prev));
         }
         // The guides were posed up front, so this cannot fail either.
@@ -23125,6 +23122,7 @@ impl Document {
         // refuses (`TransformError::Singular`) before anything changes.
         let (scaled_objects, scaled_sketches) =
             self.scaled_copies(&object_ids, &sketch_ids, &scale)?;
+        let posed = self.composed_poses(&instance_ids, &scale)?;
         for (id, object) in scaled_objects {
             self.objects[id].object = object;
         }
@@ -23135,9 +23133,8 @@ impl Document {
             let rec = &mut self.guides[id];
             rec.guide = scale_guide(rec.guide, &scale);
         }
-        for &id in &instance_ids {
-            let rec = &mut self.instances[id];
-            rec.pose = rec.pose.then(&scale);
+        for (id, next) in posed {
+            self.instances[id].pose = next;
         }
         // The movable drawing axes' ORIGIN is a world-space position, exactly
         // like an object vertex or a guide point — it must scale in lockstep
@@ -23649,6 +23646,7 @@ impl Document {
         // leaves the document untouched.
         let (scaled_objects, scaled_sketches) =
             self.scaled_copies(&object_ids, &sketch_ids, &scale)?;
+        let posed = self.composed_poses(&instance_ids, &scale)?;
         for (id, object) in scaled_objects {
             self.objects[id].object = object;
         }
@@ -23659,9 +23657,8 @@ impl Document {
             let rec = &mut self.guides[id];
             rec.guide = scale_guide(rec.guide, &scale);
         }
-        for &id in &instance_ids {
-            let rec = &mut self.instances[id];
-            rec.pose = rec.pose.then(&scale);
+        for (id, next) in posed {
+            self.instances[id].pose = next;
         }
         // Dimensions and leader text on what just resized go with it: one
         // map per node that moved, so a dimension between two of them moves
@@ -25865,7 +25862,9 @@ impl Document {
     ///
     /// # Errors
     /// - [`DocumentError::UnknownInstance`] — the instance is stale/hidden.
-    /// - [`DocumentError::Transform`] — `t` is singular.
+    /// - [`DocumentError::Transform`] — `t` is singular, or the composed
+    ///   pose is past the largest float (two finite moves can add up to an
+    ///   infinite one, which a saved file could not hold).
     ///
     /// On `Err` the document is untouched.
     pub fn transform_instance(
@@ -25887,8 +25886,9 @@ impl Document {
         // and the sibling renders through it (ARCHITECTURE.md 2.11).
         self.refuse_def_on_loan(def)?;
         self.refuse_frozen(&[NodeId::Instance(instance)])?;
-        let prev = self.compose_instance_pose(instance, t);
-        let next = self.instances[instance].pose;
+        let prev = self.instances[instance].pose;
+        let next = finite_pose(prev.then(t))?;
+        self.instances[instance].pose = next;
         // `t` is exactly the world-space delta this call composed into the
         // pose (`next = prev.then(t)`), so it carries a world-space anchor
         // point through precisely the same way a baked object transform
@@ -25909,17 +25909,22 @@ impl Document {
         })
     }
 
-    /// Composes `t` into `instance`'s pose (`pose' = pose.then(t)`) and
-    /// returns the prior pose. The one place an instance pose takes a
-    /// transform for [`Document::transform_instance`] (a world instance) and
-    /// [`Document::transform_def_members`] (a member instance, `t` in its
-    /// owner's frame). The caller has checked the instance is live and `t`
-    /// invertible.
-    fn compose_instance_pose(&mut self, instance: InstanceId, t: &Transform) -> Transform {
-        let rec = &mut self.instances[instance];
-        let prev = rec.pose;
-        rec.pose = prev.then(t);
-        prev
+    /// The pose each of `instances` takes when `t` is composed into it
+    /// (`pose' = pose.then(t)`), changing nothing: the caller writes them
+    /// after everything that can refuse has run.
+    ///
+    /// # Errors
+    /// [`DocumentError::Transform`] ([`TransformError::Singular`]) when a
+    /// composed pose is not finite ([`finite_pose`]).
+    fn composed_poses(
+        &self,
+        instances: &[InstanceId],
+        t: &Transform,
+    ) -> Result<Vec<(InstanceId, Transform)>, DocumentError> {
+        instances
+            .iter()
+            .map(|&i| Ok((i, finite_pose(self.instances[i].pose.then(t))?)))
+            .collect()
     }
 
     /// Re-express `component` in the frame `(origin, x, y)` given in its
@@ -26017,16 +26022,16 @@ impl Document {
             .iter()
             .map(|&i| {
                 let prior = self.instances[i].pose;
-                (i, prior, prior.then(&f_inv))
+                Ok((i, prior, finite_pose(prior.then(&f_inv))?))
             })
-            .collect();
+            .collect::<Result<_, DocumentError>>()?;
         let placing_poses: Vec<(InstanceId, Transform, Transform)> = placing
             .iter()
             .map(|&i| {
                 let prior = self.instances[i].pose;
-                (i, prior, f.then(&prior))
+                Ok((i, prior, finite_pose(f.then(&prior))?))
             })
-            .collect();
+            .collect::<Result<_, DocumentError>>()?;
 
         // Commit.
         for ((o, _), next) in objects.iter().zip(new_objects) {
@@ -27354,6 +27359,12 @@ impl Document {
         // silently. Moot when there is nothing to bake.
         if !def_owned_sketches.is_empty() && pose.similarity_scale().is_none() {
             return Err(DocumentError::CannotExplodeNonUniformScale);
+        }
+
+        // A nested placement surfaces at its pose composed with this one:
+        // refused before any copy is made when that is not finite.
+        for &m in &member_nodes {
+            self.composed_poses(&self.leaf_instances_under(m), &pose)?;
         }
 
         // Clone each member and bake the pose into the copy as an independent
@@ -32091,9 +32102,9 @@ impl Document {
             }
             NodeId::Instance(id) => {
                 let src = &self.instances[id];
-                // Compose like `transform_instance`: an invertible `placement`
-                // into an invertible pose stays invertible, so no extra check.
-                let pose = src.pose.then(placement);
+                // Composed like `transform_instance`, and refused like it
+                // when the result is not finite.
+                let pose = finite_pose(src.pose.then(placement))?;
                 let def = src.def;
                 let name = src.name.clone();
                 let tags = src.tags.clone();
@@ -40550,6 +40561,17 @@ fn library_copy_leaf(
             NodeId::Instance(new_iid)
         }
         NodeId::Group(_) => unreachable!("groups are copied by library_copy_node"),
+    }
+}
+
+/// `pose`, or [`TransformError::Singular`] when an entry of it is not finite:
+/// two finite transforms can compose past the largest float, and a file
+/// holding such a pose saves it as `null` and never opens again.
+fn finite_pose(pose: Transform) -> Result<Transform, DocumentError> {
+    if pose.to_affine().iter().all(|v| v.is_finite()) {
+        Ok(pose)
+    } else {
+        Err(DocumentError::Transform(TransformError::Singular))
     }
 }
 

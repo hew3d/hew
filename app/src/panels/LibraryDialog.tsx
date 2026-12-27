@@ -47,6 +47,7 @@ import type { LibraryCategory, LibraryFileEntry, LibraryItem, LibraryItemSummary
 import type { MarkedState } from '../library/libraryUpdates'
 import { measureGridColumns } from './library/gridMeasure'
 import { GridViewGlyph, ListViewGlyph, CloseGlyph, SearchGlyph } from './library/icons'
+import { LibrarySettingUnreadable, useLibrarySettingUnreadable } from './library/LibrarySettingUnreadable'
 import { LibraryDetailPane } from './library/LibraryDetailPane'
 import {
   LibraryListHead,
@@ -65,10 +66,12 @@ import type { SourcesBinding } from '../library/sourcesDeps'
 import type { LocalState } from '../library/sources'
 import { useSourceActions, type Outcome } from '../library/useSourceActions'
 import { useSources } from '../library/useSources'
+import { sourceErrorMessage } from '../library/sourceMessages'
 import { AddSourceDialog } from './library/AddSourceDialog'
 import { CatalogView } from './library/CatalogView'
 import { SourceBrowser } from './library/SourceBrowser'
 import { SourceConfirm } from './library/SourceConfirm'
+import { LibraryNotCopied } from './library/LibraryNotCopied'
 import { SourcesBlock } from './library/SourcesBlock'
 import { SOURCES_CSS } from './library/sourcesCss'
 import { SourceUpdateBar } from './SourceUpdateBar'
@@ -384,6 +387,7 @@ export function LibraryDialog({
   // The listing itself failed (storage rejected, not just empty) — shown in
   // the grid instead of a false "save something to get started".
   const [loadError, setLoadError] = useState<string | null>(null)
+  const settingUnreadable = useLibrarySettingUnreadable()
   const [reloadToken, setReloadToken] = useState(0)
   const [folderPath, setFolderPath] = useState<string | null>(null)
 
@@ -907,6 +911,13 @@ export function LibraryDialog({
   const sourcesOff = sources !== undefined && !sources.available()
   const srcState = useSources(sources, open, reloadToken)
   const snapshot = srcState.snapshot
+  // No source can be added while the Library setting is unreadable or to a
+  // damaged list: said, and disabled, up front.
+  const sourcesBlocked = settingUnreadable
+    ? t`Hew could not read the Library setting`
+    : snapshot.damaged === true
+      ? sourceErrorMessage('sources_damaged', { host: null, web: false, offline: false })
+      : null
   const sourceActions = useSourceActions({
     binding: sources,
     snapshot,
@@ -1764,6 +1775,8 @@ export function LibraryDialog({
                   )}
                 </div>
 
+                <LibraryNotCopied />
+
                 {sources !== undefined && (
                   <SourcesBlock
                     off={sourcesOff}
@@ -1773,6 +1786,14 @@ export function LibraryDialog({
                     onOpenCatalog={showCatalog}
                     onOpenSource={(source) => setSourceView({ kind: 'source', source })}
                     onAddSource={() => setShowAddSource(true)}
+                    damaged={snapshot.damaged}
+                    blocked={sourcesBlocked}
+                    onStartNewList={() => {
+                      void sources.sources
+                        .startNewSourcesList()
+                        .then(() => srcState.refresh())
+                        .catch((err) => setActionError(describeError(err)))
+                    }}
                   />
                 )}
               </>
@@ -1822,6 +1843,7 @@ export function LibraryDialog({
                   onLoaded={() => void srcState.refresh()}
                   onPreview={(entry) => setSourceView({ kind: 'preview', entry })}
                   addError={catalogAddError}
+                  blocked={sourcesBlocked}
                   onAdd={(entry) => {
                     setCatalogAddError(null)
                     void sourceActions.addListedSource(entry).then((out) => {
@@ -1835,6 +1857,7 @@ export function LibraryDialog({
               <SourceBrowser
                 binding={sources}
                 target={browseTarget}
+                blocked={sourcesBlocked}
                 snapshot={snapshot}
                 actions={sourceActions}
                 libraryVersion={reloadToken}
@@ -1936,6 +1959,8 @@ export function LibraryDialog({
                       </div>
                     )}
                   </div>
+                ) : settingUnreadable ? (
+                  <div className="hwlib__empty"><LibrarySettingUnreadable /></div>
                 ) : loadError !== null ? (
                   <div className="hwlib__empty"><Trans>Couldn&rsquo;t read the library: {loadError}</Trans></div>
                 ) : displayItems.length === 0 ? (
@@ -2125,6 +2150,7 @@ export function LibraryDialog({
         {sources !== undefined && showAddSource && (
           <AddSourceDialog
             binding={sources}
+            blocked={sourcesBlocked}
             catalogEnabled={sources.sources.catalogEnabled()}
             onChanged={() => void srcState.refresh()}
             onClose={() => setShowAddSource(false)}

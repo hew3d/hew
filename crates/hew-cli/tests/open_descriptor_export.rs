@@ -208,3 +208,129 @@ fn a_script_export_to_redirected_stdout_is_exact() {
     assert!(status.success());
     assert_eq!(std::fs::read(&out).unwrap(), expected);
 }
+
+/// The export path named directly, with stdout redirected to that file and
+/// the file under another name too, so it is written in place.
+#[test]
+fn an_export_over_a_hard_linked_redirect_is_exact() {
+    let sb = Sandbox::new("fd-hard");
+    let hew = box_hew(&sb);
+    let expected = plain_export(&sb, &hew);
+    let out = sb.root.join("out.stl");
+    let file = File::create(&out).unwrap();
+    std::fs::hard_link(&out, sb.root.join("other.stl")).unwrap();
+    let got = export_to(&sb, &hew, out.to_str().unwrap())
+        .stdout(file)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(got.status.success(), "{}", describe(&got));
+    assert_eq!(std::fs::read(&out).unwrap(), expected);
+    assert!(String::from_utf8_lossy(&got.stderr).contains("\"result\""));
+}
+
+#[test]
+fn a_later_failure_stays_out_of_an_export_holding_stdout_and_stderr() {
+    let sb = Sandbox::new("fd-warn");
+    let hew = box_hew(&sb);
+    let expected = plain_export(&sb, &hew);
+    let script = sb.root.join("s.jsonl");
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"hew.meta.hello","params":{"protocol":1}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"hew.doc.open","params":{"path":hew.to_str().unwrap()}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"hew.doc.export","params":{"format":"stl","path":"/dev/stdout"}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"hew.no.such","params":{}}),
+    ];
+    std::fs::write(&script, frames.map(|f| f.to_string()).join("\n")).unwrap();
+    let out = sb.root.join("out.stl");
+    let file = File::create(&out).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    cmd.args(["run", script.to_str().unwrap()]);
+    sb.isolate(&mut cmd);
+    let status = cmd
+        .stdin(Stdio::null())
+        .stdout(file.try_clone().unwrap())
+        .stderr(file)
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    assert_eq!(std::fs::read(&out).unwrap(), expected);
+}
+
+#[test]
+fn mcp_frames_after_an_export_to_redirected_stdout_stay_out_of_it() {
+    let sb = Sandbox::new("fd-mcp");
+    let hew = box_hew(&sb);
+    let expected = plain_export(&sb, &hew);
+    let call = |id: u32, method: &str, params: serde_json::Value| {
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+            "name":"hew_transact",
+            "arguments":{"commands":[{"method":method,"params":params}]}}})
+        .to_string()
+    };
+    let input = [
+        call(1, "hew.doc.open", json!({ "path": hew.to_str().unwrap() })),
+        call(
+            2,
+            "hew.doc.export",
+            json!({ "format": "stl", "path": "/dev/stdout" }),
+        ),
+        json!({"jsonrpc":"2.0","id":3,"method":"ping"}).to_string(),
+    ]
+    .join("\n")
+        + "\n";
+    let out = sb.root.join("out.stl");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    cmd.arg("mcp");
+    sb.isolate(&mut cmd);
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(File::create(&out).unwrap())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let got = child.wait_with_output().unwrap();
+    assert!(got.status.success(), "{}", describe(&got));
+    assert_eq!(std::fs::read(&out).unwrap(), expected);
+    assert!(
+        String::from_utf8_lossy(&got.stderr).contains("\"id\":3"),
+        "later frames are on stderr: {}",
+        describe(&got)
+    );
+}
+
+/// A second export to `/dev/stdout` still means the redirect, and replaces
+/// the first one there.
+#[test]
+fn a_second_export_to_redirected_stdout_is_exact_too() {
+    let sb = Sandbox::new("fd-twice");
+    let hew = box_hew(&sb);
+    let expected = plain_export(&sb, &hew);
+    let script = sb.root.join("s.jsonl");
+    let export = json!({"jsonrpc":"2.0","id":3,"method":"hew.doc.export","params":{"format":"stl","path":"/dev/stdout"}});
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"hew.meta.hello","params":{"protocol":1}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"hew.doc.open","params":{"path":hew.to_str().unwrap()}}),
+        export.clone(),
+        export,
+    ];
+    std::fs::write(&script, frames.map(|f| f.to_string()).join("\n")).unwrap();
+    let out = sb.root.join("out.stl");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    cmd.args(["run", script.to_str().unwrap()]);
+    sb.isolate(&mut cmd);
+    let got = cmd
+        .stdin(Stdio::null())
+        .stdout(File::create(&out).unwrap())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(got.status.success(), "{}", describe(&got));
+    assert_eq!(std::fs::read(&out).unwrap(), expected);
+}

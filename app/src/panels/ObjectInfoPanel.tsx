@@ -52,6 +52,8 @@ import { Trans, useLingui } from '@lingui/react/macro'
 import { useBusyReason } from './busyReason'
 import { isDocumentHeld, pulseBusy } from '../api/busyState'
 import type { Scene as WasmScene } from '../wasm/loader'
+import { tagPathKey } from './tagModel'
+import { nodeTagPaths, typedTagPath } from './tagPaths'
 import { entityLabel, resolveLabel, sharedLinkedLabel, linkedSetKind, makeLabelFor, nodeKindToNumber, nodeKey, nodeRefFromJs, buildTreeIndexMap, isDraftKind, type NodeRef } from './treeModel'
 import { pathAbove } from './selectionPath'
 import {
@@ -516,11 +518,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       ? (sharedLinkedLabel(scene, defId ?? undefined) ?? entityLabel(linkedKind ?? 'object', idx))
       : resolveLabel(undefined, defName, kind, idx)
 
-    // Tags: array of "Seg1/Seg2" strings from the kernel, split to string[][]
-    const rawTags = scene.node_tags(kindNum, id)
-    const tags: string[][] = rawTags.map((t) =>
-      t.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
-    )
+    const tags = nodeTagPaths(scene, kindNum, id)
 
     // Solid / verdict only for objects: a non-solid object reads its Model
     // Health verdict (the kernel diagnosis, also for a definition member).
@@ -959,10 +957,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       kinds.push(kindNum)
       ids.push(node.id)
       const own = new Map<string, string[]>()
-      for (const raw of scene.node_tags(kindNum, node.id)) {
-        const path = raw.split('/').map((seg) => seg.trim()).filter((seg) => seg.length > 0)
-        if (path.length > 0) own.set(path.join('/'), path)
-      }
+      for (const path of nodeTagPaths(scene, kindNum, node.id)) own.set(tagPathKey(path), path)
       if (common === null) {
         common = own
       } else {
@@ -1040,7 +1035,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
 
   const handleAddTag = useCallback(() => {
     if (busy) return
-    const segments = tagInput.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
+    const segments = typedTagPath(scene, tagInput)
     if (segments.length === 0) return
     if (nodeInfo !== null && nodeInfo.kindNum !== null) {
       try {
@@ -1249,7 +1244,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                   const tagPath = path.join(' / ')
                   return (
                     <TagChip
-                      key={path.join('/')}
+                      key={tagPathKey(path)}
                       path={path}
                       onRemove={busy ? undefined : () => handleRemoveTagFromAll(path)}
                       onSelect={onSelectTag}
@@ -1682,7 +1677,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             {nodeInfo.tags.map((path) => (
               <TagChip
-                key={path.join('/')}
+                key={tagPathKey(path)}
                 path={path}
                 onRemove={frozenSingle || busy ? undefined : () => handleRemoveTag(path)}
                 onSelect={onSelectTag}

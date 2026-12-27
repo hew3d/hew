@@ -107,6 +107,7 @@ import { TextPlaceTool, type TextPlacement } from '../tools/TextPlaceTool'
 import { LibraryPlaceTool, type LibraryPlacement } from '../tools/LibraryPlaceTool'
 import { pastedDrawingRefs } from '../clipboard/drawingClipboard'
 import { PlaceImageTool, type ImagePlacement } from '../tools/PlaceImageTool'
+import { readImageInfo } from '../tools/imageInfo'
 import { CAMERA_HANDOFF_TOOL_NAMES } from '../panels/cameraHandoffTools'
 import { PositionCameraTool } from '../tools/PositionCameraTool'
 import { LookAroundTool, LOOK_AROUND_RAD_PER_PIXEL } from '../tools/LookAroundTool'
@@ -8968,6 +8969,21 @@ export default function Viewport({
         at?: { clientX: number; clientY: number },
         onDone?: (placed: boolean) => void,
       ): void {
+        // A picture with nothing in it to show is refused now, in the words
+        // the placement would use, rather than after the two clicks. A header
+        // that cannot be read is the caller's to refuse (`imageInfo.ts`); this
+        // asks what is behind a readable one.
+        if (readImageInfo(placement.bytes).ok) {
+          try {
+            wasmScene.check_image(placement.bytes)
+          } catch (err: unknown) {
+            const code = parseKernelErrorCode(err)
+            const rawMsg = err instanceof Error ? err.message : String(err)
+            handleToast(kernelErrorMessage(code ?? 'Unknown', rawMsg), code ?? undefined)
+            onDone?.(false)
+            return
+          }
+        }
         leaveCameraToolForPlacement()
         // The ghost's picture: decoded by the browser (EXIF orientation
         // applied, as `imageInfo.ts` and the kernel measure it), sRGB like

@@ -1,7 +1,7 @@
 //! Place Image for Hew: a PNG or JPEG placed in the model as a picture.
 //!
-//! I/O-free and WASM-bound (DEVELOPMENT.md rule 1 — depends on `kernel`
-//! only, never the reverse). A placed picture is built exactly the way a
+//! I/O-free and WASM-bound (DEVELOPMENT.md rule 1 — depends on `kernel`,
+//! never the reverse). A placed picture is built exactly the way a
 //! `.skp` file's image arrives (`crates/skp-import`'s `image_def` and
 //! `image_children`): a component definition named after the file holding
 //! one rectangular face painted with the picture, and one instance of it.
@@ -12,9 +12,10 @@
 //! placement frame (a rigid frame: a picture can be opened and edited like
 //! any component).
 //!
-//! The only thing read from the bytes is the picture's size in pixels (the
-//! PNG `IHDR` chunk, or a JPEG frame header and its EXIF orientation), which
-//! sets the face's height from its width.
+//! The picture's size in pixels (the PNG `IHDR` chunk, or a JPEG frame header
+//! and its EXIF orientation) sets the face's height from its width. The rest
+//! of the bytes are only checked to hold a picture at all
+//! ([`check_contents`]), so a damaged file is not placed as a blank face.
 //!
 //! ```text
 //! bytes + frame + width ──read_info──> pixel size ──import──> kernel::ImportScene
@@ -52,8 +53,8 @@ pub const DEFAULT_NAME: &str = "Image";
 /// into a `"CODE: message"` error (see [`ImageError::code`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImageError {
-    /// The bytes are not a PNG or JPEG Hew can read the size of (or are
-    /// not the format they were said to be).
+    /// The bytes are not a PNG or JPEG Hew can read the size of, are not the
+    /// format they were said to be, or hold no picture that can be shown.
     Unreadable(String),
     /// The picture has more than [`MAX_PIXELS`] pixels.
     TooLarge {
@@ -166,6 +167,87 @@ pub fn read_info(bytes: &[u8]) -> Result<ImageInfo, ImageError> {
         });
     }
     Ok(info)
+}
+
+/// Whether the bytes behind a readable header hold a picture that can be
+/// shown. Only a picture nothing of which decodes fails. One cut short or
+/// damaged part way is accepted here, since renderers differ in how much of
+/// it they draw; the app asks its own renderer as well. The app asks this
+/// before it arms the placement, [`import`] again when the picture is placed.
+///
+/// # Errors
+/// [`read_info`]'s, and [`ImageError::Unreadable`] when no part of the
+/// picture can be shown.
+pub fn check_contents(bytes: &[u8]) -> Result<ImageInfo, ImageError> {
+    let info = read_info(bytes)?;
+    let (shows, why) = match info.format {
+        ImageFormat::Png => (png_shows(bytes), "a PNG with damaged contents"),
+        ImageFormat::Jpeg => (jpeg_shows(bytes), "a JPEG with damaged contents"),
+    };
+    if shows {
+        Ok(info)
+    } else {
+        Err(ImageError::Unreadable(why.into()))
+    }
+}
+
+/// Whether a PNG's chunks up to the picture data are whole (checksums
+/// included) and its first row decodes. The data's own checksums are not
+/// asked for: browsers show a picture whose rows decode without them. A
+/// picture past the decoder's memory limit is not judged.
+fn png_shows(b: &[u8]) -> bool {
+    use png::DecodingError::{Format, IoError};
+    let sound = |e: &png::DecodingError| !matches!(e, Format(_) | IoError(_));
+    let strict = png::Decoder::new(std::io::Cursor::new(b));
+    if let Err(e) = strict.read_info() {
+        return sound(&e);
+    }
+    let mut lenient = png::Decoder::new(std::io::Cursor::new(b));
+    lenient.ignore_checksums(true);
+    match lenient.read_info() {
+        Err(e) => sound(&e),
+        Ok(mut reader) => match reader.next_row() {
+            Ok(row) => row.is_some(),
+            Err(e) => sound(&e),
+        },
+    }
+}
+
+/// Whether a JPEG has a quantization table and, after a scan header, at
+/// least a byte of picture data. The data itself is not decoded: decoders
+/// show whatever it holds, damaged or not. Bytes between segments that are
+/// not a marker are skipped, as decoders skip them.
+fn jpeg_shows(b: &[u8]) -> bool {
+    let mut i = 2;
+    let mut tables = false;
+    loop {
+        let (Some(&at), Some(&marker)) = (b.get(i), b.get(i + 1)) else {
+            return false;
+        };
+        if at != 0xff || matches!(marker, 0x00 | 0xff) {
+            i += 1;
+            continue;
+        }
+        i += 2;
+        match marker {
+            0x01 | 0xd0..=0xd8 => continue,
+            0xd9 => return false,
+            _ => {}
+        }
+        let Some(len) = be16(b, i).map(usize::from).filter(|n| *n >= 2) else {
+            return false;
+        };
+        i += len;
+        match marker {
+            // Lossless frames have no quantization tables.
+            0xdb | 0xc3 | 0xc7 | 0xcb | 0xcf => tables = true,
+            0xda => {
+                let data = b.get(i..).unwrap_or_default();
+                return tables && !data.is_empty() && !data.starts_with(&[0xff, 0xd9]);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn be16(b: &[u8], at: usize) -> Option<u16> {
@@ -481,7 +563,7 @@ pub fn check(scene: &ImportScene) -> Result<(), ImageError> {
 /// material) named `name` (see [`picture_name`]).
 ///
 /// # Errors
-/// [`read_info`]'s refusals; [`ImageError::Unreadable`] when `format` is
+/// [`check_contents`]'s refusals; [`ImageError::Unreadable`] when `format` is
 /// given and the bytes are in the other one; [`ImageError::BadPlacement`]
 /// for a placement [`Placement::pose`] refuses or a width that is not a
 /// positive finite length; [`ImageError::TooSmall`] when either side of
@@ -522,6 +604,7 @@ pub fn import(
         return Err(ImageError::TooSmall { width, height });
     }
     let pose = placement.pose()?;
+    check_contents(bytes)?;
     let name = name.trim();
     let name = if name.is_empty() { DEFAULT_NAME } else { name };
 

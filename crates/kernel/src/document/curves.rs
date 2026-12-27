@@ -830,11 +830,7 @@ impl Document {
         // (a blend touching one of its corners, or in the room the push
         // sweeps): pushing the blended solid there would cut them. A drawn
         // sub-face extrudes in place and is left to the plain push.
-        let beside = obj.face_borders_blend(face);
-        if !facet
-            && !beside
-            && (obj.is_flat_sub_face(face) || !obj.push_meets_blend(face, distance))
-        {
+        if !obj.push_involves_blend(face, distance) {
             return Ok((BlendPush::NoBlend, none()));
         }
         // 3. A distance that is a real move, on the plain push's own line.

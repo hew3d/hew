@@ -38,6 +38,9 @@ interface LibraryListEntry {
  * cached thumbnail exists for the key — see its doc comment in main.rs. */
 const THUMB_NOT_FOUND = 'not_found'
 
+/** What `library_get_dir` rejects with when `library.json` cannot be read. */
+const SETTING_UNREADABLE = 'library_setting_unreadable'
+
 /** True for both a bare-string IPC rejection and one wrapped in an Error
  * (the shape actually observed depends on the Tauri version; check both so
  * a future bump can't silently turn "no thumbnail" into a thrown error). */
@@ -87,8 +90,12 @@ export function makeTauriLibraryStore(): LibraryStore {
 
     async folderInfo() {
       const { invoke } = await import('@tauri-apps/api/core')
-      const path = await invoke<string>('library_get_dir')
-      return { path }
+      try {
+        return { path: await invoke<string>('library_get_dir') }
+      } catch (err) {
+        if (!String(err).includes(SETTING_UNREADABLE)) throw err
+        return { path: null, unreadable: true }
+      }
     },
 
     async chooseFolder() {
@@ -176,6 +183,11 @@ export function makeTauriLibraryStore(): LibraryStore {
     async writeSources(source: string, entry: Record<string, unknown> | null): Promise<void> {
       const { invoke } = await import('@tauri-apps/api/core')
       await invoke('library_sources_write', { source, entry })
+    },
+
+    async setAsideSources(): Promise<void> {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('library_sources_set_aside')
     },
 
     async readSourceCache(key: string): Promise<Uint8Array | null> {

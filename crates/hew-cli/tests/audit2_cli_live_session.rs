@@ -115,7 +115,6 @@ fn a_document_label_matching_a_local_folder_still_resolves() {
 /// Finding B-14: after the app gives up on one request and closes the
 /// connection, the MCP server still serves later calls.
 #[test]
-#[ignore = "finding B-14: held, a reconnect can act on the wrong document"]
 fn mcp_keeps_working_after_the_app_times_one_request_out() {
     let sb = Sandbox::new("closed");
     let mut timed_out = false;
@@ -137,6 +136,207 @@ fn mcp_keeps_working_after_the_app_times_one_request_out() {
         second["error"].is_null() || third["error"].is_null(),
         "every later call fails:\n{second}\n{third}"
     );
+}
+
+/// What [`lost_session`] observed.
+struct Lost {
+    /// Every frame the app received, the hello of each connection included.
+    seen: Vec<Value>,
+    /// The replies to the calls made after the timed-out one.
+    replies: Vec<Value>,
+}
+
+/// An MCP session whose second `hew.query.scene` times out in the app, which
+/// closes the connection, then makes `calls`. Every attach after the first
+/// is refused when `refuse_attach` is set.
+fn lost_session(tag: &str, refuse_attach: bool, calls: &[(&str, Value)]) -> Lost {
+    let sb = Sandbox::new(tag);
+    let mut attaches = 0;
+    let mut timed_out = false;
+    let app = fake_app(
+        &sb,
+        kernel::Document::new(),
+        move |frame| match frame["method"].as_str().unwrap_or("") {
+            "hew.doc.attach" => {
+                attaches += 1;
+                (refuse_attach && attaches > 1).then(|| {
+                    Action::Reply(json!({ "error": { "code": -32000, "message": "refused",
+                        "data": { "refusal": "window_not_ready", "explanation": "busy",
+                            "failed_index": 0, "failed_method": "hew.doc.attach" } } }))
+                })
+            }
+            "hew.query.scene" if !timed_out => {
+                timed_out = true;
+                Some(Action::ReplyThenClose(json!({ "error": { "code": -32003,
+                    "message": "timed out; the operation may still have been applied" } })))
+            }
+            "hew.doc.close" | "hew.doc.save" | "hew.doc.revert" | "hew.doc.transact" => {
+                Some(Action::Reply(json!({ "result": {} })))
+            }
+            _ => None,
+        },
+    );
+    let mut mcp = Mcp::start(&sb);
+    mcp.call("hew_query", json!({ "method": "hew.query.scene" }));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let replies = calls
+        .iter()
+        .map(|(tool, args)| mcp.call(tool, args.clone()))
+        .collect();
+    let seen = app.seen.lock().unwrap().clone();
+    Lost { seen, replies }
+}
+
+fn transact(method: &str, params: Value) -> (&'static str, Value) {
+    (
+        "hew_transact",
+        json!({ "commands": [{ "method": method, "params": params }] }),
+    )
+}
+
+/// The frames from the second connection's hello on.
+fn after_reconnect(seen: &[Value]) -> &[Value] {
+    let at = seen
+        .iter()
+        .rposition(|f| f["method"] == "hew.meta.hello")
+        .unwrap();
+    assert!(at > 0, "no second connection: {seen:#?}");
+    &seen[at..]
+}
+
+/// Finding B-14: the new connection attaches the document the lost one was
+/// attached to, and the timed-out request is not sent again.
+#[test]
+fn a_reconnect_attaches_the_same_document_and_resends_nothing() {
+    let lost = lost_session("same", false, &[transact("hew.doc.close", json!({}))]);
+    let after = after_reconnect(&lost.seen);
+    let attach = after
+        .iter()
+        .find(|f| f["method"] == "hew.doc.attach")
+        .expect("re-attach");
+    assert_eq!(attach["params"]["document"], "doc_1", "{attach}");
+    assert!(
+        !after.iter().any(|f| f["method"] == "hew.query.scene"),
+        "the failed request was resent: {after:#?}"
+    );
+}
+
+/// Finding B-14: when the re-attach fails, the new connection is bound to
+/// whatever window is in front, so close, save and revert name the
+/// remembered document.
+#[test]
+fn close_save_and_revert_name_the_remembered_document_when_the_reattach_fails() {
+    let calls = [
+        transact("hew.doc.close", json!({ "discard": true })),
+        transact(
+            "hew.doc.close",
+            json!({ "document": null, "discard": true }),
+        ),
+        transact("hew.doc.save", json!({})),
+        transact("hew.doc.revert", json!({})),
+        (
+            "hew_transact",
+            json!({ "commands": [{ "method": "hew.doc.close",
+                "params": { "discard": true } }], "label": "x" }),
+        ),
+    ];
+    let lost = lost_session("named", true, &calls);
+    let sent: Vec<&Value> = after_reconnect(&lost.seen)
+        .iter()
+        .filter(|f| f["method"] == "hew.doc.transact")
+        .collect();
+    assert_eq!(sent.len(), calls.len(), "{:#?}", lost.replies);
+    for frame in sent {
+        assert_eq!(frame["document"], "doc_1", "{frame}");
+        assert!(
+            frame["params"]["commands"][0]["params"]
+                .get("document")
+                .is_none(),
+            "a null member would override the name: {frame}"
+        );
+    }
+}
+
+/// Finding B-14: a document the caller names is left as named.
+#[test]
+fn a_named_document_is_not_replaced_by_the_remembered_one() {
+    let lost = lost_session(
+        "explicit",
+        true,
+        &[transact("hew.doc.close", json!({ "document": "doc_7" }))],
+    );
+    let close = after_reconnect(&lost.seen)
+        .iter()
+        .find(|f| f["method"] == "hew.doc.transact")
+        .expect("sent");
+    assert_eq!(
+        close["params"]["commands"][0]["params"]["document"],
+        "doc_7"
+    );
+}
+
+/// Finding B-14: an app restarted since is another app, whose `doc_1` is
+/// not the document this session was attached to.
+#[test]
+fn a_restarted_app_is_not_reconnected_to() {
+    let sb = Sandbox::new("restart");
+    let _app = fake_app(&sb, kernel::Document::new(), move |frame| {
+        (frame["method"] == "hew.query.scene").then(|| {
+            Action::ReplyThenClose(json!({ "error": { "code": -32003, "message": "timed out" } }))
+        })
+    });
+    let mut mcp = Mcp::start(&sb);
+    mcp.call("hew_query", json!({ "method": "hew.query.scene" }));
+    // The same socket, published with another launch's token.
+    let entry = std::fs::read_dir(sb.runtime.join("hew"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut instance: Value = serde_json::from_slice(&std::fs::read(&entry).unwrap()).unwrap();
+    instance["token"] = json!("another-launch");
+    std::fs::write(&entry, instance.to_string()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+
+    let close = mcp.call("hew_transact", transact("hew.doc.close", json!({})).1);
+    assert!(
+        close.to_string().contains("live transport error"),
+        "{close}"
+    );
+    let seen = _app.seen.lock().unwrap().clone();
+    assert!(
+        !seen.iter().any(|f| f["method"] == "hew.doc.transact"),
+        "{seen:#?}"
+    );
+}
+
+/// Finding B-14: after an open whose outcome is unknown, which document the
+/// session meant to be attached to is unknown too; nothing is re-attached.
+#[test]
+fn a_timed_out_open_is_not_followed_by_a_reattach() {
+    let sb = Sandbox::new("open");
+    let app = fake_app(&sb, kernel::Document::new(), move |frame| {
+        (frame["method"] == "hew.doc.transact").then(|| {
+            Action::ReplyThenClose(json!({ "error": { "code": -32003, "message": "timed out" } }))
+        })
+    });
+    let mut mcp = Mcp::start(&sb);
+    mcp.call(
+        "hew_transact",
+        transact("hew.doc.open", json!({ "path": "/m/b.hew" })).1,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    mcp.call(
+        "hew_transact",
+        transact("hew.doc.close", json!({ "discard": true })).1,
+    );
+    let seen = app.seen.lock().unwrap().clone();
+    let closes = seen
+        .iter()
+        .filter(|f| f["params"]["commands"][0]["method"] == "hew.doc.close")
+        .count();
+    assert_eq!(closes, 0, "{seen:#?}");
 }
 
 /// Finding B-05: a reply that arrives after the client stopped waiting is
@@ -168,3 +368,100 @@ fn mcp_never_answers_a_call_with_an_earlier_calls_late_reply() {
         "the second call was given the first call's result: {second}"
     );
 }
+
+/// An MCP session whose first open of `/m/slow.hew` times out in the app,
+/// which closes the connection. The app then serves its own document as
+/// usual, and answers host commands itself.
+fn after_a_timed_out_open(tag: &str) -> (Sandbox, FakeApp, Mcp) {
+    let sb = Sandbox::new(tag);
+    let app = fake_app(&sb, kernel::Document::new(), move |frame| {
+        let command = &frame["params"]["commands"][0];
+        match command["method"].as_str().unwrap_or("") {
+            "hew.doc.open" if command["params"]["path"] == "/m/slow.hew" => {
+                Some(Action::ReplyThenClose(
+                    json!({ "error": { "code": -32003, "message": "timed out" } }),
+                ))
+            }
+            "hew.doc.attach" | "hew.doc.open" => Some(Action::Reply(json!({ "result": {
+                "results": [{ "document": { "id": "doc_2" } }], "label": null } }))),
+            "hew.doc.close" | "hew.doc.save" | "hew.doc.revert" => {
+                Some(Action::Reply(json!({ "result": {} })))
+            }
+            _ => None,
+        }
+    });
+    let mut mcp = Mcp::start(&sb);
+    let (tool, args) = transact("hew.doc.open", json!({ "path": "/m/slow.hew" }));
+    mcp.call(tool, args);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    (sb, app, mcp)
+}
+
+fn worked(reply: &Value) -> bool {
+    reply["error"].is_null() && reply["result"]["isError"] != true
+}
+
+/// After an open whose outcome is unknown, naming a document or opening one
+/// puts the session to work again, on the same app, without a restart.
+#[test]
+fn an_explicit_attach_or_open_recovers_a_session_after_a_timed_out_open() {
+    for (tag, method, params) in [
+        ("reattach", "hew.doc.attach", json!({ "document": "doc_2" })),
+        ("reopen", "hew.doc.open", json!({ "path": "/m/b.hew" })),
+    ] {
+        let (_sb, app, mut mcp) = after_a_timed_out_open(tag);
+        let (tool, args) = transact(method, params);
+        let reply = mcp.call(tool, args);
+        assert!(worked(&reply), "{method}: {reply}");
+        let (tool, args) = transact("hew.doc.save", json!({}));
+        let reply = mcp.call(tool, args);
+        assert!(worked(&reply), "{method}: {reply}");
+
+        let seen = app.seen.lock().unwrap().clone();
+        let after = after_reconnect(&seen);
+        let sent = |wanted: &str| {
+            after
+                .iter()
+                .filter(|f| f["params"]["commands"][0]["method"] == wanted)
+                .count()
+        };
+        assert_eq!(sent(method), 1, "{after:#?}");
+        assert_eq!(sent("hew.doc.save"), 1, "{after:#?}");
+        assert!(
+            !after.iter().any(|f| f["method"] == "hew.doc.attach"),
+            "a document was attached that nobody named: {after:#?}"
+        );
+    }
+}
+
+/// Until then the new connection stands on whatever window is in front, so a
+/// close, save, revert or attach that names no document is answered here.
+#[test]
+fn an_unnamed_close_save_or_revert_is_not_sent_after_a_timed_out_open() {
+    let (_sb, app, mut mcp) = after_a_timed_out_open("unnamed");
+    for params in [json!({}), json!({ "document": null })] {
+        for method in ON_THE_FRONT_WINDOW {
+            let (tool, args) = transact(method, params.clone());
+            let reply = mcp.call(tool, args).to_string();
+            assert!(reply.contains("unknown_document"), "{method}: {reply}");
+        }
+    }
+    let (tool, args) = transact("hew.doc.close", json!({ "document": "doc_7" }));
+    mcp.call(tool, args);
+
+    let seen = app.seen.lock().unwrap().clone();
+    let sent: Vec<&Value> = after_reconnect(&seen)
+        .iter()
+        .map(|f| &f["params"]["commands"][0])
+        .filter(|c| !c.is_null())
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:#?}");
+    assert_eq!(sent[0]["params"]["document"], "doc_7");
+}
+
+const ON_THE_FRONT_WINDOW: [&str; 4] = [
+    "hew.doc.close",
+    "hew.doc.save",
+    "hew.doc.revert",
+    "hew.doc.attach",
+];

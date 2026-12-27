@@ -6,6 +6,20 @@
 use api::print_layout::RectM;
 use api::{Refusal, SnapshotCamera, SnapshotProjection, StandardView};
 use kernel::{Document, Point3, Vec3};
+
+/// The unit direction from `eye` to `target`, or the `nothing_to_render`
+/// refusal when the two coincide: such a camera names no view.
+pub(crate) fn view_direction(eye: Point3, target: Point3) -> Result<Vec3, Refusal> {
+    let d = target - eye;
+    if d.length() < kernel::tol::NORMALIZE_MIN_LENGTH {
+        return Err(Refusal::api(
+            "nothing_to_render",
+            "The camera's eye sits on its target.",
+        ));
+    }
+    Ok(d * (1.0 / d.length()))
+}
+
 /// A resolved print view: unit direction (eye → target), up, and whether
 /// the request was perspective.
 pub struct View {
@@ -49,14 +63,7 @@ pub fn resolve_view(
                        perspective: bool,
                        fov: f64|
      -> Result<View, Refusal> {
-        let d = target - eye;
-        if d.length() < 1e-12 {
-            return Err(Refusal::api(
-                "nothing_to_render",
-                "The camera's eye sits on its target.",
-            ));
-        }
-        let dir = d * (1.0 / d.length());
+        let dir = view_direction(eye, target)?;
         Ok(View {
             dir,
             up,

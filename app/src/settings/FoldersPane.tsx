@@ -20,6 +20,8 @@
  */
 
 import { useEffect, useState, type CSSProperties } from 'react'
+import { LibrarySettingUnreadable, useLibrarySettingUnreadable } from '../panels/library/LibrarySettingUnreadable'
+import { LibraryNotCopied } from '../panels/library/LibraryNotCopied'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { libraryStore } from '../io/libraryStore'
 import { setCheckLibraryUpdates, useCheckLibraryUpdates } from './libraryUpdates'
@@ -73,6 +75,7 @@ export function FoldersPane() {
   const available = store.available()
   const canChoose = store.capabilities().canChooseFolder
   const [path, setPath] = useState<string | null>(null)
+  const settingUnreadable = useLibrarySettingUnreadable()
   const [webMode, setWebMode] = useState<'browser' | 'folder' | null>(null)
   const checkUpdates = useCheckLibraryUpdates()
   const checkSources = useCheckSources()
@@ -140,6 +143,8 @@ export function FoldersPane() {
           </button>
         </div>
       </SettingsRow>
+      {settingUnreadable && <LibrarySettingUnreadable />}
+      <LibraryNotCopied />
 
       <SettingsRow label="" alignTop>
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontFamily: 'var(--font-family-ui, system-ui, sans-serif)' }}>

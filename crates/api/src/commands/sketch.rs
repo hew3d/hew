@@ -215,21 +215,27 @@ fn off_plane_point(plane: Plane, points: &[DrawnPoint]) -> Option<Value> {
 }
 
 /// How far (meters) a drawn point may miss an open end of the same sketch
-/// and still be taken for a rounded copy of it. A heuristic about client
-/// input (a JSON pretty-printer or a `round(v, 6)` leaves ~1e-7 m gaps), not
-/// a kernel tolerance: the kernel merges only within `tol::POINT_MERGE`, and
-/// a chain that stops short of that leaves the profile open with no symptom
-/// but an empty `region_ids`.
+/// and still be taken for a wrong copy of it. A heuristic about client input
+/// (a coordinate rounded too far), not a kernel tolerance: a chain that stops
+/// short of an end leaves the profile open with no symptom but an empty
+/// `region_ids`. A miss no larger than `tol::MAKING` is no miss at all
+/// ([`join_open_ends`]).
 const ENDPOINT_NEAR_MISS_M: f64 = 1e-4;
 
-/// Refuses `endpoint_near_miss` when one of `pts` lies farther than
-/// `tol::POINT_MERGE` but no farther than [`ENDPOINT_NEAR_MISS_M`] from an
-/// open end (a vertex of exactly one edge) the sketch already had. Runs
-/// before any segment is added, so nothing changes on a refusal. Points
-/// created by the same command are not compared against each other.
-fn check_endpoint_near_miss(ctx: &Ctx, sketch: SketchId, pts: &[Point3]) -> Result<(), CmdError> {
+/// The points a draw uses instead of `pts`: each one within `tol::MAKING`
+/// (0.01 mm, a difference that does not exist as far as a person is
+/// concerned) of an open end the sketch already had (a vertex of exactly one
+/// edge) is that end exactly, so the chain closes. Each point is judged
+/// against the open end nearest to it. Points of the same command are not
+/// compared against each other. The count and order are kept; a chain drawn
+/// from the result goes through [`drop_repeats`].
+///
+/// Refuses `endpoint_near_miss` when a point lies farther than that from its
+/// nearest open end but no farther than [`ENDPOINT_NEAR_MISS_M`]. Runs before
+/// any segment is added, so nothing changes on a refusal.
+fn join_open_ends(ctx: &Ctx, sketch: SketchId, pts: &[Point3]) -> Result<Vec<Point3>, CmdError> {
     let Some(s) = ctx.doc.sketch(sketch) else {
-        return Ok(());
+        return Ok(pts.to_vec());
     };
     let mut degree: std::collections::BTreeMap<kernel::SketchVertexId, u32> =
         std::collections::BTreeMap::new();
@@ -237,23 +243,32 @@ fn check_endpoint_near_miss(ctx: &Ctx, sketch: SketchId, pts: &[Point3]) -> Resu
         *degree.entry(e.from).or_insert(0) += 1;
         *degree.entry(e.to).or_insert(0) += 1;
     }
+    let ends: Vec<Point3> = s
+        .vertices()
+        .iter()
+        .filter(|(id, _)| degree.get(id).copied() == Some(1))
+        .map(|(_, v)| v.position)
+        .collect();
     let mut worst: Option<(f64, Point3)> = None;
-    for (id, v) in s.vertices() {
-        if degree.get(&id).copied() != Some(1) {
-            continue;
-        }
-        for p in pts {
-            let gap = (*p - v.position).length();
-            if gap > kernel::tol::POINT_MERGE
-                && gap <= ENDPOINT_NEAR_MISS_M
-                && worst.is_none_or(|(g, _)| gap < g)
-            {
-                worst = Some((gap, v.position));
+    let mut joined = Vec::with_capacity(pts.len());
+    for &p in pts {
+        let nearest = ends
+            .iter()
+            .map(|&end| ((p - end).length(), end))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        joined.push(match nearest {
+            Some((gap, end)) if gap <= kernel::tol::MAKING => end,
+            Some((gap, end)) if gap <= ENDPOINT_NEAR_MISS_M => {
+                if worst.is_none_or(|(g, _)| gap < g) {
+                    worst = Some((gap, end));
+                }
+                p
             }
-        }
+            _ => p,
+        });
     }
     let Some((gap, nearest)) = worst else {
-        return Ok(());
+        return Ok(joined);
     };
     Err(CmdError::Refusal(
         Refusal::api(
@@ -270,6 +285,86 @@ fn check_endpoint_near_miss(ctx: &Ctx, sketch: SketchId, pts: &[Point3]) -> Resu
         })),
     ))
 }
+
+/// The chain through `joined` ([`join_open_ends`] of `pts`) without the
+/// points that repeat the one before them because both joined the same end.
+/// A repeat the caller sent stays, and so does a chain with nothing else in
+/// it: the kernel refuses those as empty segments.
+fn drop_repeats(pts: &[Point3], joined: &[Point3]) -> Vec<Point3> {
+    let mut out: Vec<Point3> = Vec::with_capacity(joined.len());
+    for (i, &p) in joined.iter().enumerate() {
+        let repeats = i > 0 && joined[i - 1] == p && pts[i - 1] != pts[i];
+        if !repeats {
+            out.push(p);
+        }
+    }
+    if out.len() < 2 { joined.to_vec() } else { out }
+}
+
+/// The arc through `pts` (on the circle `geom`) carried onto the ends its
+/// first and last points joined, and its circle. Moving those two points
+/// alone would take them off the circle, and the facets at the ends would
+/// stop being part of the round wall, so the whole arc moves with them: by
+/// the one turn, scale and shift in the plane that takes its two ends to
+/// their places. An interior point that joined an end sits on that end.
+///
+/// An arc whose ends nearly meet would have to move far to do that. When a
+/// point or the center would move more than [`ARC_FIT_REACH`], the circle
+/// stays as given and only the points that joined move.
+fn fit_arc(
+    plane: &Plane,
+    pts: &[Point3],
+    joined: &[Point3],
+    geom: CurveGeom,
+) -> (Vec<Point3>, CurveGeom) {
+    let last = pts.len() - 1;
+    let (from, to) = ((pts[0], pts[last]), (joined[0], joined[last]));
+    if from == to {
+        return (joined.to_vec(), geom);
+    }
+    let (u, v) = plane_basis(plane);
+    let flat = |d: Vec3| (d.dot(u), d.dot(v));
+    let (a, b) = (flat(from.1 - from.0), flat(to.1 - to.0));
+    let len2 = a.0 * a.0 + a.1 * a.1;
+    // The turn and scale taking chord `a` to chord `b`, as a complex ratio;
+    // none for a full turn, which only shifts.
+    let (re, im) = if len2.sqrt() <= kernel::tol::POINT_MERGE {
+        (1.0, 0.0)
+    } else {
+        (
+            (b.0 * a.0 + b.1 * a.1) / len2,
+            (b.1 * a.0 - b.0 * a.1) / len2,
+        )
+    };
+    let carry = |p: Point3| {
+        let (x, y) = flat(p - from.0);
+        to.0 + u * (re * x - im * y) + v * (im * x + re * y)
+    };
+    let center = carry(geom.center);
+    let mut out: Vec<Point3> = pts.iter().map(|&p| carry(p)).collect();
+    let moved = out
+        .iter()
+        .zip(pts)
+        .map(|(q, p)| (*q - *p).length())
+        .fold((center - geom.center).length(), f64::max);
+    if moved.is_nan() || moved > ARC_FIT_REACH {
+        return (joined.to_vec(), geom);
+    }
+    for (q, (&p, &j)) in out.iter_mut().zip(pts.iter().zip(joined)) {
+        if p != j {
+            *q = j;
+        }
+    }
+    out[0] = to.0;
+    out[last] = to.1;
+    let radius = geom.radius * (re * re + im * im).sqrt();
+    (out, CurveGeom { center, radius })
+}
+
+/// The farthest [`fit_arc`] moves any point of an arc (meters): a few times
+/// the `tol::MAKING` its ends may miss by, since the middle and the center
+/// of an arc move more than its ends do.
+const ARC_FIT_REACH: f64 = 4.0 * kernel::tol::MAKING;
 
 /// Commits a resolved plane spec (docs/agents/HEW_API.md §7) to a concrete
 /// sketch: mints a fresh one for `NewPlane` (the first gesture folds its
@@ -510,7 +605,7 @@ pub(super) fn draw_line(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError
         return draft::draw_on_face(ctx, face_ref, "Draw line", vec![Run::plain(pts)]);
     }
     let (sketch, _plane) = commit_target(ctx, target)?;
-    check_endpoint_near_miss(ctx, sketch, &pts)?;
+    let pts = drop_repeats(&pts, &join_open_ends(ctx, sketch, &pts)?);
 
     let (reports, closed) = super::run_drawing_gesture(ctx, sketch, |s| {
         let mut reports = Vec::with_capacity(pts.len() - 1);
@@ -822,11 +917,19 @@ pub(super) fn draw_arc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError>
     }
     let (sketch, plane) = commit_target(ctx, target)?;
     let pts = arc_points(&plane, center, p.radius, p.start_angle, sweep, n);
-    let mut checked = pts.clone();
-    if close == ArcClose::Pie {
-        checked.push(center);
-    }
-    check_endpoint_near_miss(ctx, sketch, &checked)?;
+    let joined = join_open_ends(ctx, sketch, &pts)?;
+    // The pie's corner is the center, or the open end it misses by a hair.
+    let corner = match close {
+        ArcClose::Pie => join_open_ends(ctx, sketch, &[center])?[0],
+        _ => center,
+    };
+    let (fitted, geom) = fit_arc(&plane, &pts, &joined, geom);
+    let corner = if corner == center {
+        geom.center
+    } else {
+        corner
+    };
+    let pts = drop_repeats(&pts, &fitted);
 
     let ((curve, reports), closed) = super::run_drawing_gesture(ctx, sketch, |s| {
         let curve = s.begin_curve_with(geom).map_err(sketch_err)?;
@@ -849,8 +952,8 @@ pub(super) fn draw_arc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError>
                 reports.push(s.add_segment(last, first).map_err(sketch_err)?);
             }
             ArcClose::Pie => {
-                reports.push(s.add_segment(last, center).map_err(sketch_err)?);
-                reports.push(s.add_segment(center, first).map_err(sketch_err)?);
+                reports.push(s.add_segment(last, corner).map_err(sketch_err)?);
+                reports.push(s.add_segment(corner, first).map_err(sketch_err)?);
             }
         }
         Ok((curve, reports))

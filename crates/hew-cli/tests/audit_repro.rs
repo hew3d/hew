@@ -13,9 +13,7 @@ fn a_picture_over_128_mib_is_placed_headless() {
     let dir = std::env::temp_dir().join(format!("hew-audit-big-picture-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir creates");
     let path = dir.join("big.png");
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
-    png.extend_from_slice(b"IHDR");
-    png.extend_from_slice(&[0, 0, 0, 200, 0, 0, 0, 100, 8, 6, 0, 0, 0]);
+    let png = softrender::png::encode(&[200; 200 * 100 * 4], 200, 100);
     std::fs::write(&path, &png).expect("writes");
     // Sparse: the tail takes no disk space.
     std::fs::File::options()

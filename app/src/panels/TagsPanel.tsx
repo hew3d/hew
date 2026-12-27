@@ -21,6 +21,7 @@ import { Trans, useLingui } from '@lingui/react/macro'
 import { useBusyReason } from './busyReason'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { buildTagTree, collectTagDescendantNodes, filterTagKeys, tagPathKey, type TagTreeNode } from './tagModel'
+import { knownTagPaths, nodeTagPaths } from './tagPaths'
 import { nodeRefFromJs, nodeKindToNumber, type NodeRef } from './treeModel'
 import { isComposingKey } from '../input/keyboard'
 import { pulseBusy } from '../api/busyState'
@@ -121,7 +122,8 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
   const commitRename = (node: TagTreeNode) => {
     if (onRenameTag === undefined) return
     const next = editingText.trim()
-    if (next.length === 0 || next === node.segment) {
+    // Unchanged as typed: a name with outer spaces is not renamed by a blur.
+    if (next.length === 0 || editingText === node.segment || next === node.segment) {
       cancelRename()
       return
     }
@@ -165,24 +167,13 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
     for (const raw of allNodes) {
       const node = nodeRefFromJs(raw)
       const kindNum = nodeKindToNumber(node.kind)
-      // node_tags returns each tag path joined with "/"; split to recover segments.
-      const rawTags = scene.node_tags(kindNum, node.id)
-      for (const rawTag of rawTags) {
-        const path = rawTag.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
-        if (path.length > 0) {
-          tagged.push({ node, path })
-        }
-      }
+      for (const path of nodeTagPaths(scene, kindNum, node.id)) tagged.push({ node, path })
     }
 
     // Union in every KNOWN tag path from the document's tag registry — this
     // includes tags no node currently carries (e.g. an imported .skp layer
     // list survives in full even for empty layers).
-    const registryPaths = Array.from(scene.tag_meta_paths())
-      .map((raw) => raw.split('/').map((s) => s.trim()).filter((s) => s.length > 0))
-      .filter((path) => path.length > 0)
-
-    return buildTagTree(tagged, registryPaths)
+    return buildTagTree(tagged, knownTagPaths(scene))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene, docRev])
 

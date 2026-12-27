@@ -93,6 +93,7 @@ import { nextSelection, mergeSelection, withNodes, isNodeItem, type SelItem, typ
 import { SelectionPathStrip } from './panels/SelectionPathStrip'
 import { buildSelectionPath, frameClickAction, hoverLine, type HitLeaf } from './panels/selectionPath'
 import { tagPathKey } from './panels/tagModel'
+import { deleteTag, nodeTagPaths, renameTag, setTagHidden } from './panels/tagPaths'
 import { LogPanel } from './log/LogPanel'
 import * as LogStore from './log/LogStore'
 import { importReportLogNotes } from './log/importReportLog'
@@ -224,6 +225,7 @@ import { classifyDroppedFile, firstDroppableIndex, firstDroppablePath } from './
 import { createAfterModalSheets } from './io/whenNoModalSheet'
 import { receiveSiteHandoffFile, siteHandoffRequested, stripSiteHandoffParam, type SiteHandoffFile } from './io/siteHandoff'
 import { browserImageResizer } from './tools/imageResizer'
+import { pictureShows } from './tools/pictureShows'
 import {
   getClipboard,
   hasClipboardContent,
@@ -654,10 +656,13 @@ interface SkpWrite {
 type SkpLosses = Pick<SkpWrite, 'simplified' | 'writer_notes'>
 
 /** The part of a live `save` reply that says what a SketchUp file could not
- *  hold: both lists when either has something in it, neither otherwise. */
+ *  hold: both lists for a SketchUp file, empty when it holds everything, and
+ *  neither for a `.hew`. */
 function lossNotes(out: Partial<SkpLosses> | undefined): Partial<SkpLosses> {
   const { simplified, writer_notes } = out ?? {}
-  return (simplified?.length ?? 0) === 0 && (writer_notes?.length ?? 0) === 0 ? {} : { simplified, writer_notes }
+  return simplified === undefined && writer_notes === undefined
+    ? {}
+    : { simplified: simplified ?? [], writer_notes: writer_notes ?? [] }
 }
 
 /** "Undo Push/Pull" / "Redo Move" — the Edit menu's Lane C labels (docs/
@@ -832,6 +837,8 @@ export default function App() {
   }, [])
   /** Per-object watertight map (bigint key) */
   const [watertightMap, setWatertightMap] = useState<Map<bigint, boolean>>(new Map())
+  /** Place Image reads a picture before it arms; a bump drops that one. */
+  const imagePlacementTokenRef = useRef(0)
   /** Tool driven from toolbar clicks */
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- ToolName identifier
   const [activeTool, setActiveToolState] = useState<ToolName>('Select')
@@ -906,6 +913,8 @@ export default function App() {
       pulseBusy()
       return
     }
+    // A pick, even of the tool already active, drops a picture still being read.
+    imagePlacementTokenRef.current += 1
     setActiveTool(name)
     // An armed placement leaves `activeTool` as it was, so choosing that
     // same tool has to be forced through to end the placement.
@@ -1021,6 +1030,18 @@ export default function App() {
    *  stack, so this is narrower than "any session open"
    *  (`sessionStack.length > 0`, still used for whole-model rescale). */
   const componentFrameOpen = innermostSessionNode?.kind === 'instance'
+  // A picture still being read does not arm once the person has moved on:
+  // another tool, a component opened, or Escape.
+  useEffect(() => {
+    imagePlacementTokenRef.current += 1
+  }, [activeTool, componentFrameOpen])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isComposingKey(e)) imagePlacementTokenRef.current += 1
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
   /** Bumped on any document change so the tree re-queries entity lists. */
   const [docRev, setDocRev] = useState(0)
   /** View-only isolation (ViewportApi.isolate): how many objects are shown, or
@@ -1480,7 +1501,6 @@ export default function App() {
   // post-pick import steps (runImportPick) and must not race each other. A
   // ref (not state) so the guard is synchronous, before the first await.
   const openInFlightRef = useRef(false)
-  const imagePlacementTokenRef = useRef(0)
   // Every write path checks skpOpenStepsRef: saveToRef, saveAsDocument (before
   // its dialog and again after it answers), the live `save` op, the autosave
   // tick, and, for a save frame the Scene would serve itself (the socket's or
@@ -1557,7 +1577,9 @@ export default function App() {
   // a binding whose ref is no longer the current one (New, an import, Save
   // As) is stale and ignored. Mirrored in state for the window title.
   // `dir` is the Library folder the item's file was opened from (desktop).
-  type LibraryEditBinding = { fileName: string; id: string; name: string; ref: FileRef; dir?: string | null }
+  // `elsewhere`: the last save found another Library folder chosen and wrote
+  // the file the item was opened from.
+  type LibraryEditBinding = { fileName: string; id: string; name: string; ref: FileRef; dir?: string | null; elsewhere?: boolean }
   const libraryEditRef = useRef<LibraryEditBinding | null>(null)
   // `bindLibraryItemForPath`, defined below the open paths that call it.
   const bindLibraryItemRef = useRef<(path: string, bytes: Uint8Array, ref: FileRef, announce: boolean) => Promise<void>>(async () => {})
@@ -1565,7 +1587,7 @@ export default function App() {
   const loadSeqRef = useRef(0)
   const [libraryEdit, setLibraryEditState] = useState<LibraryEditBinding | null>(null)
   // Desktop: tell the shell which item this window edits, so a source update skips it.
-  useLibraryEditRegistration(isTauri && libraryEdit !== null ? libraryEdit.fileName : null)
+  useLibraryEditRegistration(isTauri && libraryEdit !== null && libraryEdit.elsewhere !== true ? libraryEdit.fileName : null)
   // Web: releases the Web Lock that keeps a second tab off the same item.
   const libraryEditLockRef = useRef<(() => void) | null>(null)
   // Web: this tab was opened by Library ▸ Edit (`?libraryEdit=`), so it must
@@ -1596,7 +1618,9 @@ export default function App() {
     try {
       const bytes = await libraryStore().read(binding.fileName)
       const summary = await readItemSummary(bytes)
-      return buildLibraryItem({ fileName: binding.fileName, size: bytes.length, mtimeMs: 0 }, summary, '').displayName
+      const item = buildLibraryItem({ fileName: binding.fileName, size: bytes.length, mtimeMs: 0 }, summary, '')
+      // Another Library folder may hold another item under this name.
+      return item.meta.id === binding.id ? item.displayName : binding.name
     } catch {
       return binding.name
     }
@@ -3842,9 +3866,7 @@ export default function App() {
       ...Array.from(scene.instance_ids()).map((id) => ({ kindNum: 2, id })),
     ]
     for (const { kindNum, id } of allNodes) {
-      for (const rawTag of scene.node_tags(kindNum, id)) {
-        const path = rawTag.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
-        if (path.length === 0) continue
+      for (const path of nodeTagPaths(scene, kindNum, id)) {
         const key = tagPathKey(path)
         if (seenTags.has(key)) continue
         seenTags.add(key)
@@ -4910,6 +4932,15 @@ export default function App() {
       handleToast(kernelErrorMessage(prepared.code, ''), prepared.code)
       return
     }
+    // A picture this renderer would draw blank is refused before the clicks.
+    const shows = await pictureShows(prepared.bytes, prepared.info.format)
+    if (token !== imagePlacementTokenRef.current) return
+    if (pulseIfHeld()) return
+    if (!shows) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- kernel error code
+      handleToast(kernelErrorMessage('ImageUnreadable', ''), 'ImageUnreadable')
+      return
+    }
     if (prepared.downscaledFrom !== null) {
       handleToast(t`Using a smaller copy of the picture (it was over 64 megapixels).`)
     }
@@ -5068,6 +5099,9 @@ export default function App() {
       // The item's file is gone and another folder is chosen now: the folder
       // listing below cannot tell that the item was deleted.
       let movedAndGone = false
+      // The item's file is not in the folder chosen now: it is written where
+      // it was opened from, still as a Library item.
+      let elsewhere = false
       let savedDir: string | null | undefined
       if (libEdit !== null && isTauri && typeof ref.handle === 'string') {
         // The Library folder may have moved since this window opened.
@@ -5091,12 +5125,9 @@ export default function App() {
         // A file that is not in the folder chosen now is saved where it was
         // opened from. No file at all: the item was deleted, which the check
         // below asks about.
-        if (now !== null ? now !== libEdit.fileName : dir !== libEdit.dir && !movedAndGone) {
-          setLibraryEdit(null)
-          libEdit = null
-        }
+        elsewhere = now !== null ? now !== libEdit.fileName : dir !== libEdit.dir && !movedAndGone
       }
-      if (libEdit !== null) {
+      if (libEdit !== null && !elsewhere) {
         // Saving must not quietly recreate an item that was deleted elsewhere.
         const generation = docGenerationRef.current
         const editName = libEdit.name
@@ -5200,7 +5231,13 @@ export default function App() {
           // loaded: a rename or keyword made meanwhile must survive.
           let current: unknown
           try {
-            const now = await libraryStore().read(libEdit.fileName)
+            let now: Uint8Array
+            if (elsewhere) {
+              const { invoke } = await import('@tauri-apps/api/core')
+              now = new Uint8Array(await invoke<ArrayBuffer>('read_file', { path: ref.handle }))
+            } else {
+              now = await libraryStore().read(libEdit.fileName)
+            }
             current = (await readItemSummary(now)).doc_attrs?.['hew.library']
           } catch {
             current = undefined // the item is gone (saved back on request): this window's own
@@ -5224,6 +5261,10 @@ export default function App() {
         const newRef = await queueDocumentWrite(async () => {
           if (stripping !== null) bytes = await stripping
           if (libEdit !== null) {
+            if (libraryEditRef.current?.ref === ref && (libraryEditRef.current.elsewhere === true) !== elsewhere) {
+              setLibraryEdit({ ...libraryEditRef.current, elsewhere })
+            }
+            if (elsewhere) return fileHostRef.current.save(bytes, ref)
             await libraryStore().write(libEdit.fileName, bytes)
             if (!movedAndGone) return ref
             // Written into another folder: that file is this window's now.
@@ -5238,7 +5279,8 @@ export default function App() {
         // A written Library item gets a current thumbnail and "Saved" time,
         // whatever this window holds by now.
         const refreshItemThumbnail = async (): Promise<void> => {
-          if (libEdit === null) return
+          // A thumbnail would go into the other folder's cache.
+          if (libEdit === null || elsewhere) return
           const itemName = await currentLibraryItemName(libEdit)
           renderAndWriteThumbnailRef.current(pushStickyToast(t`Rendering thumbnail for "${itemName}"…`), itemName, bytes, true)
         }
@@ -5261,7 +5303,7 @@ export default function App() {
         noteDocumentEvent('saved', newRef.name, newRef, newRef.format)
         pumpEvents(scene)
         LogStore.log.info('app', `Saved: ${newRef.name}`)
-        if (libEdit === null && isTauri && typeof newRef.handle === 'string') {
+        if ((libEdit === null || elsewhere) && isTauri && typeof newRef.handle === 'string') {
           pushRecent(newRef.handle)
         }
         if (newRef.format === 'hew') persistSceneThumbnails(bytes)
@@ -6334,6 +6376,7 @@ export default function App() {
       handleToast(t`Nothing to place — the text has no visible strokes at this size.`)
       return
     }
+    imagePlacementTokenRef.current += 1
     const label = text.replace(/\s+/g, ' ').trim()
     viewportApi.current?.armTextPlacement({
       contours,
@@ -7176,6 +7219,7 @@ export default function App() {
       if (pulseIfHeld()) return
       setShowLibrary(false)
       if (refuseInsertIntoLibraryEdit()) return
+      imagePlacementTokenRef.current += 1
       void (async () => {
         let ghost: Awaited<ReturnType<typeof buildItemGhost>>
         try {
@@ -7925,8 +7969,15 @@ export default function App() {
         // taken while a save is still writing would replace what that save
         // is about to commit. Wait here, ahead of the checks below.
         const committed = committedSaveRef.current
+        const identity = documentIdentityRef.current
         await documentWritesSettled()
-        boundRef = committedSaveRef.current !== null && committedSaveRef.current !== committed
+        const replaced = documentIdentityRef.current !== identity
+        // Another document is in the window now. With no path the copy would
+        // go over a file the client did not name, holding the wrong document.
+        if (replaced && typeof args.path !== 'string') {
+          return { ok: false, refusal: 'save_failed', message: DOC_CHANGED_BEFORE_SAVE }
+        }
+        boundRef = !replaced && committedSaveRef.current !== null && committedSaveRef.current !== committed
           ? committedSaveRef.current.ref
           : docSessionRef.current.currentRef
       }
@@ -8412,6 +8463,7 @@ export default function App() {
           // Fall back to the copy-time bytes; the placement itself decides.
         }
       }
+      imagePlacementTokenRef.current += 1
       let ghost: Awaited<ReturnType<typeof buildItemGhost>>
       try {
         ghost = linkedNow !== null && live === null ? await buildLinkedGhost(linkedNow) : await buildItemGhost(previewBytes)
@@ -8546,6 +8598,7 @@ export default function App() {
           return
         }
         if (refuseInsertIntoLibraryEdit()) return
+        imagePlacementTokenRef.current += 1
         const displayName = entry?.displayName ?? fileName
         let ghost: Awaited<ReturnType<typeof buildItemGhost>>
         try {
@@ -10016,7 +10069,7 @@ export default function App() {
     // undoable) so it survives save/load, in addition to the session-only
     // hiddenTagPaths set below (which drives this render's UI immediately)
     // — first, since the renderer reads a definition member's tags from it.
-    sceneRef.current?.set_tag_hidden(path.join('/'), nowHidden)
+    if (sceneRef.current !== null) setTagHidden(sceneRef.current, path, nowHidden)
     setHiddenTagPaths(next)
     pushUnionHidden(hiddenKeys, next)
     // A guide or annotation now on a hidden tag leaves the selection.
@@ -10092,7 +10145,7 @@ export default function App() {
     const scene = sceneRef.current
     if (scene === null) return
     try {
-      scene.delete_tag(path.join('/'))
+      deleteTag(scene, path)
     } catch (err: unknown) {
       handleToast(t`Delete tag failed: ${ph({ reason: friendlyErrorText(err) })}`)
       return
@@ -10111,9 +10164,8 @@ export default function App() {
   const handleRenameTag = useCallback((path: string[], newSegment: string): string | null => {
     const scene = sceneRef.current
     if (scene === null) return t`No document.`
-    const next = [...path.slice(0, -1), newSegment]
     try {
-      scene.rename_tag(path.join('/'), next.join('/'))
+      renameTag(scene, path, newSegment)
     } catch (err: unknown) {
       return friendlyErrorText(err)
     }
@@ -12529,6 +12581,7 @@ export default function App() {
           }
           updateInLibraryBlocked={libraryUpdateOffer?.linkedCopy === true ? { name: libraryUpdateOffer.itemName, linkedSet: libraryUpdateOffer.linkedSet } : undefined}
           onUpdateInLibrary={libraryUpdateOffer === null || libraryUpdateOffer.linkedCopy ? undefined : () => handleUpdateInLibrary(libraryUpdateOffer)}
+          savesToLibrary
           onSave={handleSaveToLibraryCommit}
           onClose={() => setSaveToLibraryTarget(null)}
         />

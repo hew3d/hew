@@ -127,8 +127,9 @@ pub fn item_file_name(name: &str, id: &str, category: Category) -> String {
 fn slugify(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut last_was_dash = false;
-    for ch in name.trim().chars() {
-        let lower = ch.to_ascii_lowercase();
+    // The same folding as the app's `toLowerCase`, so that the two name one
+    // item the same way (the Kelvin sign is a "k").
+    for lower in name.trim().to_lowercase().chars() {
         if lower.is_ascii_alphanumeric() {
             out.push(lower);
             last_was_dash = false;
@@ -218,6 +219,20 @@ mod tests {
             item_file_name(&long, "0f3a9c00", Category::Component),
             format!("Components/{}-0f3a9c.hew", "a".repeat(199)),
         );
+    }
+
+    #[test]
+    fn letters_that_lower_to_ascii_are_folded_as_the_app_folds_them() {
+        // The same rows as app/src/library/fileNaming.test.ts.
+        for (name, expected) in [
+            ("\u{212A}itchen", "Components/kitchen-123456.hew"),
+            ("\u{0130}nside", "Components/i-nside-123456.hew"),
+        ] {
+            assert_eq!(
+                item_file_name(name, "12345678", Category::Component),
+                expected
+            );
+        }
     }
 
     #[test]

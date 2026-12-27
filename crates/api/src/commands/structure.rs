@@ -209,6 +209,11 @@ fn parse_pose(pose: &Option<Value>) -> Result<Transform, CmdError> {
     if let Some(obj) = pose.as_object()
         && let Some(t) = obj.get("translation")
     {
+        if let Some(key) = obj.keys().find(|k| *k != "translation") {
+            return Err(CmdError::Params(format!(
+                "a pose object takes only \"translation\", not \"{key}\"; use a 12-number affine array to rotate or scale"
+            )));
+        }
         let p = crate::locate::parse_xyz(t)?;
         return Ok(Transform::translation(p.to_vec()));
     }

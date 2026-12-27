@@ -500,11 +500,14 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
   // everything; it speaks only for progress, an error, or a warning.
   const currentPage = progress === null ? 0 : Math.min(progress.done + 1, progress.total)
   const totalPages = progress === null ? 0 : progress.total
+  const saveError = error ?? ''
   const summaryLine =
     status === 'rendering' && progress !== null && progress.total > 0
       ? t`Rendering page ${currentPage} of ${totalPages}…`
       : status === 'error'
-        ? t`Couldn’t open the system print dialog.`
+        ? c.saveFailed
+          ? t`Save PDF failed: ${saveError}`
+          : t`Couldn’t open the system print dialog.`
         : ''
   const isWarning = status === 'idle' && job !== null && job.totalPages > MANY_PAGES_WARNING
   const isError = status === 'error'
@@ -817,7 +820,7 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
                 {c.blockedReason}
               </div>
             )}
-            {isError && hasPrintFallback && (
+            {isError && !c.saveFailed && hasPrintFallback && (
               <button type="button" className="hwprint__link-btn" onClick={() => void c.doPrintFallback()}>
                 {t`Open the browser print dialog instead`}
               </button>

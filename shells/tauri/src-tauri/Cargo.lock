@@ -1786,6 +1786,7 @@ dependencies = [
  "build-version",
  "fontdb",
  "gtk",
+ "libc",
  "library",
  "objc2",
  "objc2-app-kit",

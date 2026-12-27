@@ -69,6 +69,7 @@ import {
   type NodeRef,
 } from '../panels/treeModel'
 import { buildTagTree, tagPathKey, type TagTreeNode } from '../panels/tagModel'
+import { knownTagPaths, nodeTagPaths } from '../panels/tagPaths'
 
 /** One row in the sheet — a whole part (object/group/instance). */
 export interface PartsSheetRow {
@@ -254,18 +255,13 @@ export function buildPartsSheetSections(
   const taggedTopLevelKeys = new Set<string>()
   for (const node of allNodes) {
     const kindNum = nodeKindToNumber(node.kind)
-    const rawTags = kindNum >= 0 ? scene.node_tags(kindNum, node.id) : []
-    for (const rawTag of rawTags) {
-      const path = rawTag.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
-      if (path.length === 0) continue
+    if (kindNum < 0) continue
+    for (const path of nodeTagPaths(scene, kindNum, node.id)) {
       tagged.push({ node, path })
       taggedTopLevelKeys.add(nodeKey(node))
     }
   }
-  const registryPaths = Array.from(scene.tag_meta_paths())
-    .map((raw) => raw.split('/').map((s) => s.trim()).filter((s) => s.length > 0))
-    .filter((path) => path.length > 0)
-  const tagTree = buildTagTree(tagged, registryPaths)
+  const tagTree = buildTagTree(tagged, knownTagPaths(scene))
 
   const flatTagNodes: TagTreeNode[] = []
   flattenTagTree(tagTree, flatTagNodes)

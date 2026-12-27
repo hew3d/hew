@@ -1134,7 +1134,10 @@ fn fill_triangle(
         return;
     }
     for y in min_y..=max_y {
-        for x in min_x..=max_x {
+        let Some((from, to)) = row_span([a, b, c], area, y, (min_x, max_x)) else {
+            continue;
+        };
+        for x in from..=to {
             let p = (x as f32 + 0.5, y as f32 + 0.5);
             let w0 = edge_fn(b, c, p) / area;
             let w1 = edge_fn(c, a, p) / area;
@@ -1218,6 +1221,53 @@ fn fill_triangle(
             }
         }
     }
+}
+
+/// The pixels of row `y` within `min_x..=max_x` a triangle can cover, or
+/// `None` for none: what keeps a long thin triangle from costing its whole
+/// bounding box. It never leaves out a pixel [`fill_triangle`]'s own test
+/// takes: each edge is solved for x with room for the rounding that test
+/// makes in `f32`, and a pixel to spare. `area` is the triangle's
+/// [`edge_fn`] value.
+fn row_span(
+    corners: [(f32, f32, f32); 3],
+    area: f32,
+    y: i64,
+    (min_x, max_x): (i64, i64),
+) -> Option<(i64, i64)> {
+    let finite = |p: &(f32, f32, f32)| p.0.is_finite() && p.1.is_finite();
+    if !area.is_finite() || !corners.iter().all(finite) {
+        return Some((min_x, max_x));
+    }
+    let side = f64::from(area.signum());
+    let py = y as f64 + 0.5;
+    let (first, last) = (min_x as f64 + 0.5, max_x as f64 + 0.5);
+    let (mut from, mut to) = (min_x, max_x);
+    for i in 0..3 {
+        let (a, b) = (corners[i], corners[(i + 1) % 3]);
+        let (ax, ay) = (f64::from(a.0), f64::from(a.1));
+        let (dx, dy) = (f64::from(b.0) - ax, f64::from(b.1) - ay);
+        // The edge function is `dx * (py - ay) - dy * (px - ax)`; the pixel
+        // is inside while it has the area's sign, give or take `slack`.
+        let reach = (first - ax).abs().max((last - ax).abs());
+        let slack = 8.0 * f64::from(f32::EPSILON) * ((dx * (py - ay)).abs() + dy.abs() * reach)
+            + f64::from(f32::MIN_POSITIVE) * (1.0 + f64::from(area).abs());
+        let at_a = side * dx * (py - ay) + slack;
+        let slope = -side * dy;
+        if slope == 0.0 {
+            if at_a < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let cross = ax - at_a / slope - 0.5;
+        if slope > 0.0 {
+            from = from.max((cross.floor() as i64).saturating_sub(1));
+        } else {
+            to = to.min((cross.ceil() as i64).saturating_add(1));
+        }
+    }
+    (from <= to).then_some((from, to))
 }
 
 fn edge_fn(a: (f32, f32, f32), b: (f32, f32, f32), p: (f32, f32)) -> f32 {
@@ -2403,6 +2453,78 @@ mod perspective_tests {
 #[cfg(test)]
 mod line_hang_tests {
     use super::*;
+
+    /// Every pixel the fill's own test takes is in its row's span, for
+    /// triangles inside, across and far outside the image, thin ones and
+    /// ones with corners on pixel centers included.
+    #[test]
+    fn a_row_span_holds_every_covered_pixel() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u32 << 24) as f32
+        };
+        let (size, mut covered) = (48i64, 0usize);
+        for case in 0..20_000 {
+            let scale = [48.0, 500.0, 1e6, 3e9][case % 4];
+            let mut corner = |near: Option<(f32, f32, f32)>| match near {
+                Some(p) => (p.0 + next() * 0.01, p.1 + next() * 0.01, 1.0),
+                None if case % 3 == 0 => (
+                    (next() * 48.0).floor() + 0.5,
+                    (next() * 48.0).floor() + 0.5,
+                    1.0,
+                ),
+                None => (
+                    (next() - 0.5) * scale + 24.0,
+                    (next() - 0.5) * scale + 24.0,
+                    1.0,
+                ),
+            };
+            let a = corner(None);
+            let b = corner(None);
+            let c = corner((case % 5 == 0).then_some(b));
+            let area = edge_fn(a, b, (c.0, c.1));
+            if area.abs() < 1e-12 {
+                continue;
+            }
+            for y in 0..size {
+                let span = row_span([a, b, c], area, y, (0, size - 1));
+                for x in 0..size {
+                    let p = (x as f32 + 0.5, y as f32 + 0.5);
+                    let inside = [(b, c), (c, a), (a, b)]
+                        .iter()
+                        .all(|(s, e)| edge_fn(*s, *e, p) / area >= 0.0);
+                    if inside {
+                        covered += 1;
+                        assert!(
+                            span.is_some_and(|(from, to)| (from..=to).contains(&x)),
+                            "{a:?} {b:?} {c:?} covers ({x}, {y}), span {span:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(covered > 100_000, "only {covered} covered pixels tried");
+    }
+
+    /// A sliver across the whole image tests a few pixels a row, not its
+    /// bounding box (4 million of them at this size).
+    #[test]
+    fn a_diagonal_sliver_does_not_cost_its_bounding_box() {
+        let corners = [
+            (0.0, 0.0, 1.0),
+            (2048.0, 2047.0, 1.0),
+            (2048.0, 2048.0, 1.0),
+        ];
+        let area = edge_fn(corners[0], corners[1], (corners[2].0, corners[2].1));
+        let tested: i64 = (0..2048)
+            .filter_map(|y| row_span(corners, area, y, (0, 2047)))
+            .map(|(from, to)| to - from + 1)
+            .sum();
+        assert!(tested < 2048 * 8, "{tested} pixels tested");
+    }
     use std::sync::mpsc;
     use std::time::Duration;
 

@@ -1419,6 +1419,10 @@ msgstr "{ttlMin} min TTL"
 msgid "{unitLabel} (default)"
 msgstr "{unitLabel} (default)"
 
+#: src/panels/library/SourceBrowser.tsx
+msgid "{unreadable, plural, one {# not added: your Library has it in a file Hew cannot read, perhaps one made by a newer Hew.} other {# not added: your Library has them in files Hew cannot read, perhaps ones made by a newer Hew.}}"
+msgstr "{unreadable, plural, one {# not added: your Library has it in a file Hew cannot read, perhaps one made by a newer Hew.} other {# not added: your Library has them in files Hew cannot read, perhaps ones made by a newer Hew.}}"
+
 #: src/plugins/PluginsSettings.tsx
 #: src/plugins/PluginsSide.tsx
 msgid "{updates, plural, one {# update} other {# updates}}"
@@ -2499,6 +2503,7 @@ msgid "Browse the Hew plugin list"
 msgstr "Browse the Hew plugin list"
 
 #: src/io/webLibraryStore.ts
+#: src/panels/library/LibraryNotCopied.tsx
 msgid "Browser storage"
 msgstr "Browser storage"
 
@@ -2839,6 +2844,7 @@ msgstr "Choose color"
 msgid "Choose color…"
 msgstr "Choose color…"
 
+#: src/panels/library/LibrarySettingUnreadable.tsx
 #: src/plugins/DevRequestNotice.tsx
 msgid "Choose Folder…"
 msgstr "Choose Folder…"
@@ -4413,6 +4419,7 @@ msgstr "Discard All"
 msgid "discard changes"
 msgstr "discard changes"
 
+#: src/panels/library/LibraryNotCopied.tsx
 #: src/panels/NewerDataBar.tsx
 #: src/panels/OpenNoticeBar.tsx
 #: src/panels/SkpLossNotice.tsx
@@ -6050,9 +6057,19 @@ msgstr "Hew could not reach this site. Check your connection and try again."
 msgid "Hew could not reach this source the last time it checked."
 msgstr "Hew could not reach this source the last time it checked."
 
+#: src/panels/library/LibraryNotCopied.tsx
+msgid "Hew could not read “{from}”, so nothing was copied to the new folder. Your items are still there."
+msgstr "Hew could not read “{from}”, so nothing was copied to the new folder. Your items are still there."
+
 #: src/library/sourceMessages.ts
 msgid "Hew could not read the catalog right now."
 msgstr "Hew could not read the catalog right now."
+
+#: src/panels/library/LibrarySettingUnreadable.tsx
+#: src/panels/LibraryDialog.tsx
+#: src/panels/MaterialPalette.tsx
+msgid "Hew could not read the Library setting"
+msgstr "Hew could not read the Library setting"
 
 #: src/plugins/errorCopy.ts
 #: src/plugins/pluginIndex.ts
@@ -8747,6 +8764,10 @@ msgstr "Nothing is selected."
 msgid "Nothing matches your search."
 msgstr "Nothing matches your search."
 
+#: src/panels/library/LibraryNotCopied.tsx
+msgid "Nothing more could be copied."
+msgstr "Nothing more could be copied."
+
 #: src/library/libraryUpdates.ts
 msgid "Nothing needed updating."
 msgstr "Nothing needed updating."
@@ -11272,6 +11293,10 @@ msgid "Save failed: {reason}"
 msgstr "Save failed: {reason}"
 
 #: src/panels/PrintDialog.tsx
+msgid "Save PDF failed: {saveError}"
+msgstr "Save PDF failed: {saveError}"
+
+#: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
 msgid "Save PDF…"
 msgstr "Save PDF…"
@@ -12467,6 +12492,10 @@ msgstr "Standard View: Top"
 msgid "Standard Views"
 msgstr "Standard Views"
 
+#: src/panels/library/SourcesBlock.tsx
+msgid "Start a new list"
+msgstr "Start a new list"
+
 #: src/palette/registry.ts
 msgid "Start a new, blank document."
 msgstr "Start a new, blank document."
@@ -13243,6 +13272,10 @@ msgstr "The cut needs at least two points. Click a start and an end."
 msgid "The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again."
 msgstr "The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again."
 
+#: src/panels/library/SourcesBlock.tsx
+msgid "The damaged file is kept beside it under another name."
+msgstr "The damaged file is kept beside it under another name."
+
 #: src/plugins/errorCopy.ts
 msgid "The download did not match the plugin list. Try again later."
 msgstr "The download did not match the plugin list. Try again later."
@@ -13810,6 +13843,10 @@ msgstr "These aren't the same shape."
 #: src/kernelErrors.ts
 msgid "These faces touch along more than one separate edge run, which merge can't dissolve yet. Merge along one shared run at a time."
 msgstr "These faces touch along more than one separate edge run, which merge can't dissolve yet. Merge along one shared run at a time."
+
+#: src/panels/library/LibraryNotCopied.tsx
+msgid "These items were not copied to the new folder. They are still in “{from}”."
+msgstr "These items were not copied to the new folder. They are still in “{from}”."
 
 #: src/tools/LineTool.ts
 msgid "These lines do not lie on one plane, so no face formed."
@@ -14874,6 +14911,7 @@ msgstr "Tray"
 msgid "tri {triangles}"
 msgstr "tri {triangles}"
 
+#: src/panels/library/LibraryNotCopied.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Try again"
 msgstr "Try again"
@@ -15952,6 +15990,14 @@ msgstr "Your Library already has “{name}”. Replacing it with the one from th
 #: src/panels/LibraryDialog.tsx
 msgid "Your library folder needs permission again."
 msgstr "Your library folder needs permission again."
+
+#: src/library/sourceMessages.ts
+msgid "Your Library has this item in a file Hew cannot read, perhaps one made by a newer Hew. Hew did not add it again."
+msgstr "Your Library has this item in a file Hew cannot read, perhaps one made by a newer Hew. Hew did not add it again."
+
+#: src/library/sourceMessages.ts
+msgid "Your list of sources (.sources.json in the Library folder) is damaged, so Hew cannot show your sources."
+msgstr "Your list of sources (.sources.json in the Library folder) is damaged, so Hew cannot show your sources."
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Your reply"

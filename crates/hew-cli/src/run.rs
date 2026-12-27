@@ -744,6 +744,10 @@ fn note_pdf_warnings(reply: &serde_json::Value) {
                 "hew-cli: pdf_dpi_reduced: the sheet is large, so the shaded pages are drawn at {}",
                 strings.join(", ")
             ),
+            Some("pdf_textures_not_drawn") => eprintln!(
+                "hew-cli: pdf_textures_not_drawn: the PDF shows plain color for materials whose texture can't be read: {}",
+                strings.join(", ")
+            ),
             _ => {}
         }
     }
@@ -923,8 +927,9 @@ pub(crate) fn write_failure_reply(
 /// Writes what a live reply carried (its document or mesh bytes, a snapshot's
 /// images, a line drawing's SVG) to `path` and returns the result a
 /// filesystem host would have answered: `{ "saved": path }` for a save or
-/// export, with the `format` it wrote and what that format could not hold
-/// (`simplified`, `writer_notes`) when the reply names them, and for a
+/// export, with the `format` it wrote and what is not in the file
+/// (`simplified`, `writer_notes`, `omitted_objects`) when the reply names
+/// them, and for a
 /// render the same members headless gives, with the file paths in place of
 /// the inline base64 (`path`, `id_buffer_path`, `depth_path`,
 /// `normals_path`).
@@ -964,7 +969,13 @@ pub(crate) fn finish_client_write(
                 None => stale.push(to),
             }
         }
-        for key in ["id_palette", "depth_near", "depth_far", "depth_bits"] {
+        for key in [
+            "id_palette",
+            "depth_near",
+            "depth_far",
+            "depth_bits",
+            "undecodable_textures",
+        ] {
             if let Some(v) = result.get(key) {
                 out[key] = v.clone();
             }
@@ -1002,7 +1013,7 @@ pub(crate) fn finish_client_write(
     // What the reply says about the file (its format and what that could
     // not hold) is the caller's to know.
     let mut out = serde_json::json!({ "saved": path });
-    for key in ["format", "simplified", "writer_notes"] {
+    for key in ["format", "simplified", "writer_notes", "omitted_objects"] {
         if let Some(v) = result.get(key) {
             out[key] = v.clone();
         }
@@ -1197,7 +1208,7 @@ pub fn events_session(
 pub(crate) fn attach_live(
     session: &mut live::LiveSession,
     document: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let params = match document {
         Some(document) => serde_json::json!({ "document": document }),
         None => serde_json::json!({}),
@@ -1212,7 +1223,11 @@ pub(crate) fn attach_live(
     match session.dispatch(request) {
         Ok(DispatchOutcome::Reply(response) | DispatchOutcome::DryRun(response)) => {
             match response.error {
-                None => Ok(()),
+                // The attached document's id, when the app says it.
+                None => Ok(response
+                    .result
+                    .as_ref()
+                    .and_then(|r| r.pointer("/document/id")?.as_str().map(str::to_string))),
                 Some(err) => {
                     // A refusal explains itself (`unknown_document` lists the
                     // open documents); the bare message alone is just "refused".

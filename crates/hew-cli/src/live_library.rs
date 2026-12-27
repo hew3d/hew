@@ -22,6 +22,11 @@
 //!   on the way out; [`finish_save`] takes the returned bytes, writes them
 //!   to THIS side's library folder, and rewrites the result to carry the
 //!   real local `path`.
+//! - `save {replace}` also needs the old item: [`with_replace_entries`]
+//!   sends it as `hew.library.describe` lists it, and [`finish_save`]
+//!   writes over its file.
+//! - `status`/`update` need the document and the items both:
+//!   [`with_items`] sends the items the document's definitions name.
 //!
 //! Every entry point here handles both the bare command shape and the
 //! one-command `hew.doc.transact` wrapping it (§6.4's canonical MCP
@@ -49,7 +54,7 @@ const LOCAL_ONLY: &[&str] = &[
 /// The bare method name, or — for a one-command `hew.doc.transact`
 /// envelope — the single command's method: the same "is this envelope
 /// actually just X" test `take_client_write_path` uses.
-fn single_command_method(method: &str, params: &Value) -> Option<String> {
+pub(crate) fn single_command_method(method: &str, params: &Value) -> Option<String> {
     if method != "hew.doc.transact" {
         return Some(method.to_string());
     }
@@ -296,6 +301,149 @@ pub(crate) fn resolve_insert_item(method: &str, params: Value) -> Result<Value, 
     })
 }
 
+/// `hew.library.describe` of `item`, answered on this side.
+fn describe(item: &str) -> Response {
+    dispatch_local("hew.library.describe", &serde_json::json!({ "item": item }))
+}
+
+/// Adds `replace_entry` to every `hew.library.save` with `replace`: the item
+/// as the Library on this side lists it. An item it does not hold is refused
+/// here, as headless refuses it. An entry the caller gave is dropped: only
+/// this Library's listing says what is written over.
+pub(crate) fn with_replace_entries(method: &str, params: Value) -> Result<Value, Box<Response>> {
+    map_commands_named(method, params, "hew.library.save", |index, mut inner| {
+        if let Some(object) = inner.as_object_mut() {
+            object.remove("replace_entry");
+        }
+        let Some(item) = inner.get("replace").and_then(Value::as_str) else {
+            return Ok(inner);
+        };
+        let mut response = describe(item);
+        if let Some(error) = &mut response.error {
+            if let Some(data) = error.data.as_mut().and_then(Value::as_object_mut) {
+                data.insert("failed_index".to_string(), index.into());
+                data.insert("failed_method".to_string(), "hew.library.save".into());
+            }
+            return Err(Box::new(response));
+        }
+        let row = response.result.unwrap_or(Value::Null);
+        let entry: serde_json::Map<String, Value> =
+            ["path", "category", "id", "keywords", "collection", "remote"]
+                .iter()
+                .filter_map(|&k| Some((k.to_string(), row.get(k)?.clone())))
+                .collect();
+        inner["replace_entry"] = Value::Object(entry);
+        Ok(inner)
+    })
+}
+
+const READS_ITEMS: [&str; 2] = ["hew.library.status", "hew.library.update"];
+
+/// Whether `method`/`params` holds a `status` or `update` that has not been
+/// given its items.
+pub(crate) fn wants_items(method: &str, params: &Value) -> bool {
+    READS_ITEMS.iter().any(|wanted| {
+        commands_named(method, params, wanted)
+            .iter()
+            .any(|(_, p)| p.is_none_or(|p| p.get("items").is_none()))
+    })
+}
+
+/// Gives every `status`/`update` of the envelope the Library items the
+/// document's definitions name (`links`, a `hew.library.status` result),
+/// and those the envelope itself inserts.
+pub(crate) fn with_items(
+    method: &str,
+    mut params: Value,
+    links: &Value,
+) -> Result<Value, Box<Response>> {
+    let mut wanted: Vec<String> = links
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("item")?.as_str().map(str::to_string))
+        .collect();
+    for (_, p) in commands_named(method, &params, "hew.library.insert") {
+        let inserted = p
+            .and_then(|p| p.get("bytes_base64")?.as_str())
+            .and_then(crate::run::decode_base64)
+            .and_then(|bytes| kernel::read_item_summary(&bytes).ok())
+            .and_then(|summary| {
+                library::parse_item_meta(
+                    summary.doc_attrs.get("hew.library").unwrap_or(&Value::Null),
+                )
+                .id
+            });
+        wanted.extend(inserted);
+    }
+    wanted.sort();
+    wanted.dedup();
+    let items =
+        read_items(&wanted).map_err(|r| Box::new(refusal_response(r, 0, "hew.library.status")))?;
+
+    let give = |method: &str, inner: &mut Value| {
+        if READS_ITEMS.contains(&method) {
+            if inner.is_null() {
+                *inner = Value::Object(Default::default());
+            }
+            if let Some(object) = inner.as_object_mut() {
+                object
+                    .entry("items")
+                    .or_insert_with(|| Value::Array(items.clone()));
+            }
+        }
+    };
+    if method != "hew.doc.transact" {
+        give(method, &mut params);
+        return Ok(params);
+    }
+    let commands = params.get_mut("commands").and_then(Value::as_array_mut);
+    for command in commands.into_iter().flatten() {
+        let Some(name) = command.get("method").and_then(Value::as_str) else {
+            continue;
+        };
+        let name = name.to_string();
+        if READS_ITEMS.contains(&name.as_str())
+            && let Some(object) = command.as_object_mut()
+        {
+            give(&name, object.entry("params").or_insert(Value::Null));
+        }
+    }
+    Ok(params)
+}
+
+/// The items among `ids` that the Library on this side holds and can read,
+/// as `status`/`update` take them. Of two files holding one id, the one
+/// named as a save would name it, else the first by path, as headless picks.
+fn read_items(ids: &[String]) -> Result<Vec<Value>, Refusal> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let host = CliHost::new();
+    let listing = host.library_list()?;
+    let mut items = Vec::new();
+    for id in ids {
+        let chosen = listing
+            .items
+            .iter()
+            .filter(|e| e.id.as_deref() == Some(id.as_str()))
+            .min_by_key(|e| {
+                let own = host.library_file_name(&e.category, &e.name, id);
+                (own.as_deref() != Some(e.path.as_str()), e.path.as_str())
+            });
+        let Some(Ok(read)) = chosen.map(|e| host.library_read(&e.path)) else {
+            continue;
+        };
+        items.push(serde_json::json!({
+            "id": id,
+            "bytes_base64": encode_base64(&read.bytes),
+            "content_hash": read.content_hash,
+        }));
+    }
+    Ok(items)
+}
+
 /// Forces `return_bytes: true` on every `hew.library.save` of an envelope
 /// (bare or transact-wrapped): the remote's `hew.library.save` handler already
 /// hands bytes back on request (`crates/api/src/commands/library.rs`),
@@ -377,11 +525,21 @@ pub(crate) fn finish_save(
         else {
             return Some(Err("the remote returned no item bytes to write".to_string()));
         };
-        items.push((at, keep_bytes, b64.to_string()));
+        // A replace writes over the file of the item it replaces.
+        let over = params
+            .and_then(|p| p.get("replace")?.as_str())
+            .and_then(|item| {
+                describe(item)
+                    .result?
+                    .get("path")?
+                    .as_str()
+                    .map(str::to_string)
+            });
+        items.push((at, keep_bytes, b64.to_string(), over));
     }
     let mut written: Vec<String> = Vec::new();
-    for (at, keep_bytes, b64) in items {
-        let (path, id) = match write_saved_item(&b64, !dry_run) {
+    for (at, keep_bytes, b64, over) in items {
+        let (path, id) = match write_saved_item(&b64, !dry_run, over) {
             Ok(saved) => saved,
             Err(e) if written.is_empty() => return Some(Err(e)),
             Err(e) => {
@@ -412,9 +570,14 @@ pub(crate) fn finish_save(
     Some(Ok(whole))
 }
 
-/// Writes one returned item (unless `write` is false) and answers the
-/// library path and id it has.
-fn write_saved_item(b64: &str, write: bool) -> Result<(String, String), String> {
+/// Writes one returned item (unless `write` is false), over the file `over`
+/// when it replaces one, and answers the library path and id it has. A file
+/// replaced that this build cannot read is kept beside the item first.
+fn write_saved_item(
+    b64: &str,
+    write: bool,
+    over: Option<String>,
+) -> Result<(String, String), String> {
     let bytes = crate::run::decode_base64(b64)
         .ok_or_else(|| "the saved item's bytes were malformed".to_string())?;
     let summary = kernel::read_item_summary(&bytes).map_err(|e| format!("{e:?}"))?;
@@ -429,9 +592,15 @@ fn write_saved_item(b64: &str, write: bool) -> Result<(String, String), String> 
     let id = meta
         .id
         .ok_or_else(|| "the saved item carries no hew.library id".to_string())?;
-    let path = library::item_file_name(&name, &id, category);
+    let replaces = over.is_some();
+    let path = over.unwrap_or_else(|| library::item_file_name(&name, &id, category));
     if write {
         let dir = library::LibraryDir::resolve(None);
+        if replaces
+            && !library::read(&dir, &path).is_ok_and(|old| kernel::Document::load(&old).is_ok())
+        {
+            library::back_up(&dir, &path).map_err(|e| format!("{path}: {e}"))?;
+        }
         library::write(&dir, &path, &bytes).map_err(|e| format!("{path}: {e}"))?;
     }
     Ok((path, id))

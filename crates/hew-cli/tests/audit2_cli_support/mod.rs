@@ -355,7 +355,9 @@ fn serve(
                 "hew.meta.hello" => with_id(json!({ "result": {
                     "protocol": 1, "app": { "name": "hew", "version": "0.5.0" },
                     "profile": "app", "encoding": "json", "documents": [] } })),
-                "hew.doc.attach" | "hew.event.subscribe" => with_id(json!({ "result": {} })),
+                "hew.doc.attach" => with_id(json!({ "result": { "document": { "id": "doc_1",
+                        "title": "Untitled", "attached": true } } })),
+                "hew.event.subscribe" => with_id(json!({ "result": {} })),
                 "hew.meta.documents" => with_id(json!({ "result": { "documents": [{ "id": "doc_1",
                         "title": "Untitled", "attached": true }] } })),
                 _ => run(conn, registry, doc, host, frame.clone()),

@@ -1499,6 +1499,49 @@ describe('ShopApp — link-arrived #recv= receive gate (adversarial-review findi
     await waitFor(() => expect(screen.getByText('Bench')).toBeInTheDocument())
     fetchSpy.mockRestore()
   })
+
+  /** Opens a `#recv=` link against a stubbed relay and taps Open. */
+  async function openLink(key: string, answer: () => Response) {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
+      init?.method === 'DELETE' ? new Response(null, { status: 204 }) : answer(),
+    )
+    window.history.replaceState(null, '', `/#recv=${TOKEN}.${key}.Bench`)
+    render(<ShopApp />)
+    const dialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^open$/i }))
+    return fetchSpy
+  }
+
+  const drop = expect.stringMatching(new RegExp(`/relay/drop/${TOKEN}$`))
+  const keptDrop = expect.stringMatching(new RegExp(`/relay/drop/${TOKEN}\\?keep=1$`))
+
+  it('asks the relay to keep the model, then confirms once it has arrived', async () => {
+    const { encrypt, generateKey, toBase64Url } = await import('../io/shareCrypto')
+    const key = generateKey()
+    const ciphertext = await encrypt(key, new Uint8Array([1, 2, 3]))
+    const fetchSpy = await openLink(toBase64Url(key), () => new Response(ciphertext.buffer as ArrayBuffer))
+
+    await waitFor(() => expect(mockScene.load).toHaveBeenCalled())
+    expect(fetchSpy.mock.calls).toEqual([[keptDrop], [drop, { method: 'DELETE', keepalive: true }]])
+    fetchSpy.mockRestore()
+  })
+
+  it('does not confirm a download that breaks off', async () => {
+    const broken = new ReadableStream({ start: (c) => c.error(new TypeError('network lost')) })
+    const fetchSpy = await openLink(KEY, () => new Response(broken))
+
+    await screen.findByText(/could not reach the share server/i)
+    expect(fetchSpy.mock.calls).toEqual([[keptDrop]])
+    fetchSpy.mockRestore()
+  })
+
+  it('does not confirm a model it cannot decrypt', async () => {
+    const fetchSpy = await openLink(KEY, () => new Response(new Uint8Array(64)))
+
+    await screen.findByText(/could not be decrypted/i)
+    expect(fetchSpy.mock.calls).toEqual([[keptDrop]])
+    fetchSpy.mockRestore()
+  })
 })
 
 describe('ShopApp — site handoff (?handoff=1) receives the shared file (D36)', () => {

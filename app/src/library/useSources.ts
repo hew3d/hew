@@ -24,6 +24,8 @@ export interface SourcesSnapshot {
   /** Changes whenever a source's last-check time does ("Later" hides the
    * bar until it does). */
   stamp: string
+  /** The sources file is there and cannot be parsed. */
+  damaged?: boolean
 }
 
 const EMPTY: SourcesSnapshot = { loaded: false, statuses: [], counts: {}, locals: [], stamp: '' }
@@ -56,6 +58,7 @@ export function useSources(binding: SourcesBinding | undefined, open: boolean, l
     const mine = ++seq.current
     try {
       const [statuses, locals] = await Promise.all([b.sources.listSources(), b.sources.localStates()])
+      const damaged = statuses.length === 0 && (await b.sources.sourcesDamaged?.()) === true
       const counts: Record<string, NewCounts> = {}
       // Only a followed source's new and changed counts reach the bar; the
       // others are counted from the items' own states.
@@ -69,6 +72,7 @@ export function useSources(binding: SourcesBinding | undefined, open: boolean, l
         statuses,
         counts,
         locals,
+        damaged,
         stamp: statuses.map((s) => `${s.entry.source}@${s.entry.lastCheck?.at ?? ''}`).join('|'),
       })
     } catch {

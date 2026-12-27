@@ -44,6 +44,31 @@ pub struct FetchPolicy {
     pub request_gap: Duration,
     /// Per-request time limit.
     pub timeout: Duration,
+    /// What `catalog build` spends on one source before giving up on it.
+    pub source_limits: SourceLimits,
+}
+
+/// The most `catalog build` spends on one source, its library items and its
+/// plugins together. A source that reaches any of the three is read no
+/// further: it keeps its last snapshot, marked stale, and the build goes on.
+#[derive(Debug, Clone, Copy)]
+pub struct SourceLimits {
+    /// Time spent in requests, the spacing between them included.
+    pub time: Duration,
+    /// Bytes received.
+    pub bytes: u64,
+    /// Requests that failed.
+    pub failures: u32,
+}
+
+impl Default for SourceLimits {
+    fn default() -> SourceLimits {
+        SourceLimits {
+            time: Duration::from_secs(20 * 60),
+            bytes: 1024 * 1024 * 1024,
+            failures: 25,
+        }
+    }
 }
 
 impl FetchPolicy {
@@ -54,6 +79,7 @@ impl FetchPolicy {
             allow_http_loopback: false,
             request_gap,
             timeout,
+            source_limits: SourceLimits::default(),
         }
     }
 
@@ -99,6 +125,81 @@ pub trait Fetcher {
         origin: &str,
         accept: Option<&str>,
     ) -> Result<Response, FetchError>;
+}
+
+/// One source's requests, counted against [`SourceLimits`]. Once a limit is
+/// reached every further request fails as a time out, without being made.
+struct Budget<'a> {
+    fetcher: &'a dyn Fetcher,
+    limits: SourceLimits,
+    spent: Mutex<Spent>,
+}
+
+#[derive(Default)]
+struct Spent {
+    time: Duration,
+    bytes: u64,
+    failures: u32,
+    /// The limit that stopped a request.
+    stopped: Option<String>,
+}
+
+impl<'a> Budget<'a> {
+    fn new(fetcher: &'a dyn Fetcher, limits: SourceLimits) -> Budget<'a> {
+        Budget {
+            fetcher,
+            limits,
+            spent: Mutex::default(),
+        }
+    }
+
+    fn spent(&self) -> std::sync::MutexGuard<'_, Spent> {
+        self.spent.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Why this source was not read to the end, if a limit stopped it.
+    fn stopped(&self) -> Option<String> {
+        self.spent().stopped.clone()
+    }
+}
+
+impl Fetcher for Budget<'_> {
+    fn get(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        origin: &str,
+        accept: Option<&str>,
+    ) -> Result<Response, FetchError> {
+        {
+            let mut spent = self.spent();
+            let why = if spent.time >= self.limits.time {
+                Some(format!(
+                    "more than {} seconds of requests",
+                    self.limits.time.as_secs()
+                ))
+            } else if spent.bytes >= self.limits.bytes {
+                Some(format!("more than {} bytes", self.limits.bytes))
+            } else if spent.failures >= self.limits.failures {
+                Some(format!("{} failed requests", spent.failures))
+            } else {
+                None
+            };
+            if why.is_some() {
+                spent.stopped = why;
+                return Err(FetchError::Timeout);
+            }
+        }
+        let started = Instant::now();
+        let answer = self.fetcher.get(url, max_bytes, origin, accept);
+        let mut spent = self.spent();
+        spent.time += started.elapsed();
+        match &answer {
+            Ok(r) => spent.bytes += r.body.len() as u64,
+            Err(_) => spent.failures += 1,
+        }
+        answer
+    }
 }
 
 /// The real fetcher: blocking reqwest, no cookies, no credentials, no
@@ -946,6 +1047,8 @@ pub struct BuildReport {
     pub fresh: Vec<String>,
     /// Canonical references kept from `previous` and marked stale.
     pub stale: Vec<String>,
+    /// Sources a [`SourceLimits`] limit stopped, with which one.
+    pub over_limit: Vec<(String, String)>,
     /// Canonical references written under `removed` only.
     pub removed: Vec<String>,
     /// Canonical references that failed with no previous snapshot to keep:
@@ -1128,7 +1231,7 @@ pub fn build_catalog_with(
     checkout: &Path,
     out: &Path,
     fetcher: &dyn Fetcher,
-    _policy: &FetchPolicy,
+    policy: &FetchPolicy,
     previous: Option<&Path>,
     built: &str,
     first_plugin_list: bool,
@@ -1162,7 +1265,12 @@ pub fn build_catalog_with(
     // that `previous` may be `out` itself.
     let mut snapshots: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
-    for reference in &references {
+    let budgets: BTreeMap<String, Budget> = references
+        .iter()
+        .map(|r| (r.clone(), Budget::new(fetcher, policy.source_limits)))
+        .collect();
+
+    for (reference, budget) in &budgets {
         let parsed = sources::parse_source_ref(reference)
             .ok()
             .and_then(|c| c.into_iter().next());
@@ -1174,7 +1282,7 @@ pub fn build_catalog_with(
             report.removed.push(reference.clone());
             continue;
         }
-        let inspection = inspect(reference, fetcher);
+        let inspection = inspect(reference, budget);
         if let (true, Some(index), Some(source)) = (
             inspection.failures.is_empty(),
             inspection.index.as_ref(),
@@ -1205,9 +1313,15 @@ pub fn build_catalog_with(
         &plugin_references,
         &removed_entries,
         &reads,
-        fetcher,
+        &budgets,
         built,
     )?;
+
+    // After the plugin stage, which spends the same budgets.
+    report.over_limit = budgets
+        .iter()
+        .filter_map(|(r, b)| Some((r.clone(), b.stopped()?)))
+        .collect();
 
     let catalog = serde_json::json!({
         "hew": sources::SUPPORTED_HEW,

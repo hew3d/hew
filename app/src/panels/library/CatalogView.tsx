@@ -30,11 +30,13 @@ export interface CatalogViewProps {
   onAddSource(): void
   /** Why the last Add failed, when it did. */
   addError?: string | null
+  /** Why no source can be added now; every Add is disabled while set. */
+  blocked?: string | null
 }
 
 type Phase = { phase: 'loading' } | { phase: 'ok'; sources: CatalogSourceEntry[] } | { phase: 'failed'; message: SourceMessage }
 
-export function CatalogView({ binding, added, onLoaded, onPreview, onAdd, onAddSource, addError = null }: CatalogViewProps) {
+export function CatalogView({ binding, added, onLoaded, onPreview, onAdd, onAddSource, addError = null, blocked = null }: CatalogViewProps) {
   const { t } = useLingui()
   const [state, setState] = useState<Phase>({ phase: 'loading' })
 
@@ -62,6 +64,11 @@ export function CatalogView({ binding, added, onLoaded, onPreview, onAdd, onAddS
           {addError}
         </div>
       )}
+      {blocked !== null && (
+        <div className="hwlib__src-warning" role="status" data-testid="library-catalog-blocked">
+          {blocked}
+        </div>
+      )}
       {state.phase === 'loading' && <div className="hwlib__src-empty"><Trans>Loading…</Trans></div>}
       {state.phase === 'failed' && (
         <div className="hwlib__src-empty" role="alert" data-testid="library-catalog-error">
@@ -72,7 +79,7 @@ export function CatalogView({ binding, added, onLoaded, onPreview, onAdd, onAddS
         <div className="hwlib__src-empty" data-testid="library-catalog-empty">
           <p style={{ margin: '0 0 10px' }}><Trans>No sources are listed yet.</Trans></p>
           <p style={{ margin: '0 0 12px' }}>
-            <button type="button" className="hwlib__btn-secondary" onClick={onAddSource}>
+            <button type="button" className="hwlib__btn-secondary" disabled={blocked !== null} onClick={onAddSource}>
               <Trans>Add a source…</Trans>
             </button>
           </p>
@@ -113,7 +120,7 @@ export function CatalogView({ binding, added, onLoaded, onPreview, onAdd, onAddS
               <button
                 type="button"
                 className={isAdded ? 'hwlib__btn-secondary hwlib__catalog-add' : 'hwlib__btn-primary hwlib__catalog-add'}
-                disabled={isAdded}
+                disabled={isAdded || blocked !== null}
                 aria-label={isAdded ? t`${name} is added` : t`Add ${name}`}
                 onClick={(e) => {
                   e.stopPropagation()

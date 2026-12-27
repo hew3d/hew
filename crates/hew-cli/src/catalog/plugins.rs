@@ -713,6 +713,8 @@ fn check_pins(
 struct Listed<'a> {
     source: SourceRef,
     read: Option<&'a Inspection>,
+    /// Every request for this source goes through its budget.
+    budget: &'a Budget<'a>,
 }
 
 /// The `plugins.json` sources that are not removed, one per source.
@@ -720,6 +722,7 @@ fn listed_sources<'a>(
     references: &[String],
     removed: &[Value],
     reads: &'a BTreeMap<String, Inspection>,
+    budgets: &'a BTreeMap<String, Budget<'a>>,
 ) -> Vec<Listed<'a>> {
     let mut references: Vec<&String> = references.iter().collect();
     references.sort();
@@ -739,16 +742,20 @@ fn listed_sources<'a>(
         {
             continue;
         }
+        let Some(budget) = budgets.get(reference) else {
+            continue;
+        };
         out.push(Listed {
             source,
             read: reads.get(reference),
+            budget,
         });
     }
     out
 }
 
 /// The checks of I19 for every new entry of every listed source.
-fn candidates(listed: &[Listed], record: &[ListedPlugin], fetcher: &dyn Fetcher) -> Vec<Candidate> {
+fn candidates(listed: &[Listed], record: &[ListedPlugin]) -> Vec<Candidate> {
     // Ids new in this run, claimed by the first source that passes.
     let mut claims: BTreeMap<String, String> = BTreeMap::new();
     let mut out = Vec::new();
@@ -759,6 +766,10 @@ fn candidates(listed: &[Listed], record: &[ListedPlugin], fetcher: &dyn Fetcher)
         let commit = read.commit.as_deref();
         let dup = duplicates(&index.plugins);
         for entry in &index.plugins {
+            // The rest wait for a later build, without a line each.
+            if l.budget.stopped().is_some() {
+                break;
+            }
             if dup.contains(entry.id.as_str()) {
                 let mut c = Candidate::new(entry, &l.source, commit);
                 c.fail(Stage::Duplicate, "more than one entry has this id");
@@ -787,7 +798,7 @@ fn candidates(listed: &[Listed], record: &[ListedPlugin], fetcher: &dyn Fetcher)
             }
             let commit = commit.filter(|_| l.source.kind != Kind::Web);
             let license_url = index.license_url.as_deref();
-            let mut c = examine(entry, &l.source, commit, license_url, fetcher);
+            let mut c = examine(entry, &l.source, commit, license_url, l.budget);
             let owner = match have {
                 Some(p) => Some(&p.source),
                 None => claims.get(&entry.id),
@@ -1052,7 +1063,7 @@ pub(super) fn build(
     references: &[String],
     removed: &[Value],
     reads: &BTreeMap<String, Inspection>,
-    fetcher: &dyn Fetcher,
+    budgets: &BTreeMap<String, Budget>,
     built: &str,
 ) -> Result<Output, BuildError> {
     let Inputs {
@@ -1060,7 +1071,7 @@ pub(super) fn build(
         accepted,
         blocked,
     } = inputs;
-    let listed = listed_sources(references, removed, reads);
+    let listed = listed_sources(references, removed, reads, budgets);
 
     for plugin in &mut record {
         let source = listed
@@ -1082,11 +1093,11 @@ pub(super) fn build(
             && let Some(stored) = one_source(&plugin.source)
         {
             let index = l.read.and_then(|r| r.index.as_ref());
-            check_pins(plugin, &stored, &released, index, fetcher);
+            check_pins(plugin, &stored, &released, index, l.budget);
         }
     }
 
-    let mut new = candidates(&listed, &record, fetcher);
+    let mut new = candidates(&listed, &record);
     // A plugin with no installable version (held or gone) has nothing to
     // install, so a plugin that requires it is refused as unlisted.
     let listed_ids: BTreeSet<String> = record

@@ -122,7 +122,6 @@ fn a_save_back_to_skp_reports_what_was_left_out() {
 /// Finding B-10: opening a path that is not a regular file ends with an
 /// answer instead of blocking for ever.
 #[test]
-#[ignore = "finding B-10: held, see the audit findings"]
 fn opening_a_pipe_does_not_hang() {
     let sb = Sandbox::new("fifo");
     let file = empty_hew(&sb, "m.hew");

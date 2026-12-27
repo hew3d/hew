@@ -130,6 +130,7 @@ export type LibraryStoreSubset = Pick<
   | 'remove'
   | 'readSources'
   | 'writeSources'
+  | 'setAsideSources'
   | 'readSourceCache'
   | 'writeSourceCache'
   | 'removeSourceCache'
@@ -207,6 +208,8 @@ export type SourceErrorCode =
   | 'open_for_editing'
   | 'not_enough_space'
   | 'write_failed'
+  | 'sources_damaged' // .sources.json cannot be parsed
+  | 'unreadable_in_library' // the item's file is there and cannot be read
   | 'catalog_disabled'
   | 'catalog_invalid'
 
@@ -460,6 +463,8 @@ export interface RunSummary {
   stopped: null | 'network' | 'rate_limited'
   /** Profiles left out because the profile preview is off. */
   profilesSkipped: number
+  /** Items left out because the Library has them in a file Hew cannot read. */
+  unreadable?: number
 }
 
 export type RunResult = Off | { ok: true; summary: RunSummary } | Failure
@@ -496,6 +501,10 @@ export interface Sources {
   catalogEnabled(): boolean
 
   // --- network
+  /** Whether `.sources.json` is there and cannot be parsed. */
+  sourcesDamaged(): Promise<boolean>
+  /** Rename a damaged `.sources.json` aside and start a new list. */
+  startNewSourcesList(): Promise<void>
   addSource(text: string): Promise<Off | AddSourceOk | Failure>
   /** What `addSource` would find, read-only: no `.sources.json` write, no
    * cache write (not the index, not the catalog). For the Add dialog's "Look up". */
@@ -949,6 +958,28 @@ export function createSources(deps: SourcesDeps): Sources {
     }
   }
 
+  async function sourcesDamaged(): Promise<boolean> {
+    let bytes: Uint8Array | null
+    try {
+      bytes = await store.readSources()
+    } catch {
+      return false
+    }
+    if (bytes === null || bytes.length === 0) return false
+    try {
+      const j = JSON.parse(dec.decode(bytes)) as { sources?: unknown } | null
+      return j === null || typeof j !== 'object' || Array.isArray(j) || (j.sources !== undefined && !Array.isArray(j.sources))
+    } catch {
+      return true
+    }
+  }
+
+  async function startNewSourcesList(): Promise<void> {
+    await exclusive(async () => {
+      if (await sourcesDamaged()) await store.setAsideSources?.()
+    })
+  }
+
   async function getEntry(source: string): Promise<SourceEntry | undefined> {
     return (await readEntries()).find((e) => e.source === source)
   }
@@ -1334,6 +1365,7 @@ export function createSources(deps: SourcesDeps): Sources {
     if (!fetcher.available()) return off()
     const refs = wasm.parseSourceRef(text)
     if ('error' in refs || refs.length === 0) return fail('ref_invalid')
+    if (await sourcesDamaged()) return fail('sources_damaged')
     const entries = await readEntries()
     const known = entries.find((e) => refs.some((r) => r.canonical === e.source))
     if (known !== undefined) {
@@ -1574,6 +1606,15 @@ export function createSources(deps: SourcesDeps): Sources {
       const profilesOn = deps.profilesEnabled()
       const todo = candidates.filter((i) => i.category !== 'Profiles' || profilesOn)
       const profilesSkipped = candidates.length - todo.length
+      // A file Hew cannot read may hold one of these under its old name: its
+      // name still carries the id's first six digits, so adding it again
+      // would make a second file of one item.
+      const heldUnread = (id: string): boolean => {
+        const hex = id.replace(/[^a-f0-9]/gi, '').toLowerCase().slice(0, 6)
+        return hex.length === 6 && [...lib.unreadable].some((f) => f.endsWith(`-${hex}.hew`))
+      }
+      const unreadable = todo.filter((i) => heldUnread(i.id))
+      for (const it of unreadable) todo.splice(todo.indexOf(it), 1)
       const space = await deps.storageEstimate()
       if (space !== null) {
         const needed = todo.reduce((n, i) => n + i.bytes, 0)
@@ -1589,6 +1630,10 @@ export function createSources(deps: SourcesDeps): Sources {
       }
 
       const summary: RunSummary = { added: 0, failed: 0, retry: [], failures: [], notTried: [], cancelled: false, stopped: null, profilesSkipped }
+      if (unreadable.length > 0) {
+        summary.unreadable = unreadable.length
+        summary.failures.push(...unreadable.map((i) => ({ id: i.id, code: 'unreadable_in_library' as const })))
+      }
       let networkRun = 0
       for (let i = 0; i < todo.length; i++) {
         if (summary.stopped !== null || opts.signal?.aborted === true) {
@@ -1867,6 +1912,8 @@ export function createSources(deps: SourcesDeps): Sources {
 
   return {
     catalogEnabled: () => deps.catalogUrl !== '',
+    sourcesDamaged,
+    startNewSourcesList,
     addSource,
     peekSource,
     check,

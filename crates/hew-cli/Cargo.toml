@@ -66,6 +66,12 @@ getrandom = "0.4"
 plugin-host = { workspace = true }
 plugin-manifest = { workspace = true }
 
+# `dup2`, to keep later output out of an export written through stdout or
+# stderr, and on Linux the extended attributes a save carries over
+# (src/xattrs.rs). Already in the lock through getrandom and reqwest.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Windows named-pipe transport for `--live` (docs/agents/HEW_API.md §11.2, §12):
 # CreateFileW/ReadFile/WriteFile/WaitNamedPipeW/OpenProcess, all synchronous
 # — the client stays plain std::thread like its unix counterpart, no async

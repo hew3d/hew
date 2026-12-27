@@ -10,6 +10,7 @@ import { useLibraryLinks, type UseLibraryLinksOptions } from './useLibraryLinks'
 import { libraryStore, type LibraryStore } from '../io/libraryStore'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { LibraryItemSummary } from './types'
+import { readItemSummary } from './itemFiles'
 
 vi.mock('../io/libraryStore', () => ({ libraryStore: vi.fn() }))
 vi.mock('./itemFiles', () => ({
@@ -67,17 +68,74 @@ beforeEach(() => {
 })
 
 describe('useLibraryLinks', () => {
-  it('hands the kernel the prints a manifest carries, without reading the file twice', async () => {
+  it('hands the kernel the prints a manifest carries, reading each linked file once per check', async () => {
     vi.mocked(libraryStore).mockReturnValue(store({ 'Components/a.hew': enc(summary('a', { '7': 'p1:t' })) }, reads))
     const { scene, calls } = fakeScene([ROW])
     const { result, rerender } = renderHook((o: UseLibraryLinksOptions) => useLibraryLinks(o), { initialProps: options(scene) })
     await waitFor(() => expect(result.current.links).toHaveLength(1))
     expect(calls[0]).toEqual({ a: { prints: { '7': 'p1:t' } } })
+    // Within one check no file is read twice.
     expect(reads).toEqual(['Components/a.hew'])
-    // The panel opens: checked again, the cached file is not read again.
+    // The panel opens: checked again, read once more to see whether it changed.
+    reads.length = 0
     rerender(options(scene, { openedKey: 2 }))
     await waitFor(() => expect(calls).toHaveLength(2))
     expect(reads).toEqual(['Components/a.hew'])
+  })
+
+  it('uses the remembered result for a file whose content has not changed', async () => {
+    vi.mocked(libraryStore).mockReturnValue(store({ 'a.hew': enc(summary('a', { '7': 'p1:t' })) }, reads))
+    vi.mocked(readItemSummary).mockClear()
+    const { scene, calls } = fakeScene([ROW])
+    const { rerender } = renderHook((o: UseLibraryLinksOptions) => useLibraryLinks(o), { initialProps: options(scene) })
+    await waitFor(() => expect(calls).toHaveLength(1))
+    rerender(options(scene, { openedKey: 1 }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(readItemSummary).toHaveBeenCalledTimes(1)
+    expect(calls[1]).toEqual(calls[0])
+  })
+
+  it('reads an item saved before prints existed once per check, for the hash and the kernel', async () => {
+    vi.mocked(libraryStore).mockReturnValue(store({ 'a.hew': enc(summary('a')) }, reads))
+    const { scene, calls } = fakeScene([ROW])
+    renderHook((o: UseLibraryLinksOptions) => useLibraryLinks(o), { initialProps: options(scene) })
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(reads).toEqual(['a.hew'])
+  })
+
+  it('keeps the remembered result when a file it has read cannot be read now', async () => {
+    const files: Files = { 'a.hew': enc(summary('a', { '7': 'p1:t' })) }
+    let broken = false
+    vi.mocked(libraryStore).mockReturnValue({
+      ...store(files, reads),
+      read: async (f: string) => {
+        if (broken) throw new Error('unreadable')
+        return files[f]!
+      },
+    } as unknown as LibraryStore)
+    const { scene, calls } = fakeScene([ROW])
+    const { result, rerender } = renderHook((o: UseLibraryLinksOptions) => useLibraryLinks(o), { initialProps: options(scene) })
+    await waitFor(() => expect(calls).toHaveLength(1))
+    broken = true
+    rerender(options(scene, { openedKey: 1 }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toEqual({ a: { prints: { '7': 'p1:t' } } })
+    expect(result.current.itemRef('a')?.fileName).toBe('a.hew')
+  })
+
+  it('leaves out a file it has never been able to read', async () => {
+    vi.mocked(libraryStore).mockReturnValue({
+      ...store({ 'a.hew': enc(summary('a')) }, reads),
+      read: async () => {
+        throw new Error('unreadable')
+      },
+    } as unknown as LibraryStore)
+    const { scene, calls } = fakeScene([ROW])
+    const { result } = renderHook((o: UseLibraryLinksOptions) => useLibraryLinks(o), { initialProps: options(scene) })
+    await waitFor(() => expect(result.current.links).toHaveLength(1))
+    // Nothing to hand the kernel: only the empty request was made.
+    expect(calls).toEqual([])
+    expect(result.current.itemRef('a')).toBeUndefined()
   })
 
   it('passes bytes for an item saved before prints existed, then the prints the kernel worked out', async () => {
@@ -165,6 +223,48 @@ describe('useLibraryLinks', () => {
     await waitFor(() => expect(result.current.links).toHaveLength(1))
     expect(reads).toEqual(['Components/item-cccccc.hew'])
     expect(calls[0]).toEqual({ cccccc33: { prints: { '7': 'p1:t' } } })
+  })
+
+  it('reads only the linked items\' files, once each, on every check', async () => {
+    const files: Files = {}
+    for (const id of ['aaaaaa11', 'bbbbbb22', 'cccccc33', 'dddddd44']) {
+      files[`Components/item-${id.slice(0, 6)}.hew`] = enc(summary(id, { '7': 'p1:t' }))
+    }
+    vi.mocked(libraryStore).mockReturnValue(store(files, reads))
+    const { scene, calls } = fakeScene([
+      { ...ROW, item: 'bbbbbb22' },
+      { ...ROW, definition: '2', item: 'dddddd44' },
+    ])
+    const { rerender } = renderHook((o: UseLibraryLinksOptions) => useLibraryLinks(o), { initialProps: options(scene) })
+    const linked = ['Components/item-bbbbbb.hew', 'Components/item-dddddd.hew']
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect([...reads].sort()).toEqual(linked)
+    reads.length = 0
+    rerender(options(scene, { openedKey: 1 }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect([...reads].sort()).toEqual(linked)
+  })
+
+  it('reads each file at most once per check when a linked item is gone from the Library', async () => {
+    // With and without prints: an unprinted linked item's bytes also go to the kernel.
+    const files: Files = {
+      'Components/item-aaaaaa.hew': enc(summary('aaaaaa11')),
+      'Components/item-bbbbbb.hew': enc(summary('bbbbbb22', { '7': 'p1:t' })),
+      'Components/by-hand.hew': enc(summary('cccccc33', { '7': 'p1:t' })),
+    }
+    vi.mocked(libraryStore).mockReturnValue(store(files, reads))
+    const { scene, calls } = fakeScene([
+      { ...ROW, item: 'aaaaaa11' },
+      { ...ROW, definition: '2', item: 'eeeeee55' },
+    ])
+    const { rerender } = renderHook((o: UseLibraryLinksOptions) => useLibraryLinks(o), { initialProps: options(scene) })
+    const all = Object.keys(files).sort()
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect([...reads].sort()).toEqual(all)
+    reads.length = 0
+    rerender(options(scene, { openedKey: 1 }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect([...reads].sort()).toEqual(all)
   })
 
   it('still finds a linked item whose file is not named the way the app names them', async () => {

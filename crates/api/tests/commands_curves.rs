@@ -1687,19 +1687,19 @@ fn endpoint_near_miss_refuses_a_rounded_endpoint_and_names_the_gap() {
     let plane = on_sketch(&first);
     let edges_before = sketch_edge_count(&doc);
 
-    // The closing segment ends 1e-7 m short of A, as a client that rounds to
-    // micrometers would leave it.
+    // The closing segment ends 0.05 mm short of A, as a client that rounds to
+    // a tenth of a millimeter would leave it.
     let r = call(
         &mut conn,
         &mut doc,
         3,
         "hew.sketch.draw_line",
-        json!({ "plane": plane, "points": [[0.0, 1.0, 0.0], [1e-7, 0.0, 0.0]] }),
+        json!({ "plane": plane, "points": [[0.0, 1.0, 0.0], [5e-5, 0.0, 0.0]] }),
     );
     let data = r.error.expect("refused").data.expect("data");
     assert_eq!(data["refusal"], "endpoint_near_miss");
     let gap = data["detail"]["gap"].as_f64().expect("a gap");
-    assert!((gap - 1e-7).abs() < 1e-12, "gap {gap}");
+    assert!((gap - 5e-5).abs() < 1e-12, "gap {gap}");
     assert_eq!(data["detail"]["nearest"], json!([0.0, 0.0, 0.0]));
     assert_eq!(
         sketch_edge_count(&doc),
@@ -1719,6 +1719,169 @@ fn endpoint_near_miss_refuses_a_rounded_endpoint_and_names_the_gap() {
         result_of(&ok)["region_id"].is_string(),
         "closing exactly makes the region: {ok}"
     );
+}
+
+/// How many vertices the document's first sketch holds.
+fn sketch_vertex_count(doc: &Document) -> usize {
+    doc.sketch(doc.sketch_ids()[0])
+        .expect("a sketch")
+        .vertices()
+        .len()
+}
+
+/// A gap under the making tolerance (0.01 mm) does not exist as far as a
+/// person is concerned: the point is the open end it misses.
+#[test]
+fn a_line_point_under_the_making_tolerance_from_an_open_end_joins_it() {
+    for gap in [2e-9, 1e-7, 9.9e-6] {
+        let mut doc = Document::new();
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
+        hello_attach(&mut conn, &mut doc);
+        let first = call_ok(
+            &mut conn,
+            &mut doc,
+            2,
+            "hew.sketch.draw_line",
+            json!({ "plane": { "ground": true },
+                    "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] }),
+        );
+        // Both ends of the closing line miss, each by `gap`.
+        let ok = call_ok(
+            &mut conn,
+            &mut doc,
+            3,
+            "hew.sketch.draw_line",
+            json!({ "plane": on_sketch(&first), "points": [[0.0, 1.0 + gap, 0.0], [gap, 0.0, 0.0]] }),
+        );
+        assert!(
+            result_of(&ok)["region_id"].is_string(),
+            "{gap}: the loop closes: {ok}"
+        );
+        assert_eq!(sketch_vertex_count(&doc), 3, "{gap}: no new corner");
+        assert_eq!(sketch_edge_count(&doc), 3, "{gap}");
+    }
+}
+
+/// Points of one line that all land on the same end count once, so a short
+/// step beside an end does not refuse as an empty segment.
+#[test]
+fn neighboring_points_that_join_the_same_end_count_once() {
+    let mut doc = Document::new();
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
+    hello_attach(&mut conn, &mut doc);
+    let first = call_ok(
+        &mut conn,
+        &mut doc,
+        2,
+        "hew.sketch.draw_line",
+        json!({ "plane": { "ground": true }, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] }),
+    );
+    call_ok(
+        &mut conn,
+        &mut doc,
+        3,
+        "hew.sketch.draw_line",
+        json!({ "plane": on_sketch(&first),
+                "points": [[1.0, 0.0, 0.0], [1.0, 5e-6, 0.0], [1.0, 1.0, 0.0]] }),
+    );
+    assert_eq!(sketch_vertex_count(&doc), 3);
+    assert_eq!(sketch_edge_count(&doc), 2);
+}
+
+/// A rounded slab whose arc ends miss the lines by a few micrometers closes,
+/// extrudes watertight, and keeps its round wall.
+#[test]
+fn an_arc_that_joins_two_ends_still_extrudes_to_a_round_wall() {
+    for off in [1e-7, 5e-6] {
+        let mut doc = Document::new();
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
+        hello_attach(&mut conn, &mut doc);
+        let first = call_ok(
+            &mut conn,
+            &mut doc,
+            2,
+            "hew.sketch.draw_line",
+            json!({ "plane": { "ground": true },
+                    "points": [[0.36, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.2, 0.0],
+                               [0.4, 0.2, 0.0], [0.4, 0.04, 0.0]] }),
+        );
+        let ok = call_ok(
+            &mut conn,
+            &mut doc,
+            3,
+            "hew.sketch.draw_arc",
+            json!({ "plane": on_sketch(&first), "center": [0.36 + off, 0.04 + off, 0.0],
+                    "radius": 0.04,
+                    "start_angle": -std::f64::consts::FRAC_PI_2, "end_angle": 0.0 }),
+        );
+        let region = result_of(&ok)["region_id"].clone();
+        assert!(region.is_string(), "{off}: the loop closes: {ok}");
+        let made = call_ok(
+            &mut conn,
+            &mut doc,
+            4,
+            "hew.solid.extrude",
+            json!({ "region": region, "distance": 0.05 }),
+        );
+        let id = result_of(&made)["object_id"]
+            .as_str()
+            .expect("an object id");
+        let Some(kernel::EntityRef::Object(id)) = api::IdResolver::new(&doc).resolve(id) else {
+            panic!("{id} is an object")
+        };
+        let solid = doc.object(id).expect("the slab");
+        assert_eq!(solid.watertight(), kernel::WatertightState::Watertight);
+        let round = solid
+            .faces()
+            .values()
+            .filter(|f| f.surface.is_some())
+            .count();
+        assert_eq!(round, 12, "{off}: every facet of the quarter turn is round");
+        Document::load(&doc.save()).expect("reopens");
+    }
+}
+
+/// An arc with one joined end keeps its other end, and a full turn or an arc
+/// whose ends nearly meet still draws.
+#[test]
+fn an_arc_that_joins_one_end_still_draws_whatever_its_sweep() {
+    use std::f64::consts::TAU;
+    for sweep in [0.3, 2.0, TAU - 0.001, TAU] {
+        let mut doc = Document::new();
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
+        hello_attach(&mut conn, &mut doc);
+        let first = call_ok(
+            &mut conn,
+            &mut doc,
+            2,
+            "hew.sketch.draw_line",
+            json!({ "plane": { "ground": true }, "points": [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]] }),
+        );
+        call_ok(
+            &mut conn,
+            &mut doc,
+            3,
+            "hew.sketch.draw_arc",
+            json!({ "plane": on_sketch(&first), "center": [5e-6, 5e-6, 0.0], "radius": 1.0,
+                    "start_angle": 0.0, "end_angle": sweep }),
+        );
+        let sketch = doc.sketch(doc.sketch_ids()[0]).unwrap();
+        let (s, c) = (kernel::trig::sin(sweep), kernel::trig::cos(sweep));
+        let has = |x: f64, y: f64, tol: f64| {
+            sketch
+                .vertices()
+                .values()
+                .any(|v| (v.position - Point3::new(x, y, 0.0)).length() <= tol)
+        };
+        assert!(has(1.0, 0.0, 0.0), "{sweep}: the line's end is kept");
+        assert!(has(5e-6 + c, 5e-6 + s, 1.5e-5), "{sweep}: the far end");
+        let near = sketch
+            .vertices()
+            .values()
+            .filter(|v| (v.position - Point3::new(1.0, 0.0, 0.0)).length() < 1e-4)
+            .count();
+        assert_eq!(near, 1, "{sweep}: one corner where the two meet");
+    }
 }
 
 #[test]
@@ -1801,13 +1964,13 @@ fn endpoint_near_miss_also_guards_draw_arc() {
     );
     let plane = on_sketch(&first);
     // A quarter arc about (0.36, 0.04) starting at (0.36, 0): its center is
-    // 1e-7 m off, so the start misses the line's open end.
+    // 0.05 mm off, so the start misses the line's open end.
     let r = call(
         &mut conn,
         &mut doc,
         3,
         "hew.sketch.draw_arc",
-        json!({ "plane": plane, "center": [0.36, 0.04 + 1e-7, 0.0], "radius": 0.04,
+        json!({ "plane": plane, "center": [0.36, 0.04 + 5e-5, 0.0], "radius": 0.04,
                 "start_angle": -std::f64::consts::FRAC_PI_2, "end_angle": 0.0 }),
     );
     let data = r.error.expect("refused").data.expect("data");

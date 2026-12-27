@@ -159,6 +159,9 @@ pub struct SnapshotResult {
     /// The camera-space normals pass as a complete RGB PNG — present only
     /// when the request asked for it.
     pub normals_png: Option<Vec<u8>>,
+    /// Names of the drawn materials whose texture image does not decode;
+    /// their faces are drawn in the material's plain color.
+    pub undecodable_textures: Vec<String>,
 }
 
 /// A rendered depth pass (`hew.view.snapshot {include_depth}`).
@@ -280,6 +283,8 @@ pub struct PrintPdfResult {
 /// texts the PDF leaves out.
 /// `pdf_dpi_reduced`: the sheet is too large for the usual resolution, and
 /// the string is the dpi the shaded pages are drawn at.
+/// `pdf_textures_not_drawn`: the strings name the materials whose texture
+/// image cannot be read, so the shaded pages show their plain color.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrintPdfWarning {
     pub code: String,
@@ -654,6 +659,18 @@ pub struct ExportOutcome {
     /// What the chosen SketchUp version left out, in public version names
     /// ("SketchUp 2022 does not hold ..."); empty otherwise.
     pub writer_notes: Vec<String>,
+    /// The open objects a mesh export left out, since it writes closed
+    /// solids only (empty for a SketchUp file).
+    pub omitted_objects: Vec<OmittedObject>,
+}
+
+/// An object an export left out of its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OmittedObject {
+    /// The object, one per entry however often it is placed.
+    pub object: kernel::ObjectId,
+    /// How many of its placements were left out.
+    pub placements: usize,
 }
 
 impl ExportOutcome {
@@ -1153,6 +1170,24 @@ pub trait Host {
     ) -> Result<LibraryWriteResult, Refusal> {
         let _ = (target, bytes);
         Err(unsupported("write library items"))
+    }
+
+    /// The relative path this host would give a new item of this category,
+    /// name and id, or `None` for a host with no naming rule. With two files
+    /// holding one id, a command takes the one so named.
+    fn library_file_name(&self, category: &str, name: &str, id: &str) -> Option<String> {
+        let _ = (category, name, id);
+        None
+    }
+
+    /// Keeps the bytes of the item at `path`, which is about to be written
+    /// over and cannot be read by this build, in a file beside it that the
+    /// Library does not list. Returns that file's relative path.
+    fn library_back_up(&mut self, path: &str) -> Result<String, Refusal> {
+        let old = self.library_read(path)?;
+        let to = format!("{path}.bak");
+        self.library_write(LibraryWriteTarget::Existing { path: &to }, &old.bytes)?;
+        Ok(to)
     }
 
     /// Deletes an item at a resolved relative path (`hew.library.remove`).

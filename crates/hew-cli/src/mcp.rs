@@ -179,6 +179,59 @@ pub struct McpServer {
     /// when live (docs/agents/HEW_API.md §12: live is always `app`, but this
     /// reads it back rather than assuming).
     grant: Grant,
+    /// What a live session needs to take its place again on a new
+    /// connection ([`McpServer::restore_live`]).
+    link: LiveLink,
+}
+
+/// The document a live session is attached to, kept past its connection.
+#[derive(Default)]
+struct LiveLink {
+    /// The attached document's id, unique for the app's lifetime.
+    document: Option<String>,
+    /// The connection is new and `document` is not attached on it, so the
+    /// app would take a command naming none for its front window.
+    detached: bool,
+    /// An attach, new or open ended without an answer: which document the
+    /// session is meant to be on is not known.
+    unknown: bool,
+}
+
+/// The commands that move a session to another document.
+const ATTACHING: [&str; 3] = ["hew.doc.attach", "hew.doc.new", "hew.doc.open"];
+
+/// The commands the app runs on its front window when they name no document
+/// and the connection has attached none.
+const ON_CURRENT: [&str; 4] = [
+    "hew.doc.close",
+    "hew.doc.save",
+    "hew.doc.revert",
+    "hew.doc.attach",
+];
+
+/// The command of [`ON_CURRENT`] in this call when it names no document,
+/// `document` being the one the envelope names.
+fn on_front_window(method: &str, params: &mut Value, document: Option<&str>) -> Option<String> {
+    let inner = crate::live_library::single_command_method(method, params)?;
+    if !ON_CURRENT.contains(&inner.as_str()) {
+        return None;
+    }
+    let own = if method == "hew.doc.transact" {
+        params.pointer_mut("/commands/0/params")
+    } else {
+        Some(params)
+    };
+    if let Some(object) = own.and_then(Value::as_object_mut) {
+        match object.get("document") {
+            // The app keeps a `null` in place of the envelope's name.
+            Some(Value::Null) => {
+                object.remove("document");
+            }
+            Some(_) => return None,
+            None => {}
+        }
+    }
+    document.is_none().then_some(inner)
 }
 
 /// What the MCP client tells the model before it does anything, per the
@@ -390,6 +443,7 @@ impl McpServer {
             registry,
             forward_responder: no_plugin_host,
             grant,
+            link: LiveLink::default(),
         }
     }
 
@@ -453,6 +507,14 @@ impl McpServer {
         {
             return;
         }
+        self.reread_capabilities();
+    }
+
+    /// Reads the app's capabilities into the registry again.
+    fn reread_capabilities(&mut self) {
+        let Backend::Live(session) = &mut self.backend else {
+            return;
+        };
         let capabilities = Request {
             document: None,
             jsonrpc: "2.0".to_string(),
@@ -471,6 +533,51 @@ impl McpServer {
         let _ = session.take_events();
     }
 
+    /// After the app closed the connection (it does when one request
+    /// outlasts its time limit), connects to the same running app again and
+    /// attaches the same document, so the next call works. Nothing is sent
+    /// a second time. A restarted app is not reconnected to: its documents
+    /// are others under the same ids. While it is not known which document
+    /// the session is meant to be on, nothing is attached: the next attach,
+    /// new or open that names one settles it.
+    fn restore_live(&mut self) {
+        let Backend::Live(session) = &mut self.backend else {
+            return;
+        };
+        let document = self.link.document.clone();
+        if document.is_none() && !self.link.unknown {
+            return;
+        }
+        if session.is_closed() {
+            let opts = LiveOptions {
+                launch: false,
+                instance: Some(session.instance.pid),
+                document: None,
+            };
+            let hello = live::build_hello_request("hew-cli:mcp");
+            match live::connect_live(&opts, hello) {
+                Ok(new) if new.instance.token == session.instance.token => **session = new,
+                _ => return,
+            }
+            self.link.detached = true;
+        }
+        if self.link.detached
+            && !self.link.unknown
+            && crate::run::attach_live(session, document.as_deref()).is_ok()
+        {
+            self.link.detached = false;
+            self.follow_plugins_again();
+        }
+    }
+
+    /// What [`McpServer::new_live`] does after its attach, on a connection
+    /// that took a lost one's place. A connection lost here is found again on
+    /// the next call.
+    fn follow_plugins_again(&mut self) {
+        let _ = self.subscribe_plugin_state();
+        self.reread_capabilities();
+    }
+
     /// The rest of [`McpServer::new_live`] once the handshake is done:
     /// attach, then read the remote's capabilities once so the registry
     /// knows the plugin commands it serves (a capabilities call the app
@@ -480,9 +587,8 @@ impl McpServer {
         mut session: live::LiveSession,
         document: Option<&str>,
     ) -> Result<McpServer, live::LiveError> {
-        if let Err(msg) = crate::run::attach_live(&mut session, document) {
-            return Err(live::LiveError::Protocol(msg));
-        }
+        let attached =
+            crate::run::attach_live(&mut session, document).map_err(live::LiveError::Protocol)?;
         let grant = session.granted_grant();
         let capabilities = Request {
             document: None,
@@ -500,6 +606,10 @@ impl McpServer {
             registry,
             forward_responder: no_plugin_host,
             grant,
+            link: LiveLink {
+                document: attached,
+                ..LiveLink::default()
+            },
         })
     }
 
@@ -573,6 +683,7 @@ impl McpServer {
         // A plugin that loaded while this server sat idle is known before
         // the registry is consulted below.
         self.refresh_on_plugin_state();
+        self.restore_live();
 
         let response = match name {
             "hew_capabilities" => {
@@ -694,6 +805,32 @@ impl McpServer {
         } else {
             (params, None)
         };
+        let (mut params, mut document) = (params, document);
+        if live
+            && self.link.detached
+            && let Some(command) = on_front_window(method, &mut params, document.as_deref())
+        {
+            match &self.link.document {
+                Some(remembered) if !self.link.unknown => document = Some(remembered.clone()),
+                // Answered as the app answers a connection with no window.
+                _ => {
+                    let refusal = api::Refusal::api(
+                        "unknown_document",
+                        "This connection is not attached to a document; pass `document`.",
+                    );
+                    let response = api::Response::err_with(
+                        Some(RequestId::Text("mcp".to_string())),
+                        api::codes::REFUSED,
+                        "refused",
+                        refusal.into_data(0, &command),
+                    );
+                    return Ok(serde_json::to_value(&response).expect("Response serializes"));
+                }
+            }
+        }
+        let attaching = live
+            && crate::live_library::single_command_method(method, &params)
+                .is_some_and(|m| ATTACHING.contains(&m.as_str()));
         let request = Request {
             jsonrpc: "2.0".to_string(),
             id: Some(RequestId::Text("mcp".to_string())),
@@ -715,9 +852,12 @@ impl McpServer {
                     other => other,
                 }
             }
-            Backend::Live(session) => session.dispatch(request).map_err(|e| JsonRpcErr {
-                code: -32603,
-                message: format!("live transport error: {e}"),
+            Backend::Live(session) => session.dispatch(request).map_err(|e| {
+                self.link.unknown |= attaching;
+                JsonRpcErr {
+                    code: -32603,
+                    message: format!("live transport error: {e}"),
+                }
             })?,
         };
         self.refresh_on_plugin_state();
@@ -728,6 +868,27 @@ impl McpServer {
             });
         };
         let mut value = serde_json::to_value(&response).expect("Response serializes");
+        if attaching {
+            let attached = value
+                .pointer("/result/document/id")
+                .or_else(|| value.pointer("/result/results/0/document/id"))
+                .and_then(Value::as_str);
+            match (&response.error, attached) {
+                (Some(error), _) => {
+                    self.link.unknown |= error.code == api::codes::INTERNAL_FAULT;
+                }
+                (None, Some(id)) => {
+                    let link = LiveLink {
+                        document: Some(id.to_string()),
+                        ..LiveLink::default()
+                    };
+                    if std::mem::replace(&mut self.link, link).detached {
+                        self.follow_plugins_again();
+                    }
+                }
+                (None, None) => {}
+            }
+        }
         if response.error.is_none() {
             label_plugin_result(&self.registry, method, &client_params, &mut value);
         }

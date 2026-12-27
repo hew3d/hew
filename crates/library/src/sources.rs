@@ -72,6 +72,33 @@ pub fn merge_source_entry(
     serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())
 }
 
+/// Renames a damaged `.sources.json` out of the way, so a new list can be
+/// started, and returns the name it now has. The old bytes are kept. A file
+/// that reads fine, or is absent, is left alone (`None`).
+pub fn set_aside_damaged_sources(dir: &LibraryDir) -> io::Result<Option<String>> {
+    dir.check()?;
+    let path = dir.root().join(SOURCES_FILE);
+    let Some(current) = read_optional(&path)? else {
+        return Ok(None);
+    };
+    if merge_source_entry(Some(&current), "", None).is_ok() {
+        return Ok(None);
+    }
+    let mut n = 1;
+    let name = loop {
+        let name = match n {
+            1 => format!("{SOURCES_FILE}.damaged"),
+            _ => format!("{SOURCES_FILE}.damaged-{n}"),
+        };
+        if !dir.root().join(&name).try_exists()? {
+            break name;
+        }
+        n += 1;
+    };
+    std::fs::rename(&path, dir.root().join(&name))?;
+    Ok(Some(name))
+}
+
 fn read_optional(path: &std::path::Path) -> io::Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(b) => Ok(Some(b)),
@@ -82,6 +109,7 @@ fn read_optional(path: &std::path::Path) -> io::Result<Option<Vec<u8>>> {
 
 /// Raw bytes of `<library>/.sources.json`, `None` when absent.
 pub fn read_sources(dir: &LibraryDir) -> io::Result<Option<Vec<u8>>> {
+    dir.check()?;
     read_optional(&dir.root().join(SOURCES_FILE))
 }
 
@@ -92,6 +120,7 @@ pub fn write_sources(
     source: &str,
     entry: Option<&serde_json::Value>,
 ) -> io::Result<()> {
+    dir.check()?;
     let path = dir.root().join(SOURCES_FILE);
     let current = read_optional(&path)?;
     let merged = merge_source_entry(current.as_deref(), source, entry)
@@ -118,12 +147,14 @@ fn check_key(key: &str) -> io::Result<()> {
 
 /// Cache bytes by key, `None` when absent; `InvalidInput` for a bad key.
 pub fn read_source_cache(dir: &LibraryDir, key: &str) -> io::Result<Option<Vec<u8>>> {
+    dir.check()?;
     check_key(key)?;
     read_optional(&source_cache_path(dir, key))
 }
 
 /// Delete a cache entry by key; absent is fine. `InvalidInput` for a bad key.
 pub fn remove_source_cache(dir: &LibraryDir, key: &str) -> io::Result<()> {
+    dir.check()?;
     check_key(key)?;
     match std::fs::remove_file(source_cache_path(dir, key)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -134,6 +165,7 @@ pub fn remove_source_cache(dir: &LibraryDir, key: &str) -> io::Result<()> {
 /// Atomic cache write, creating `.sources/` on first use; `InvalidInput`
 /// for a bad key.
 pub fn write_source_cache(dir: &LibraryDir, key: &str, bytes: &[u8]) -> io::Result<()> {
+    dir.check()?;
     check_key(key)?;
     let path = source_cache_path(dir, key);
     std::fs::create_dir_all(dir.root().join(SOURCES_CACHE_DIR))?;

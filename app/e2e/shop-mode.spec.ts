@@ -716,7 +716,13 @@ test('QR handoff (#recv=): shows a confirmation gate before fetching; Open compl
   const key = generateKey()
   const ciphertext = await encrypt(key, HANDOFF_FIXTURE)
   let fetchCount = 0
-  await page.route(`**/relay/drop/${HANDOFF_TOKEN}`, async (route) => {
+  let confirmCount = 0
+  await page.route(`**/relay/drop/${HANDOFF_TOKEN}*`, async (route) => {
+    if (route.request().method() === 'DELETE') {
+      confirmCount++
+      await route.fulfill({ status: 204 })
+      return
+    }
     fetchCount++
     await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from(ciphertext) })
   })
@@ -761,6 +767,8 @@ test('QR handoff (#recv=): shows a confirmation gate before fetching; Open compl
   // (applyOpenedBytes) all ran, not just that SOME document loaded.
   await expect(page.getByText('Bench')).toBeVisible()
   expect(fetchCount).toBe(1)
+  // The phone tells the relay it has the model.
+  await expect.poll(() => confirmCount).toBe(1)
 
   await expect.poll(() => readRecentNames(page)).toContain('Bench')
 })
@@ -768,7 +776,7 @@ test('QR handoff (#recv=): shows a confirmation gate before fetching; Open compl
 test('QR handoff (#recv=): Cancel never fetches, strips the hash, and leaves the empty state intact (no re-prompt on reload)', async ({ page }) => {
   const key = generateKey()
   let fetchCount = 0
-  await page.route(`**/relay/drop/${HANDOFF_TOKEN}`, async (route) => {
+  await page.route(`**/relay/drop/${HANDOFF_TOKEN}*`, async (route) => {
     fetchCount++
     await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from(await encrypt(key, HANDOFF_FIXTURE)) })
   })
@@ -797,7 +805,7 @@ test('QR handoff (#recv=): Cancel never fetches, strips the hash, and leaves the
 
 test('QR handoff (#recv=): a 404 (expired/consumed token) after confirming shows a toast and leaves the empty state intact', async ({ page }) => {
   const key = generateKey()
-  await page.route(`**/relay/drop/${HANDOFF_TOKEN}`, async (route) => {
+  await page.route(`**/relay/drop/${HANDOFF_TOKEN}*`, async (route) => {
     await route.fulfill({ status: 404, body: '' })
   })
 
@@ -869,7 +877,7 @@ async function installFakeCamera(page: Page): Promise<void> {
 test('scanner: decoding a valid handoff in-app closes the sheet and loads the model', async ({ page }) => {
   const key = generateKey()
   const ciphertext = await encrypt(key, HANDOFF_FIXTURE)
-  await page.route(`**/relay/drop/${HANDOFF_TOKEN}`, async (route) => {
+  await page.route(`**/relay/drop/${HANDOFF_TOKEN}*`, async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from(ciphertext) })
   })
 

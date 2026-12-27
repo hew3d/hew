@@ -476,8 +476,9 @@ async fn put(state: &AppState, req: Request) -> (Response, usize) {
 }
 
 /// `GET /drop/<token>` — one-shot; unknown, taken, and expired all read as
-/// the same 404 (no information leak either way).
-fn get(state: &AppState, token: &str) -> (Response, usize) {
+/// the same 404 (no information leak either way). With `keep` (`?keep=1`)
+/// the drop stays for a retry, until the reader's `DELETE` confirms it.
+fn get(state: &AppState, token: &str, keep: bool) -> (Response, usize) {
     if !is_valid_token(token) {
         return (
             json(
@@ -487,7 +488,12 @@ fn get(state: &AppState, token: &str) -> (Response, usize) {
             0,
         );
     }
-    match state.store.take_for_response(token) {
+    let read = if keep {
+        state.store.read_for_response(token)
+    } else {
+        state.store.take_for_response(token)
+    };
+    match read {
         None => (
             json(
                 StatusCode::NOT_FOUND,
@@ -537,6 +543,10 @@ async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Response {
         .get(ORIGIN)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let keep = req
+        .uri()
+        .query()
+        .is_some_and(|query| query.split('&').any(|pair| pair == "keep=1"));
     let matched = route(&method, &path);
     let kind = matched.kind();
 
@@ -544,7 +554,7 @@ async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Response {
         Route::Preflight => (preflight(origin.as_deref(), &state.allowed_origins), 0),
         Route::Identity => (identity(&state), 0),
         Route::Put => put(&state, req).await,
-        Route::Get(token) => get(&state, token),
+        Route::Get(token) => get(&state, token, keep),
         Route::Peek(token) => (peek(&state, token), 0),
         Route::Delete(token) => (delete(&state, token), 0),
         Route::NotFound => (empty(StatusCode::NOT_FOUND), 0),
@@ -760,6 +770,35 @@ mod tests {
             .await;
             assert_eq!(again.status(), StatusCode::NOT_FOUND);
         }
+    }
+
+    #[tokio::test]
+    async fn a_kept_drop_stays_until_it_is_confirmed_and_keeps_its_budget() {
+        let state = state(None);
+        let app = router(Arc::clone(&state));
+        let res = send(&app, Method::PUT, "/drop", vec![7; 16], &[]).await;
+        let token = body_json(res).await["token"].as_str().unwrap().to_owned();
+        let keep = format!("/drop/{token}?keep=1");
+
+        let first = send(&app, Method::GET, &keep, vec![], &[]).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let second = send(&app, Method::GET, &keep, vec![], &[]).await;
+        assert_eq!(second.status(), StatusCode::OK);
+        // Two downloads in flight share the one stored buffer.
+        assert_eq!(state.store.remaining(), 3 * U);
+        let bytes = second.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(bytes.as_ref(), &[7; 16]);
+
+        // Confirmed while a download is still going out: the drop is gone,
+        // its bytes stay charged until that download lets go of them.
+        let path = format!("/drop/{token}");
+        send(&app, Method::DELETE, &path, vec![], &[]).await;
+        let res = send(&app, Method::GET, &keep, vec![], &[]).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(state.store.remaining(), 3 * U);
+        drop(bytes);
+        drop(first);
+        assert_eq!(state.store.remaining(), 4 * U);
     }
 
     #[tokio::test]

@@ -368,6 +368,15 @@ pub fn print_pdf(
             strings: vec![format!("{} dpi", layout.dpi)],
         });
     }
+    // Line art draws no textures, and attached none.
+    if let Some(item) = items.first()
+        && !item.textures.undecodable.is_empty()
+    {
+        warnings.push(PrintPdfWarning {
+            code: "pdf_textures_not_drawn".to_string(),
+            strings: item.textures.undecodable.clone(),
+        });
+    }
     warnings.extend(annotations_not_drawn(sdoc));
     let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
     let pdf = pdfwrite::build(
