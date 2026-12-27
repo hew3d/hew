@@ -539,6 +539,76 @@ struct AnnotationReanchor {
     frozen: bool,
 }
 
+/// The lengths a camera holds, all a resize scales of it: the field of
+/// view, the up direction, the projection and the aspect ratio describe the
+/// view and not the model's size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CameraLengths {
+    eye: Point3,
+    target: Point3,
+    parallel_height: f64,
+    image_width: Option<f64>,
+}
+
+impl CameraLengths {
+    fn of(camera: &crate::camera::CameraState) -> CameraLengths {
+        CameraLengths {
+            eye: camera.eye,
+            target: camera.target,
+            parallel_height: camera.parallel_height,
+            image_width: camera.image_width,
+        }
+    }
+
+    fn write(self, camera: &mut crate::camera::CameraState) {
+        camera.eye = self.eye;
+        camera.target = self.target;
+        camera.parallel_height = self.parallel_height;
+        camera.image_width = self.image_width;
+    }
+
+    /// These lengths times `factor`, `scale` being the same factor as a
+    /// transform; `None` where a saved file could not hold the result.
+    fn scaled(self, factor: f64, scale: &Transform) -> Option<CameraLengths> {
+        let after = CameraLengths {
+            eye: scale.apply_point(self.eye),
+            target: scale.apply_point(self.target),
+            parallel_height: self.parallel_height * factor,
+            image_width: self.image_width.map(|w| w * factor),
+        };
+        let length = |v: f64| v.is_finite() && v > 0.0;
+        (finite_point(after.eye)
+            && finite_point(after.target)
+            && length(after.parallel_height)
+            && after.image_width.is_none_or(length))
+        .then_some(after)
+    }
+}
+
+fn finite_point(p: Point3) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+}
+
+/// What a whole-document resize did to the saved views: each length it
+/// scaled, before and after. Undo and redo exchange the two verbatim, and
+/// only where the view still holds the value the other one left
+/// ([`Document::exchange_view_lengths`]).
+#[derive(Debug, Clone)]
+struct ViewRescale {
+    scenes: Vec<SceneRescale>,
+    /// The origin of the document's own section plane.
+    section_plane: Option<(Point3, Point3)>,
+}
+
+/// One Scene's part of a [`ViewRescale`]; `None` for what it did not
+/// capture.
+#[derive(Debug, Clone)]
+struct SceneRescale {
+    sid: u64,
+    camera: Option<(CameraLengths, CameraLengths)>,
+    section_origin: Option<(Point3, Point3)>,
+}
+
 /// What [`Document::fold_into_component`] built and the exact-undo state it
 /// captured — the fields [`DocAction::MadeComponent`] and
 /// [`DocAction::WrappedLinked`] record.
@@ -2346,6 +2416,9 @@ enum DocAction {
         /// The exact before/after snapshot of every annotation the resize
         /// carried, or could not carry ([`AnnotationReanchor::frozen`]).
         reanchored: Vec<AnnotationReanchor>,
+        /// The lengths scaled in the Scenes and the section plane. `None`
+        /// for a session rescale, which leaves every view alone.
+        views: Option<Box<ViewRescale>>,
     },
     /// `set_axes` swapped the document's movable drawing axes (tool-parity
     /// design §4). Unlike every geometry-bearing action above, there is no
@@ -17196,9 +17269,9 @@ impl Document {
     }
 
     /// Maps a WORLD-space scalar length through `pose` into definition-local
-    /// units — the shared rule [`Document::extrude_region_in_instance`]
-    /// documents for its `distance` parameter, factored out so every K2
-    /// surface with a typed world-space scalar (a Follow Me partial-sweep
+    /// units by the pose's uniform scale, for a length with no one direction
+    /// (a push along a flat face's normal has one:
+    /// [`Document::map_world_distance_along_normal`]), so every K2 surface with a typed world-space scalar (a Follow Me partial-sweep
     /// `stop_len`, and any future one) refuses [`DocumentError::AmbiguousInstanceScale`]
     /// identically under a non-uniformly-scaled instance rather than guessing
     /// an axis.
@@ -17218,13 +17291,12 @@ impl Document {
     /// that key a per-instance edit on `(component, object)` rather than
     /// `instance` directly — currently [`Scene::push_pull_in_component`]
     /// (component-edit-parity.md phase A2), whose ghost preview sweeps the
-    /// WORLD drag distance exactly like [`Document::extrude_region_in_instance`]'s
-    /// birth distance, so the committed distance must map through the same
+    /// WORLD drag distance, so the committed distance must map through the same
     /// pose rule rather than land in definition space raw. Resolves
     /// `instance`'s definition and pose, then maps `distance` through the
-    /// pose's uniform scale — identical to `extrude_region_in_instance` and
-    /// `follow_me_in_instance`'s `stop_len` mapping, including the typed
-    /// refusal under a non-uniformly-scaled instance.
+    /// pose's uniform scale — identical to `follow_me_in_instance`'s
+    /// `stop_len` mapping, including the typed refusal under a
+    /// non-uniformly-scaled instance.
     ///
     /// # Errors
     /// - [`DocumentError::UnknownInstance`] — `instance` is stale/hidden.
@@ -17239,6 +17311,34 @@ impl Document {
         let (component, pose) = self.instance_component(instance)?;
         let local = self.map_world_distance_through_pose(pose, distance)?;
         Ok((component, local))
+    }
+
+    /// The length in the frame `pose` places of a WORLD `distance` along the
+    /// world normal of a flat face or drawing whose normal in that frame is
+    /// the unit vector `normal`: the one place Push/Pull through an instance
+    /// maps its distance.
+    ///
+    /// Under a similarity it is the world length over the scale. Under any
+    /// other pose the plane still has one answer: moved `d` along `normal`,
+    /// it moves `d / |M^-T n|` in the world, `M` being the linear part of
+    /// the whole pose, so the length is the world one times `|M^-T n|`
+    /// (positive, so the side is kept, mirrored or not). A curved face has no
+    /// one normal and so no one length: callers refuse it themselves.
+    ///
+    /// # Errors
+    /// [`DocumentError::AmbiguousInstanceScale`] — a pose with no inverse.
+    pub fn map_world_distance_along_normal(
+        pose: &Transform,
+        normal: Vec3,
+        distance: f64,
+    ) -> Result<f64, DocumentError> {
+        if let Some(scale) = pose.similarity_scale() {
+            return Ok(distance / scale);
+        }
+        if pose.inverse().is_err() {
+            return Err(DocumentError::AmbiguousInstanceScale);
+        }
+        Ok(distance * (pose.apply_normal(normal).length() / pose.determinant().abs()))
     }
 
     /// The `(components_touched, instances_touched)` pair for an object id,
@@ -17438,17 +17538,13 @@ impl Document {
     /// instance of the definition sees the new member at once — a
     /// shared-geometry edit exactly like [`Document::apply_def_op`].
     ///
-    /// `distance` is typed in world units, but the sketch (and the extrusion
-    /// it produces) lives in DEFINITION-local space, so it is divided by the
-    /// instance pose's uniform scale factor before extruding — the same
-    /// pose⁻¹ mapping [`Document::begin_sketch_on_plane_in_instance`] applies
-    /// to the sketch's plane, applied here to a scalar length instead of a
-    /// point/plane (design: "Coordinate mapping"). A pose that is a rotation
-    /// and/or a mirror (determinant < 0) with **uniform** scale maps a
-    /// distance unambiguously ([`Transform::similarity_scale`] returns
-    /// `Some`); a **non-uniformly** scaled instance cannot — which per-axis
-    /// scale would the number be? — so this refuses typed rather than
-    /// guessing.
+    /// `distance` is a WORLD length along the drawing's world normal, but the
+    /// sketch (and the extrusion it produces) lives in DEFINITION-local
+    /// space, so it is mapped through the instance's pose along the drawing's
+    /// own normal ([`Document::map_world_distance_along_normal`]): the far
+    /// side stands `distance` from the drawing in the world under any scale,
+    /// mirrored or not. The solid is straight in the definition; where an
+    /// uneven scale is oblique to the drawing, it leans in the world.
     ///
     /// # Errors
     /// - [`DocumentError::UnknownInstance`] — `instance` is stale/hidden.
@@ -17456,8 +17552,8 @@ impl Document {
     ///   owned by `instance`'s own definition (extruding a world sketch, or
     ///   one owned by a *different* definition, into this instance is not a
     ///   meaningful op).
-    /// - [`DocumentError::AmbiguousInstanceScale`] — the instance's pose is
-    ///   not a similarity (non-uniform scale).
+    /// - [`DocumentError::AmbiguousInstanceScale`] — the instance's pose has
+    ///   no inverse.
     /// - [`DocumentError::LockedNode`] — a lock freezes the placement, the
     ///   shape, or the sketch (a drawing on a locked member's face; OW-1).
     /// - [`DocumentError::Sketch`] — the region handle is stale.
@@ -17484,10 +17580,6 @@ impl Document {
             return Err(DocumentError::UnknownSketch);
         }
         self.refuse_def_edit(instance, component)?;
-        let scale = pose
-            .similarity_scale()
-            .ok_or(DocumentError::AmbiguousInstanceScale)?;
-        let local_distance = distance / scale;
 
         if self.sketch_tombstoned(&sketch) {
             return Err(DocumentError::UnknownSketch);
@@ -17503,6 +17595,8 @@ impl Document {
         let scaffolding = s
             .region_scaffolding(region)
             .map_err(DocumentError::Sketch)?;
+        let local_distance =
+            Self::map_world_distance_along_normal(&pose, profile.plane().normal(), distance)?;
         let object =
             Object::from_extrusion(&profile, local_distance).map_err(DocumentError::Extrude)?;
 
@@ -18403,9 +18497,12 @@ impl Document {
     /// untouched (the set stays as it was).
     ///
     /// `distance` is a WORLD length along the face's world normal, mapped
-    /// through the pose as [`Document::push_pull_in_component`]'s callers
-    /// do ([`Document::map_instance_world_distance`]). A reflecting pose is
-    /// fine (the baked copy turns its faces over, as an explode does).
+    /// through the pose along the face's own normal
+    /// ([`Document::map_world_distance_along_normal`]). The new Object is the
+    /// face as it stands in the world, swept straight along that normal:
+    /// where an uneven scale would lean the walls, they are stood upright. A
+    /// reflecting pose is fine (the baked copy turns its faces over, as an
+    /// explode does).
     ///
     /// Nothing that exists changes, so a lock does not refuse it (OW-1): a
     /// locked copy may be extruded from as it may be copied.
@@ -18420,7 +18517,8 @@ impl Document {
     ///   placement inside it included).
     /// - [`DocumentError::UnknownFace`] — a stale face.
     /// - [`DocumentError::AmbiguousInstanceScale`] — the pose is not a
-    ///   similarity (non-uniform scale).
+    ///   similarity (non-uniform scale) and `face` is curved or part of a
+    ///   blend, so no one local length is `distance` all over it.
     /// - [`DocumentError::Extrude`] — a degenerate profile or distance.
     ///
     /// The document is untouched on error.
@@ -18440,15 +18538,47 @@ impl Document {
                 !r.hidden && matches!(r.owner, ObjectOwner::Definition { def: d, .. } if d == def)
             })
             .ok_or(DocumentError::UnknownObject)?;
-        let local_distance = self.map_world_distance_through_pose(pose, distance)?;
-        let profile = rec
-            .object
+        let source = &rec.object;
+        let similar = pose.similarity_scale().is_some();
+        if !similar
+            && source.faces().get(face).is_some_and(|f| {
+                source.blend_of_face(face).is_some()
+                    || (f.surface.is_some() && !source.is_flat_sub_face(face))
+            })
+        {
+            return Err(DocumentError::AmbiguousInstanceScale);
+        }
+        let profile = source
             .profile_from_face(face)
             .ok_or(DocumentError::UnknownFace)?;
+        let normal = profile.plane().normal();
+        let local_distance = Self::map_world_distance_along_normal(&pose, normal, distance)?;
         let mut new_object =
             Object::from_extrusion(&profile, local_distance).map_err(DocumentError::Extrude)?;
+        // An uneven pose maps the sweep off the face's world normal unless
+        // it lies along an axis of the scale. The shear that holds the
+        // face's world plane still and stands the sweep upright on it makes
+        // the result the straight prism the drag showed.
+        let bake = if similar {
+            pose
+        } else {
+            let up = pose.apply_normal(normal);
+            let up = up / up.length();
+            let sweep = pose.apply_vector(normal);
+            let fix = up - sweep / sweep.dot(up);
+            let base = up.dot(pose.apply_point(profile.outer()[0]).to_vec());
+            let row = |e: Vec3, f: f64| [e.x + f * up.x, e.y + f * up.y, e.z + f * up.z, -f * base];
+            let [a, b, c] = [
+                row(Vec3::new(1.0, 0.0, 0.0), fix.x),
+                row(Vec3::new(0.0, 1.0, 0.0), fix.y),
+                row(Vec3::new(0.0, 0.0, 1.0), fix.z),
+            ];
+            pose.then(&Transform::from_affine(&[
+                a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3],
+            ]))
+        };
         new_object
-            .apply_transform(&pose)
+            .apply_transform(&bake)
             .map_err(DocumentError::Transform)?;
 
         let id = self.insert_object_record(ObjectRecord {
@@ -19855,6 +19985,48 @@ impl Document {
         }
     }
 
+    /// Whether slicing `object` by the WORLD `plane` would be refused with
+    /// [`SliceError::PlaneMissesSolid`]: through [`Document::slice_node`]
+    /// when `instance` is `None`, else [`Document::slice_def_member`]. `false`
+    /// whenever the slice would succeed or be refused for another reason
+    /// first. Read-only.
+    pub fn slice_misses(
+        &self,
+        instance: Option<InstanceId>,
+        object: ObjectId,
+        plane: &Plane,
+    ) -> bool {
+        let Some(instance) = instance else {
+            return self.explode_scope_object(object).is_ok()
+                && self.refuse_frozen_object(object).is_ok()
+                && self.objects.get(object).is_some_and(|r| {
+                    !r.hidden
+                        && r.is_world()
+                        && r.group_parent().is_none()
+                        && r.object.slice_misses(plane)
+                });
+        };
+        let Ok((component, pose)) = self.instance_component(instance) else {
+            return false;
+        };
+        if self.refuse_def_edit(instance, component).is_err()
+            || self.refuse_frozen_object(object).is_err()
+        {
+            return false;
+        }
+        let Ok(local) = pose
+            .inverse()
+            .and_then(|inv| inv.apply_plane_keeping_side(plane))
+        else {
+            return false;
+        };
+        self.objects.get(object).is_some_and(|r| {
+            !r.hidden
+                && matches!(r.owner, ObjectOwner::Definition { def, .. } if def == component)
+                && r.object.slice_misses(&local)
+        })
+    }
+
     /// Slice a visible world solid by `plane` into two independent watertight
     /// Objects. The source is hidden (tombstone) and the two pieces are
     /// inserted as top-level world objects; re-joining is an explicit Union.
@@ -20166,6 +20338,10 @@ impl Document {
     /// side answers, besides the wall offset below; any other outcome there
     /// is `Ok(())`.
     ///
+    /// A push that would leave nothing of the object is
+    /// [`PushPullError::WouldVanish`], from the same calls the push makes:
+    /// in place, through, or on the solid without the blends it meets.
+    ///
     /// A cylinder wall's push offsets the whole wall. Its verdict is
     /// [`PushPullError::NonManifoldResult`] when two loops of a face the
     /// offset reshapes would touch at a point they do not share: a moved
@@ -20200,6 +20376,7 @@ impl Document {
     /// - [`PushPullError::NonManifoldResult`] for a cylinder wall offset that
     ///   would bring two loops of a face into contact at a point they do not
     ///   share.
+    /// - [`PushPullError::WouldVanish`] exactly where the push answers it.
     /// - Any other refusal of the through push, unchanged (the push's own
     ///   message stands; it is not blocked before the click).
     ///
@@ -20271,39 +20448,53 @@ impl Document {
                 return Err(PushPullError::NonManifoldResult);
             }
         }
+        // Only a push that reaches the far end of the object can leave
+        // nothing of it, so short of that no push is tried for it. The
+        // margin is wider than any slack the push itself has there; past it
+        // the push decides.
+        let far = distance < 0.0
+            && obj
+                .push_pull_reach(face, distance)
+                .is_some_and(|reach| -distance >= reach - tol::MAKING);
         if !plain {
             // A facet's push resizes its blend. Any other face is pushed on
             // the solid without the blends, and a refusal there is the
-            // push's answer (`push_pull_near_blend`): the same two cases as
+            // push's answer (`push_pull_near_blend`): the same cases as
             // below are judged on a copy of that solid.
-            if facet
-                || !self
-                    .push_check_memo
-                    .sharp_meets_wall_line(object, obj, face, distance)
-            {
+            if facet {
                 return Ok(());
             }
-            let Some((mut sharp, target)) = obj.sharp_for_push(face, distance) else {
+            let line = self
+                .push_check_memo
+                .sharp_meets_wall_line(object, obj, face, distance);
+            if !line && !far {
                 return Ok(());
-            };
-            if !sharp.push_pull_overshoots(target, distance) {
-                return match sharp.push_pull(target, distance) {
-                    Err(PushPullError::NonManifoldResult) => Err(PushPullError::NonManifoldResult),
+            }
+            if let Some((mut sharp, target)) = obj.sharp_for_push(face, distance) {
+                // The carry pushes in place first, and through only when
+                // that refuses.
+                let Err(refused) = sharp.push_pull(target, distance) else {
+                    return Ok(());
+                };
+                if !sharp.push_pull_overshoots(target, distance) {
+                    return match refused {
+                        PushPullError::WouldVanish => Err(refused),
+                        PushPullError::NonManifoldResult if line => Err(refused),
+                        _ => Ok(()),
+                    };
+                }
+                let mut tidy = BooleanTidy::default();
+                return match sharp.push_through_with_cause(target, distance, &mut tidy) {
+                    Err((PushPullError::WouldVanish, _)) => Err(PushPullError::WouldVanish),
+                    Err((
+                        PushPullError::NonManifoldResult,
+                        Some(crate::ops::BooleanError::DegenerateContact),
+                    )) if line => Err(PushPullError::TouchingHolesThrough),
                     _ => Ok(()),
                 };
             }
-            // The carry pushes in place first, and through only when that
-            // refuses.
-            let mut tidy = BooleanTidy::default();
-            return match sharp.push_through_with_cause(target, distance, &mut tidy) {
-                Err((
-                    PushPullError::NonManifoldResult,
-                    Some(crate::ops::BooleanError::DegenerateContact),
-                )) if sharp.push_pull(target, distance).is_err() => {
-                    Err(PushPullError::TouchingHolesThrough)
-                }
-                _ => Ok(()),
-            };
+            // Every blend the push meets is already broken: the push takes
+            // them for the ordinary geometry they are, and so does the check.
         }
         if !self.push_check_memo.overshoots(object, obj, face, distance) {
             // A blind push sweeps the face in place. Where an existing wall
@@ -20311,10 +20502,10 @@ impl Document {
             // the faces beside it, the sweep can leave material between the
             // pushed face and a hole joined to the solid only along those
             // lines: the real sweep, run on a copy, refuses that.
-            if !self
+            let line = self
                 .push_check_memo
-                .meets_wall_line(object, obj, face, distance)
-            {
+                .meets_wall_line(object, obj, face, distance);
+            if !line && !far {
                 return Ok(());
             }
             let mut copy = obj.clone();
@@ -20324,7 +20515,8 @@ impl Document {
                 copy.push_pull(face, distance)
             };
             return match swept {
-                Err(PushPullError::NonManifoldResult) => Err(PushPullError::NonManifoldResult),
+                Err(e @ PushPullError::WouldVanish) => Err(e),
+                Err(e @ PushPullError::NonManifoldResult) if line => Err(e),
                 _ => Ok(()),
             };
         }
@@ -20342,6 +20534,32 @@ impl Document {
             }
             Err((e, _)) => Err(e),
         }
+    }
+
+    /// The depth from which on every push of `face` in the direction of
+    /// `distance` has the same [`Document::push_pull_check`]: the
+    /// [`Object::push_pull_reach`] of the object, or of the solid without
+    /// the blends such a push is judged on, when that reaches deeper (a
+    /// rounded tip ends short of where its sides meet). `None` for an
+    /// unknown object or face.
+    ///
+    /// [`Object::push_pull_reach`]: crate::Object::push_pull_reach
+    pub fn push_pull_check_reach(
+        &self,
+        object: ObjectId,
+        face: crate::ids::FaceId,
+        distance: f64,
+    ) -> Option<f64> {
+        if !distance.is_finite() {
+            return None;
+        }
+        let obj = self.object(object)?;
+        let reach = obj.push_pull_reach(face, distance)?;
+        if distance >= 0.0 || obj.blend_of_face(face).is_some() {
+            return Some(reach);
+        }
+        let sharp = self.push_check_memo.sharp_reach(object, obj, face, reach);
+        Some(sharp.map_or(reach, |s| s.max(reach)))
     }
 
     /// [`Document::push_pull_through`] for a member of `component`.
@@ -22793,6 +23011,13 @@ impl Document {
     /// (SketchUp parity: an external rescale never mutates a symbol's
     /// internal geometry).
     ///
+    /// The saved views follow: the camera positions, view heights and
+    /// section plane every Scene captured, and the document's own section
+    /// plane, so each Scene shows the resized model as it showed the model
+    /// before. Undo puts them back, the one step whose undo writes to a
+    /// Scene; what was captured again since is left alone by both undo and
+    /// redo. The document's own camera is the app's to move.
+    ///
     /// Only currently VISIBLE entities are touched. A hidden (tombstoned-
     /// undo) object can never resurface while this rescale stays applied:
     /// reaching it again means undoing back past this very action first
@@ -22921,6 +23146,7 @@ impl Document {
         self.axes.origin = scale.apply_point(self.axes.origin);
 
         let reanchored = self.rescale_all_annotations(&scale);
+        let views = self.rescale_views(factor, &scale);
 
         self.undo.push(DocAction::Rescale {
             factor,
@@ -22931,6 +23157,7 @@ impl Document {
             instances: pre_instances,
             axes_origin: Some(pre_axes_origin),
             reanchored,
+            views: Some(Box::new(views)),
         });
         self.commit_new_action();
         self.debug_validate();
@@ -23158,6 +23385,81 @@ impl Document {
             }
         }
         (objects, instances, groups)
+    }
+
+    /// Scales every length the Scenes captured, and the document's own
+    /// section plane, with the model, and returns what it changed. A value
+    /// a saved file could not hold once scaled is left as it is: a view is
+    /// no reason to refuse a resize.
+    fn rescale_views(&mut self, factor: f64, scale: &Transform) -> ViewRescale {
+        let origin = |p: Point3| {
+            let after = scale.apply_point(p);
+            finite_point(after).then_some((p, after))
+        };
+        let views = ViewRescale {
+            scenes: self
+                .scenes
+                .iter()
+                .map(|scene| SceneRescale {
+                    sid: scene.sid,
+                    camera: scene.camera.as_ref().and_then(|c| {
+                        let before = CameraLengths::of(c);
+                        before.scaled(factor, scale).map(|after| (before, after))
+                    }),
+                    section_origin: scene.section.flatten().and_then(|p| origin(p.origin)),
+                })
+                .filter(|s| s.camera.is_some() || s.section_origin.is_some())
+                .collect(),
+            section_plane: self.section_plane.and_then(|p| origin(p.origin)),
+        };
+        self.exchange_view_lengths(&views, true);
+        views
+    }
+
+    /// Writes the lengths `views` recorded after the resize (`forward`) or
+    /// before it. A length that no longer holds the other side's value was
+    /// captured again since, by the person: it stays, and so does a Scene
+    /// deleted since.
+    fn exchange_view_lengths(&mut self, views: &ViewRescale, forward: bool) {
+        fn pick<T: Copy>(pair: &(T, T), forward: bool) -> (T, T) {
+            if forward { *pair } else { (pair.1, pair.0) }
+        }
+        for change in &views.scenes {
+            let Some(scene) = self.scenes.iter_mut().find(|s| s.sid == change.sid) else {
+                continue;
+            };
+            if let (Some(pair), Some(camera)) = (&change.camera, &mut scene.camera) {
+                let (from, to) = pick(pair, forward);
+                if CameraLengths::of(camera) == from {
+                    to.write(camera);
+                }
+            }
+            if let (Some(pair), Some(Some(plane))) = (&change.section_origin, &mut scene.section) {
+                let (from, to) = pick(pair, forward);
+                if plane.origin == from {
+                    plane.origin = to;
+                }
+            }
+        }
+        // Visiting a Scene puts that Scene's plane on the document: a plane
+        // standing where any Scene's did is the resize's result too, not a
+        // move by the person.
+        if let Some(plane) = &mut self.section_plane {
+            let moved = views
+                .section_plane
+                .iter()
+                .chain(
+                    views
+                        .scenes
+                        .iter()
+                        .filter_map(|s| s.section_origin.as_ref()),
+                )
+                .map(|pair| pick(pair, forward))
+                .find(|(from, _)| plane.origin == *from);
+            if let Some((_, to)) = moved {
+                plane.origin = to;
+            }
+        }
     }
 
     /// Resizes the contents of the INNERMOST open session frame by
@@ -23446,6 +23748,7 @@ impl Document {
             instances: pre_instances,
             axes_origin: None,
             reanchored,
+            views: None,
         });
         self.commit_new_action();
         self.debug_validate();
@@ -24200,6 +24503,16 @@ impl Document {
                     .and_then(|ns| ns.get(LINKED_ATTR_KEY)),
                 Some(crate::attr::AttrValue::Bool(true))
             )
+    }
+
+    /// Whether [`Document::wrap_linked`] would accept `node` right now:
+    /// every one of its checks passes. `false` for an Instance, which needs
+    /// no wrap. Read-only.
+    pub fn can_wrap_linked(&self, node: NodeId) -> bool {
+        self.refuse_wrap_in_nested_frames().is_ok()
+            && self.check_wrappable(node).is_ok()
+            && self.refuse_frozen_container(node).is_ok()
+            && self.refuse_wrap_growth(&[node], 0).is_ok()
     }
 
     /// Every check [`Document::wrap_linked`] makes before it mutates:
@@ -34742,6 +35055,7 @@ impl Document {
                 instances,
                 axes_origin,
                 reanchored,
+                views,
             } => {
                 // Undo a rescale: restore every entity's RECORDED pre-scale
                 // state verbatim (never a recomputed `1/factor` inverse —
@@ -34778,6 +35092,9 @@ impl Document {
                 for r in reanchored {
                     self.annotations[r.annotation].annotation = r.before.clone();
                     self.annotations[r.annotation].detached = r.before_detached;
+                }
+                if let Some(views) = views {
+                    self.exchange_view_lengths(views, false);
                 }
                 DocChange {
                     objects_touched,
@@ -36844,6 +37161,7 @@ impl Document {
                 instances,
                 axes_origin,
                 reanchored,
+                views,
             } => {
                 // Redo a rescale: re-apply the recorded factor/anchor to
                 // the SAME recorded pre-scale snapshot — deterministic
@@ -36890,6 +37208,9 @@ impl Document {
                 for r in reanchored {
                     self.annotations[r.annotation].annotation = r.after.clone();
                     self.annotations[r.annotation].detached = r.after_detached;
+                }
+                if let Some(views) = views {
+                    self.exchange_view_lengths(views, true);
                 }
                 DocChange {
                     objects_touched,

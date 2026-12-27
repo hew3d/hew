@@ -11,7 +11,7 @@
 
 import { t } from '@lingui/core/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
-import type { LinkSource } from './modelClipboard'
+import type { LinkNode, LinkSource } from './modelClipboard'
 import type { LibraryInsertResult } from '../tools/LibraryPlaceTool'
 import { inHistoryBracket } from '../tools/transformSelection'
 import { composeAffine } from '../tools/transformMath'
@@ -31,8 +31,11 @@ type PasteScene = Pick<
   | 'set_instance_material'
   | 'instance_name'
   | 'set_node_name'
-  | 'node_tags'
-  | 'add_node_tag'
+  | 'copy_node_data'
+  | 'can_wrap_linked'
+  | 'object_bounds'
+  | 'group_members'
+  | 'instance_expanded_members'
   | 'node_locked'
   | 'node_parent'
   | 'reparent_nodes'
@@ -69,6 +72,96 @@ export function resolveLinkSource(
   return null
 }
 
+/** Whether the kernel would link these nodes right now. An instance takes
+ *  another placement; an Object or Group has to be wrapped first, which a
+ *  lock on what holds it, or an open group it is outside of, rules out. */
+export function canLinkNow(scene: PasteScene, nodes: LinkSource['nodes']): boolean {
+  return nodes.every((n) => n.kind === 'instance' || scene.can_wrap_linked(KIND_NUMBER[n.kind], n.id))
+}
+
+/** The bottom center of an Object's or Group's solids, in the world; `null`
+ *  when it holds none. */
+function bottomCenter(scene: PasteScene, node: LinkNode): [number, number, number] | null {
+  const lo = [Infinity, Infinity, Infinity]
+  const hi = [-Infinity, -Infinity, -Infinity]
+  const add = (b: ArrayLike<number>) => {
+    for (let i = 0; i < 3; i++) {
+      lo[i] = Math.min(lo[i], b[i])
+      hi[i] = Math.max(hi[i], b[i + 3])
+    }
+  }
+  const walk = (kind: string, id: bigint) => {
+    if (kind === 'object') add(scene.object_bounds(id))
+    else if (kind === 'group') for (const m of scene.group_members(id)) walk(m.kind, m.id)
+    else {
+      const pose = scene.instance_pose(id)
+      if (pose === undefined) return
+      for (const o of scene.instance_expanded_members(id)) add(scene.object_bounds(o, pose))
+    }
+  }
+  walk(node.kind, node.id)
+  return Number.isFinite(lo[0]) ? [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]] : null
+}
+
+/** Where `node` stands now, in `LinkNode.at`'s terms. */
+function whereNow(scene: PasteScene, node: LinkNode): number[] | undefined {
+  if (node.kind === 'instance') {
+    const pose = scene.instance_pose(node.id)
+    return pose === undefined ? undefined : Array.from(pose)
+  }
+  const c = bottomCenter(scene, node)
+  return c === null ? undefined : [1, 0, 0, c[0], 0, 1, 0, c[1], 0, 0, 1, c[2]]
+}
+
+/** `nodes` with where each one stands, for Copy to record. */
+export function recordLinkNodes(scene: PasteScene, nodes: LinkSource['nodes']): LinkSource['nodes'] {
+  return nodes.map((n) => ({ ...n, at: whereNow(scene, n) }))
+}
+
+/** The move that takes `node` as it stands back to where it stood at Copy;
+ *  `null` when that is not known. */
+function moveBack(scene: PasteScene, node: LinkNode): Affine12 | null {
+  const now = node.at === undefined ? undefined : whereNow(scene, node)
+  const undo = now === undefined ? null : invertAffine3x4(now)
+  return node.at === undefined || undo === null ? null : asAffine(composeAffine(asAffine(undo), asAffine(node.at)))
+}
+
+const near = (a: ArrayLike<number>, b: ArrayLike<number>): boolean =>
+  Array.from(a).every((v, i) => Math.abs(v - b[i]) < 1e-9)
+
+/** What the ghost of a linked paste shows, in the item coordinates the click
+ *  places (`orientation` is the item's frame at Copy). One part when nothing
+ *  has moved since Copy; otherwise one per node, each put back where it was
+ *  copied from. `null` when the nodes cannot be read. */
+export function linkedGhostParts(
+  scene: PasteScene,
+  nodes: LinkSource['nodes'],
+  copyAffine: readonly number[] | null,
+  nonce: string,
+): { bytes: Uint8Array; move: number[] | null }[] | null {
+  const whole = linkedPastePreview(scene, nodes, nonce)
+  if (whole === null) return null
+  const still = nodes.every((n) => {
+    const now = n.at === undefined ? undefined : whereNow(scene, n)
+    return n.at === undefined || (now !== undefined && near(now, n.at))
+  })
+  const back = copyAffine === null ? null : invertAffine3x4(Array.from(copyAffine))
+  if (back === null || (still && near(whole.placement, copyAffine!))) return [{ bytes: whole.bytes, move: null }]
+  const parts: { bytes: Uint8Array; move: number[] }[] = []
+  for (const node of nodes) {
+    const one = linkedPastePreview(scene, [node], nonce)
+    const moved = moveBack(scene, node)
+    if (one === null || moved === null) return null
+    parts.push({ bytes: one.bytes, move: Array.from(composeAffine(composeAffine(asAffine(one.placement), moved), asAffine(back))) })
+  }
+  return parts
+}
+
+/** The line said after a paste that was to be linked and could not be. */
+export const originalGoneNotice = (): string => t`Pasted as an independent copy: the original is gone.`
+export const cannotLinkNotice = (): string =>
+  t`Pasted as an independent copy: the original can't be linked right now.`
+
 /** Whether a paste may link (see `resolveLinkSource`). */
 export function canPasteLinked(
   scene: PasteScene,
@@ -79,6 +172,18 @@ export function canPasteLinked(
   return resolveLinkSource(scene, source, nonce, generation) !== null
 }
 
+/** Whether Paste linked has something to do: the originals are live (see
+ *  `resolveLinkSource`) and can be linked (see `canLinkNow`). */
+export function canPasteLinkedNow(
+  scene: PasteScene,
+  source: LinkSource | null,
+  nonce: string,
+  generation: number,
+): boolean {
+  const nodes = resolveLinkSource(scene, source, nonce, generation)
+  return nodes !== null && canLinkNow(scene, nodes)
+}
+
 type Affine12 = [number, number, number, number, number, number, number, number, number, number, number, number]
 
 function asAffine(a: ArrayLike<number>): Affine12 {
@@ -87,12 +192,12 @@ function asAffine(a: ArrayLike<number>): Affine12 {
 
 /**
  * Place linked copies of the copied nodes. `pasteAffine` is the affine the
- * independent paste would have passed to `insert_item` (item to world). Every
- * copy moves by `pasteAffine · live⁻¹`, where `live` is where the SOURCE sits
- * now (the same placement `extract_item` would use today), so the copy lands
- * where the ghost showed even when the source was moved after Copy.
- * `copyAffine` (the placement at copy time) is only the fallback when the
- * live one cannot be read. One undo step. Returns the new placements and the
+ * independent paste would have passed to `insert_item` (item to world), and
+ * `copyAffine` the placement at copy time, so every copy moves by
+ * `pasteAffine · copyAffine⁻¹` from where its source stood at Copy
+ * (`LinkNode.at`): a paste is what was copied, even when the source was moved
+ * or turned since. Without that record the copy moves from where the source
+ * sits now. One undo step. Returns the new placements and the
  * sources that were wrapped, so the caller can keep the clipboard pointing at
  * live nodes. Each copy looks like its source placement: it takes the
  * source's own material unless the set's shared solid has a base, which
@@ -104,11 +209,14 @@ export function pasteLinked(
   copyAffine: readonly number[] | null,
   pasteAffine: ArrayLike<number>,
 ): { result: LibraryInsertResult; sources: LinkSource['nodes'] } {
-  const live = scene.extract_item_placement(
-    Uint8Array.from(nodes.map((n) => KIND_NUMBER[n.kind])),
-    BigUint64Array.from(nodes.map((n) => n.id)),
-  )
-  const back = invertAffine3x4(live !== undefined ? Array.from(live) : (copyAffine ?? IDENTITY))
+  const recorded = copyAffine !== null && nodes.every((n) => n.at !== undefined)
+  const live = recorded
+    ? undefined
+    : scene.extract_item_placement(
+        Uint8Array.from(nodes.map((n) => KIND_NUMBER[n.kind])),
+        BigUint64Array.from(nodes.map((n) => n.id)),
+      )
+  const back = invertAffine3x4(live !== undefined ? Array.from(live) : [...(copyAffine ?? IDENTITY)])
   if (back === null) throw new Error('Singular: the copied position cannot be inverted')
   const delta = composeAffine(asAffine(back), asAffine(pasteAffine))
   return inHistoryBracket(scene as WasmScene, t`Paste`, () => {
@@ -125,19 +233,25 @@ export function pasteLinked(
       if (material !== NO_MATERIAL) scene.set_instance_material(id, material)
       return id
     }
-    for (const node of nodes) {
+    // Read before anything is wrapped.
+    const moves = nodes.map((n) => (recorded ? moveBack(scene, n) : null))
+    for (const [i, node] of nodes.entries()) {
+      const moved = moves[i]
       if (node.kind === 'instance') {
         const def = scene.instance_def(node.id)
         const pose = scene.instance_pose(node.id)
         if (def === undefined || pose === undefined) throw new Error('UnknownInstance: the copied component is gone')
-        ids.push(place(node.id, def, composeAffine(asAffine(pose), delta)))
+        const from = moved === null ? asAffine(pose) : asAffine(node.at!)
+        ids.push(place(node.id, def, composeAffine(from, delta)))
         sources.push(node)
       } else {
         const wrapped = scene.wrap_linked(KIND_NUMBER[node.kind], node.id)
         const def = scene.instance_def(wrapped)
         if (def === undefined) throw new Error('UnknownInstance: the set was not created')
-        ids.push(place(wrapped, def, delta))
-        sources.push({ kind: 'instance', id: wrapped })
+        ids.push(place(wrapped, def, moved === null ? delta : composeAffine(moved, delta)))
+        // The set's placement sits at identity, so where it stood at Copy is
+        // the move back itself.
+        sources.push(moved === null ? { kind: 'instance', id: wrapped } : { kind: 'instance', id: wrapped, at: moved })
       }
     }
     return {
@@ -157,8 +271,8 @@ export function pasteLinked(
 }
 
 /**
- * `pasteLinked`, with each copy also taking its source placement's own name
- * and tags, as Move with the copy modifier does. All one undo step.
+ * `pasteLinked`, with each copy also taking its source placement's own name,
+ * tags and plugin data, as Move with the copy modifier does. All one undo step.
  *
  * A placement of a locked component cannot be renamed or tagged, not even a
  * new one, so its copy goes without.
@@ -174,18 +288,17 @@ export function pasteLinkedCopies(
     pasted.sources.forEach((source, i) => {
       const copy = pasted.result.rootIds[i]
       if (scene.node_locked(KIND_NUMBER.instance, copy)) return
-      copyNameAndTags(scene, source.id, copy)
+      copyNameAndData(scene, source.id, copy)
     })
     return pasted
   })
 }
 
-function copyNameAndTags(scene: PasteScene, from: bigint, to: bigint): void {
+function copyNameAndData(scene: PasteScene, from: bigint, to: bigint): void {
   const name = scene.instance_name(from)
   if (name !== undefined) scene.set_node_name(KIND_NUMBER.instance, to, name)
-  for (const tag of scene.node_tags(KIND_NUMBER.instance, from)) {
-    scene.add_node_tag(KIND_NUMBER.instance, to, tag.split('/'))
-  }
+  // Tags and plugin data, each tag path in its own segments.
+  scene.copy_node_data(KIND_NUMBER.instance, from, KIND_NUMBER.instance, to)
 }
 
 /**
@@ -208,7 +321,7 @@ export function placeCopyBeside(scene: PasteScene, from: bigint, offset: number)
     if (scene.node_locked(KIND_NUMBER.instance, copy)) return copy
     const material = scene.instance_appearance_material(from)
     if (material !== NO_MATERIAL) scene.set_instance_material(copy, material)
-    copyNameAndTags(scene, from, copy)
+    copyNameAndData(scene, from, copy)
     const group = scene.node_parent(KIND_NUMBER.instance, from)
     if (group !== undefined && !scene.node_locked(KIND_NUMBER.group, group)) {
       try {

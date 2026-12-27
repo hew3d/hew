@@ -66,8 +66,7 @@ describe('FlipTool audit', () => {
     expect(bounds(scene, a)[0]).toBeCloseTo(0, 6)
   })
 
-  // C1 held: the after-click toast is the accepted rule for selection commands, shared with Move and Rotate.
-  it.fails('hovering a mirror plane over a locked selection says it is locked before the click', () => {
+  it('hovering a mirror plane over a locked selection says it is locked before the click', () => {
     const { scene, b } = lockedPair()
     const { tool } = make(scene, [obj(b)])
     tool.onPointerMove(ground, redRay(0.5, 0.25))

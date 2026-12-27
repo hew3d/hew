@@ -298,8 +298,7 @@ describe('Select drag-to-move', () => {
 
 describe('Select on a locked solid', () => {
   // A13, A18
-  // Skipped: A13/A18 held, a lock line on Select hover is undecided.
-  it.fails('says it is locked beside the cursor before any press', () => {
+  it('says it is locked beside the cursor before any press', () => {
     const m = mount((s) => {
       box(s)
       s.set_nodes_locked(new Uint8Array([0]), new BigUint64Array([...s.object_ids()]), true)
@@ -465,8 +464,7 @@ describe('editing through an unevenly scaled component', () => {
   })
 
   // A5
-  // Skipped: A5 held, whether a definition may be emptied is undecided.
-  it.fails('does not answer Delete of every member with a last-member error', () => {
+  it('does not answer Delete of every member with a last-member error', () => {
     const { m, def } = unevenComponent()
     m.toast.mockClear()
     act(() => { m.api().runDelete(members(m, def).map(objectRef)) })
@@ -510,5 +508,41 @@ describe('Edit Vertex chosen inside a component', () => {
     const ys = [...m.scene.component_member_sketches(comp)]
       .flatMap((s) => [...m.scene.sketch_lines(s)].filter((_, i) => i % 3 === 1))
     expect(Math.max(...ys)).toBeCloseTo(0.5, 1)
+  })
+})
+
+// ------------------------------------------------------- retype and pick memos
+
+describe('Push/Pull retype with the pointer held still', () => {
+  it('resolves what is under the pointer afresh after the push it redid', () => {
+    const errors: string[] = []
+    const onError = (e: ErrorEvent): void => { errors.push(e.message); e.preventDefault() }
+    window.addEventListener('error', onError)
+    try {
+      const m = mount((s) => box(s), 'Rectangle')
+      click(m, project(-0.5, -0.5, 1))
+      click(m, project(0.5, 0.5, 1))
+      m.switchTool('Push/Pull')
+      click(m, project(0, 0, 1))
+      // Inside the drawn square, so the ray goes down the pocket afterwards.
+      pointer(m, 'pointermove', project(0, 0, 0.85), 0)
+      key('0', '.', '4', 'Enter')
+      /** Height of the pocket's floor. */
+      const floor = (): number => {
+        const hit = m.scene.pick_face(0, 0, 5, 0, 0, -1)!
+        const z = 5 - hit.depth()
+        hit.free()
+        return z
+      }
+      expect(floor()).toBeCloseTo(0.6, 5)
+      key('0', '.', '6', 'Enter')
+      expect(floor()).toBeCloseTo(0.4, 5)
+      key('0', '.', '2', 'Enter')
+      expect(floor()).toBeCloseTo(0.8, 5)
+      expect(errors).toEqual([])
+      expect(m.toast).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('error', onError)
+    }
   })
 })

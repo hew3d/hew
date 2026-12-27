@@ -218,6 +218,7 @@ import { worldFaceNormal } from './faceDraw'
 import { snapEdgeEndpoints } from './snapEdge'
 import { memberSketchInstance } from './memberSketch'
 import { inHistoryBracket } from './transformSelection'
+import { nodeStamp, type DefStamps } from './targetStamp'
 import {
   AXIS_ALONG_EDGE_SIN,
   AXIS_ALONG_EDGE_COS,
@@ -482,6 +483,8 @@ type Stage =
        *  recompute `origin` immediately without waiting for a fresh pointer
        *  move. */
       lastCursor: [number, number, number]
+      /** Whether what the source line was picked on has changed since. */
+      sourceMoved: () => boolean
     }
   | {
       kind: 'measure'
@@ -495,6 +498,9 @@ type Stage =
       /** `_anchorStamp` of what `p0` was picked on, to tell whether an undo
        *  or redo touched it. */
       p0Stamp?: string | null
+      /** The same for a hovered `p1`, which a typed length takes its
+       *  direction and its resize factor from. */
+      p1Stamp?: string | null
       /** What `p0` landed on (finding 6, group-session.md) — the scoped-
        *  rescale arm gate's other endpoint, alongside `p1Attribution`. */
       p0Attribution: GeometryAttribution
@@ -517,6 +523,8 @@ type Stage =
       endpoint: [number, number, number]
       /** `rescale_document`'s argument on confirm. */
       factor: number
+      /** Whether what the two ends were picked on changed since arming. */
+      anchorsMoved: () => boolean
       /** Snapshot of `createGuides` at the moment this stage was ARMED (the
        *  Ctrl/Cmd "measure only" flag, WP-7 item 1) — `cancelRescale`'s
        *  fallback guide drop must honor what was true when the typed
@@ -873,6 +881,10 @@ export class TapeMeasureTool implements Tool {
    *  editor call site (which never passes it) is unaffected. */
   private readonly onGesturePoint: OnGesturePoint
 
+  /** Fired whenever an armed "resize the model?" request ends, however it
+   *  ends, so the host's dialog never outlives it. */
+  private readonly onRescaleDismissed: () => void
+
   /** Funnels every `OnGesturePoint` firing through one place, mirroring
    *  `_pushReadout`'s own single-point-of-truth pattern. `points` is a
    *  fresh array each call (the caller may hold onto it — e.g. React state
@@ -1003,6 +1015,28 @@ export class TapeMeasureTool implements Tool {
     return scope.objectIds.has(attr.object)
   }
 
+  /** `attributionOf`, plus the one case a snap cannot answer: a corner of a
+   *  drawing names no sketch, so look for it among the open session's. */
+  private _attribution(snap: Snap): GeometryAttribution {
+    const attr = attributionOf(snap)
+    const scope = this._sessionScope
+    if (attr !== null || scope === null || snap.kind !== 'endpoint' || snap.meetingLine !== undefined) return attr
+    for (const sketch of scope.sketchIds) {
+      let lines: Float32Array
+      try {
+        lines = this.wasmScene.sketch_lines(sketch)
+      } catch {
+        continue
+      }
+      for (let i = 0; i + 2 < lines.length; i += 3) {
+        if (Math.hypot(lines[i] - snap.x, lines[i + 1] - snap.y, lines[i + 2] - snap.z) <= MAKING_TOL) {
+          return { kind: 'sketch', sketch }
+        }
+      }
+    }
+    return null
+  }
+
   constructor(
     wasmScene: WasmScene,
     previewGroup: THREE.Group,
@@ -1015,6 +1049,7 @@ export class TapeMeasureTool implements Tool {
      *  the Viewport only ever passes `true` under its own `readOnly` prop). */
     measureOnly = false,
     onGesturePoint: OnGesturePoint = () => { /* no-op */ },
+    onRescaleDismissed: () => void = () => { /* no-op */ },
   ) {
     this.wasmScene = wasmScene
     this._guideWindow = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
@@ -1026,6 +1061,7 @@ export class TapeMeasureTool implements Tool {
     this.onRescaleApplied = onRescaleApplied
     this._measureOnly = measureOnly
     this.onGesturePoint = onGesturePoint
+    this.onRescaleDismissed = onRescaleDismissed
   }
 
   // ── Optional Tool interface extensions ─────────────────────────────────
@@ -1043,7 +1079,7 @@ export class TapeMeasureTool implements Tool {
   private _idleCapturesKey(key: string): boolean {
     if (this._recall === null && this._guideRecall === null) return false
     if (this.typed !== '') return key === 'Enter' || isLengthInputKey(key)
-    return /^[0-9.]$/.test(key)
+    return /^[0-9.,]$/.test(key)
   }
 
   /** See `Tool.capturesKey`. Every non-idle stage captures the whole
@@ -1224,6 +1260,7 @@ export class TapeMeasureTool implements Tool {
         this.stage.p1 = this.stage.p0
         this.stage.onGeometry = false
         this.stage.p1Attribution = null
+        this.stage.p1Stamp = null
         this._clearPreviewLine()
         if (this.typed !== '') this._pushReadout(this._typedReadout(), false)
         else this._pushReadout('', false)
@@ -1248,7 +1285,12 @@ export class TapeMeasureTool implements Tool {
       this.stage.p1 = this._measurePoint(snap, ray)
       this.shiftHold.observe(this.stage.p0, this.stage.p1, snap)
       this.stage.onGeometry = snapOnGeometry(snap, this._measureLock() !== null ? this.stage.p0 : undefined)
-      this.stage.p1Attribution = attributionOf(snap)
+      this.stage.p1Attribution = this._attribution(snap)
+      // Only an owner is watched: a hovered axis, origin, guide or crossing
+      // names none, and an unrelated write must not end the measurement.
+      this.stage.p1Stamp = this.stage.onGeometry && this.stage.p1Attribution !== null
+        ? this._hoverStamp(this.stage.p1Attribution)
+        : null
       this._updatePreviewLine()
       this._reportDistanceOrTyped(this.stage.p0, this.stage.p1)
       // WP-7 item 2: same retry as the parallel branch above (degenerate
@@ -1320,6 +1362,7 @@ export class TapeMeasureTool implements Tool {
           faceAnchor: this._resolveFaceAnchor(ray, edgePoint, edgeDir),
           lastRay: ray,
           lastCursor: edgePoint,
+          sourceMoved: this._watchSource(snap),
         }
         this._updateParallelOrigin(edgePoint)
         this._notifyGesturePoints([edgePoint])
@@ -1331,13 +1374,14 @@ export class TapeMeasureTool implements Tool {
       // needed here, unlike a later measure-stage snap.
       const p0: [number, number, number] = [snap.x, snap.y, snap.z]
       const p0OnGeometry = snapOnGeometry(snap)
-      const p0Attribution = attributionOf(snap)
+      const p0Attribution = this._attribution(snap)
       this.lockAxis = null
       this.lockDir = null
       this._snapProjected = false
       this.stage = {
         kind: 'measure', p0, p0OnGeometry, p0Attribution,
-        p0Stamp: p0OnGeometry ? this._anchorStamp(p0Attribution) : null,
+        // Only an owner is watched, as for the second point.
+        p0Stamp: p0OnGeometry && p0Attribution !== null ? this._anchorStamp(p0Attribution) : null,
         p1: p0, onGeometry: p0OnGeometry, p1Attribution: p0Attribution,
       }
       this._updatePreviewLine()
@@ -1394,7 +1438,7 @@ export class TapeMeasureTool implements Tool {
           p1 = pointAlong(p0, [rel[0] / relLen, rel[1] / relLen, rel[2] / relLen], shown)
         }
       }
-      const p1Attribution = attributionOf(snap)
+      const p1Attribution = this._attribution(snap)
       // A real second click (not a typed distance — `_commitFromTyped` never
       // calls this) — remember it for the retroactive-rescale recall
       // (tape-measure-rework part 2) before committing.
@@ -1736,7 +1780,17 @@ export class TapeMeasureTool implements Tool {
   /** The document changed: a guide window another write made stale ends now,
    *  with no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
-    if (this.stage.kind !== 'idle') return
+    if (this._committing) return
+    // A write from outside: an armed rescale's factor no longer holds once
+    // what was measured changed, and a gesture ends as it does on Undo.
+    if (this.stage.kind === 'pendingRescale') {
+      if (this.stage.anchorsMoved()) this.dismissRescale()
+      return
+    }
+    if (this.stage.kind !== 'idle') {
+      this.onHistoryChanged()
+      return
+    }
     if (this._recall !== null && this._recall.generation !== this._generation()) {
       this._recall = null
       this.typed = ''
@@ -1784,16 +1838,50 @@ export class TapeMeasureTool implements Tool {
     this._pushReadout('', false)
   }
 
+  /** True during this tool's own writes, whose refresh is no outside write. */
+  private _committing = false
+
+  /** Stamps read for hovered points, good until the document's next change. */
+  private _hoverStamps: { at: string; defs: DefStamps; owners: Map<string, string | null> } | null = null
+
+  /** `_anchorStamp` for a pointer move: read once per owner and document
+   *  state. */
+  private _hoverStamp(attr: NonNullable<GeometryAttribution>): string | null {
+    const generation = this._generation()
+    if (generation === undefined) return this._anchorStamp(attr)
+    const epoch = typeof this.wasmScene.document_epoch === 'function' ? this.wasmScene.document_epoch() : 0
+    const at = `${generation}/${epoch}`
+    if (this._hoverStamps?.at !== at) this._hoverStamps = { at, defs: new Map(), owners: new Map() }
+    const { defs, owners } = this._hoverStamps
+    const key = `${attr.kind}:${attr.kind === 'object' ? attr.object : attr.kind === 'instance' ? attr.instance : attr.sketch}`
+    let stamp = owners.get(key)
+    if (stamp === undefined) {
+      stamp = this._anchorStamp(attr, defs)
+      owners.set(key, stamp)
+    }
+    return stamp
+  }
+
+  /** Watches what the two ends of a measurement were picked on. */
+  private _watchAnchors(a: GeometryAttribution, b: GeometryAttribution): () => boolean {
+    const read = (): string => {
+      const defs: DefStamps = new Map()
+      return `${this._anchorStamp(a, defs)}/${this._anchorStamp(b, defs)}`
+    }
+    const was = read()
+    return () => read() !== was
+  }
+
   private _generation(): bigint | undefined {
     return typeof this.wasmScene.history_generation === 'function' ? this.wasmScene.history_generation() : undefined
   }
 
   /** The state of whatever an on-geometry point was picked on: its owner when
    *  the snap names one, else the whole model. `null` when it cannot be read. */
-  private _anchorStamp(attr: GeometryAttribution): string | null {
+  private _anchorStamp(attr: GeometryAttribution, defs: DefStamps = new Map()): string | null {
     const scene = this.wasmScene
-    const object = (id: bigint): string => (scene.node_is_live(0, id) ? String(scene.object_bounds(id)) : 'gone')
-    const instance = (id: bigint): string => (scene.node_is_live(2, id) ? String(scene.instance_pose(id)) : 'gone')
+    const object = (id: bigint): string => (scene.node_is_live(0, id) ? nodeStamp(scene, { kind: 'object', id }, defs) : 'gone')
+    const instance = (id: bigint): string => (scene.node_is_live(2, id) ? nodeStamp(scene, { kind: 'instance', id }, defs) : 'gone')
     const sketch = (id: bigint): string => {
       try {
         return String(scene.sketch_lines(id))
@@ -1815,11 +1903,48 @@ export class TapeMeasureTool implements Tool {
     }
   }
 
-  /** Undo or redo mid-measurement: when what the first point was picked on
-   *  changed or went, the measurement ends rather than measure from nothing. */
+  /** Watches what the line a parallel guide is offset from was picked on. A
+   *  drawing axis never moves. */
+  private _watchSource(snap: Snap): () => boolean {
+    if (snap.kind === 'on-axis') return () => false
+    const attr = attributionOf(snap)
+    if (snap.kind === 'on-guide') {
+      // The snap names no guide, so any guide moved or gone counts; one added
+      // does not.
+      const read = (): string[] | null => {
+        try {
+          return Array.from(this.wasmScene.guide_ids(), (id) => `${id}:${String(this.wasmScene.guide_geometry(id))}`)
+        } catch {
+          return null
+        }
+      }
+      const was = read()
+      return () => {
+        if (was === null) return false
+        const now = new Set(read() ?? [])
+        return was.some((guide) => !now.has(guide))
+      }
+    }
+    const was = this._anchorStamp(attr)
+    return () => was !== null && this._anchorStamp(attr) !== was
+  }
+
+  /** Undo or redo mid-gesture: when what a point or the source line was
+   *  picked on changed or went, the gesture ends rather than work from
+   *  nothing. */
   onHistoryChanged(): void {
-    if (this.stage.kind !== 'measure' || this.stage.p0Stamp == null) return
-    if (this._anchorStamp(this.stage.p0Attribution) === this.stage.p0Stamp) return
+    if (this.stage.kind === 'parallel') {
+      if (!this.stage.sourceMoved()) return
+      this._resetToIdle('clear')
+      this._notifyGesturePoints([])
+      return
+    }
+    if (this.stage.kind !== 'measure') return
+    const { p0Stamp, p0Attribution, p1Stamp, p1Attribution } = this.stage
+    const defs: DefStamps = new Map()
+    const moved = (attr: GeometryAttribution, was: string | null | undefined): boolean =>
+      was != null && this._anchorStamp(attr, defs) !== was
+    if (!moved(p0Attribution, p0Stamp) && !moved(p1Attribution, p1Stamp)) return
     this._resetToIdle('clear')
     this._notifyGesturePoints([])
   }
@@ -2317,6 +2442,7 @@ export class TapeMeasureTool implements Tool {
 
   /** Lay one guide line down; false (after a toast) when the kernel refused. */
   private _addGuide(origin: [number, number, number], dir: [number, number, number]): boolean {
+    this._committing = true
     try {
       this.wasmScene.add_guide_line(origin[0], origin[1], origin[2], dir[0], dir[1], dir[2])
       this.onGuideCreated()
@@ -2325,6 +2451,8 @@ export class TapeMeasureTool implements Tool {
       const raw = err instanceof Error ? err.message : String(err)
       this.onToast(t`Couldn't create guide line: ${raw}`)
       return false
+    } finally {
+      this._committing = false
     }
   }
 
@@ -2507,6 +2635,7 @@ export class TapeMeasureTool implements Tool {
           factor: dist / relLen,
           createGuidesAtArm: this.createGuides,
           fromRecall: false,
+          anchorsMoved: this._watchAnchors(p0Attribution, p1Attribution),
         }
         this.typed = ''
         this._clearPreviewLine()
@@ -2564,6 +2693,7 @@ export class TapeMeasureTool implements Tool {
       factor,
       createGuidesAtArm: this.createGuides,
       fromRecall: true,
+      anchorsMoved: this._watchAnchors(r.p0Attribution, r.p1Attribution),
     }
     this.typed = ''
     this._clearPreviewLine()
@@ -2594,6 +2724,7 @@ export class TapeMeasureTool implements Tool {
   confirmRescale(scoped = false, scopeLabel: string | null = null): void {
     if (this.stage.kind !== 'pendingRescale') return
     const { factor, p0 } = this.stage
+    this._committing = true
     try {
       if (scoped) {
         // In-context resize (docs/design/group-session.md): anchored at the
@@ -2616,6 +2747,8 @@ export class TapeMeasureTool implements Tool {
       } else {
         this.onToast(t`Couldn't resize the selection: ${raw}`)
       }
+    } finally {
+      this._committing = false
     }
     // The document/session just rescaled — the saved world points (if any
     // recall was still around) are now stale. Don't rescale them, just drop
@@ -2656,6 +2789,16 @@ export class TapeMeasureTool implements Tool {
     this._commitMeasure(p0, endpoint, false)
   }
 
+  /** Drop an armed rescale without committing anything: an Undo or Redo
+   *  changes the model under the measurement, so the factor no longer holds,
+   *  and the guide `cancelRescale` would drop is a new step that loses Redo. */
+  dismissRescale(): void {
+    if (this.stage.kind !== 'pendingRescale') return
+    this._recall = null
+    this._resetToIdle('clear')
+    this._notifyGesturePoints([])
+  }
+
   /**
    * Return to `idle`, clearing every gesture-scoped field. `readout`
    * (tape-measure-rework part 1) governs what happens to the measurement
@@ -2667,6 +2810,7 @@ export class TapeMeasureTool implements Tool {
    * since there's nothing genuine left to show.
    */
   private _resetToIdle(readout: 'freeze' | 'clear' = 'freeze'): void {
+    const wasArmed = this.stage.kind === 'pendingRescale'
     this.endOn.clear(this.preview)
     this.stage = { kind: 'idle' }
     this.typed = ''
@@ -2694,6 +2838,7 @@ export class TapeMeasureTool implements Tool {
     this._snapProjected = false
     this._clearPreviewLine()
     this._pushReadout(readout === 'freeze' ? this._lastReadout : '', readout === 'freeze')
+    if (wasArmed) this.onRescaleDismissed()
   }
 
   /**

@@ -366,19 +366,18 @@ describe('FollowMeTool — in-tool path picking', () => {
     expect(onToast.mock.calls[0][1]).toBeUndefined()
   })
 
-  it('repeated empty clicks do not stack identical miss toasts, but a fresh target re-arms', () => {
+  it('every empty click says what to aim at', () => {
     const scene = makeWasmScene()
     const { tool, onToast } = makeTool(scene)
     tool.onPointerDown(null, RAY) // miss → 1 toast
-    tool.onPointerDown(null, RAY) // still nothing → suppressed
-    expect(onToast).toHaveBeenCalledTimes(1)
+    tool.onPointerDown(null, RAY) // still nothing → 2
+    expect(onToast).toHaveBeenCalledTimes(2)
 
-    // A real face appears under the cursor (hover) — the miss is stale, so the
-    // NEXT genuine miss speaks up again.
+    // Hovering a real face in between changes nothing.
     ;(scene.pick_face as ReturnType<typeof vi.fn>).mockReturnValueOnce(makeFacePick(30n, 31n))
     tool.onPointerMove(null, RAY)
-    tool.onPointerDown(null, RAY) // nothing again → toast fires a second time
-    expect(onToast).toHaveBeenCalledTimes(2)
+    tool.onPointerDown(null, RAY) // nothing again → a third toast
+    expect(onToast).toHaveBeenCalledTimes(3)
   })
 })
 
@@ -609,7 +608,7 @@ describe('FollowMeTool — face frame guard (only plain top-level faces sweep)',
     expect(scene.follow_me_around_face_in_instance).not.toHaveBeenCalled()
   })
 
-  it('repeated ineligible-face clicks during stale-preselection recovery do not stack toasts', () => {
+  it('every ineligible-face click during stale-preselection recovery says why', () => {
     // Grouped, not instanced — an instanced face is unconditionally a legal
     // PATH now (see `_faceFollowable`'s doc), so it can no longer stand in
     // for "ineligible" here; a grouped face still can.
@@ -619,12 +618,11 @@ describe('FollowMeTool — face frame guard (only plain top-level faces sweep)',
     const { tool, onCommit, onToast } = makeTool(scene, selection)
 
     // Three clicks that each miss the region and land on the same ineligible
-    // face: the refusal speaks once, then stays quiet — the same anti-spam
-    // dedup the path stage uses, not a fresh toast per click.
+    // face: the message shows on every click, as at the path stage.
     tool.onPointerDown(null, RAY)
     tool.onPointerDown(null, RAY)
     tool.onPointerDown(null, RAY)
-    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast).toHaveBeenCalledTimes(3)
     expect(onCommit).not.toHaveBeenCalled()
     expect(scene.follow_me_around_face).not.toHaveBeenCalled()
   })

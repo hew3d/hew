@@ -23,7 +23,7 @@ import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { pushPullBlendMessage } from './pushPullBlendErrors'
 import { effectsOf, effectsNoticeText, effectsPreviewText, type BlendEffects } from './fillet/effectsText'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { extendsEntry, isEntryKey, refusalFor, typeInto, unreadableEntry, noteTypedAttempt } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength } from './displayedValue'
 import { readHealthReport } from '../health/healthReport'
@@ -225,6 +225,21 @@ type Stage =
       distance: number
     }
 
+/** `|M^-T n|` for the linear part `M` of a row-major 3×4 `pose` and a unit
+ *  normal `n`: the length in the posed geometry's own frame of a unit world
+ *  push along the face's world normal. Null for a flat (singular) pose. */
+function localPerWorld(pose: ArrayLike<number>, n: ArrayLike<number>): number | null {
+  const x = [pose[0], pose[1], pose[2]]
+  const y = [pose[4], pose[5], pose[6]]
+  const z = [pose[8], pose[9], pose[10]]
+  const cross = (a: number[], b: number[]) =>
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const rows = [cross(y, z), cross(z, x), cross(x, y)]
+  const det = Math.abs(x[0] * rows[0][0] + x[1] * rows[0][1] + x[2] * rows[0][2])
+  if (!(det > 1e-12)) return null
+  return Math.hypot(...rows.map((r) => r[0] * n[0] + r[1] * n[1] + r[2] * n[2])) / det
+}
+
 /**
  * The push/pull just committed, kept in a `RetypeWindow` (retypeWindow.ts)
  * so a distance typed AFTER the commit click redoes it at that distance —
@@ -275,7 +290,8 @@ export class PushPullTool implements Tool {
       if (this.retype.isOpen) {
         return t`Type an exact distance to redo the push/pull you just made — or click another face; double-click repeats the last distance.`
       }
-      return this.extrudeAsNewMode
+      // Not inside a component, where Ctrl/Cmd still pushes the face.
+      return this._makesNewObject()
         ? t`Click a face to push or pull it — double-click repeats the last distance. Ctrl is on — extrudes a new object.`
         : t`Click a face to push or pull it — double-click repeats the last distance.`
     }
@@ -284,6 +300,11 @@ export class PushPullTool implements Tool {
     if (this._blockedReason !== null) return this._blockedReason
     if (this._latchedNewObject()) {
       return t`This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance.`
+    }
+    // A face of a component is pushed whichever way Ctrl/Cmd stands, so
+    // neither line below may offer a new object there.
+    if (this._activeComponent !== null && this.stage.target.kind === 'face') {
+      return t`Drag inward or outward, click to commit — or type an exact distance.`
     }
     return this.extrudeAsNewMode
       ? t`Move to extrude a NEW object, click to commit — or type an exact distance. Tap Ctrl to push/pull instead.`
@@ -340,6 +361,8 @@ export class PushPullTool implements Tool {
   private _endedText: string = ''
   /** True while the typed buffer shows red as a zero distance (D43). */
   private _zeroBlocked = false
+  /** True while the typed buffer shows red as unreadable. */
+  private _unreadableBlocked = false
   private _zeroTimer: ReturnType<typeof setTimeout> | null = null
 
   /** The push/pull just committed, redoable at a typed distance until the
@@ -471,8 +494,10 @@ export class PushPullTool implements Tool {
   }
 
   /** The document changed: a window another write made stale ends now, with
-   *  no key needed, and its measurement clears (D37 b). */
+   *  no key needed, and its measurement clears (D37 b). A drag's remembered
+   *  verdict is about the old document, so the ghost is judged afresh. */
   onDocumentChanged(): void {
+    if (this.stage.kind === 'dragging') this._rejudgeDrag()
     if (this.stage.kind !== 'idle' || !this.retype.check()) return
     this._clearZero()
     this.typed = ''
@@ -509,6 +534,7 @@ export class PushPullTool implements Tool {
     if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
     this._zeroTimer = null
     this._zeroBlocked = false
+    this._unreadableBlocked = false
   }
 
   /** The typed buffer reads as a distance under the tool's threshold. */
@@ -517,10 +543,27 @@ export class PushPullTool implements Tool {
     return m !== null && Math.abs(m) < 1e-6
   }
 
+  /** The typed buffer holds a number that cannot be read. */
+  private _typedIsUnreadable(): boolean {
+    return parseLengthToMeters(this.typed) === null && refusalFor(this.typed) !== null
+  }
+
+  /** A click, a pause, or Enter on an unreadable entry: red, nothing
+   *  applied, and the pointer's depth does not stand in for it. */
+  private _blockUnreadable(): void {
+    if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
+    this._zeroTimer = null
+    this._unreadableBlocked = true
+    this._emitTyped()
+  }
+
   /** Show the typed buffer, red when it is a blocked zero. */
   private _emitTyped(): void {
     if (this._zeroBlocked) {
       const blocked: BlockedEntry = { code: 'TypedZeroDistance', reason: t`Type a distance other than 0.` }
+      this.onMeasurementCb(this._typedReadout(), { blocked })
+    } else if (this._unreadableBlocked) {
+      const blocked: BlockedEntry = { code: 'TypedValueUnused', reason: unreadableEntry(this.typed) }
       this.onMeasurementCb(this._typedReadout(), { blocked })
     } else {
       this.onMeasurementCb(this._typedReadout())
@@ -532,10 +575,12 @@ export class PushPullTool implements Tool {
   private _typedEdited(): void {
     this._clearZero()
     this._emitTyped()
-    if (this._typedIsZero()) {
+    if (this._typedIsZero() || this._typedIsUnreadable()) {
       this._zeroTimer = setTimeout(() => {
         this._zeroTimer = null
-        if (this.typed !== '' && this._typedIsZero()) this._blockZero()
+        if (this.typed === '') return
+        if (this._typedIsZero()) this._blockZero()
+        else if (this._typedIsUnreadable()) this._blockUnreadable()
       }, 500)
     }
   }
@@ -577,6 +622,11 @@ export class PushPullTool implements Tool {
   onDoubleClick(_snap: Snap | null, _ray: Ray): boolean {
     const stage = this.stage
     this._hoverTarget = null
+    if (stage.kind === 'dragging' && this._typedIsUnreadable()) {
+      noteTypedAttempt()
+      this._blockUnreadable()
+      return true
+    }
     this.typed = ''
     this._clearZero()
     this.onMeasurementCb('')
@@ -817,21 +867,15 @@ export class PushPullTool implements Tool {
     let normal: [number, number, number] = [plane[3], plane[4], plane[5]]
     if (activeInstance !== null) {
       // A def-owned sketch's plane is DEFINITION-LOCAL — `sketch_plane` has
-      // no `_in_instance` sibling, so the normal is pose-mapped here the same
-      // approximate way `sketchGesture.ts`'s `isStillOnPlane` does (linear
-      // part, re-normalized): exact for rotation/uniform-scale/mirror/
-      // translation, and even a non-uniform-scale pose can only skew the
-      // drag axis/preview, never the actual commit, which goes through the
-      // kernel's own exact pose⁻¹ regardless.
+      // no `_in_instance` sibling, so the normal is pose-mapped here, as a
+      // normal (the inverse transpose): square to the drawing as it stands
+      // in the world under any scale, the axis the kernel measures the
+      // extrusion's distance along.
       const pose = this.wasmScene.instance_pose(activeInstance)
       if (pose === undefined) return null
-      const [nx, ny, nz] = normal
-      const rnx = pose[0] * nx + pose[1] * ny + pose[2] * nz
-      const rny = pose[4] * nx + pose[5] * ny + pose[6] * nz
-      const rnz = pose[8] * nx + pose[9] * ny + pose[10] * nz
-      const len = Math.hypot(rnx, rny, rnz)
-      if (len <= 1e-12) return null
-      normal = [rnx / len, rny / len, rnz / len]
+      const mapped = transformNormalThroughPose(pose, normal)
+      if (mapped === null) return null
+      normal = mapped
     }
     return {
       kind: 'region',
@@ -963,7 +1007,7 @@ export class PushPullTool implements Tool {
     if (target.kind !== 'face' || this._ghostMakesNewObject() || target.newObjectOnly === true) return null
     if (Math.abs(distance) < 1e-6) return null
     try {
-      const local = this._localDistance(target.instance, distance)
+      const local = this._localDistance(target, distance)
       const preview = this.wasmScene.push_pull_blend_preview(target.objectHandle, target.faceHandle, local)
       try {
         const e = effectsOf(preview.removed_blends(), preview.converted_blends(), [], null)
@@ -1082,6 +1126,12 @@ export class PushPullTool implements Tool {
     } else if (this.stage.kind === 'dragging') {
       // Second click: commit with current distance
       const { target, anchor, distance } = this.stage
+      // The click uses the typed value, so one it leaves in the box was refused.
+      noteTypedAttempt()
+      if (this._typedIsUnreadable()) {
+        this._blockUnreadable()
+        return
+      }
 
       // Final depth at the click — perpendicular to the face, projecting the
       // snapped reference point onto the axis when one is present (see
@@ -1198,7 +1248,10 @@ export class PushPullTool implements Tool {
       const meters = parseLengthToMeters(this.typed)
       if (meters !== null && Math.abs(meters) < 1e-6) this._blockZero()
       else if (meters !== null) this._commitTypedOrShowBlock(meters)
-      else if (this.typed !== '') this._refuse(this.typed)
+      else if (this.typed !== '') {
+        if (this._typedIsUnreadable()) this._blockUnreadable()
+        this._refuse(this.typed)
+      }
       return
     }
 
@@ -1295,9 +1348,15 @@ export class PushPullTool implements Tool {
       return
     }
     this.stage = { ...this.stage, target }
+    this._rejudgeDrag()
+  }
+
+  /** Drop the drag's remembered verdict and judge and draw the ghost again. */
+  private _rejudgeDrag(): void {
+    if (this.stage.kind !== 'dragging') return
     this._throughMemo = null
     this._reach = null
-    const { anchor, distance } = this.stage
+    const { anchor, target, distance } = this.stage
     this._blockedReason = this._verdictAtPending(this.lastSnap, distance)
     this._drawGhostPreview(anchor, target.normal, this._ghostDepth(distance))
   }
@@ -1421,7 +1480,7 @@ export class PushPullTool implements Tool {
     const target = this.stage.target
     if (target.kind !== 'face' || this._ghostMakesNewObject() || target.newObjectOnly === true) return null
     if (Math.abs(distance) < 1e-6) return null
-    const local = this._localDistance(target.instance, distance)
+    const local = this._localDistance(target, distance)
     const sign = Math.sign(local)
     const held = this._throughMemo
     if (memo && held !== null && held.sign === sign && Math.abs(local) >= held.from - 1e-9) return held.reason
@@ -1487,22 +1546,35 @@ export class PushPullTool implements Tool {
     // the first commit answers it (the committed document cannot).
     const through = spec.through
     if (through !== null) {
-      const local = this._localDistance(target.instance, signed)
+      const local = this._localDistance(target, signed)
       if (Math.sign(local) === through.sign && Math.abs(local) >= through.from - 1e-9) return through.reason
     }
     if (Math.abs(rest) < 1e-6) return null
-    return this._askVerdict(target.objectHandle, target.faceHandle, this._localDistance(target.instance, rest))?.reason ?? null
+    return this._askVerdict(target.objectHandle, target.faceHandle, this._localDistance(target, rest))?.reason ?? null
   }
 
-  /** A world drag distance in the member's own frame: `push_pull_in_component`
-   *  divides by the instance's uniform scale, and so does the dry run's
-   *  caller. A world face, or a pose that cannot be read, is unscaled. */
-  private _localDistance(instance: bigint | null, distance: number): number {
-    if (instance === null) return distance
-    const pose = this.wasmScene.instance_pose(instance)
+  /** `localPerWorld` by face target: what a face's push last measured, kept
+   *  for a retype after a through cut has taken the face away. */
+  private _perWorld = new WeakMap<PushPullTarget, number>()
+
+  /** A world push of `target`'s face as a length in the member's own frame,
+   *  as `push_pull_in_component` maps it, for the dry run and the preview:
+   *  the world length times `|M^-T n|` of the face's normal `n` through the
+   *  instance's pose `M` (one over the scale when that is uniform). A world
+   *  face, or a pose that cannot be read, is unscaled. */
+  private _localDistance(target: PushPullTarget, distance: number): number {
+    if (target.kind !== 'face' || target.instance === null) return distance
+    const pose = this.wasmScene.instance_pose(target.instance)
     if (pose === undefined) return distance
-    const scale = Math.hypot(pose[0], pose[4], pose[8])
-    return scale > 1e-12 ? distance / scale : distance
+    let normal: ArrayLike<number> | null = null
+    try {
+      normal = this.wasmScene.face_normal(target.objectHandle, target.faceHandle)
+    } catch {
+      // The face is gone; what it measured before still holds.
+    }
+    const measured = normal === null ? null : localPerWorld(pose, normal)
+    if (measured !== null) this._perWorld.set(target, measured)
+    return distance * (measured ?? this._perWorld.get(target) ?? 1)
   }
 
   /**
@@ -1717,7 +1789,7 @@ export class PushPullTool implements Tool {
    *  cached when the reach is unknown or the through push is not blocked. */
   private _throughVerdict(target: PushPullTarget, distance: number): RetypeThrough | null {
     if (target.kind !== 'face' || this._makesNewObject() || target.newObjectOnly === true) return null
-    const sign = Math.sign(this._localDistance(target.instance, distance))
+    const sign = Math.sign(this._localDistance(target, distance))
     if (sign === 0) return null
     const held = this._throughMemo
     if (held !== null && held.sign === sign) return held.reason === null ? null : { sign, from: held.from, reason: held.reason }
@@ -1975,7 +2047,7 @@ export class PushPullTool implements Tool {
           // look.
           const prism = buildSweptPrismPreview(
             worldBoundary,
-            normal,
+            this._ghostSweep(target, normal),
             distance,
             this._blockedReason !== null
               ? cueColors().blocked
@@ -1997,6 +2069,24 @@ export class PushPullTool implements Tool {
     }
 
     this._drawArrowFallback(anchor, normal, distance)
+  }
+
+  /**
+   * How far the ghost's far side stands from its near side, per unit of
+   * drag along `normal`. A region drawn inside a component grows straight in
+   * the DEFINITION, so an uneven scale can lean it in the world: its sweep is
+   * the drawing's own normal through the pose, long enough to rise one unit
+   * along `normal`. Everything else sweeps along `normal` itself.
+   */
+  private _ghostSweep(target: PushPullTarget, normal: [number, number, number]): [number, number, number] {
+    if (target.kind !== 'region' || target.instance === null) return normal
+    const pose = this.wasmScene.instance_pose(target.instance)
+    const plane = this.wasmScene.sketch_plane(target.sketchHandle)
+    if (pose === undefined || plane === undefined) return normal
+    const [nx, ny, nz] = [plane[3], plane[4], plane[5]]
+    const lean = [0, 4, 8].map((r) => pose[r] * nx + pose[r + 1] * ny + pose[r + 2] * nz)
+    const rise = lean[0] * normal[0] + lean[1] * normal[1] + lean[2] * normal[2]
+    return rise > 1e-12 ? [lean[0] / rise, lean[1] / rise, lean[2] / rise] : normal
   }
 
   /**

@@ -668,3 +668,19 @@ describe('SectionPlaneTool — retype window, round 2 (R1 R3 R4)', () => {
     expect(onOffsetCommit).not.toHaveBeenCalled()
   })
 })
+
+describe('SectionPlaneTool — sweep hint seen straight on', () => {
+  const plane: SectionPlane = { origin: [0, 0, 0], normal: [0, 0, 1], active: true }
+
+  it('says to type a distance when the view looks along the normal', () => {
+    const { tool } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, GROUND_RAY)
+    expect(tool.statusHint()).toContain('Type a distance')
+  })
+
+  it('keeps the move-to-sweep hint from an angled view', () => {
+    const { tool } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, { origin: [0, -5, 5], direction: [0, Math.SQRT1_2, -Math.SQRT1_2] })
+    expect(tool.statusHint()).toContain('Move to sweep')
+  })
+})

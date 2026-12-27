@@ -4684,6 +4684,48 @@ describe('App — Tape Measure rescale confirmation invalidation (adversarial-re
   })
 })
 
+describe('App — Tape Measure and the host', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function latestViewportProps(): {
+    onRescaleArmed?: (info: { currentDistance: number; typedDistance: number; factor: number; anchor: [number, number, number] }) => void
+    onRescaleDismissed?: () => void
+    onGuidePlaced?: () => void
+    apiRef?: { current: Record<string, unknown> | null }
+  } {
+    const calls = vi.mocked(Viewport).mock.calls
+    return calls[calls.length - 1][0] as never
+  }
+
+  it('closes the resize dialog when the tool drops the request', async () => {
+    await renderAndLoad()
+    act(() => {
+      latestViewportProps().onRescaleArmed?.({ currentDistance: 1, typedDistance: 2, factor: 2, anchor: [0, 0, 0] })
+    })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    act(() => { latestViewportProps().onRescaleDismissed?.() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('turns hidden guides back on when a guide is placed', async () => {
+    await renderAndLoad()
+    const { apiRef } = latestViewportProps()
+    const setGuidesVisible = vi.fn()
+    act(() => {
+      if (apiRef !== undefined) {
+        apiRef.current = { sessionStack: () => [], hasArmedGesture: () => false, setGuidesVisible }
+      }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'View' }))
+    fireEvent.mouseDown(screen.getByText('Guides'))
+    expect(setGuidesVisible).toHaveBeenLastCalledWith(false)
+    act(() => { latestViewportProps().onGuidePlaced?.() })
+    expect(setGuidesVisible).toHaveBeenLastCalledWith(true)
+  })
+})
+
 describe('App — handleSessionChange selection ordering (adversarial-review finding 4)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -4698,7 +4740,7 @@ describe('App — handleSessionChange selection ordering (adversarial-review fin
     return calls[calls.length - 1][0] as never
   }
 
-  it('enterNode opening a session (which fires onSessionChange synchronously, clearing the selection) still ends with the target selected, not clobbered', async () => {
+  it('enterNode opening a session (which fires onSessionChange synchronously, clearing the selection) ends with nothing selected, not the opened group', async () => {
     const priorTopLevel = mockScene.top_level_nodes
     mockScene.top_level_nodes = () => [{ kind: 'group', id: 50n }]
     try {
@@ -4732,10 +4774,9 @@ describe('App — handleSessionChange selection ordering (adversarial-review fin
 
       fireEvent.doubleClick(screen.getByText('Group 1'))
 
-      // The target (the group just opened) is selected — the session-open
-      // reentrant clear happened first (call order), enterNode's own
-      // trailing select happened last and won.
-      expect(window.__hew_test!.getSelection()).toEqual([{ kind: 'group', id: '50' }])
+      // The opened group's contents replaced it, so neither it nor the prior
+      // selection stays selected.
+      expect(window.__hew_test!.getSelection()).toEqual([])
     } finally {
       mockScene.top_level_nodes = priorTopLevel
     }

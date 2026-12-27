@@ -2994,6 +2994,10 @@ msgstr "Click a point to measure from — or click an edge to drop a parallel gu
 msgid "Click a point to set the baseline direction."
 msgstr "Click a point to set the baseline direction."
 
+#: src/kernelErrors.ts
+msgid "Click a second point, different from the first."
+msgstr "Click a second point, different from the first."
+
 #: src/tools/EditVertexTool.ts
 msgid "Click a sketch point to pick it up."
 msgstr "Click a sketch point to pick it up."
@@ -3207,8 +3211,12 @@ msgid "Click to stand at a point facing your view, or drag to look toward where 
 msgstr "Click to stand at a point facing your view, or drag to look toward where you release."
 
 #: src/tools/PositionCameraTool.ts
-msgid "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select."
-msgstr "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select."
+msgid "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select (inside a group or component, Esc leaves that first)."
+msgstr "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select (inside a group or component, Esc leaves that first)."
+
+#: src/tools/PositionCameraTool.ts
+#~ msgid "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select."
+#~ msgstr "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select."
 
 #: src/tools/LineTool.ts
 msgid "Click to start a line — on the ground plane or any face or sketch."
@@ -3285,6 +3293,10 @@ msgstr "Close plugins"
 #: src/App.tsx
 msgid "Close settings"
 msgstr "Close settings"
+
+#: src/App.tsx
+msgid "close the component first"
+msgstr "close the component first"
 
 #: src/panels/DocumentTree.tsx
 msgid "Close the group you are editing before moving items between groups."
@@ -4532,6 +4544,7 @@ msgid "Drag first to set a direction — a typed length moves along it"
 msgstr "Drag first to set a direction — a typed length moves along it"
 
 #: src/tools/OffsetTool.ts
+#: src/tools/PushPullTool.ts
 msgid "Drag inward or outward, click to commit — or type an exact distance."
 msgstr "Drag inward or outward, click to commit — or type an exact distance."
 
@@ -4580,8 +4593,12 @@ msgid "Drag to look around from a fixed eye position."
 msgstr "Drag to look around from a fixed eye position."
 
 #: src/tools/LookAroundTool.ts
-msgid "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select."
-msgstr "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select."
+msgid "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select (inside a group or component, Esc leaves that first)."
+msgstr "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select (inside a group or component, Esc leaves that first)."
+
+#: src/tools/LookAroundTool.ts
+#~ msgid "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select."
+#~ msgstr "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select."
 
 #: src/tools/PositionTextureTool.ts
 msgid "Drag to move (snaps apply), or type an exact length — Enter sets it, Esc clears."
@@ -4592,8 +4609,16 @@ msgid "Drag to walk forward/back and turn; hold Shift to strafe and change heigh
 msgstr "Drag to walk forward/back and turn; hold Shift to strafe and change height."
 
 #: src/tools/WalkTool.ts
-msgid "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select."
-msgstr "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select."
+msgid "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select (inside a group or component, Esc leaves that first)."
+msgstr "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select (inside a group or component, Esc leaves that first)."
+
+#: src/tools/WalkTool.ts
+#~ msgid "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select."
+#~ msgstr "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select."
+
+#: src/kernelErrors.ts
+msgid "Dragging can’t orbit while you walk or look around. Click a face to turn, or press Esc."
+msgstr "Dragging can’t orbit while you walk or look around. Click a face to turn, or press Esc."
 
 #: src/palette/registry.ts
 msgid "drape"
@@ -6379,6 +6404,10 @@ msgstr "hex"
 #: src/palette/registry.ts
 msgid "hexagon"
 msgstr "hexagon"
+
+#: src/panels/DocumentTree.tsx
+msgid "Hidden by the tag {hiddenByTag}. Show it in the Tags panel."
+msgstr "Hidden by the tag {hiddenByTag}. Show it in the Tags panel."
 
 #: src/palette/registry.ts
 msgid "hidden line"
@@ -8313,6 +8342,10 @@ msgstr "Needs {names}. Install that first."
 msgid "Needs {needed}"
 msgstr "Needs {needed}"
 
+#: src/App.tsx
+msgid "needs a component"
+msgstr "needs a component"
+
 #: src/plugins/cardParts.tsx
 msgid "Needs a different version of {wrongVersion}"
 msgstr "Needs a different version of {wrongVersion}"
@@ -8685,6 +8718,10 @@ msgstr "note"
 #: src/health/healthCopy.ts
 msgid "Nothing changed"
 msgstr "Nothing changed"
+
+#: src/App.tsx
+msgid "nothing copied can be linked"
+msgstr "nothing copied can be linked"
 
 #: src/health/healthCopy.ts
 msgid "Nothing has been imported yet."
@@ -9143,6 +9180,14 @@ msgstr "only recorded in Debug Mode"
 #: src/kernelErrors.ts
 msgid "Only siblings can be grouped — everything selected must be top-level, or all inside the same group. Move them to one level first."
 msgstr "Only siblings can be grouped — everything selected must be top-level, or all inside the same group. Move them to one level first."
+
+#: src/kernelErrors.ts
+msgid "Only solids can be painted, not drawings. Use Push/Pull to make one."
+msgstr "Only solids can be painted, not drawings. Use Push/Pull to make one."
+
+#: src/App.tsx
+msgid "Only the components were exploded. The rest of the selection was left as it was."
+msgstr "Only the components were exploded. The rest of the selection was left as it was."
 
 #: src/panels/PrintDialog.tsx
 msgid "Only the selected parts"
@@ -9685,6 +9730,10 @@ msgstr "Paste"
 msgid "Paste a web address"
 msgstr "Paste a web address"
 
+#: src/App.tsx
+msgid "Paste already makes linked copies"
+msgstr "Paste already makes linked copies"
+
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
@@ -9720,6 +9769,14 @@ msgstr "paste new"
 #: src/palette/registry.ts
 msgid "paste unlinked"
 msgstr "paste unlinked"
+
+#: src/clipboard/linkedPaste.ts
+msgid "Pasted as an independent copy: the original can't be linked right now."
+msgstr "Pasted as an independent copy: the original can't be linked right now."
+
+#: src/clipboard/linkedPaste.ts
+msgid "Pasted as an independent copy: the original is gone."
+msgstr "Pasted as an independent copy: the original is gone."
 
 #: src/App.tsx
 msgid "Pasted objects"
@@ -9776,6 +9833,10 @@ msgstr "Perspective view"
 #: src/palette/registry.ts
 msgid "photo"
 msgstr "photo"
+
+#: src/kernelErrors.ts
+msgid "Pick a point off the rotation axis."
+msgstr "Pick a point off the rotation axis."
 
 #: src/palette/registry.ts
 msgid "Pick faces, edges, and objects in the model."
@@ -13195,6 +13256,10 @@ msgstr "The download is too large."
 msgid "The drawing tools got out of step. Press Escape and try again."
 msgstr "The drawing tools got out of step. Press Escape and try again."
 
+#: src/App.tsx
+msgid "The drawn lines and shapes were left out of the group."
+msgstr "The drawn lines and shapes were left out of the group."
+
 #: src/kernelErrors.ts
 msgid "The drawn outline and its circle disagree, so the imprint was refused. Redraw the circle; if it keeps failing, use Report Bug."
 msgstr "The drawn outline and its circle disagree, so the imprint was refused. Redraw the circle; if it keeps failing, use Report Bug."
@@ -13613,6 +13678,10 @@ msgstr "The slicing plane doesn't pass through the object. Position the cut so i
 msgid "The solid has a face that isn't flat enough to join the sweep to — left as a separate object."
 msgstr "The solid has a face that isn't flat enough to join the sweep to — left as a separate object."
 
+#: src/tools/FollowMeTool.ts
+msgid "The solid is inside a group — left as a separate object."
+msgstr "The solid is inside a group — left as a separate object."
+
 #: src/library/sourceMessages.ts
 msgid "The source lists this item incorrectly. Hew did not add it."
 msgstr "The source lists this item incorrectly. Hew did not add it."
@@ -13867,6 +13936,10 @@ msgstr "This code is for <0>{foreignHost}</0>, not this server — open it there
 msgid "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Click the profile to sweep the whole path instead."
 msgstr "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Click the profile to sweep the whole path instead."
 
+#: src/tools/FollowMeTool.ts
+msgid "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Press Esc to clear the length, then click the profile."
+msgstr "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Press Esc to clear the length, then click the profile."
+
 #: src/kernelErrors.ts
 msgid "This component is already open for editing further out. Step back out to it (Escape) instead of opening it again — and close the editor before saving."
 msgstr "This component is already open for editing further out. Step back out to it (Escape) instead of opening it again — and close the editor before saving."
@@ -13911,6 +13984,10 @@ msgstr "This copy of Hew was installed with Portage, so Portage updates it. To u
 #: src/panels/ObjectInfoPanel.tsx
 #~ msgid "This copy only — leave empty to show the shared name"
 #~ msgstr "This copy only — leave empty to show the shared name"
+
+#: src/tools/SliceTool.ts
+msgid "This cut would miss the solid. Type a distance; a minus sign goes the other way."
+msgstr "This cut would miss the solid. Type a distance; a minus sign goes the other way."
 
 #: src/panels/UnsavedChangesDialog.tsx
 msgid "This document has unsaved changes."
@@ -14957,6 +15034,10 @@ msgstr "Type a distance and press Enter to resize the model to it — or click a
 #: src/tools/PushPullTool.ts
 msgid "Type a distance other than 0."
 msgstr "Type a distance other than 0."
+
+#: src/tools/SectionPlaneTool.ts
+msgid "Type a distance to slide the cut, then press Enter. From this view the pointer can't move it. Esc reverts."
+msgstr "Type a distance to slide the cut, then press Enter. From this view the pointer can't move it. Esc reverts."
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Type a length greater than zero to resize the model."

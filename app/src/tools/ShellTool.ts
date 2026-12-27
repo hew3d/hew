@@ -27,8 +27,10 @@ import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import { defaultFaceEligible, ineligibleFaceHint } from './faceDraw'
 import { buildMeshPreview } from './meshPreview'
 import { LineSlot } from './previewLines'
+import { readShapeKey } from './heldShape'
 import { cueColors, pathHoverColors } from './FollowMeTool'
 import { defaultWallThickness, disposeFill, ringFill, ringSegments, takeTouched, type TouchedIds } from './offsetShared'
+import { keptEntry } from './typedEntry'
 
 export type OnShellCommit = (touched: TouchedIds) => void
 export type OnToast = (message: string, code?: string) => void
@@ -45,11 +47,12 @@ export class ShellTool implements Tool {
 
   private object: bigint | null = null
   private open: bigint[] = []
+  /** Each open face's outline as picked (`shapeKey`). */
+  private readonly openShapes = new Map<bigint, string | null>()
   private thickness = 0.01
   private buffer = ''
   /** Why the ghost is not showing (the kernel's refusal in plain words). */
   private problem: string | null = null
-  private missNotified = false
   private ghost: THREE.Group | null = null
   private readonly hoverLine: LineSlot
   private readonly openLine: LineSlot
@@ -128,6 +131,33 @@ export class ShellTool implements Tool {
    *  hollowed, so the selection is judged on what it is now. */
   onHistoryChanged(): void {
     this.justShelled = null
+    this._revalidate()
+  }
+
+  onDocumentChanged(): void {
+    this._revalidate()
+  }
+
+  /** The model changed under the gesture (Undo, Redo, an outside write): end
+   *  it if the object is gone or an open face is no longer the one clicked,
+   *  otherwise rebuild the ghost from the model as it is now. */
+  private _revalidate(): void {
+    this.hoverLine.clear()
+    this.hoverKey = null
+    const object = this.object
+    if (object === null) return
+    if (
+      !readShapeKey(() => this.wasmScene.object_bounds(object) ?? []) ||
+      this.open.some((face) => this._faceShape(object, face) !== this.openShapes.get(face))
+    ) {
+      this._reset()
+      return
+    }
+    this._redraw()
+  }
+
+  private _faceShape(object: bigint, face: bigint): string | null {
+    return readShapeKey(() => this.wasmScene.face_boundary(object, face))
   }
 
   private _chooseObject(object: bigint): void {
@@ -180,7 +210,7 @@ export class ShellTool implements Tool {
   capturesKey(key: string): boolean {
     if (this.object === null) return false
     if (key === ' ') return false // Space always resets to Select
-    if (this.buffer === '') return (key >= '0' && key <= '9') || key === '-' || key === '.' || key === 'Enter'
+    if (this.buffer === '') return (key >= '0' && key <= '9') || key === '-' || key === '.' || key === ',' || key === 'Enter'
     return key === 'Enter' || isLengthInputKey(key)
   }
 
@@ -238,13 +268,9 @@ export class ShellTool implements Tool {
       hit = null
     }
     if (hit === null) {
-      if (!this.missNotified) {
-        this.missNotified = true
-        this.onToast('Click a face of the object you want to hollow out.')
-      }
+      this.onToast('Click a face of the object you want to hollow out.')
       return
     }
-    this.missNotified = false
     if (!this.eligible(hit.object, hit.instance)) {
       this.onToast(ineligibleFaceHint('Shell', this.activeContext !== null, hit.instance))
       return
@@ -252,7 +278,10 @@ export class ShellTool implements Tool {
     if (this.object !== hit.object) this._chooseObject(hit.object)
     const at = this.open.indexOf(hit.face)
     if (at >= 0) this.open.splice(at, 1)
-    else this.open.push(hit.face)
+    else {
+      this.open.push(hit.face)
+      this.openShapes.set(hit.face, this._faceShape(hit.object, hit.face))
+    }
     this._redraw()
   }
 
@@ -274,7 +303,7 @@ export class ShellTool implements Tool {
       return
     }
     if (!this.capturesKey(ev.key)) return
-    this.buffer = editLengthBuffer(this.buffer, ev.key, getLengthUnit())
+    this.buffer = editLengthBuffer(keptEntry(this.buffer, ev.key), ev.key, getLengthUnit())
     this._report()
     const meters = parseLengthToMeters(this.buffer)
     if (meters !== null && meters !== 0) {

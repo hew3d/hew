@@ -15,8 +15,10 @@ import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
+import { applyAffine3x4 } from '../viewport/geoHelpers'
 import { applyDimensionCarry, planDimensionCarry } from './carryDimensions'
 import { runDraft } from './draftCommit'
+import { nodeRefFromJs } from '../panels/treeModel'
 import { drawPlaneThrough } from './drawPlane'
 import { inHistoryBracket } from './transformSelection'
 import {
@@ -48,6 +50,9 @@ export const VERTEX_EPSILON = 1e-6
 /** How far off its plane (meters) a destination still counts as on it: the
  *  kernel's making tolerance (`tol::MAKING`). */
 const IN_PLANE_EPS = 1e-5
+/** How far, per meter from the origin, a single-precision drawn point may
+ *  lie from the same point as listed. */
+const LISTED_REACH = 1e-6
 /** How far off one plane (meters) two lines still share it: the kernel draws
  *  a segment no farther than 1e-9 from its plane. */
 const COPLANAR_EPS = 0.5e-9
@@ -100,15 +105,25 @@ export interface VertexHit {
  * plane), else the nearest vertex of the drawing on the face under the
  * cursor, within a pixel-sized world tolerance of the ray. A sketch point
  * hidden behind a solid yields to a point of the face that hides it. A
- * face's own corners are not in the listing, so they never pick.
+ * face's own corners are not in the listing, so they never pick. A face
+ * seen through a placed component instance offers its drawing only with
+ * `throughInstance`; a move of it changes every copy.
  */
-export function pickDrawingVertex(scene: WasmScene, ray: Ray, editContext: EditContext): VertexHit | null {
+export function pickDrawingVertex(
+  scene: WasmScene,
+  ray: Ray,
+  editContext: EditContext,
+  throughInstance = false,
+): VertexHit | null {
   const pick = scene.pick_sketch_vertex(
     ray.origin[0], ray.origin[1], ray.origin[2],
     ray.direction[0], ray.direction[1], ray.direction[2],
     sketchPickRadius(),
   )
-  if (pick === undefined) return pickFaceVertex(scene, ray, VERTEX_PICK_FRACTION)
+  const beyondSketches = (): VertexHit | null =>
+    pickFaceVertex(scene, ray, VERTEX_PICK_FRACTION, throughInstance) ??
+    (throughInstance ? pickInstanceVertex(scene, ray, editContext) : null)
+  if (pick === undefined) return beyondSketches()
 
   let sketch: bigint
   let base: Vec3
@@ -122,7 +137,7 @@ export function pickDrawingVertex(scene: WasmScene, ray: Ray, editContext: EditC
   // its points miss. (The drawing tools use the same kernel pick for their
   // alignment lines, so it cannot filter these itself.)
   if (isOutsideSession(scene, sketch)) {
-    const visible = pickFaceVertex(scene, ray, VERTEX_PICK_FRACTION)
+    const visible = beyondSketches()
     if (visible !== null) return visible
     // A locked drawing is listed the same way. Its point is still returned
     // so the lock can answer; a locked hit is never picked up.
@@ -130,7 +145,7 @@ export function pickDrawingVertex(scene: WasmScene, ray: Ray, editContext: EditC
     return vertexLock(scene, locked) !== null && !isHidden(scene, ray, base) ? locked : null
   }
   if (isHidden(scene, ray, base)) {
-    const visible = pickFaceVertex(scene, ray, SKETCH_POINT_CONE)
+    const visible = pickFaceVertex(scene, ray, SKETCH_POINT_CONE, throughInstance)
     if (visible !== null) return visible
   }
   const instance = instanceOfSketch(scene, sketch, editContext)
@@ -147,7 +162,12 @@ function ownerOf(scene: WasmScene, sketch: bigint): bigint | null {
 
 /** The nearest drawing vertex on the face under the cursor, within
  *  `fraction` of the pick depth of the ray. */
-function pickFaceVertex(scene: WasmScene, ray: Ray, fraction: number): VertexHit | null {
+function pickFaceVertex(
+  scene: WasmScene,
+  ray: Ray,
+  fraction: number,
+  throughInstance: boolean,
+): VertexHit | null {
   const face = scene.pick_face(
     ray.origin[0], ray.origin[1], ray.origin[2],
     ray.direction[0], ray.direction[1], ray.direction[2],
@@ -162,9 +182,9 @@ function pickFaceVertex(scene: WasmScene, ray: Ray, fraction: number): VertexHit
   } finally {
     face.free()
   }
-  // A face seen through a placed component instance is not editable here.
-  if (instance !== undefined) return null
-  const ctx = ctxOfFace(scene, object, faceId, null)
+  if (instance !== undefined && !throughInstance) return null
+  const through = instance ?? null
+  const ctx = ctxOfFace(scene, object, faceId, through)
   if (ctx === null) return null
   const pu = readPlaneUnits(scene as unknown as PlaneUnitsScene, ctx)
   if (pu === null) return null
@@ -172,19 +192,126 @@ function pickFaceVertex(scene: WasmScene, ray: Ray, fraction: number): VertexHit
   const dir = ray.direction
   const dlen = Math.hypot(dir[0], dir[1], dir[2])
   if (!(dlen > 0)) return null
+  let points: ArrayLike<number>[] = pu.units.flatMap((u) => u.edges.flatMap((e) => [e.a, e.b]))
+  // The listing leaves out a locked component's drawing. Its points still
+  // answer, so the lock can say so; a locked hit is never picked up.
+  if (points.length === 0 && through !== null && lockHintForPick(scene, object, through, { shape: true }) !== null) {
+    points = lockedPoints(scene, through, ctx)
+  }
   let best: { d: number; p: Vec3 } | null = null
-  for (const u of pu.units) {
-    for (const e of u.edges) {
-      for (const p of [e.a, e.b]) {
-        // Distance from the vertex to the ray.
-        const vx = p[0] - ray.origin[0], vy = p[1] - ray.origin[1], vz = p[2] - ray.origin[2]
-        const t = Math.max(0, (vx * dir[0] + vy * dir[1] + vz * dir[2]) / (dlen * dlen))
-        const d = Math.hypot(vx - dir[0] * t, vy - dir[1] * t, vz - dir[2] * t)
-        if (d <= tol && (best === null || d < best.d)) best = { d, p: [p[0], p[1], p[2]] }
+  for (const p of points) {
+    // Distance from the vertex to the ray.
+    const vx = p[0] - ray.origin[0], vy = p[1] - ray.origin[1], vz = p[2] - ray.origin[2]
+    const t = Math.max(0, (vx * dir[0] + vy * dir[1] + vz * dir[2]) / (dlen * dlen))
+    const d = Math.hypot(vx - dir[0] * t, vy - dir[1] * t, vz - dir[2] * t)
+    if (d <= tol && (best === null || d < best.d)) best = { d, p: [p[0], p[1], p[2]] }
+  }
+  return best === null ? null : { ctx, base: best.p, object, instance: through }
+}
+
+/**
+ * The drawn point of a placed component nearest `ray`, among the drawing that
+ * lies on no face: a definition's sketches are not in the pick above, so they
+ * are found by the pick of the lines each placement draws. A drawing inside a
+ * component placed within the component has no drafting context and never
+ * picks.
+ */
+function pickInstanceVertex(scene: WasmScene, ray: Ray, editContext: EditContext): VertexHit | null {
+  // Inside a component its drawing is out in the world, picked as a sketch.
+  if (editContext.kind === 'instance' || typeof scene.pick_instance_sketch_edge !== 'function') return null
+  const radius = sketchPickRadius()
+  const o = ray.origin
+  const dir = unit([ray.direction[0], ray.direction[1], ray.direction[2]])
+  if (dir === null) return null
+  const hits = scene.pick_instance_sketch_edge(o[0], o[1], o[2], dir[0], dir[1], dir[2], radius)
+  const drawn = new Map<string, { instance: bigint; sketch: bigint }>()
+  try {
+    const instances = hits.instances()
+    const sketches = hits.sketches()
+    for (let i = 0; i < hits.len(); i++) {
+      drawn.set(`${instances[i]}:${sketches[i]}`, { instance: instances[i], sketch: sketches[i] })
+    }
+  } finally {
+    hits.free()
+  }
+  const members = sessionMembers(scene)
+  const near: { instance: bigint; sketch: bigint; p: Vec3; off: number }[] = []
+  for (const { instance, sketch } of drawn.values()) {
+    if (members !== null && !isInside(scene, instance, members)) continue
+    const def = scene.instance_def(instance)
+    const pose = scene.instance_pose(instance)
+    if (def === undefined || pose === undefined) continue
+    if (!Array.from(scene.component_member_sketches(def)).includes(sketch)) continue
+    const lines = scene.sketch_lines(sketch)
+    for (let i = 0; i + 2 < lines.length; i += 3) {
+      const p = applyAffine3x4(pose, [lines[i], lines[i + 1], lines[i + 2]])
+      const v = sub(p, [o[0], o[1], o[2]])
+      const along = dot(v, dir)
+      const off = Math.hypot(...sub(v, [dir[0] * along, dir[1] * along, dir[2] * along]))
+      if (along > 0 && off <= (radius ?? SKETCH_POINT_CONE * along)) {
+        near.push({ instance, sketch, p, off: radius === undefined ? off / along : off })
       }
     }
   }
-  return best === null ? null : { ctx, base: best.p, object, instance: null }
+  near.sort((a, b) => a.off - b.off)
+  for (const { instance, sketch, p } of near) {
+    if (isHidden(scene, ray, p)) continue
+    const ctx = ctxOfSketchUnits(scene, sketch, instance)
+    if (ctx === null) continue
+    const object = ownerOf(scene, sketch)
+    // The listed point is the exact one; the stored lines are single precision.
+    const reach = LISTED_REACH * Math.max(1, Math.hypot(...p))
+    for (const u of readPlaneUnits(scene as unknown as PlaneUnitsScene, ctx)?.units ?? []) {
+      for (const e of u.edges) {
+        for (const q of [e.a, e.b]) {
+          if (Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) <= reach) {
+            return { ctx, base: [q[0], q[1], q[2]], object, instance }
+          }
+        }
+      }
+    }
+    // A locked component's drawing is not listed; its point still answers.
+    const locked: VertexHit = { ctx, base: p, object, instance }
+    if (vertexLock(scene, locked) !== null) return locked
+  }
+  return null
+}
+
+/** The open group's direct members, or null when none is being edited. */
+function sessionMembers(scene: WasmScene): Set<string> | null {
+  if (typeof scene.session_members !== 'function') return null
+  const members = scene.session_members()
+  return members === undefined ? null : new Set(members.map(nodeRefFromJs).map((n) => `${n.kind}:${n.id}`))
+}
+
+/** Whether `instance` or a group holding it is one of `members`. */
+function isInside(scene: WasmScene, instance: bigint, members: Set<string>): boolean {
+  if (members.has(`instance:${instance}`)) return true
+  let group = scene.node_parent(2, instance)
+  while (group !== undefined) {
+    if (members.has(`group:${group}`)) return true
+    group = scene.node_parent(1, group)
+  }
+  return false
+}
+
+/** The drawn points of `instance`'s component that lie on `ctx`'s plane, in
+ *  world space. */
+function lockedPoints(scene: WasmScene, instance: bigint, ctx: string): Vec3[] {
+  const plane = planeOfCtx(ctx)
+  const def = scene.instance_def(instance)
+  const pose = scene.instance_pose(instance)
+  if (plane === null || def === undefined || pose === undefined) return []
+  const out: Vec3[] = []
+  for (const sketch of Array.from(scene.component_member_sketches(def))) {
+    const lines = scene.sketch_lines(sketch)
+    for (let i = 0; i + 2 < lines.length; i += 3) {
+      const p = applyAffine3x4(pose, [lines[i], lines[i + 1], lines[i + 2]])
+      const off = dot(sub(p, [plane.point[0], plane.point[1], plane.point[2]]), [plane.normal[0], plane.normal[1], plane.normal[2]])
+      if (Math.abs(off) <= IN_PLANE_EPS) out.push(p)
+    }
+  }
+  return out
 }
 
 /** Whether a face stands between the eye and `point`. */
@@ -227,7 +354,9 @@ function instanceOfSketch(scene: WasmScene, sketch: bigint, context: EditContext
 /** Why the picked point's drawing cannot change, or null when it can. */
 export function vertexLock(scene: WasmScene, hit: VertexHit): LockHint | null {
   if (hit.instance !== null) {
-    return lockHintFor(scene, { kind: 'instance', id: hit.instance }, { shape: true })
+    return hit.object === null
+      ? lockHintFor(scene, { kind: 'instance', id: hit.instance }, { shape: true })
+      : lockHintForPick(scene, hit.object, hit.instance, { shape: true })
   }
   return hit.object === null ? null : lockHintForPick(scene, hit.object, undefined, { shape: true })
 }

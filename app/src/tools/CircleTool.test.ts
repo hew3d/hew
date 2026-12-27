@@ -881,7 +881,7 @@ describe('CircleTool — X-ray: a hidden point that is no part of the face, clic
 // A typed value is committed as typed or not at all: no key is dropped on the
 // way to the parser, and an entry that cannot be read says so.
 describe('CircleTool — a radius that cannot be read is refused, never rewritten', () => {
-  it.each(['48s', '2,5', '3yd'])('%s draws nothing and says why', (text) => {
+  it.each(['48s', '2,5,3', '3yd'])('%s draws nothing and says why', (text) => {
     const scene = makeWasmScene()
     const { tool, onToast } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 1, y: 2, z: 0 }), RAY)

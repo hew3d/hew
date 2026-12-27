@@ -260,3 +260,23 @@ describe('a component copy (not linked) at the top level', () => {
     expect(onCommit).not.toHaveBeenCalled()
   })
 })
+
+describe('inside a component, Ctrl/Cmd pushes the face', () => {
+  it('the status line does not promise a new object', () => {
+    const scene = new Scene()
+    const box = makeBox(scene)
+    const instance = scene.make_component(Uint8Array.of(0), BigUint64Array.of(box))
+    const { tool } = harness(scene)
+    tool.setFaceEligibility(null)
+    tool.setEditContext({ kind: 'instance', id: instance, component: scene.instance_def(instance)! })
+    tool.toggleExtrudeAsNew()
+    expect(tool.statusHint()).not.toMatch(/new object/i)
+    const ray = down(0.5, 0.5)
+    tool.onPointerMove(on(0.5, 0.5, 1), ray)
+    tool.onPointerDown(on(0.5, 0.5, 1), ray)
+    expect(tool.capturingInput()).toBe(true)
+    expect(tool.statusHint()).not.toMatch(/new object/i)
+    tool.toggleExtrudeAsNew()
+    expect(tool.statusHint()).not.toMatch(/new object/i)
+  })
+})

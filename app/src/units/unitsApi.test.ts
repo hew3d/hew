@@ -230,8 +230,8 @@ describe('parseUnits', () => {
     expect(parseUnits('2,25"', de)).toBeCloseTo(2.25 * INCH, 12)
     for (const bad of ['1.000,5', '1,000.5', '1,2,3', '1,,5', ',', '1, 5', '']) expect(parseUnits(bad, de), bad).toBeNull()
     for (const locale of ['en', 'ar-u-nu-latn']) {
-      expect(parseUnits('1,5', state('m', 3, locale)), locale).toBeNull()
-      expect(parseUnits('1,5 cm', state('mm', 1, locale)), locale).toBeNull()
+      expect(parseUnits('1,5', state('m', 3, locale)), locale).toBe(1.5)
+      expect(parseUnits('1,5 cm', state('mm', 1, locale)), locale).toBeCloseTo(0.015, 12)
     }
   })
 
@@ -255,7 +255,7 @@ describe('the moved functions', () => {
     let read = 0
     for (const text of corpus) {
       for (const format of FORMATS) {
-        const want = parseLengthBefore(text, format)
+        const want = parseLengthBefore(text.replaceAll(',', '.'), format)
         if (want !== null) read++
         expect(parseLengthWith(text, format, 'en'), `${JSON.stringify(text)} ${format}`).toBe(want)
       }
@@ -279,7 +279,7 @@ describe('the moved functions', () => {
     expect(parseBareNumberWith('60.5', 'en')).toBe(60.5)
     expect(parseBareNumberWith('-6-3/4', 'en')).toBe(-6.75)
     expect(parseBareNumberWith('60,5', 'de')).toBe(60.5)
-    expect(parseBareNumberWith('60,5', 'en')).toBeNull()
+    expect(parseBareNumberWith('60,5', 'en')).toBe(60.5)
     expect(parseBareNumberWith('60 cm', 'en')).toBeNull()
   })
 
@@ -327,10 +327,10 @@ describe("the app's own functions, in the app's language", () => {
             expect(formatVolumeIn(x, format, 99)).toBe(formatVolumeBefore(x, format, saved, language))
           }
         }
-        for (const text of typed(SEED + 5, 1_000)) expect(parseLengthToMeters(text, format), text).toBe(parseLengthBefore(text, format))
+        for (const text of typed(SEED + 5, 1_000)) expect(parseLengthToMeters(text, format), text).toBe(parseLengthBefore(text.replaceAll(',', '.'), format))
       }
-      // A comma stays the separator of a typed pair, never a decimal point.
-      expect(parseLengthToMeters('1,5', 'm')).toBeNull()
+      // A comma separates a typed pair, and is a decimal mark in one value.
+      expect(parseLengthToMeters('1,5', 'm')).toBe(1.5)
       expect(parseDimensionsToMeters('1,5', 'm')).toEqual([1, 5])
       expect(typedReadout('1,5', 'm')).toBe('1,5 m')
       expect(typedReadout('1.5', 'm')).toBe('1.5 m')

@@ -66,3 +66,11 @@ export function finishZoomWindowDrag(
 ): MarqueeRect | null {
   return state.active ? normalizedRect(state.startX, state.startY, x, y) : null
 }
+
+/** Eye distance to the new target after Zoom Window in perspective. `depth`
+ * is how far ahead of the eye that target is now (not the old pivot's
+ * distance, which could leave the eye farther away than it started). The
+ * `minDistance` floor never pushes the eye back past where it was. */
+export function zoomWindowDistance(depth: number, scale: number, minDistance: number): number {
+  return Math.max(depth * scale, Math.min(depth, minDistance))
+}

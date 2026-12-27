@@ -435,7 +435,9 @@ export function getLengthUnitSuffix(format: LengthFormat = getLengthUnit()): str
 /** `typedReadout` for a box that takes ONE value: an entry holding a
  *  dimensions separator will not commit there, so it gets no unit suffix. */
 export function typedLengthReadout(buf: string, format: LengthFormat = getLengthUnit()): string {
-  return /[,xX]/.test(buf) ? buf : typedReadout(buf, format)
+  if (/[xX]/.test(buf)) return buf
+  const suffix = getLengthUnitSuffix(format)
+  return suffix !== '' && parseBareNumberWith(buf.trim(), SOURCE_LOCALE) !== null ? `${buf} ${suffix}` : buf
 }
 
 /**
@@ -478,9 +480,9 @@ export function typedPairReadout(buf: string, format: LengthFormat = getLengthUn
 /**
  * Parse a typed length string to meters: `parseLengthWith`
  * (units/lengthParse.ts, which documents the grammar), reading a bare number
- * in `format` (default: the current format). The decimal separator is `.`
- * whatever the language: a comma separates a typed pair
- * (`parseDimensionsToMeters`).
+ * in `format` (default: the current format). `.` and `,` are both decimal
+ * marks here; in a box that takes a pair the comma separates it instead
+ * (`parseDimensionsToMeters` splits before reading).
  */
 export function parseLengthToMeters(
   input: string,

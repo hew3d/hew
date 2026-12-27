@@ -378,7 +378,13 @@ fn a_drag_on_every_touching_hole_class_equals_fresh_verdicts() {
 fn a_drag_on_a_plain_box_equals_fresh_verdicts() {
     for top in [true, false] {
         let seen = assert_drag_equals_fresh("box", &|| plain_box(top));
-        assert!(seen.iter().all(|(_, a)| !a.0), "a plain box never blocks");
+        for (d, a) in &seen {
+            // The box is 1 m deep: a push to its far side or past it would
+            // leave nothing. Every other push and every pull is free.
+            let want = (*d <= -1.0).then_some("WouldVanish");
+            assert_eq!(a.1.as_deref(), want, "box: d={d}: blocked code");
+            assert_eq!(a.0, want.is_some(), "box: d={d}: blocked flag");
+        }
     }
 }
 
@@ -836,4 +842,36 @@ fn a_drag_at_ten_thousand_faces_is_cheap_after_the_first_verdict() {
         median < 1.0,
         "median {median:.3} ms per verdict at {faces} faces (limit 1 ms)"
     );
+}
+
+/// The sliver scene with a top edge rounded: the push is judged on the
+/// solid without the round, so the verdict blocks wherever that solid's
+/// sliver refuses the click, also where the rounded solid itself reads as
+/// pushed through.
+#[test]
+fn a_sliver_beside_a_round_is_blocked_where_the_click_refuses() {
+    let build = || {
+        let (mut scene, obj, face) = sliver_scene(false);
+        let e = round_edge(
+            &scene,
+            obj,
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 1.0, 1.0),
+        );
+        let spec = format!(
+            r#"{{"edges":["{e}"],"profile":{{"kind":"round","radius":0.5,"segments":4}}}}"#
+        );
+        scene.blend_edges(obj, &spec).expect("the round");
+        (scene, obj, face)
+    };
+    let d = -0.999_995;
+    let (mut scene, obj, face) = build();
+    let v = scene.push_pull_verdict(obj, face, d).unwrap();
+    let did = pp_world(&mut scene, obj, face, d).err();
+    assert_eq!(
+        did.as_deref().map(code_of),
+        Some("NonManifoldResult"),
+        "the click: {did:?}"
+    );
+    assert_eq!(v.code().as_deref(), Some("NonManifoldResult"));
 }

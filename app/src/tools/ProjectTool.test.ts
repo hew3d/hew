@@ -147,6 +147,24 @@ describe('ProjectTool', () => {
     expect(tool.statusHint()).toContain('Depth: straight (Alt for follow)')
   })
 
+  it('a history step ends the depth stage and drops a picked shape', () => {
+    const { tool, scene } = makeTool([])
+    const s = scene as unknown as Record<string, unknown>
+    s.pick_sketch_region = vi.fn(() => ({ sketch: () => 9n, region: () => 4n, free: vi.fn() }))
+    s.region_boundary = vi.fn(() => RING)
+    tool.onPointerDown(null, RAY)
+    tool.onHistoryChanged()
+    expect(tool.statusHint()).toBe('Click the closed shape to project.')
+    tool.onPointerDown(null, RAY)
+    tool.onPointerDown(null, RAY)
+    expect(tool.capturingInput()).toBe(true)
+    tool.endRetype()
+    tool.onHistoryChanged()
+    expect(tool.capturingInput()).toBe(false)
+    tool.onPointerDown(null, RAY)
+    expect(scene.project_imprint).toHaveBeenCalledTimes(1)
+  })
+
   it('a click picks the shape under it without a hover first; an undo or a selection drops it', () => {
     const { tool, scene } = makeTool([])
     const s = scene as unknown as Record<string, unknown>

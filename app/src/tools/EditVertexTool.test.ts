@@ -351,10 +351,12 @@ describe('EditVertexTool — drawing on a solid\'s face', () => {
     expect(tool.snapConstraint()).toBeNull() // back at idle
   })
 
-  it('a face seen through a placed component instance is not editable', () => {
-    const scene = makeWasmScene({ facePick: { ...facePick, instance: () => 42n }, listings })
-    const { tool, preview } = makeTool(scene)
+  it('a face seen through a placed component instance offers its drawing', () => {
+    const scene = Object.assign(makeWasmScene({ facePick: { ...facePick, instance: () => 42n }, listings }), {
+      instance_pose: vi.fn(() => new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])),
+    })
+    const { tool } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 1.5, y: 1.5, z: 1, kind: 'endpoint' }), down(1.5, 1.5))
-    expect(preview.children).toHaveLength(0)
+    expect(scene.instance_pose).toHaveBeenCalledWith(42n)
   })
 })

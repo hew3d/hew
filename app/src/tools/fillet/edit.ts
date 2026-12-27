@@ -12,7 +12,7 @@ import { arcSegments } from '../arcMath'
 import { getFilletSettings, setFilletProfile, toggledProfile } from '../filletSettings'
 import { MIN_FILLET_SIZE, clampBlendSegments, limitedSentence, type V3 } from '../filletMath'
 import { lineParamNearRay } from '../filletGrips'
-import { blendHoverAt, toWorldPoint, type Frame, type Hover } from '../filletPick'
+import { blendHoverAt, kernelLength, throughInstance, toWorldPoint, type Frame, type Hover } from '../filletPick'
 import type { Pick, EditStage, Sized } from './types'
 import { FACE_MASK_MAX_TRIANGLES, SLOW_PREVIEW_MS, SLOW_PREVIEW_HINT } from './constants'
 import { offsetBy, formatBuiltSize } from './helpers'
@@ -172,7 +172,7 @@ export class EditStageOps {
 
   enterOnEdit(s: EditStage): void {
     if (s.typed !== '') {
-      const t = this.c.size.parseTyped(s.typed)
+      const t = this.c.size.parseTyped(s.typed, false)
       if (t === null) return
       if (t.kind === 'segments') {
         this.c.size.applySegmentsOverride(t.n)
@@ -209,17 +209,18 @@ export class EditStageOps {
       this.drawEditPreview()
       return
     }
-    const json = editProfileJson(s, s.size0, 1)
+    const json = editProfileJson(s, s.size0, kernelLength(s.frame))
     if (json === null) {
       this.drawEditPreview()
       return
     }
     let effects = effectsOf(undefined, undefined, undefined, null)
     try {
+      const through = throughInstance(s.frame)
       const report =
-        s.frame.instance === null
+        through === null
           ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
-          : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
+          : this.c.wasmScene.resize_blend_in_component(through, s.object, s.blendId, json)
       effects = effectsOf(report.removed_blends(), report.converted_blends(), report.extended_blends(), s.blendId)
       report.free()
     } catch (err) {
@@ -271,17 +272,18 @@ export class EditStageOps {
     let effects = effectsOf(undefined, undefined, undefined, null)
     // The second try is for a limit that is off in its last bits.
     for (let tries = 2; ; tries--) {
-      // The resize takes world lengths, through an instance too.
-      const json = editProfileJson(s, size, 1, asked)
+      // The resize takes world lengths through an instance.
+      const json = editProfileJson(s, size, kernelLength(s.frame), asked)
       if (json === null) {
         this.c.hooks.onToast('Pick the profile under More shapes first.')
         return
       }
       try {
+        const through = throughInstance(s.frame)
         const report =
-          s.frame.instance === null
+          through === null
             ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
-            : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
+            : this.c.wasmScene.resize_blend_in_component(through, s.object, s.blendId, json)
         effects = effectsOf(report.removed_blends(), report.converted_blends(), report.extended_blends(), s.blendId)
         report.free()
         break
@@ -336,10 +338,11 @@ export class EditStageOps {
     }
     let effects = effectsOf(undefined, undefined, undefined, null)
     try {
+      const through = throughInstance(frame)
       const done =
-        frame.instance === null
+        through === null
           ? this.c.wasmScene.remove_blend(object, blendId)
-          : this.c.wasmScene.remove_blend_in_component(frame.instance, object, blendId)
+          : this.c.wasmScene.remove_blend_in_component(through, object, blendId)
       effects = effectsOf(done.removed_blends(), done.converted_blends(), done.extended_blends(), blendId)
       done.free()
     } catch (err) {
@@ -399,19 +402,22 @@ export class EditStageOps {
     }
     const toChamfer = s.kindOfBlend !== 'chamfer'
     let effects = effectsOf(undefined, undefined, undefined, null)
-    // World meters, as the resize takes them through an instance too.
+    // World meters, as the resize takes them through an instance too; a
+    // nested object takes its own.
+    const length = size * kernelLength(s.frame)
     const json = toChamfer
-      ? JSON.stringify({ kind: 'chamfer', setback_a: size, setback_b: size })
+      ? JSON.stringify({ kind: 'chamfer', setback_a: length, setback_b: length })
       : JSON.stringify({
           kind: 'round',
-          radius: size,
+          radius: length,
           segments: clampBlendSegments(arcSegments(size, Math.PI / 2)),
         })
     try {
+      const through = throughInstance(s.frame)
       const report =
-        s.frame.instance === null
+        through === null
           ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
-          : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
+          : this.c.wasmScene.resize_blend_in_component(through, s.object, s.blendId, json)
       effects = effectsOf(report.removed_blends(), report.converted_blends(), report.extended_blends(), s.blendId)
       report.free()
     } catch (err) {

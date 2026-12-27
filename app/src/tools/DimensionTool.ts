@@ -129,6 +129,7 @@ import { ctxGround, ctxOfFace, ctxOfSketchUnits, planeOfCtxIn, readPlaneUnits, t
 import { projectPointOntoPlane } from './tapeOffset'
 import { snapEdgeEndpoints } from './snapEdge'
 import { memberSketchInstance } from './memberSketch'
+import { nodeStamp, sketchStamp } from './targetStamp'
 import { getDrawingAxes, WORLD_DRAWING_AXES, type DrawingAxes } from './drawingAxes'
 import { axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
@@ -630,6 +631,8 @@ export class DimensionTool implements Tool {
   }
 
   private stage: LinearStage = { kind: 'idle' }
+  /** One check per point picked on something: whether that has moved since. */
+  private _moved: (() => boolean)[] = []
   private preview: THREE.Group
   private previewLine: THREE.LineSegments | null = null
   private wasmScene: WasmScene
@@ -897,6 +900,7 @@ export class DimensionTool implements Tool {
     const point: V3 = [snap.x, snap.y, snap.z]
 
     if (this.stage.kind === 'idle') {
+      this._moved = []
       const curve = tryResolveCurve(this.wasmScene, snap, this._editContext, ray)
       if (curve !== null) {
         const firstIsCenter = length(sub(point, curve.center)) < centerClickTolerance(curve.radius)
@@ -920,6 +924,7 @@ export class DimensionTool implements Tool {
       const edge = snap.kind === 'on-edge' ? snapEdgeEndpoints(this.wasmScene, snap, this._editContext) : null
       if (edge !== null && length(sub(edge[1], edge[0])) >= 1e-9) {
         const node = anchorNodeFromSnap(snap)
+        this._holdPoint(snap)
         const frozen = this._freezeGesturePlane(ray, snap, edge[0])
         this._beginOffsetDrag(node, edge[0], node, edge[1], frozen?.plane ?? null, frozen?.adopted ?? false, true)
         return
@@ -931,6 +936,7 @@ export class DimensionTool implements Tool {
       // whatever the user was actually aiming at (e.g. a wall top in Top
       // view) — the Dimensions bug the design fixes.
       const frozen = this._freezeGesturePlane(ray, snap, point)
+      this._holdPoint(snap)
       this.stage = {
         kind: 'have-a',
         aNode: anchorNodeFromSnap(snap),
@@ -948,6 +954,7 @@ export class DimensionTool implements Tool {
       // just because the raw snap did.
       const bPoint = this._haveAPoint(snap, this._haveAPlane(this.stage))
       if (length(sub(bPoint, this.stage.aPoint)) < MAKING_TOL) return // same point twice — ignore
+      this._holdPoint(snap)
       this._beginOffsetDrag(
         this.stage.aNode, this.stage.aPoint, anchorNodeFromSnap(snap), bPoint,
         this.stage.gesturePlane, this.stage.gesturePlaneAdopted, !HAVE_A_OFF_PLANE_KINDS.has(snap.kind),
@@ -967,6 +974,10 @@ export class DimensionTool implements Tool {
         // Same "lock overrides adoption" rule as the idle first click.
         const gesturePlane = this.planeLock !== null ? null : this._resolveGesturePlane(ray)
         this._axisDragState = freshAxisPlaneDragState() // a NEW baseline starts its drag unlatched
+        // Both points may stand on the circle: it has to stay as picked.
+        const picked = this.stage
+        this._moved.push(() => !this._curveStillThere(picked))
+        this._holdPoint(snap)
         this.stage = {
           kind: 'have-b',
           aNode: null,
@@ -1033,8 +1044,25 @@ export class DimensionTool implements Tool {
     if (this.stage.kind !== 'idle') this.cancel()
   }
 
-  /** A Delete or another write ends a gesture whose solid or curve is gone;
-   *  any other gesture goes on. */
+  /** Remember what `snap` was picked on, to see later whether it has moved. */
+  private _holdPoint(snap: Snap): void {
+    const node = anchorNodeFromSnap(snap)
+    const sketch = snap.sketch
+    let stamp: () => string
+    if (node !== null) {
+      const kind = node.kind === 2 ? 'instance' : 'object'
+      stamp = () => nodeStamp(this.wasmScene, { kind, id: node.id })
+    } else if (sketch !== undefined) {
+      stamp = () => sketchStamp(this.wasmScene, sketch)
+    } else {
+      return
+    }
+    const was = stamp()
+    this._moved.push(() => stamp() !== was)
+  }
+
+  /** A Delete or another write ends a gesture whose solid or curve is gone,
+   *  or has moved; any other gesture goes on. */
   onDocumentChanged(): void {
     const stage = this.stage
     const live = (node: { kind: number; id: bigint } | null): boolean =>
@@ -1042,6 +1070,7 @@ export class DimensionTool implements Tool {
     if (stage.kind === 'have-a' && !live(stage.aNode)) this.cancel()
     else if (stage.kind === 'have-b' && !(live(stage.aNode) && live(stage.bNode))) this.cancel()
     else if (stage.kind === 'have-curve' && !this._curveStillThere(stage)) this.cancel()
+    else if ((stage.kind === 'have-a' || stage.kind === 'have-b') && this._moved.some((moved) => moved())) this.cancel()
   }
 
   private _curveStillThere(stage: Extract<LinearStage, { kind: 'have-curve' }>): boolean {

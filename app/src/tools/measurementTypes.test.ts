@@ -13,7 +13,7 @@ describe('the measurement types', () => {
       (text: string, opts?: { frozen?: boolean; blocked?: BlockedEntry }) => void
     >()
     expectTypeOf<BlockedEntry>().toEqualTypeOf<{ code: BlockedEntryCode; reason: string }>()
-    expectTypeOf<BlockedEntryCode>().toEqualTypeOf<'RetypeEnded' | 'TypedZeroDistance' | 'TypedValueUnused' | 'NonUniformInstance' | 'NotInPlane'>()
+    expectTypeOf<BlockedEntryCode>().toEqualTypeOf<'RetypeEnded' | 'TypedZeroDistance' | 'TypedValueUnused' | 'NonUniformInstance' | 'NotInPlane' | 'PointOffPlane' | 'PlaneMissesSolid'>()
   })
 
   it('the codes are app error codes', () => {

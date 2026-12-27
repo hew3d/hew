@@ -274,11 +274,11 @@ describe('RevolveTool', () => {
     expect(t.scene.revolve_preview).not.toHaveBeenCalled()
   })
 
-  it('a click over nothing says what to aim at, once', () => {
+  it('a click over nothing says what to aim at, on every miss', () => {
     const t = setup({ pick_sketch_region: vi.fn(() => undefined), pick_face: vi.fn(() => undefined) })
     t.tool.onPointerDown(null, RAY)
     t.tool.onPointerDown(null, RAY)
-    expect(t.onToast).toHaveBeenCalledTimes(1)
+    expect(t.onToast).toHaveBeenCalledTimes(2)
   })
 })
 

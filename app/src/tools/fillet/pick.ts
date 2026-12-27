@@ -21,6 +21,7 @@ import { seamHint, SMOOTH_HINT } from './hints'
 import { cornerGeomOf, nearestEdge } from './helpers'
 import { cornerSizeLimit } from './spec'
 import type { FilletContext } from './context'
+import { keptEntry } from '../typedEntry'
 
 /** The radius handle's frame for the first target, world: off the anchor
  *  edge at the arming click (its midpoint without one), along the
@@ -278,7 +279,7 @@ export class PickStage {
       return
     }
     if (!isCurveInputKey(key)) return
-    this.c.retypeTyped = editCurveBuffer(this.c.retypeTyped, key)
+    this.c.retypeTyped = editCurveBuffer(keptEntry(this.c.retypeTyped, key, editCurveBuffer), key)
     this.c.measure(this.c.retypeTyped === '' ? '' : typedReadout(this.c.retypeTyped), blocked ?? undefined)
   }
 

@@ -54,6 +54,7 @@ import { SizeStage } from './fillet/size'
 import { PreviewStage } from './fillet/preview'
 import { CommitStage } from './fillet/commit'
 import { EditStageOps } from './fillet/edit'
+import { keptEntry } from './typedEntry'
 
 export type { FilletHooks, FilletOptions } from './fillet/types'
 export { FACE_MASK_MAX_TRIANGLES, CLAMPED_RAIL_COLOR, SLOW_PREVIEW_MS, SLOW_PREVIEW_HINT } from './fillet/constants'
@@ -237,7 +238,7 @@ export class FilletTool implements Tool {
     const s = this.c.stage
     // An active grip types into its own buffer; the capture follows it.
     const typed = s.kind === 'armed' && s.active.kind !== 'radius' ? s.gripTyped : s.kind === 'armed' || s.kind === 'edit' ? s.typed : ''
-    if (typed === '') return (key >= '0' && key <= '9') || key === '-' || key === '.'
+    if (typed === '') return (key >= '0' && key <= '9') || key === '-' || key === '.' || key === ','
     return isCurveInputKey(key)
   }
 
@@ -556,14 +557,14 @@ export class FilletTool implements Tool {
       if (s.active.kind !== 'radius') {
         // A length for the active grip; the blend's own size is untouched.
         if (isCurveInputKey(key)) {
-          s.gripTyped = editCurveBuffer(s.gripTyped, key)
+          s.gripTyped = editCurveBuffer(keptEntry(s.gripTyped, key, editCurveBuffer), key)
           this.c.measure(s.gripTyped === '' ? this.c.size.gripReadout(s) : typedReadout(s.gripTyped))
           this.c.size.refreshGripMarkers()
         }
         return
       }
       if (isCurveInputKey(key)) {
-        s.typed = editCurveBuffer(s.typed, key)
+        s.typed = editCurveBuffer(keptEntry(s.typed, key, editCurveBuffer), key)
         this.c.measure(s.typed === '' ? '' : typedReadout(s.typed))
         this.c.size.applyTypedToPreview(s)
       }
@@ -582,7 +583,7 @@ export class FilletTool implements Tool {
         return
       }
       if (isCurveInputKey(key)) {
-        s.typed = editCurveBuffer(s.typed, key)
+        s.typed = editCurveBuffer(keptEntry(s.typed, key, editCurveBuffer), key)
         this.c.measure(s.typed === '' ? '' : typedReadout(s.typed))
         this.c.edit.drawEditPreview()
       }

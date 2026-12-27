@@ -2173,14 +2173,14 @@ fn a_new_object_through_a_copy_refuses_bad_inputs_and_touches_nothing() {
         doc.extrude_face_as_new_object_in_instance(first, loose, top_face(&doc, loose), 0.5),
         Err(DocumentError::UnknownObject)
     ));
-    let (squashed, _) = doc
+    // A stretched copy is not a bad input: the flat face has one answer.
+    let (stretched, _) = doc
         .place_instance(def, Transform::scale(Vec3::new(1.0, 2.0, 1.0)))
         .unwrap();
     let placed = doc.state_hash();
-    assert!(matches!(
-        doc.extrude_face_as_new_object_in_instance(squashed, member, face, 0.5),
-        Err(DocumentError::AmbiguousInstanceScale)
-    ));
+    doc.extrude_face_as_new_object_in_instance(stretched, member, face, 0.5)
+        .unwrap();
+    doc.undo().unwrap();
     assert_eq!(doc.state_hash(), placed);
     doc.undo().unwrap();
     assert_eq!(doc.state_hash(), before);

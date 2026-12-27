@@ -10,6 +10,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import type { NodeRef } from '../panels/treeModel'
 import type { DeformMode } from './deformMode'
+import { noteTypedAttempt } from './typedEntry'
 
 const OBJECT = 5n
 const OTHER = 6n
@@ -203,10 +204,10 @@ describe('DeformTool audit — typed amounts', () => {
   const saidWhy = (t: T) =>
     t.onToast.mock.calls.length > 0 || t.onMeasurement.mock.calls.some((c) => c[1]?.blocked !== undefined)
 
-  // F5: held, a new blocked state needs a ledger row and the maintainer.
-  it.fails('an unusable typed amount says why on Enter', () => {
+  // F5. A typed 0 in a twist or bend is "no change", not an unusable amount.
+  it('an unusable typed amount says why on Enter', () => {
     const cases: [DeformMode, string][] = [
-      ['twist', '0'], ['bend', '0'], ['taper', '0'], ['taper', '0%'], ['taper', '-5'],
+      ['taper', '0'], ['taper', '0%'], ['taper', '-5'],
       ['twist', '25m'], ['twist', '3/4'], ['twist', '.'],
     ]
     for (const [mode, text] of cases) {
@@ -220,8 +221,8 @@ describe('DeformTool audit — typed amounts', () => {
     expect.soft(saidWhy(t), 'twist retype "3/4"').toBe(true)
   })
 
-  // F12: held, how a comma reads is a decision for every tool.
-  it.fails('a decimal comma is never read as a ten times larger number', () => {
+  // F12
+  it('a decimal comma is never read as a ten times larger number', () => {
     const t = setup('twist')
     grabTop(t)
     typeIn(t.tool, '2,5')
@@ -254,9 +255,31 @@ describe('DeformTool audit — typed amounts', () => {
   })
 })
 
+describe('DeformTool audit — a typed zero in a twist or bend drag', () => {
+  for (const mode of ['twist', 'bend'] as const) {
+    it(`${mode}: ends the drag with no kernel call, no undo entry and no toast`, () => {
+      const t = setup(mode)
+      grabTop(t)
+      const dragging = t.tool.statusHint()
+      t.tool.onPointerMove(null, down(0, 0.04))
+      typeIn(t.tool, '0')
+      expect(t.scene.deform).not.toHaveBeenCalled()
+      expect(t.scene.scene_undo).not.toHaveBeenCalled()
+      expect(t.scene.history_generation()).toBe(1n)
+      expect(t.onCommit).not.toHaveBeenCalled()
+      expect(t.onToast).not.toHaveBeenCalled()
+      // The box is left empty, not red.
+      expect(t.onMeasurement.mock.calls.at(-1)).toEqual([''])
+      expect(toolHasArmedGesture(t.tool)).toBe(false)
+      // Back at the grip stage.
+      expect(t.tool.statusHint()).not.toBe(dragging)
+    })
+  }
+})
+
 describe('DeformTool audit — side-face grips in the standard views', () => {
-  // F13: held, how a side-on drag maps to an amount is a design choice.
-  it.fails('a small pointer move in Top view is a small taper', () => {
+  // F13
+  it('a small pointer move in Top view is a small taper', () => {
     const t = setup('taper')
     const top: [number, number, number] = [0, 0.001, -1]
     t.tool.onPointerDown(null, through([0.012, 0.052, 0.5], top))
@@ -270,8 +293,8 @@ describe('DeformTool audit — side-face grips in the standard views', () => {
     }
   })
 
-  // F14: held, how a side-on drag maps to an amount is a design choice.
-  it.fails('a drag from the top grip in a parallel Front view changes the solid or says why not', () => {
+  // F14
+  it('a drag from the top grip in a parallel Front view changes the solid or says why not', () => {
     const t = setup('taper')
     const front: [number, number, number] = [0, 1, 0]
     t.tool.onPointerDown(null, through([0.012, 0, 1.005], front))
@@ -284,8 +307,8 @@ describe('DeformTool audit — side-face grips in the standard views', () => {
 })
 
 describe('DeformTool audit — clicks that do nothing', () => {
-  // F18: held, a new message needs a ledger row and the maintainer.
-  it.fails('a base line of zero length says why', () => {
+  // F18
+  it('a base line of zero length says why', () => {
     const t = setup('bend-to-path', pathScene())
     const p = { x: 0, y: 0, z: 0, kind: 'endpoint' as const }
     t.tool.onPointerDown(p, down(0, 0))
@@ -294,12 +317,150 @@ describe('DeformTool audit — clicks that do nothing', () => {
     expect(t.onToast.mock.calls.length > 0 || t.tool.statusHint() !== before).toBe(true)
   })
 
-  // F19: held, once-per-arm is a convention shared with other tools.
-  it.fails('a second click on something Deform cannot take says so again', () => {
+  // F19
+  it('a second click on something Deform cannot take says so again', () => {
     const t = setup('twist', {}, [])
     t.tool.setSelectionAcquirer(() => [{ kind: 'group', id: 3n }])
     t.tool.onPointerDown(null, down(0, 0))
     t.tool.onPointerDown(null, down(0, 0))
     expect(t.onToast).toHaveBeenCalledTimes(2)
   })
+})
+
+describe('DeformTool audit — the red box', () => {
+  const last = (t: T) => t.onMeasurement.mock.calls.at(-1)!
+
+  it('the next digit replaces a refused amount', () => {
+    const t = setup('twist')
+    grabTop(t)
+    typeIn(t.tool, '3/4')
+    // The viewport notes every Enter before the tool sees it.
+    noteTypedAttempt()
+    typeIn(t.tool, '45')
+    expect(spec(t).angle).toBeCloseTo(Math.PI / 4, 9)
+  })
+
+  it('stays red with a plain sentence while the pointer moves, and clears on the next edit', () => {
+    const t = setup('taper')
+    grabTop(t)
+    typeIn(t.tool, '0%')
+    expect(last(t)[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: expect.stringContaining('greater than zero') })
+    t.tool.onPointerMove(null, down(0.06, 0))
+    expect(last(t)[0]).toBe('0%')
+    expect(last(t)[1]?.blocked).toBeDefined()
+    t.tool.onKey(key('Backspace'))
+    expect(last(t)[1]?.blocked).toBeUndefined()
+  })
+
+  it('keeps a refused retype in the box, red, and takes a corrected one', () => {
+    const t = twisted()
+    typeIn(t.tool, '3/4')
+    expect(last(t)[0]).toBe('3/4')
+    expect(last(t)[1]?.blocked?.reason).toContain('3/4')
+    for (let i = 0; i < 3; i++) t.tool.onKey(key('Backspace'))
+    typeIn(t.tool, '45')
+    expect(t.scene.deform).toHaveBeenCalledTimes(2)
+    expect(spec(t).angle).toBeCloseTo(Math.PI / 4, 9)
+  })
+})
+
+describe('DeformTool audit — a twist grabbed edge-on', () => {
+  const front: [number, number, number] = [0, 1, 0]
+
+  it('takes sideways travel as the angle, following the near side of the solid', () => {
+    const t = setup('twist')
+    t.tool.onPointerDown(null, through([0.012, 0, 1.005], front))
+    t.tool.onPointerMove(null, through([0.012, 0, 1.005], front))
+    t.tool.onPointerMove(null, through([0.512, 0, 1.005], front))
+    t.tool.onPointerDown(null, through([0.512, 0, 1.005], front))
+    // Half the bar's length of travel.
+    expect(spec(t).angle).toBeCloseTo(1, 6)
+  })
+})
+
+describe('DeformTool audit — the ghost after a change', () => {
+  const lastPreview = (t: T) => JSON.parse(t.scene.deform_preview.mock.calls.at(-1)![1])
+  const dragging = () => {
+    const t = setup('twist')
+    grabTop(t, 0.04, 0)
+    t.tool.onPointerMove(null, down(0, 0.04))
+    t.scene.deform_preview.mockClear()
+    return t
+  }
+
+  it.each(['onHistoryChanged', 'onDocumentChanged'] as const)('is redrawn at once on %s', (hook) => {
+    const t = dragging()
+    t.tool[hook]()
+    expect(t.scene.deform_preview).toHaveBeenCalledTimes(1)
+    expect(lastPreview(t).angle).toBeCloseTo(Math.PI / 2, 2)
+  })
+
+  it('draws no ghost on a change before the pointer has moved', () => {
+    const t = setup('twist')
+    grabTop(t, 0.04, 0)
+    t.tool.onDocumentChanged()
+    expect(t.scene.deform_preview).not.toHaveBeenCalled()
+  })
+
+  it('redraws the Bend to Path ghost at once on a change', () => {
+    const t = setup('bend-to-path', pathScene())
+    t.tool.onPointerDown({ x: 0, y: 0, z: 0, kind: 'endpoint' }, down(0, 0))
+    t.tool.onPointerDown({ x: 0, y: 0, z: 1, kind: 'endpoint' }, down(0, 0))
+    t.tool.onPointerDown(null, down(0.5, 0))
+    t.scene.deform_preview.mockClear()
+    t.tool.onDocumentChanged()
+    expect(t.scene.deform_preview).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('DeformTool audit — the base line message', () => {
+  const p = { x: 0, y: 0, z: 0, kind: 'endpoint' as const }
+
+  it('shows the click blocked while the pointer is on the first point', () => {
+    const t = setup('bend-to-path', pathScene())
+    t.tool.onPointerDown(p, down(0, 0))
+    expect(t.tool.hoverHint()).toBeNull()
+    t.tool.onPointerMove(p, down(0, 0))
+    expect(t.tool.hoverHint()).toBe('Click a second point, different from the first.')
+    t.tool.onPointerMove({ ...p, z: 0.5 }, down(0, 0.01))
+    expect(t.tool.hoverHint()).toBeNull()
+  })
+
+  it('asks for a different second point after a click on the first one', () => {
+    const t = setup('bend-to-path', pathScene())
+    t.tool.onPointerDown(p, down(0, 0))
+    t.tool.onPointerDown(p, down(0, 0))
+    expect(t.tool.statusHint()).toBe('Click a second point, different from the first.')
+    t.tool.onPointerDown({ ...p, z: 1 }, down(0, 0))
+    expect(t.tool.statusHint()).toMatch(/Click the path/)
+  })
+})
+
+describe('DeformTool audit — taper seen at an angle', () => {
+  const view: [number, number, number] = [-1, -1, -1]
+
+  it('keeps the grabbed corner under the pointer', () => {
+    const t = setup('taper')
+    t.tool.onPointerDown(null, through([0.04, 0.04, 1], view))
+    const ratio = () => JSON.parse(t.scene.deform_preview.mock.calls.at(-1)![1]).ratio
+    t.tool.onPointerMove(null, through([0.02, 0.02, 1], view))
+    expect(ratio()).toBeCloseTo(0.5, 6)
+    t.tool.onPointerMove(null, through([0.08, 0.08, 1], view))
+    expect(ratio()).toBeCloseTo(2, 6)
+  })
+})
+
+describe('DeformTool audit — a retyped amount of another mode', () => {
+  for (const [mode, buf] of [['bend', '60%'], ['bend', '400'], ['taper', '25°']] as const) {
+    it(`keeps ${buf} in the ${mode} box`, () => {
+      const t = setup(mode)
+      grabTop(t)
+      typeIn(t.tool, mode === 'bend' ? '30' : '60%')
+      expect(t.scene.deform).toHaveBeenCalledTimes(1)
+      typeIn(t.tool, buf)
+      expect(t.onToast).toHaveBeenCalledTimes(1)
+      expect(t.onMeasurement.mock.calls.at(-1)?.[0]).toContain(buf.replace('°', ''))
+      expect(t.scene.deform).toHaveBeenCalledTimes(1)
+    })
+  }
 })

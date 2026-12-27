@@ -93,7 +93,7 @@ import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { displayedLength, isFreePick } from './displayedValue'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { editPolygonBuffer, isPolygonInputKey, parsePolygonSideCount, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { extendsEntry, isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import type { SketchTarget } from './sketchGesture'
@@ -1567,6 +1567,8 @@ export class PolygonTool implements Tool {
   /** A click with a readable radius typed commits that radius, as Push/Pull
    *  does. `cursor` (when the click gives one) says which way the rim points. */
   private _commitTypedClick(cursor: V3 | null): boolean {
+    // The click uses the typed value, so one it leaves in the box was refused.
+    if (this.typed !== '') noteTypedAttempt()
     const count = parsePolygonSideCount(this.typed)
     if (count !== null) {
       // The click then commits its own radius with the typed count.

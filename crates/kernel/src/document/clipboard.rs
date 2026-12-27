@@ -6,6 +6,11 @@
 //! source sketch ([`Document::extract_clipboard_item_with_drawing`]). No
 //! file-format change.
 //!
+//! A carried sketch keeps its source's tags: drawing is merged only with
+//! drawing on the same plane carrying the same tags, and a paste puts the
+//! tags on the sketches it creates. Pasted lines that run into drawing
+//! already there join its sketch and take that sketch's tags.
+//!
 //! A paste of drawing is a **draw at the destination**
 //! ([`DrawingInsert::Draw`]): each carried sketch is posed and drawn through
 //! the drafting engine on the posed plane, with the participants a draw
@@ -17,7 +22,7 @@
 //! Move with the copy modifier gives for the same selection and
 //! displacement.
 
-use super::draft::planes_coincide;
+use super::draft::{along, planes_coincide};
 use super::*;
 use crate::sketch::{SketchEdgeId, SketchIslandId};
 
@@ -101,7 +106,36 @@ impl Document {
         drawing: &[DrawnSource],
         origin: &str,
     ) -> Result<Document, DocumentError> {
-        self.extract_item_origin(roots, drawing, false, Some(origin))
+        let mut item = self.extract_item_origin(roots, drawing, false, Some(origin))?;
+        self.tag_carried(drawing, &mut item)?;
+        Ok(item)
+    }
+
+    /// Puts each source's tags on the sketch of `item` that carries it, and
+    /// registers them in the item with this document's hidden flags.
+    fn tag_carried(
+        &self,
+        drawing: &[DrawnSource],
+        item: &mut Document,
+    ) -> Result<(), DocumentError> {
+        if self.sketch_tags.is_empty() {
+            return Ok(());
+        }
+        // The item's world sketches are the drawing's, inserted in order.
+        let carried = item.carried_drawing();
+        let tagged = self.tagged_drawing(drawing)?;
+        debug_assert_eq!(carried.len(), tagged.len(), "carried drawing out of step");
+        for (id, (_, tags)) in carried.into_iter().zip(tagged) {
+            if tags.is_empty() {
+                continue;
+            }
+            for path in &tags {
+                let hidden = self.tag_meta.get(path).copied().unwrap_or(false);
+                item.register_tag(path.clone(), hidden);
+            }
+            item.sketch_tags.insert(id, tags);
+        }
+        Ok(())
     }
 
     /// [`Document::extract_placement`] for a copy of nodes and drawing
@@ -147,29 +181,41 @@ impl Document {
     }
 
     /// The drawing `drawing` names, as world-space sketches: ordinary
-    /// drawing merged into one sketch per plane (in first-seen order), then
-    /// one sketch per detached source. Sources naming no edge contribute
-    /// nothing. Read-only.
+    /// drawing merged into one sketch per plane and tag set (in first-seen
+    /// order), then one sketch per detached source. Sources naming no edge
+    /// contribute nothing. Read-only.
     pub(crate) fn clipboard_drawing(
         &self,
         drawing: &[DrawnSource],
     ) -> Result<Vec<Sketch>, DocumentError> {
-        let mut plain: Vec<Sketch> = Vec::new();
-        let mut detached: Vec<Sketch> = Vec::new();
+        Ok(self
+            .tagged_drawing(drawing)?
+            .into_iter()
+            .map(|(sk, _)| sk)
+            .collect())
+    }
+
+    /// [`Document::clipboard_drawing`], each sketch with the tags of its
+    /// source.
+    fn tagged_drawing(&self, drawing: &[DrawnSource]) -> Result<Vec<TaggedSketch>, DocumentError> {
+        let mut plain: Vec<TaggedSketch> = Vec::new();
+        let mut detached: Vec<TaggedSketch> = Vec::new();
         for src in drawing {
-            let sk = match src {
+            let parts = match src {
                 DrawnSource::Sketch(s) => {
                     let sk = self.clipboard_source_sketch(*s)?;
                     let edges: Vec<SketchEdgeId> = sk.edges().keys().collect();
                     let mut out = sk.blank_like();
                     sk.replay_edges_into(&edges, &Transform::IDENTITY, &mut out)
                         .map_err(DocumentError::Sketch)?;
-                    out
+                    vec![(out, self.sketch_tags(*s).to_vec())]
                 }
                 DrawnSource::Islands(s, islands) => {
                     let sk = self.clipboard_source_sketch(*s)?;
-                    sk.rebuild_islands_transformed(islands, &Transform::IDENTITY, sk.plane())
-                        .map_err(DocumentError::Sketch)?
+                    let out = sk
+                        .rebuild_islands_transformed(islands, &Transform::IDENTITY, sk.plane())
+                        .map_err(DocumentError::Sketch)?;
+                    vec![(out, self.sketch_tags(*s).to_vec())]
                 }
                 DrawnSource::PlaneKeys {
                     plane,
@@ -180,30 +226,179 @@ impl Document {
                     if frame.is_some() {
                         return Err(DocumentError::ExplodeSessionScope);
                     }
-                    self.plane_drawing_by_keys(*plane, *frame, objects, keys)?
+                    let sk = self.plane_drawing_by_keys(*plane, *frame, objects, keys)?;
+                    self.split_by_tags(sk)?
                 }
             };
-            if sk.edges().is_empty() {
-                continue;
-            }
-            if sk.detached() {
-                detached.push(sk);
-                continue;
-            }
-            match plain
-                .iter_mut()
-                .find(|q| planes_coincide(&q.plane(), &sk.plane()))
-            {
-                Some(into) => {
-                    let edges: Vec<SketchEdgeId> = sk.edges().keys().collect();
-                    sk.replay_edges_into(&edges, &Transform::IDENTITY, into)
-                        .map_err(DocumentError::Sketch)?;
+            for (sk, tags) in parts {
+                if sk.edges().is_empty() {
+                    continue;
                 }
-                None => plain.push(sk),
+                if sk.detached() {
+                    detached.push((sk, tags));
+                    continue;
+                }
+                match plain
+                    .iter_mut()
+                    .find(|(q, t)| planes_coincide(&q.plane(), &sk.plane()) && same_tags(t, &tags))
+                {
+                    Some((into, _)) => {
+                        let edges: Vec<SketchEdgeId> = sk.edges().keys().collect();
+                        sk.replay_edges_into(&edges, &Transform::IDENTITY, into)
+                            .map_err(DocumentError::Sketch)?;
+                    }
+                    None => plain.push((sk, tags)),
+                }
             }
         }
         plain.extend(detached);
         Ok(plain)
+    }
+
+    /// A plane listing's drawing `sk`, divided by the tags of the sketches
+    /// its lines are stored in: one sketch per tag set, or `sk` itself when
+    /// they all agree. A connected shape stays whole and takes the tags most
+    /// of its lines carry, as drawing that touches is kept in one sketch.
+    fn split_by_tags(&self, sk: Sketch) -> Result<Vec<TaggedSketch>, DocumentError> {
+        let tagged: Vec<(Segment, &[Vec<String>])> = self
+            .sketches
+            .iter()
+            .filter(|&(s, q)| {
+                !self.sketch_tombstoned(&s)
+                    && !self.def_sketches.contains_key(&s)
+                    && !self.sketch_tags_hidden(s)
+                    && !q.detached()
+                    && planes_coincide(&q.plane(), &sk.plane())
+            })
+            .flat_map(|(s, q)| {
+                let tags = self.sketch_tags(s);
+                segments(q).map(move |(_, seg)| (seg, tags))
+            })
+            .collect();
+        if tagged.iter().all(|(_, t)| t.is_empty()) {
+            return Ok(vec![(sk, Vec::new())]);
+        }
+        let of: BTreeMap<SketchEdgeId, &[Vec<String>]> = segments(&sk)
+            .map(|(e, (a, b))| {
+                let held = tagged.iter().find(|((c, d), _)| along(a, b, *c, *d));
+                (e, held.map_or(&[][..], |&(_, t)| t))
+            })
+            .collect();
+        let mut groups: Vec<(&[Vec<String>], Vec<SketchEdgeId>)> = Vec::new();
+        for island in sk.islands().values() {
+            let count =
+                |t: &[Vec<String>]| island.edges.iter().filter(|&e| same_tags(of[e], t)).count();
+            let mut tags: &[Vec<String>] = &[];
+            let mut most = 0;
+            for e in &island.edges {
+                let n = count(of[e]);
+                if n > most {
+                    (tags, most) = (of[e], n);
+                }
+            }
+            match groups.iter_mut().find(|(t, _)| same_tags(t, tags)) {
+                Some((_, edges)) => edges.extend(island.edges.iter().copied()),
+                None => groups.push((tags, island.edges.clone())),
+            }
+        }
+        if let [(tags, _)] = groups[..] {
+            return Ok(vec![(sk, tags.to_vec())]);
+        }
+        groups
+            .into_iter()
+            .map(|(tags, edges)| {
+                let mut out = sk.blank_like();
+                sk.replay_edges_into(&edges, &Transform::IDENTITY, &mut out)
+                    .map_err(DocumentError::Sketch)?;
+                Ok((out, tags.to_vec()))
+            })
+            .collect()
+    }
+
+    /// Registers the tags of the carried sketches this document does not
+    /// have yet, with the item's hidden flags, as part of the paste.
+    fn register_carried_tags(&mut self, item: &Document, carried: &[SketchId]) {
+        let mut added: Vec<(Vec<String>, bool)> = Vec::new();
+        for path in carried.iter().flat_map(|&s| item.sketch_tags(s)) {
+            if !self.tag_meta.contains_key(path) {
+                let hidden = item.tag_meta.get(path).copied().unwrap_or(false);
+                self.register_tag(path.clone(), hidden);
+                added.push((path.clone(), hidden));
+            }
+        }
+        if added.is_empty() {
+            return;
+        }
+        self.undo.push(DocAction::Imported {
+            roots: Vec::new(),
+            objects: Vec::new(),
+            components: Vec::new(),
+            instances: Vec::new(),
+            groups: Vec::new(),
+            guides: Vec::new(),
+            tags: added,
+            sketches: Vec::new(),
+            annotations: Vec::new(),
+            attrs: Vec::new(),
+            geo: None,
+        });
+        self.commit_new_action();
+    }
+
+    /// Puts `tags` on what one carried sketch drew as ordinary drawing
+    /// (`anchors`), where `before` is every sketch's lines ahead of that
+    /// draw. A sketch the draw created takes them. A sketch that was there
+    /// with other tags gives up the pasted shapes that stand clear of its
+    /// own, which move to a new sketch with `tags`.
+    fn tag_drawn(
+        &mut self,
+        before: &BTreeMap<SketchId, Vec<Segment>>,
+        anchors: &[Segment],
+        tags: &[Vec<String>],
+    ) -> DocChange {
+        let mut change = DocChange::default();
+        let pasted = |(a, b): Segment| {
+            anchors.iter().any(|&(c, d)| along(a, b, c, d))
+                && !before.values().flatten().any(|&(c, d)| along(a, b, c, d))
+        };
+        let holders: Vec<SketchId> = self
+            .sketches
+            .iter()
+            .filter(|&(s, q)| {
+                !self.sketch_tombstoned(&s)
+                    && !self.def_sketches.contains_key(&s)
+                    && !q.detached()
+                    && segments(q).any(|(_, seg)| pasted(seg))
+            })
+            .map(|(s, _)| s)
+            .collect();
+        for s in holders {
+            if !before.contains_key(&s) {
+                self.apply_sketch_tags(s, tags.to_vec());
+                continue;
+            }
+            if same_tags(self.sketch_tags(s), tags) {
+                continue;
+            }
+            let islands = islands_clear_of_the_rest(&self.sketches[s], &pasted);
+            if islands.is_empty() {
+                continue;
+            }
+            // A replay that refuses leaves the lines where they were drawn.
+            let Ok(moved) = self.detach_transformed_islands(s, &islands, &Transform::IDENTITY)
+            else {
+                continue;
+            };
+            if let Some(&new) = moved.sketches_touched.get(1) {
+                self.apply_sketch_tags(new, tags.to_vec());
+                // Drawing on a solid stays the solid's.
+                if let Some(&o) = self.object_sketches.get(&s) {
+                    self.object_sketches.insert(new, o);
+                }
+            }
+            merge_change(&mut change, moved);
+        }
+        change
     }
 
     /// The drawing half of a paste ([`DrawingInsert::Draw`]): each of
@@ -227,8 +422,24 @@ impl Document {
     ) -> Result<(Vec<DrawnInsert>, DocChange), DocumentError> {
         let mut drawn = Vec::with_capacity(carried.len());
         let mut change = DocChange::default();
+        // Untagged drawing lands as any drawing does; only a paste carrying
+        // tags keeps its shapes apart by them.
+        let tagged = carried.iter().any(|&s| !item.sketch_tags(s).is_empty());
+        if tagged {
+            self.register_carried_tags(item, carried);
+        }
         for &sid in carried {
             let src = &item.sketches[sid];
+            let tags = item.sketch_tags(sid);
+            let before: BTreeMap<SketchId, Vec<Segment>> = if tagged {
+                self.sketches
+                    .iter()
+                    .filter(|&(s, _)| !self.sketch_tombstoned(&s))
+                    .map(|(s, q)| (s, segments(q).map(|(_, seg)| seg).collect()))
+                    .collect()
+            } else {
+                BTreeMap::new()
+            };
             let edges: Vec<SketchEdgeId> = src.edges().keys().collect();
             let depth = self.undo.actions.len();
             let mut pose = *pose;
@@ -303,7 +514,7 @@ impl Document {
                     merge_change(&mut change, twin_ch);
                 }
             }
-            let anchors = src
+            let anchors: Vec<Segment> = src
                 .edges()
                 .values()
                 .map(|e| {
@@ -313,18 +524,112 @@ impl Document {
                     )
                 })
                 .collect();
+            let detached = if src.detached() {
+                report.sketches.first().copied()
+            } else {
+                twin
+            };
+            merge_change(&mut change, ch);
+            match detached {
+                Some(new) if !tags.is_empty() => self.apply_sketch_tags(new, tags.to_vec()),
+                Some(_) => {}
+                None if tagged => {
+                    merge_change(&mut change, self.tag_drawn(&before, &anchors, tags));
+                }
+                None => {}
+            }
             drawn.push(DrawnInsert {
                 plane,
-                detached: if src.detached() {
-                    report.sketches.first().copied()
-                } else {
-                    twin
-                },
+                detached,
                 anchors,
             });
-            merge_change(&mut change, ch);
         }
         Ok((drawn, change))
+    }
+}
+
+/// A carried sketch with the tag paths of its source.
+type TaggedSketch = (Sketch, Vec<Vec<String>>);
+
+/// A line segment by its ends.
+type Segment = (Point3, Point3);
+
+/// Each edge of `sk` with its ends.
+fn segments(sk: &Sketch) -> impl Iterator<Item = (SketchEdgeId, Segment)> + '_ {
+    sk.edges().iter().map(|(id, e)| {
+        let at = |v| sk.vertices()[v].position;
+        (id, (at(e.from), at(e.to)))
+    })
+}
+
+/// Whether two tag lists name the same tags, in any order.
+fn same_tags(a: &[Vec<String>], b: &[Vec<String>]) -> bool {
+    a.iter().all(|t| b.contains(t)) && b.iter().all(|t| a.contains(t))
+}
+
+/// The islands of `sk` made only of lines `pasted` accepts that can leave it:
+/// loose lines, and closed shapes whose extent is clear of every other
+/// closed shape of the sketch (so no ring loses its hole).
+fn islands_clear_of_the_rest(
+    sk: &Sketch,
+    pasted: &impl Fn(Segment) -> bool,
+) -> Vec<SketchIslandId> {
+    let ringed: BTreeSet<(_, _)> = sk
+        .regions()
+        .values()
+        .flat_map(|r| std::iter::once(&r.outer).chain(r.holes.iter()))
+        .flat_map(|ring| {
+            (0..ring.len()).flat_map(|i| {
+                let (u, v) = (ring[i], ring[(i + 1) % ring.len()]);
+                [(u, v), (v, u)]
+            })
+        })
+        .collect();
+    let at = |v| sk.vertices()[v].position;
+    let segs: BTreeMap<SketchEdgeId, Segment> = segments(sk).collect();
+    let closed = |e: &SketchEdgeId| {
+        let ed = sk.edges()[*e];
+        ringed.contains(&(ed.from, ed.to))
+    };
+    let (moving, staying): (Vec<_>, Vec<_>) = sk
+        .islands()
+        .iter()
+        .partition(|(_, isl)| isl.edges.iter().all(|e| pasted(segs[e])));
+    let others: Vec<Point3> = staying
+        .iter()
+        .flat_map(|(_, isl)| isl.edges.iter())
+        .filter(|&e| closed(e))
+        .flat_map(|&e| [at(sk.edges()[e].from), at(sk.edges()[e].to)])
+        .collect();
+    moving
+        .into_iter()
+        .filter(|(_, isl)| {
+            let own = isl.edges.iter().flat_map(|e| [segs[e].0, segs[e].1]);
+            !isl.edges.iter().any(closed) || !extents_overlap(own, others.iter().copied())
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Whether the axis-aligned extents of two point sets overlap or touch.
+fn extents_overlap(a: impl Iterator<Item = Point3>, b: impl Iterator<Item = Point3>) -> bool {
+    let extent = |points: &mut dyn Iterator<Item = Point3>| {
+        points.fold(None, |e: Option<([f64; 3], [f64; 3])>, p| {
+            let q = [p.x, p.y, p.z];
+            let (mut lo, mut hi) = e.unwrap_or((q, q));
+            for i in 0..3 {
+                lo[i] = lo[i].min(q[i]);
+                hi[i] = hi[i].max(q[i]);
+            }
+            Some((lo, hi))
+        })
+    };
+    let (mut a, mut b) = (a, b);
+    match (extent(&mut a), extent(&mut b)) {
+        (Some((al, ah)), Some((bl, bh))) => {
+            (0..3).all(|i| al[i] <= bh[i] + tol::POINT_MERGE && bl[i] <= ah[i] + tol::POINT_MERGE)
+        }
+        _ => false,
     }
 }
 

@@ -317,6 +317,7 @@ longer replay.
 | `transform_def_selection` | `instance`, `objects[]`, `sketches[]`, `island_sketches[]`, `islands[]`, `affine[12]` | transform a mixed selection inside a component definition |
 | `delete_def_member` | `component`, `object` | delete one member object from a component definition |
 | `set_node_name` | `kind`, `id`, `name` (string or null) | rename a node / clear its name |
+| `copy_node_data` | `from_kind`, `from`, `to_kind`, `to` | give one node the tags and attributes of another |
 | `add_node_tag` / `remove_node_tag` | `kind`, `id`, `path[]` (segments) | assign / unassign a tag path on a node |
 | `add_node_tag_many` | `kinds[]`, `ids[]`, `path[]` | assign a tag path to several nodes as one labeled compound (one undo step) |
 | `remove_node_tag_many` | `kinds[]`, `ids[]`, `path[]` | unassign a tag path from several nodes as one labeled compound (one undo step) |

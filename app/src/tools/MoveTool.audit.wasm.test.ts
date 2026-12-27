@@ -138,8 +138,7 @@ describe('MoveTool audit', () => {
   })
 
   // B6
-  // B6 held: taking the move back or saying why needs a decision.
-  it.fails('a typed zero after a move is answered, not swallowed', () => {
+  it('a typed zero after a move is answered, not swallowed', () => {
     const scene = new Scene()
     const box = makeBox(scene, 0, 0, 1, 1, 1)
     const { tool, toasts, measurements } = makeTool(scene, [obj(box)])
@@ -171,8 +170,7 @@ describe('MoveTool audit', () => {
   })
 
   // B14
-  // B14 held: badge or window behavior needs a decision.
-  it.fails('the cursor copy badge matches what a typed distance then does', () => {
+  it('the cursor copy badge matches what a typed distance then does', () => {
     const scene = new Scene()
     const box = makeBox(scene, 0, 0, 1, 1, 1)
     const { tool, badges } = makeTool(scene, [obj(box)])

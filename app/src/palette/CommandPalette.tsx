@@ -37,6 +37,8 @@ export interface CommandPaletteProps {
    * has-selection flag). A gated entry whose flag is false (or missing)
    * renders disabled — listed but not runnable, like a greyed menu item. */
   gates?: Partial<Record<PaletteGate, boolean>>
+  /** Why a gated row is greyed, where the usual reason would be wrong. */
+  gateReasons?: Partial<Record<PaletteGate, string>>
   /** Query pre-filled when the palette opens (Help ▸ Search hands its typed
    * text over). Empty/omitted = the usual clean slate. */
   initialQuery?: string
@@ -53,7 +55,7 @@ function RowIcon({ entry }: { entry: PaletteEntry }) {
   return <InlineIcon svg={raw ?? boltSvg} size={17} />
 }
 
-export function CommandPalette({ open, onClose, onRun, extraEntries, gates, initialQuery, extraGroupTitle }: CommandPaletteProps) {
+export function CommandPalette({ open, onClose, onRun, extraEntries, gates, initialQuery, extraGroupTitle, gateReasons }: CommandPaletteProps) {
   const { t, i18n } = useLingui()
   // Re-render on a keymap change so the shortcuts shown stay true.
   useKeymap()
@@ -123,8 +125,11 @@ export function CommandPalette({ open, onClose, onRun, extraEntries, gates, init
 
   /** Why an entry is greyed: the held document, else its gate (most need a
    *  selection; Unlock All never does). */
-  const disabledReason = (entry: PaletteEntry): string | undefined =>
-    isBusyBlocked(entry) ? busyReason : entry.gate === 'canUnlockAll' ? t`nothing is locked` : t`needs a selection`
+  const disabledReason = (entry: PaletteEntry): string | undefined => {
+    if (isBusyBlocked(entry)) return busyReason
+    const own = entry.gate === undefined ? undefined : gateReasons?.[entry.gate]
+    return own ?? (entry.gate === 'canUnlockAll' ? t`nothing is locked` : t`needs a selection`)
+  }
 
   const run = (entry: PaletteEntry) => {
     if (isDisabled(entry)) return

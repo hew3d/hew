@@ -61,26 +61,11 @@ import {
  * y=0.5 coordinate already in this file (the box's vertical centerline) is
  * untouched; only the front face (local y=0) moves, to `frontFaceY()`.
  *
- * DEFERRED FINDING: this rework could not carry forward real-pointer
- * Push/Pull coverage of a member reached through the K1/K2 fallback. A
- * non-uniformly-scaled instance is the ONLY real-UI route to K1/K2 now (no
- * Mirror tool exists), and `push_pull_in_component` refuses a TYPED distance
- * on such an instance outright (`AmbiguousInstanceScale` — a bare number
- * can't map onto uneven axes). A REAL DRAG was the fallback, and it
- * consistently failed to commit ANY distance — the live ghost preview
- * tracked a correct, sane value throughout the drag (confirmed via the VCB
- * readout), but the commit click's own fresh `_axisDistance` recomputation
- * (PushPullTool.ts, the `onPointerDown` "second click" branch around line
- * 358, mirrored in `onPointerMove`) landed at effectively zero instead,
- * every time — reproduced across more than a dozen variants (drag distance,
- * axis, anchor point, box position relative to the world origin, timing,
- * click construction) with no combination that committed. This reads as a
- * latent gap in how Push/Pull's drag resolves against a K1/K2-scoped face
- * specifically (never previously exercised — this is the first real-pointer
- * K1/K2 coverage this codebase has had at all), not a defect in this test's
- * setup. Both journeys below therefore verify their face-mode imprint
- * (Rectangle / Circle) structurally instead of chaining a Push/Pull commit
- * onto it; see PushPullTool.ts:358-371 for a follow-up starting point.
+ * Neither journey chains a Push/Pull commit onto its face-mode imprint
+ * (Rectangle / Circle); both verify the imprint structurally. Push/Pull of a
+ * flat face on an unevenly scaled instance takes a typed or dragged world
+ * distance, covered by `PushPullTool.unevenInstance.wasm.test.ts` and
+ * `crates/wasm-api/tests/push_pull_uneven_instance.rs`.
  */
 
 declare global {

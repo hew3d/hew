@@ -79,7 +79,7 @@ export class PositionCameraTool implements Tool {
   ) {}
 
   statusHint(): string {
-    return t`Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select.`
+    return t`Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select (inside a group or component, Esc leaves that first).`
   }
 
   onPointerMove(snap: Snap | null, _ray: Ray): void {

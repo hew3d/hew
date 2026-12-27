@@ -23,7 +23,7 @@ describe('typeInto — no keystroke is dropped on the way to the parser', () => 
     expect(type('5x3', editArrayBuffer)).toBe('5x3')
   })
 
-  it.each(['q', 'x', '[', ';', '?', ',', ' '])('does not start an entry with a stray %j', (stray) => {
+  it.each(['q', 'x', '[', ';', '?', ' '])('does not start an entry with a stray %j', (stray) => {
     expect(type(`${stray}45`, length)).toBe(stray === ' ' ? ' 45' : '45')
     expect(type(`${stray}45`, editNumericBuffer)).toBe('45')
     expect(isEntryKey('', stray, () => false)).toBe(false)
@@ -65,7 +65,7 @@ describe('typeInto — no keystroke is dropped on the way to the parser', () => 
 })
 
 describe('parseDistance and parseAngle read the whole buffer or nothing', () => {
-  it.each(['2,5', '1+1', '3d', '1.2.3', '', '-'])('refuses %j', (text) => {
+  it.each(['2,5,3', '1+1', '3d', '1.2.3', '', '-'])('refuses %j', (text) => {
     expect(parseDistance(text)).toBeNull()
   })
 
@@ -115,7 +115,7 @@ describe('the Field of View entry keys', () => {
 
   it('opens on a digit and then takes what would change the number', () => {
     expect(isFovEntryKey(false, '4', false)).toBe(true)
-    expect(isFovEntryKey(false, ',', false)).toBe(false)
+    expect(isFovEntryKey(false, ',', false)).toBe(true)
     expect(isFovEntryKey(true, ',', false)).toBe(true)
     expect(isFovEntryKey(true, 'Shift', false)).toBe(false)
     expect(isFovEntryKey(true, 'ArrowUp', false)).toBe(false)

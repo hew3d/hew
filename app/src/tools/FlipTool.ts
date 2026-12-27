@@ -45,6 +45,7 @@ import { resolveDraft } from './planeUnits'
 import { clearPreview } from './transformPreview'
 import { gateCopyOperands, leaveBehind } from '../lock/lockGate'
 import { gateSelection, sameNodes } from '../lock/lockModel'
+import { lockedLine } from './lockedLine'
 import {
   buildSelectionPreview,
   commitSelectionTransform,
@@ -305,6 +306,12 @@ export class FlipTool implements Tool {
       return t`${kind} is on. Click a colored plane or a face to place a mirrored copy. Tap ${COPY_MODIFIER_LABEL} to change.`
     }
     return t`Click a colored plane to flip across it, or click a face to flip across that face. Tap ${COPY_MODIFIER_LABEL} to make a mirrored copy.`
+  }
+
+  /** "Locked" beside the cursor over a plane whose click would do nothing. */
+  hoverHint(): string | null {
+    if (this.hover === null) return null
+    return lockedLine(this.wasmScene, this.selection, this.copyState !== 'off')
   }
 
   private preview: THREE.Group

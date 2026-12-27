@@ -45,6 +45,7 @@ import { pickEdgePath, pickEdgeRun, edgePathPolyline, polylineSegments } from '.
 import { LineSlot } from './previewLines'
 import { buildMeshPreview } from './meshPreview'
 import { distSqToRay } from './boxGizmo'
+import { readShapeKey, shapeKey } from './heldShape'
 import { cueColors, pathHoverColors } from './FollowMeTool'
 import { editShapeBuffer, isBareModifier, isShapeInputKey, parseShapeToken } from './shapeInput'
 import {
@@ -55,6 +56,7 @@ import {
   type LoftSource,
 } from './loftMath'
 import { loftUsesUpOutlines } from '../preview/loftOutlines'
+import { keptEntry } from './typedEntry'
 
 export type OnLoftCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
@@ -112,7 +114,6 @@ export class LoftTool implements Tool {
   private noteRay: Ray | null = null
   private lastRay: Ray | null = null
   private hoverPoint = false
-  private missNotified = false
   private altHeld = false
 
   private _editContext: EditContext = { kind: 'top' }
@@ -169,20 +170,43 @@ export class LoftTool implements Tool {
     this.cancel()
   }
 
-  /** Undo/redo can take a picked shape away (a redone loft uses up its
-   *  outlines): the picks then point at nothing, so the gesture ends. */
   onHistoryChanged(): void {
-    if (this.picked.some((p) => this._isGone(p.source))) this.cancel()
+    this._revalidate()
   }
 
-  private _isGone(source: LoftSource): boolean {
-    if (source.kind === 'region') return regionRing(this.wasmScene, source.sketch, source.region).length === 0
-    if (source.kind === 'vertex') return false
-    try {
-      return this.wasmScene.face_boundary(source.object, source.face).length === 0
-    } catch {
-      return true
+  onDocumentChanged(): void {
+    this._revalidate()
+  }
+
+  /** The model changed under the picks (Undo, Redo, an outside write): end
+   *  the gesture if a picked shape or rail is no longer what was picked,
+   *  otherwise redraw everything from the model as it is now. */
+  private _revalidate(): void {
+    this.hoverLine.clear()
+    this.hoverPoint = false
+    if (this.picked.length === 0 && this.rails.length === 0) return
+    if (this.picked.some((p) => this._pickChanged(p)) || this.rails.some((r) => this._railChanged(r))) {
+      this.cancel()
+      return
     }
+    this._refresh()
+  }
+
+  private _pickChanged(p: Picked): boolean {
+    const s = p.source
+    if (s.kind === 'vertex') return false
+    const now = readShapeKey(() =>
+      s.kind === 'region' ? regionRing(this.wasmScene, s.sketch, s.region) : this.wasmScene.face_boundary(s.object, s.face),
+    )
+    return now !== shapeKey(p.ring) || this._regionHasHole(s)
+  }
+
+  private _railChanged(rail: LoftRail & { points: number[] }): boolean {
+    const now = readShapeKey(() => {
+      const poly = edgePathPolyline(this.wasmScene, rail.sketch, rail.edges)
+      return poly === null ? [] : polylineSegments(poly)
+    })
+    return now !== shapeKey(rail.points)
   }
 
   statusHint(): string {
@@ -206,7 +230,6 @@ export class LoftTool implements Tool {
     this.dragging = null
     this.problem = ''
     this.hoverPoint = false
-    this.missNotified = false
     this._clearVisuals()
     this.onMeasurementCb('')
     clearPreview(this.preview)
@@ -263,14 +286,13 @@ export class LoftTool implements Tool {
 
     const profile = this._profileAt(ray)
     if (profile !== null) {
-      this.missNotified = false
       this._togglePick(profile)
       return
     }
 
     // A point before any shape: the shapes come first.
     if (this.picked.length === 0 && this._vertexSnap(snap) !== null) {
-      this._notifyMiss(POINT_FIRST)
+      this.onToast(POINT_FIRST)
       return
     }
 
@@ -290,13 +312,13 @@ export class LoftTool implements Tool {
     // A drawn chain that is not a closed shape: say so.
     try {
       if (pickEdgePath(this.wasmScene, ray) !== null) {
-        this._notifyMiss(OPEN_CHAIN)
+        this.onToast(OPEN_CHAIN)
         return
       }
     } catch {
       // fall through to the generic hint
     }
-    this._notifyMiss(BASE_HINT)
+    this.onToast(BASE_HINT)
   }
 
   onPointerUp(): void {
@@ -336,7 +358,7 @@ export class LoftTool implements Tool {
     }
     if (this.typed === '' && !/^[0-9]$/.test(ev.key)) return
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(this.typed, ev.key, getLengthUnit())
+      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
       this.onMeasurementCb(this.typed)
     }
   }
@@ -499,7 +521,7 @@ export class LoftTool implements Tool {
       path = null
     }
     if (path === null) {
-      this._notifyMiss('Alt-click a drawn line or curve to add a rail.')
+      this.onToast('Alt-click a drawn line or curve to add a rail.')
       return
     }
     if (this.rails.length >= 2) {
@@ -523,7 +545,6 @@ export class LoftTool implements Tool {
     this.rails.push(rail)
     this.offsets = this.picked.map(() => 0)
     this.marks.push('rail')
-    this.missNotified = false
     this._refresh()
   }
 
@@ -550,12 +571,6 @@ export class LoftTool implements Tool {
       if (code === null || !RAIL_CODES.has(code)) return null
       return { message: kernelErrorMessage(code, err instanceof Error ? err.message : String(err)), code }
     }
-  }
-
-  private _notifyMiss(message: string): void {
-    if (this.missNotified) return
-    this.missNotified = true
-    this.onToast(message)
   }
 
   // ------------------------------------------------------------ start grips

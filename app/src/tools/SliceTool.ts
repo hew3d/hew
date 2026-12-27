@@ -41,6 +41,9 @@
  *     `parseKernelErrorCode`, mirroring `PushPullTool._commit`.
  *   - Esc cancels (no multi-stage gesture to unwind — just clears the
  *     preview and typed buffer).
+ *   - A plane that would cut nothing on the solid under the cursor (the
+ *     kernel's own verdict, `scene.slice_misses`) is drawn in the blocked
+ *     color with a hint to type a distance; a click or Enter does nothing.
  *
  * Editing INSIDE a component instance's own definition (component-edit-
  * parity.md phase A2): a member's face becomes a legal slice target too —
@@ -81,12 +84,13 @@ import {
 } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { extendsEntry, refusalFor, typeInto } from './typedEntry'
+import { extendsEntry, noteTypedAttempt, refusalFor, typeInto } from './typedEntry'
 import { parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
 import type { FaceEligible } from './faceDraw'
+import { cueColors } from './FollowMeTool'
 
 /** `placement` is set when the slice went through a linked copy: select that copy, not the shared part. */
 export type OnSliceCommitted = (objectId: bigint, placement?: bigint) => void
@@ -119,6 +123,11 @@ const AXIS_NORMAL: Record<Axis, [number, number, number]> = {
   0: [1, 0, 0],
   1: [0, 1, 0],
   2: [0, 0, 1],
+}
+
+/** Why the preview plane is in the blocked color. */
+function missHint(): string {
+  return t`This cut would miss the solid. Type a distance; a minus sign goes the other way.`
 }
 
 function normalize(v: [number, number, number]): [number, number, number] | null {
@@ -162,6 +171,7 @@ export class SliceTool implements Tool {
 
   /** Live status-bar guidance (see Tool.statusHint). */
   statusHint(): string {
+    if (this.misses) return missHint()
     return t`Click a solid to cut it along the plane — arrow keys aim the plane along an axis, hovering a face aligns to it, or type an offset.`
   }
 
@@ -195,6 +205,10 @@ export class SliceTool implements Tool {
    *  cursor via pick_face, or null if none/out-of-scope. Refreshed on every
    *  move/down. */
   private lastPickObject: { object: bigint; isMember: boolean; instance: bigint | null } | null = null
+  /** The ray of the last pointer event, to pick again after a change. */
+  private lastRay: Ray | null = null
+  /** Whether the plane on show would cut nothing on `lastPickObject`. */
+  private misses = false
 
   /** The current editing context (component-edit-parity.md phase A1). When
    *  it's an INSTANCE, a member face becomes a legal slice target, routed
@@ -253,12 +267,12 @@ export class SliceTool implements Tool {
     return this.typed !== ''
   }
 
-  /** Per-key capture: only a digit, `.` or `-` opens the offset buffer; once
+  /** Per-key capture: only a digit, `.`, `,` or `-` opens the offset buffer; once
    *  it is open, the full length grammar and Enter are Slice's. Arrows and
    *  Shift are not captured here: they reach `onKey` through the idle path. */
   capturesKey(key: string): boolean {
     if (this.typed !== '') return key === 'Enter' || isLengthInputKey(key)
-    return /^[0-9.-]$/.test(key)
+    return /^[0-9.,-]$/.test(key)
   }
 
   /**
@@ -272,11 +286,28 @@ export class SliceTool implements Tool {
     return this.lockedNormal !== null || this.typed !== ''
   }
 
+  /** The cursor-side line while the plane would cut nothing. */
+  hoverHint(): string | null {
+    return this.misses ? missHint() : null
+  }
+
+  /** The solid under a still cursor may have changed or gone: pick it again
+   *  and judge the plane again. */
+  onDocumentChanged(): void {
+    if (this.lastRay !== null) this.lastPickObject = this._pickWorldObject(this.lastRay)
+    if (this.previewPlane !== null) this._refreshPreview()
+  }
+
   // ── Tool interface ──────────────────────────────────────────────────────
 
   onPointerMove(snap: Snap | null, ray: Ray): void {
+    this.lastRay = ray
     this.lastPickObject = this._pickWorldObject(ray)
-    if (snap === null) return
+    if (snap === null) {
+      // Over empty space: no solid, so nothing to say it would miss.
+      if (this.previewPlane !== null) this._refreshPreview()
+      return
+    }
 
     this.lastPoint = [snap.x, snap.y, snap.z]
     this.lastNormal = this._resolveNormal(snap)
@@ -284,6 +315,7 @@ export class SliceTool implements Tool {
   }
 
   onPointerDown(snap: Snap | null, ray: Ray): void {
+    this.lastRay = ray
     this.lastPickObject = this._pickWorldObject(ray)
     if (snap === null) return
 
@@ -355,12 +387,13 @@ export class SliceTool implements Tool {
       return
     }
 
-    // Only a digit, `.` or `-` opens the buffer (see `capturesKey`); a stray
+    // Only a digit, `.`, `,` or `-` opens the buffer (see `capturesKey`); a stray
     // letter or space reaching here with nothing typed is not input.
     if ((this.capturesKey(ev.key) && ev.key !== 'Enter') || extendsEntry(this.typed, ev.key)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(this._typedReadout())
-      this._refreshPreview()
+      // The refresh reports the readout, with its verdict.
+      if (this.lastPoint === null) this.onMeasurementCb(this._typedReadout())
+      else this._refreshPreview()
     }
   }
 
@@ -487,6 +520,13 @@ export class SliceTool implements Tool {
       return
     }
 
+    // Shown blocked already: nothing happens, and the next digit replaces
+    // the typed value.
+    if (this._misses(target, point, normal)) {
+      noteTypedAttempt()
+      return
+    }
+
     const plane = new Float64Array([point[0], point[1], point[2], normal[0], normal[1], normal[2]])
     try {
       const results = target.isMember && target.instance !== null
@@ -508,10 +548,29 @@ export class SliceTool implements Tool {
     this._resetAfterCommit()
   }
 
+  /** The kernel's verdict: would slicing `target` by this plane cut nothing? */
+  private _misses(
+    target: { object: bigint; isMember: boolean; instance: bigint | null },
+    point: [number, number, number],
+    normal: [number, number, number],
+  ): boolean {
+    try {
+      return this.wasmScene.slice_misses(
+        target.isMember && target.instance !== null ? target.instance : undefined,
+        target.object,
+        new Float64Array([...point, ...normal]),
+      )
+    } catch {
+      // No verdict: the click asks the kernel and reports what it says.
+      return false
+    }
+  }
+
   /**
    * Rebuild the preview plane (quad + outline) at the current effective
    * point/normal, colored by the normal's axis (or neutral purple off-axis —
-   * e.g. a non-axis face lay-down).
+   * e.g. a non-axis face lay-down), or in the blocked color when it would cut
+   * nothing.
    */
   private _refreshPreview(): void {
     const point = this._effectivePoint()
@@ -519,28 +578,28 @@ export class SliceTool implements Tool {
       this._clearPreview()
       return
     }
+    this.misses = this.lastPickObject !== null && this._misses(this.lastPickObject, point, this.lastNormal)
     this._buildPreviewPlane(point, this.lastNormal)
     this._reportOffsetOrTyped()
   }
 
   private _reportOffsetOrTyped(): void {
-    if (this.typed !== '') {
-      this.onMeasurementCb(this._typedReadout())
-      return
-    }
-    this.onMeasurementCb('')
+    if (this.typed === '') this.onMeasurementCb('')
+    else if (!this.misses) this.onMeasurementCb(this._typedReadout())
+    else this.onMeasurementCb(this._typedReadout(), { blocked: { code: 'PlaneMissesSolid', reason: missHint() } })
   }
 
   private _buildPreviewPlane(
     center: [number, number, number],
     normal: [number, number, number],
   ): void {
-    this._clearPreview()
+    this._disposePreview()
 
     const unitNormal = normalize(normal) ?? AXIS_NORMAL[2]
     const { u, v } = planeBasis(unitNormal)
     const match = axisColorForDirection(unitNormal, AXIS_COLOR_TOL_DOT, axisColorsForTheme(getResolvedTheme()))
-    const color = match !== null ? match.color : NEUTRAL_PREVIEW_COLOR
+    const axisColor = match !== null ? match.color : NEUTRAL_PREVIEW_COLOR
+    const color = this.misses ? cueColors().blocked : axisColor
 
     // Quad corners in LOCAL space (offsets from the group origin along u/v); the
     // group is positioned at `center` and uniformly scaled per frame, so the
@@ -623,6 +682,11 @@ export class SliceTool implements Tool {
   }
 
   private _clearPreview(): void {
+    this.misses = false
+    this._disposePreview()
+  }
+
+  private _disposePreview(): void {
     if (this.previewPlane === null) return
     for (const child of this.previewPlane.children) {
       if (child instanceof THREE.Mesh || child instanceof THREE.LineLoop) {

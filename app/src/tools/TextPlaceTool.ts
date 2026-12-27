@@ -46,8 +46,8 @@ import type { V3 } from '../viewport/geoHelpers'
 import { rayPlaneIntersect, facePlaneBasis } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
+import { MAKING_TOL } from './tolerance'
 import {
-  GLYPH_SAGITTA_TOL_M,
   classifyContourFill,
   interiorPoint,
   pointInPolygon,
@@ -55,7 +55,9 @@ import {
   type Pt2,
 } from '../text/flatten'
 import type { GlyphRunContour } from '../text/glyphRun'
-import { axisDrawPlane, groundDrawPlane, type DrawPlane } from './drawPlane'
+import { axisDrawPlane, groundDrawPlane, inferredAxisPlane, type CameraView, type DrawPlane } from './drawPlane'
+import { getDrawingAxes, type DrawingAxes } from './drawingAxes'
+import { cameraView } from './viewPlaneInference'
 import { defaultFaceEligible, FacePickCache, worldFacePlane, type FaceEligible } from './faceDraw'
 import { nextIdlePlaneLock, axisLockColorName } from './moveInput'
 
@@ -93,14 +95,9 @@ const SLIVER_AREA_RATIO = 0.01
  *  scale — catches a genuinely degenerate sliver even for a glyph whose
  *  ONLY candidate region IS the sliver itself, where a per-glyph ratio
  *  (always exactly 1.0 against its own single candidate) could never
- *  filter it. Derived from `GLYPH_SAGITTA_TOL_M` — the same sub-print /
- *  below-silhouette-visibility tolerance this feature's own curve
- *  flattening already commits to (`flatten.ts`): a region narrower than
- *  that tolerance on a side is already below what the tessellation
- *  itself resolves faithfully, so treating it as "not a real feature" is
- *  consistent with the tolerance the rest of this pipeline uses, not an
- *  arbitrary extra number. */
-export const MIN_FEATURE_AREA_M2 = GLYPH_SAGITTA_TOL_M * GLYPH_SAGITTA_TOL_M
+ *  filter it. A square `MAKING_TOL` (0.01 mm) on a side: anything larger
+ *  may be the dot or period of very small text. */
+export const MIN_FEATURE_AREA_M2 = MAKING_TOL * MAKING_TOL
 
 /** Picks exactly the FILL regions among a sketch's resolved closed regions
  *  — the same even-odd nesting-depth rule `classifyContourFill` applies to
@@ -397,6 +394,54 @@ function polygonArea(points: readonly Pt2[]): number {
   return sum / 2
 }
 
+/** The plane through `origin` square to `normal`, with text on it reading
+ *  left to right and upright (`up` is the blue direction). */
+function uprightPlane(origin: V3, normal: V3, up: V3): DrawPlane | null {
+  const rise = up[0] * normal[0] + up[1] * normal[1] + up[2] * normal[2]
+  const v: V3 = [up[0] - normal[0] * rise, up[1] - normal[1] * rise, up[2] - normal[2] * rise]
+  const len = Math.hypot(v[0], v[1], v[2])
+  if (len < 1e-9) {
+    const basis = facePlaneBasis(normal)
+    return basis === null ? null : { origin, normal, u: basis.u, v: basis.v, ground: false }
+  }
+  v[0] /= len
+  v[1] /= len
+  v[2] /= len
+  const u: V3 = [
+    v[1] * normal[2] - v[2] * normal[1],
+    v[2] * normal[0] - v[0] * normal[2],
+    v[0] * normal[1] - v[1] * normal[0],
+  ]
+  return { origin, normal, u, v, ground: false }
+}
+
+/** Where text goes over empty space, as Library placement does: on the axis
+ *  plane the view faces; a view along that plane takes the plane through the
+ *  drawing origin that looks straight back at the camera. */
+function openSpacePlane(ray: Ray, axes: DrawingAxes, view: CameraView): { plane: DrawPlane; origin: V3 } | null {
+  const facing = inferredAxisPlane(axes, view)
+  const hit = rayPlaneIntersect(ray.origin, ray.direction, facing.origin, facing.normal)
+  if (hit !== null) {
+    if (facing.ground) return { plane: facing, origin: hit }
+    const n = facing.normal
+    const away = n[0] * view.dir[0] + n[1] * view.dir[1] + n[2] * view.dir[2] > 0
+    const plane = uprightPlane(facing.origin, away ? [-n[0], -n[1], -n[2]] : n, axes.z)
+    return plane === null ? null : { plane, origin: hit }
+  }
+  const { dir, eye } = view
+  let through: V3 = axes.origin
+  let ahead = rayPlaneIntersect(ray.origin, ray.direction, through, dir)
+  if (ahead === null) {
+    // The origin is behind the eye: the same plane, as far ahead of the eye
+    // as the origin is from it.
+    const far = Math.max(Math.hypot(...eye.map((e, i) => e - axes.origin[i])), 1)
+    through = [eye[0] + dir[0] * far, eye[1] + dir[1] * far, eye[2] + dir[2] * far]
+    ahead = rayPlaneIntersect(ray.origin, ray.direction, through, dir)
+  }
+  const plane = uprightPlane(through, [-dir[0], -dir[1], -dir[2]], axes.z)
+  return ahead === null || plane === null ? null : { plane, origin: ahead }
+}
+
 /** Idle stage: no click yet, ghost follows the resolved plane. */
 type Stage = { kind: 'idle' }
 
@@ -423,6 +468,8 @@ export class TextPlaceTool implements Tool {
    *  lock — the same convention every draw tool shares). */
   private idlePlaneLock: 0 | 1 | 2 | null = null
   private _lastHoverPlane: DrawPlane | null = null
+  /** The camera (forward and eye) from `updateCamera`. */
+  private view: CameraView | null = null
 
   constructor(
     wasmScene: WasmScene,
@@ -458,6 +505,10 @@ export class TextPlaceTool implements Tool {
 
   setFaceEligibility(pred: FaceEligible | null): void {
     this._faceEligible = pred
+  }
+
+  updateCamera(camera: THREE.Camera): void {
+    this.view = cameraView(camera)
   }
 
   private _isEligible(objectHandle: bigint, instanceHandle: bigint | undefined): boolean {
@@ -513,6 +564,7 @@ export class TextPlaceTool implements Tool {
       if (hit === null) return null
       return { plane: { origin: point, normal, u: basis.u, v: basis.v, ground: false }, origin: hit }
     }
+    if (this.view !== null) return openSpacePlane(ray, getDrawingAxes(this.wasmScene), this.view)
     const plane = groundDrawPlane()
     const hit = rayPlaneIntersect(ray.origin, ray.direction, plane.origin, plane.normal)
     if (hit === null) return null

@@ -924,7 +924,7 @@ describe('ScaleTool — retype after an arranging drawn-shape scale', () => {
 })
 
 describe('ScaleTool — an identity retype retracts the scale', () => {
-  it('typing 1 after a ×2 undoes the scale and closes the window instead of redoing the old one', () => {
+  it('typing 1 after a ×2 undoes the scale and keeps the window on the original size', () => {
     const ID = 9n
     const t = makeTool([{ kind: 'object', id: ID } as NodeRef], makeBoxObjectsGroup(ID, [0, 0, 0], [2, 2, 1]))
     let gen = 1n
@@ -942,8 +942,12 @@ describe('ScaleTool — an identity retype retracts the scale', () => {
     expect(undo).toHaveBeenCalledTimes(1)
     expect(redo).not.toHaveBeenCalled()
     expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1) // no identity re-commit
-    expect(t.tool.capturesKey('2')).toBe(false) // window closed
-    expect(t.onCommit).toHaveBeenCalledTimes(2) // the retract refreshed the host
+    expect(t.tool.capturesKey('2')).toBe(true) // still takes a value
+    for (const ch of '3') t.tool.onKey({ key: ch } as KeyboardEvent)
+    t.tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(undo).toHaveBeenCalledTimes(1) // nothing of its own left to undo
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(2)
+    expect(t.onCommit).toHaveBeenCalledTimes(3) // the retract refreshed the host, then the new scale
   })
 })
 
@@ -1281,9 +1285,16 @@ describe('ScaleTool — typing one value per driven axis (comma list)', () => {
     expect(a[10]).toBeCloseTo(3, 9)
   })
 
+  it('face grip: a comma between digits is a decimal mark', () => {
+    const t = grab(FACE)
+    typeIn(t.tool, '2,5')
+
+    expect(lastAffine(t.wasmScene)[10]).toBeCloseTo(2.5, 9)
+  })
+
   it('face grip: a two-value list does not match its one axis and commits nothing', () => {
     const t = grab(FACE)
-    typeIn(t.tool, '2,3')
+    typeIn(t.tool, '2,3,4')
 
     // In particular it must not be read as the factor 23.
     expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
@@ -1314,7 +1325,7 @@ describe('ScaleTool — typing one value per driven axis (comma list)', () => {
 
   it('face grip: a two-value list says why it was refused', () => {
     const t = grab(FACE)
-    typeIn(t.tool, '2,3')
+    typeIn(t.tool, '2,3,4')
 
     expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('face grip'))
   })
@@ -1324,7 +1335,7 @@ describe('ScaleTool — typing one value per driven axis (comma list)', () => {
   it('corner grip: a two-value factor list commits nothing and says why', () => {
     const CORNER: [number, number, number] = [3, 6, 4] // the max corner
     const t = grab(CORNER)
-    typeIn(t.tool, '2,3')
+    typeIn(t.tool, '2,3,4')
 
     expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
     expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('corner grip'))
@@ -1502,8 +1513,8 @@ describe('ScaleTool — a factor that cannot be read is refused, never rewritten
   })
 
   // A comma is the list separator, so the refusal speaks of the list.
-  it('2,3 on a face grip scales nothing and says why', () => {
-    const t = enterOnFaceGrip('2,3')
+  it('2,3,4 on a face grip scales nothing and says why', () => {
+    const t = enterOnFaceGrip('2,3,4')
     expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
     expect(t.onToast).toHaveBeenCalledTimes(1)
     expect(t.onToast).toHaveBeenCalledWith('A face grip scales one axis: type one value, without a comma.')

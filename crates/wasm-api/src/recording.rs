@@ -570,6 +570,13 @@ pub enum RecordedCall {
         id: u64,
         name: Option<String>,
     },
+    /// `copy_node_data(from_kind, from, to_kind, to)`.
+    CopyNodeData {
+        from_kind: u8,
+        from: u64,
+        to_kind: u8,
+        to: u64,
+    },
     /// `add_node_tag(kind, id, path)`.
     AddNodeTag {
         kind: u8,

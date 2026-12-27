@@ -2022,7 +2022,6 @@ describeEndedWindow({
 describeEndedArrayWindow({
   name: 'Rotate',
   message: 'The copies are already placed. Click to start again.',
-  comma: false,
   make: () => rotateEndedFixture(true),
 })
 

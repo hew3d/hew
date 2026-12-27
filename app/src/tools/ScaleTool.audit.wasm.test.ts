@@ -239,8 +239,7 @@ describe('ScaleTool audit: locks', () => {
     expect(after[3] - after[0]).toBeCloseTo(2, 6)
   })
 
-  // C1 held: the after-click toast is the accepted rule for selection commands, shared with Move and Rotate.
-  it.fails('hovering a handle of a locked object says it is locked before the click', () => {
+  it('hovering a handle of a locked object says it is locked before the click', () => {
     const { scene, b } = lockedPair()
     const t = make(scene, [obj(b)])
     t.tool.onPointerMove(null, rayAt([4, 0.5, 0.25]))
@@ -280,8 +279,8 @@ describe('ScaleTool audit: drawn shapes', () => {
     expect(bounds(scene, other)[0]).toBeCloseTo(8, 6)
   })
 
-  // C2 held: constrain, block in red or lift the shape off its face is an open choice.
-  it.fails('a shape drawn on a sloped face is not refused after the click', () => {
+  // C2: the handles stand in the face's own directions, so none leaves it.
+  it('a shape drawn on a sloped face scales along its face', () => {
     const scene = makeRig('parallel', makeCamera('parallel', [0, 0, 50], [0, 1, 0])).scene
     const box = makeBox(scene, 0, 0, 4, 4, 1)
     const c = Math.SQRT1_2
@@ -303,17 +302,24 @@ describe('ScaleTool audit: drawn shapes', () => {
     const units = readPlaneUnits(scene as unknown as WasmScene, ctx)!.units
     const unit = units.find((u) => u.edges.every((e) => e.a[0] > 0.5 && e.a[0] < 2.5))!
     const t = make(scene, [draftRef('draft-island', ctx, unit.key)])
-    const bx = gizmoBox(t.preview)
-    const grip: V3 = [(bx.min.x + bx.max.x) / 2, (bx.min.y + bx.max.y) / 2, bx.max.z]
+    // The handles, by where they stand: every one is on the face's plane.
+    const gizmo = t.preview.getObjectByName('ScaleGizmo') as THREE.Group
+    const grips = gizmo.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh).map((m) => m.position)
+    expect(grips.length).toBeGreaterThan(0)
+    for (const p of grips) expect(p.z - p.y).toBeCloseTo(at(0, 0)[2] - at(0, 0)[1], 9)
+    // The up-slope face handle, and a point half a shape further up the slope.
+    const grip = at(1.5, 2)
     t.tool.onPointerDown(snapAt(grip), rayAt(grip))
     expect(t.tool.capturingInput()).toBe(true)
-    // Stretch the blue handle, which would take the shape off its face.
-    const off: V3 = [grip[0], grip[1], grip[2] + 0.7]
+    const off = at(1.5, 2.5)
     t.tool.onPointerMove(snapAt(off), rayAt(off))
-    const blockedBefore = t.tool.blockedReason() !== null
+    expect(t.tool.blockedReason()).toBeNull()
     t.tool.onPointerDown(snapAt(off), rayAt(off))
-    // Either the preview said so before the click, or the click just works.
-    expect(blockedBefore ? [] : t.toasts).toEqual([])
+    expect(t.toasts).toEqual([])
+    const after = readPlaneUnits(scene as unknown as WasmScene, ctx)!.units.find((u) => u.edges.every((e) => e.a[0] > 0.5 && e.a[0] < 2.5))!
+    const ys = after.edges.map((e) => e.a[1])
+    expect(Math.max(...ys)).toBeCloseTo(at(1, 2.5)[1], 9)
+    expect(Math.min(...ys)).toBeCloseTo(at(1, 1)[1], 9)
   })
 })
 

@@ -89,7 +89,7 @@ import { parseHistoryEntries } from './panels/changesModel'
 import { ToolRail } from './panels/ToolRail'
 import { TrayHideRow, TrayShowTab } from './panels/TrayToggle'
 import { ContextualDock } from './panels/ContextualDock'
-import { nextSelection, mergeSelection, withNodes, isNodeItem, type SelItem, type SelectMode, canBoolean as canBooleanHelper, canBooleanInComponent, canMakeComponent, canPlaceInstance, canExplodeInstance, canMakeUnique, canGroup as canGroupHelper, canUngroup as canUngroupHelper, nodeEq, nodeKey, nodeKindToNumber, nodeRefFromJs, resolveLabel, entityLabel, buildTreeIndexMap, linkedSetKind, pruneDeadSelection, structuralSelection, isSketchScopedKind, makeLabelFor, placementLabel, stripTagSuffix, type NodeRef } from './panels/treeModel'
+import { nextSelection, mergeSelection, withNodes, isNodeItem, type SelItem, type SelectMode, canBoolean as canBooleanHelper, canBooleanInComponent, canMakeComponent, canPlaceInstance, canMakeUnique, canGroup as canGroupHelper, canUngroup as canUngroupHelper, nodeEq, nodeKey, nodeKindToNumber, nodeRefFromJs, resolveLabel, entityLabel, buildTreeIndexMap, linkedSetKind, pruneDeadSelection, structuralSelection, isSketchScopedKind, makeLabelFor, placementLabel, stripTagSuffix, type NodeRef } from './panels/treeModel'
 import { SelectionPathStrip } from './panels/SelectionPathStrip'
 import { buildSelectionPath, frameClickAction, hoverLine, type HitLeaf } from './panels/selectionPath'
 import { tagPathKey } from './panels/tagModel'
@@ -158,6 +158,7 @@ import {
 } from './io/documentSession'
 import { nextRelativeTimeBoundary } from './io/relativeTime'
 import { makeRecoveryStore, shouldPromptRecovery, type RecoveryListing, type RecoverySnapshot, type RecoveryMeta } from './io/recoveryStore'
+import { isNodeHidden, nodeAndGroupsAbove } from './io/hiddenNodes'
 import { loadHewBytes, isPanicError, isSceneEmpty, seedHiddenKeysFromRegistry, seedHiddenTagPathsFromRegistry, unionHiddenLeafIds } from './io/documentLoad'
 import { writeShellModeOverride } from './shop/shellMode'
 import { listRecents, recordRecent, type RecentEntry } from './io/recents'
@@ -231,13 +232,14 @@ import {
   repointLinkSource,
   type LinkSource,
 } from './clipboard/modelClipboard'
-import { resolveLinkSource, pasteLinkedCopies, linkedPastePreview, planPaste, independentPasteOrigin } from './clipboard/linkedPaste'
+import { resolveLinkSource, pasteLinkedCopies, planPaste, independentPasteOrigin, canLinkNow, recordLinkNodes, linkedGhostParts, originalGoneNotice, cannotLinkNotice, canPasteLinkedNow } from './clipboard/linkedPaste'
+import { buildLinkedGhost } from './clipboard/linkedGhost'
 import { getCopiesLinked, subscribeCopiesLinked } from './settings/editing'
 import { routeBooleanMany } from './viewport/placementBoolean'
 import { CutScopeStrip } from './panels/CutScopeStrip'
 import { findLookAlikes, linkSimilar, linkSimilarMessage, linkSimilarScope, countLookAlikes, restrictToSelection } from './linkSimilar'
 import { useLookAlikeGroups } from './useLookAlikeGroups'
-import { blockedWhileEditing, promoteForSave, undoPromotionIfUnmoved, linkGates, linkedPlacementOf, wrapperPlacementOf, isLinkedSet, isWrapperPlacement, unlinkCopy, unlinkAllCopies, makeUniqueCopy, promoteToComponent } from './linkedCopies'
+import { blockedWhileEditing, promoteForSave, undoPromotionIfUnmoved, linkGates, linkedPlacementOf, wrapperPlacementOf, explodableOf, isLinkedSet, isWrapperPlacement, unlinkCopy, unlinkAllCopies, makeUniqueCopy, promoteToComponent } from './linkedCopies'
 import { useLinkedCopyNotices, type LinkedCopyNoticeHooks, type NoticeStamp } from './useLinkedCopyNotices'
 import { SettingsWindow } from './settings/SettingsWindow'
 import { FluentSettingsPage } from './settings/FluentSettingsPage'
@@ -963,10 +965,21 @@ export default function App() {
    *  shared Tauri shell state on focus (see the effect below) so switching
    *  into a window after copying elsewhere picks it up promptly. */
   const [clipboardAvailable, setClipboardAvailable] = useState(() => hasClipboardContent())
+  // Bumped when the clipboard's content changes, for what reads it.
+  const [clipboardRev, setClipboardRev] = useState(0)
+  // A stable per-mount tag for the clipboard content's informational
+  // `sourceDocId` (never read by `insert_item` itself — see modelClipboard's
+  // doc comment).
+  const clipboardSourceIdRef = useRef<string>(
+    typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Date.now()),
+  )
   useEffect(() => {
     if (!isTauri) return
     const refresh = () => {
-      void refreshClipboardFromShell().then(() => setClipboardAvailable(hasClipboardContent()))
+      void refreshClipboardFromShell().then(() => {
+        setClipboardAvailable(hasClipboardContent())
+        setClipboardRev((r) => r + 1)
+      })
     }
     refresh()
     window.addEventListener('focus', refresh)
@@ -2616,7 +2629,12 @@ export default function App() {
     if (objectLeaf !== null) {
       setActiveContext((prev) => [...prev, objectLeaf])
     }
-    setSelection([target])
+    // A container that is now open for editing is not left selected: its
+    // contents replaced it, so a command would act on a handle that is gone.
+    const opened = target.kind === 'group'
+      ? refusals.length === 0
+      : target.kind === 'instance' && api.sessionStack().some((n) => nodeEq(n, target))
+    setSelection(opened ? [] : [target])
     return refusals.length === 0 ? { ok: true } : { refused: refusals[0] }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -3692,7 +3710,6 @@ export default function App() {
     // Explode stays for a real linked set only; an Object has no Explode.
     const wrapperSelection = wrapperPlacementOf(scene, selectedIds) !== null
     const linkedSelection = wrapperSelection
-    const wrapperOfOne = wrapperSelection && linkedPlacementOf(scene, selectedIds) === null
     // Lock (OW-1): Lock needs something unlocked selected, Unlock ▸ Selected
     // something locked, Unlock ▸ All anything locked anywhere. A component
     // open for editing refuses Lock (the kernel's ExplodeSessionScope) but
@@ -3728,13 +3745,16 @@ export default function App() {
               if (componentMemberIds === null) return false
               return canBooleanInComponent(selectedIds, (n) => componentMemberIds.has(n.id))
             })(),
-      canGroup: !componentFrameOpen && !hasSketch && canGroupHelper(selectedIds, parentOf),
+      // Drawn lines and shapes are left out of a group (handleGroup says so).
+      canGroup: !componentFrameOpen &&
+        canGroupHelper(selectedIds.filter((n) => !isSketchKind(n)), parentOf),
       canUngroup: !hasSketch && canUngroupHelper(selectedIds),
       canMakeComponent:
         !componentFrameOpen && activeContext.length === 0 && canMakeComponent(selectedIds, parentOf),
       // A linked copy has its own copy actions; Make Unique and Place Copy speak of components.
       canPlaceCopy: !componentFrameOpen && canPlaceInstance(selectedIds) && !linkedSelection,
-      canExplode: canExplodeInstance(selectedIds) && !wrapperOfOne,
+      // The components explode; anything else selected is left as it is.
+      canExplode: explodableOf(scene, selectedIds).length > 0,
       canMakeUnique: canMakeUnique(selectedIds) && !linkedSelection,
       // Object ▸ Flip Along: anything that can move can flip (solids,
       // groups, placements, and drawing).
@@ -3760,10 +3780,12 @@ export default function App() {
       // Paste/Paste In Place: whether this window's clipboard cache has
       // anything (kept fresh on focus — see the `clipboardAvailable` effect).
       clipboardHasContent: clipboardAvailable,
+      // Paste linked: the originals are still here and can be linked now.
+      canPasteLinked: clipboardAvailable && canPasteLinkedNow(scene, getClipboard()?.linkSource ?? null, clipboardSourceIdRef.current, docGenerationRef.current),
     }
     // docRev: entity lists change on every mutation without changing identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, selectedIds, activeContext, docRev, sessionStack, clipboardAvailable])
+  }, [state, selectedIds, activeContext, docRev, sessionStack, clipboardAvailable, clipboardRev])
 
   // Choosing a Draw tool at top level clears the selection (see the hook).
   useClearSelectionOnDrawTool(activeTool, DRAW_TOOLS, activeContext.length > 0, () =>
@@ -8142,13 +8164,6 @@ export default function App() {
   }
 
   // ── Copy / Cut / Paste / Paste In Place (Lane D) ─────────────────────────
-  // A stable per-mount tag for the clipboard content's informational
-  // `sourceDocId` (never read by `insert_item` itself — see modelClipboard's
-  // doc comment).
-  const clipboardSourceIdRef = useRef<string>(
-    typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Date.now()),
-  )
-
   const isStructuralNode = (n: NodeRef): boolean =>
     n.kind === 'object' || n.kind === 'group' || n.kind === 'instance'
 
@@ -8241,10 +8256,11 @@ export default function App() {
             documentId: scene.ensure_document_id(),
             nonce: clipboardSourceIdRef.current,
             generation: docGenerationRef.current,
-            nodes: structural.map((n) => ({ kind: n.kind as 'object' | 'group' | 'instance', id: n.id })),
+            nodes: recordLinkNodes(scene, structural.map((n) => ({ kind: n.kind as 'object' | 'group' | 'instance', id: n.id }))),
           }
     void setClipboardBytes(bytes, objects + shapes, kinds, clipboardSourceIdRef.current, placementAffine, linkSource, shapes).then(() => {
       setClipboardAvailable(true)
+      setClipboardRev((r) => r + 1)
       handleToast(copiedToast(objects, shapes))
     })
     return shapes > 0 ? [...structural, ...drawing] : structural
@@ -8307,6 +8323,11 @@ export default function App() {
         return
       }
       const linkNodes = plan.kind === 'linked' ? plan.nodes : null
+      // A link the kernel would refuse (a locked holder, another group open)
+      // gives way to an independent copy, and says so.
+      const blocked = linkNodes !== null && !canLinkNow(scene, linkNodes)
+      // Paste independent gets its own shape: no provenance to reuse by.
+      const [sourceId, contentHash] = mode === 'independent' ? [undefined, undefined] : [content.sourceId, content.contentHash]
       // An independent paste must not link back to the originals either:
       // without the window's origin the kernel makes its own definitions.
       const pasteOrigin =
@@ -8315,7 +8336,7 @@ export default function App() {
           : clipboardSourceIdRef.current
 
       if (inPlace) {
-        if (linkNodes !== null) {
+        if (linkNodes !== null && !blocked) {
           try {
             const { result, sources } = pasteLinkedCopies(scene, linkNodes, content.placementAffine, new Float64Array(content.placementAffine ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]))
             repointLinkSource(content, sources)
@@ -8341,8 +8362,8 @@ export default function App() {
           raw = scene.insert_item(
             content.bytes,
             affine,
-            content.sourceId,
-            content.contentHash,
+            sourceId,
+            contentHash,
             pasteOrigin,
           )
         } catch (err) {
@@ -8363,6 +8384,7 @@ export default function App() {
         // The pasted drawing, found again by geometry (v1.5 decisions D3).
         refs.push(...pastedDrawingRefs(scene, result.drawn))
         setSelection(refs)
+        if (blocked) handleToast(cannotLinkNotice())
         return
       }
 
@@ -8377,21 +8399,22 @@ export default function App() {
       // bytes already are the paste.
       let previewBytes = content.bytes
       let orientation = content.placementAffine
-      const linkedNow = linkNodes === null ? null : linkedPastePreview(scene, linkNodes, clipboardSourceIdRef.current)
-      if (linkedNow !== null) {
-        previewBytes = linkedNow.bytes
-        orientation = linkedNow.placement
-      } else {
+      const linkedNow = linkNodes === null || blocked ? null : linkedGhostParts(scene, linkNodes, content.placementAffine, clipboardSourceIdRef.current)
+      // The one part of an unmoved source is its own bytes and frame.
+      const live = linkedNow !== null && linkedNow[0].move === null ? linkedNow[0].bytes : null
+      if (live !== null) {
+        previewBytes = live
+      } else if (linkedNow === null) {
         try {
-          const live = pasteOrigin === undefined ? undefined : scene.clipboard_paste_preview(content.bytes, pasteOrigin)
-          if (live !== undefined) previewBytes = live
+          const shown = pasteOrigin === undefined ? undefined : scene.clipboard_paste_preview(content.bytes, pasteOrigin)
+          if (shown !== undefined) previewBytes = shown
         } catch {
           // Fall back to the copy-time bytes; the placement itself decides.
         }
       }
       let ghost: Awaited<ReturnType<typeof buildItemGhost>>
       try {
-        ghost = await buildItemGhost(previewBytes)
+        ghost = linkedNow !== null && live === null ? await buildLinkedGhost(linkedNow) : await buildItemGhost(previewBytes)
       } catch (err) {
         handleToast(t`Couldn't preview the paste: ${ph({ reason: friendlyErrorText(err) })}`, parseKernelErrorCode(err) ?? undefined)
         return
@@ -8399,9 +8422,9 @@ export default function App() {
       viewportApi.current?.armLibraryPlacement({
         // A linked paste that can no longer link inserts these, turned by
         // `orientation`: they must be the pair the ghost was built from.
-        bytes: linkedNow?.bytes ?? content.bytes,
-        sourceId: content.sourceId,
-        contentHash: content.contentHash,
+        bytes: live ?? content.bytes,
+        sourceId: sourceId ?? null,
+        contentHash: contentHash ?? null,
         // The paste half of the clipboard link (see doCopy): the same
         // window nonce, so an instance copied from THIS document places
         // its original definition rather than an unlinked copy.
@@ -8415,9 +8438,11 @@ export default function App() {
           linkNodes === null
             ? undefined
             : (affine) => {
-                // The source may have gone while the ghost was up.
+                // The source may have gone while the ghost was up, or
+                // become one that cannot be linked.
                 const nodes = resolveLinkSource(scene, content.linkSource, clipboardSourceIdRef.current, docGenerationRef.current)
-                if (nodes === null) return null
+                if (nodes === null) return originalGoneNotice()
+                if (blocked || !canLinkNow(scene, nodes)) return cannotLinkNotice()
                 const { result, sources } = pasteLinkedCopies(scene, nodes, content.placementAffine, affine)
                 // Recorded on the clipboard this ghost came from, which may
                 // no longer be the current one.
@@ -9579,7 +9604,7 @@ export default function App() {
       'edit-flip-green': menuGates?.canFlip ?? false,
       'edit-flip-blue': menuGates?.canFlip ?? false,
       'edit-paste-independent': menuGates?.clipboardHasContent ?? false,
-      'edit-paste-linked': (menuGates?.clipboardHasContent ?? false) && !copiesLinked,
+      'edit-paste-linked': (menuGates?.canPasteLinked ?? false) && !copiesLinked,
       'edit-union': menuGates?.canBoolean ?? false,
       'edit-subtract': menuGates?.canBoolean ?? false,
       'edit-intersect': menuGates?.canBoolean ?? false,
@@ -9901,7 +9926,37 @@ export default function App() {
   // defined earlier (applyLoadedBytes, importDocument) never call a stale one.
   pushUnionHiddenRef.current = pushUnionHidden
 
+  /** "Show" on a row a hidden group hides: unhide the groups above it, and
+   *  hide their other direct members so only this row appears. */
+  const showUnderHiddenGroups = (chain: NodeRef[], top: number) => {
+    const scene = sceneRef.current
+    if (scene === null) return
+    const next = new Set(hiddenKeys)
+    const set = (n: NodeRef, hidden: boolean) => {
+      if (hidden) next.add(nodeKey(n))
+      else next.delete(nodeKey(n))
+      scene.set_node_user_hidden(nodeKindToNumber(n.kind), n.id, hidden)
+    }
+    set(chain[0], false)
+    for (let i = top; i > 0; i--) {
+      set(chain[i], false)
+      for (const member of scene.group_members(chain[i].id)) {
+        const other = nodeRefFromJs(member as { kind: string; id: bigint })
+        if (!nodeEq(other, chain[i - 1])) set(other, true)
+      }
+    }
+    setHiddenKeys(next)
+    pushUnionHidden(next, hiddenTagPaths)
+  }
+
   const handleToggleHidden = (node: NodeRef) => {
+    const chain = sceneRef.current !== null && hiddenKeys.size > 0 ? nodeAndGroupsAbove(sceneRef.current, node) : [node]
+    let top = chain.length - 1
+    while (top > 0 && !hiddenKeys.has(nodeKey(chain[top]))) top--
+    if (top > 0) {
+      showUnderHiddenGroups(chain, top)
+      return
+    }
     const key = nodeKey(node)
     // Compute the next hidden set purely (no setState updater side effects).
     const next = new Set(hiddenKeys)
@@ -9968,6 +10023,22 @@ export default function App() {
     pruneSelection()
   }, [hiddenTagPaths, hiddenKeys, pushUnionHidden, pruneSelection])
   toggleTagPathRef.current = handleToggleTagPath
+
+  // Hiding a selected thing deselects it, whatever hid it. A hidden row
+  // clicked on purpose stays selected.
+  const shownHiddenRef = useRef({ keys: hiddenKeys, tags: hiddenTagPaths })
+  useEffect(() => {
+    const before = shownHiddenRef.current
+    shownHiddenRef.current = { keys: hiddenKeys, tags: hiddenTagPaths }
+    const scene = sceneRef.current
+    if (scene === null) return
+    setSelection((sel) => {
+      const kept = sel.filter((n) => !isNodeItem(n) ||
+        !isNodeHidden(scene, n, hiddenKeys, hiddenTagPaths) ||
+        isNodeHidden(scene, n, before.keys, before.tags))
+      return kept.length === sel.length ? sel : kept
+    })
+  }, [hiddenKeys, hiddenTagPaths])
 
   // Re-seed hiddenTagPaths from the document's registry and re-push the
   // union — the shared tail of every operation that can change the registry
@@ -10334,9 +10405,10 @@ export default function App() {
     if (!(menuGates?.canGroup ?? false)) return
     // Locked items are left behind; whatever is left is grouped.
     const scene = sceneRef.current
-    let go: NodeRef[] = selectedIds
+    const nodes = selectedIds.filter((n) => !isSketchScopedKind(n.kind))
+    let go: NodeRef[] = nodes
     if (scene !== null) {
-      const outcome = gateSelection(scene, selectedIds, { descendants: true })
+      const outcome = gateSelection(scene, nodes, { descendants: true })
       if (outcome.kind === 'refused') {
         toastLocked(handleToast, outcome.node, outcome.block)
         return
@@ -10351,6 +10423,7 @@ export default function App() {
     if (newGroupId != null) {
       setSelection((cur) => withNodes(cur, [{ kind: 'group', id: newGroupId }]))
       setDocRev((r) => r + 1)
+      if (nodes.length < selectedIds.length) handleToast(t`The drawn lines and shapes were left out of the group.`)
     }
   }
 
@@ -10499,16 +10572,20 @@ export default function App() {
   }
 
   const handleExplodeInstance = () => {
-    if (selectedIds.length >= 1 && selectedIds.every((n) => n.kind === 'instance')) {
-      const scene = sceneRef.current
-      if (scene !== null && refuseIfLocked(scene, selectedIds, handleToast, { descendants: true })) return
+    const scene = sceneRef.current
+    const go = scene === null ? [] : explodableOf(scene, selectedIds)
+    if (go.length >= 1) {
+      if (scene !== null && refuseIfLocked(scene, go, handleToast, { descendants: true })) return
+      const left = selectedIds.filter((n) => !go.includes(n))
       // The explode reports its solids only; the nested components it
       // surfaces are the placements that were not there before.
       const before = new Set(scene?.instance_ids())
-      const objectIds = viewportApi.current?.runExplodeInstance(selectedIds.map((n) => n.id))
+      const objectIds = viewportApi.current?.runExplodeInstance(go.map((n) => n.id))
       if (objectIds != null) {
         const surfaced = [...(scene?.instance_ids() ?? [])].filter((id) => !before.has(id))
+        if (left.length > 0) handleToast(t`Only the components were exploded. The rest of the selection was left as it was.`)
         setSelection((cur) => withNodes(cur, [
+          ...(left.filter(isNodeItem) as NodeRef[]),
           ...objectIds.map((id) => ({ kind: 'object' as const, id })),
           ...surfaced.map((id) => ({ kind: 'instance' as const, id })),
         ]))
@@ -10571,22 +10648,12 @@ export default function App() {
 
   /** Edit ▸ Lock: lock the selection. Only what is not already locked is
    *  sent, so a selection that is entirely locked records no step. */
-  const selectionHasUnlocked = (() => {
-    const scene = sceneRef.current
-    if (scene === null) return false
-    try {
-      return unlockedAmong(scene, selectedIds).length > 0
-    } catch {
-      return false
-    }
-  })()
-
   const handleLock = () => {
     const scene = sceneRef.current
     if (scene === null) return
     // Locking restructures nothing, but the kernel refuses it while a
-    // component is open for editing: say so (the menu item is dimmed, but the
-    // palette and shortcuts reach here).
+    // component is open for editing: say so (the menu and palette rows are
+    // dimmed, but shortcuts reach here).
     if (componentFrameOpen) {
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- kernel error code identifier
       handleToast(kernelErrorMessage('ExplodeSessionScope', ''), 'ExplodeSessionScope')
@@ -10831,6 +10898,7 @@ export default function App() {
           canDrawText: !componentFrameOpen,
           hasStructuralSelection: menuGates?.hasStructuralSelection ?? false,
           clipboardHasContent: menuGates?.clipboardHasContent ?? false,
+          canPasteLinked: menuGates?.canPasteLinked ?? false,
         }}
         copiesLinked={copiesLinked}
         onZoomExtents={handleZoomExtents}
@@ -11002,6 +11070,11 @@ export default function App() {
             apiRef={viewportApi}
             onMeasurement={handleMeasurement}
             onRescaleArmed={handleRescaleArmed}
+            onRescaleDismissed={() => {
+              pendingRescaleConfirmRef.current = null
+              setPendingRescaleConfirm(null)
+            }}
+            onGuidePlaced={() => setShowGuides(true)}
             onInferenceChange={handleInferenceChange}
             onCameraDragChange={setCameraDragging}
             onHoverSketchRegionChange={setHoveringSketchRegion}
@@ -11535,6 +11608,7 @@ export default function App() {
               onExitContext={() => { if (!pulseIfHeld()) handleExitToModel() }}
               onSetContextDepth={(depth) => { if (!pulseIfHeld()) handleSetPathDepth(depth) }}
               hiddenKeys={hiddenKeys}
+              hiddenTagPaths={hiddenTagPaths}
               onToggleHidden={(node) => { if (!pulseIfHeld()) handleToggleHidden(node) }}
               onSetHiddenMany={(nodes, hidden) => { if (!pulseIfHeld()) handleSetHiddenMany(nodes, hidden) }}
               onReparent={(nodes, group) => { if (!pulseIfHeld()) handleReparent(nodes, group) }}
@@ -12273,6 +12347,11 @@ export default function App() {
         onRun={(id) => menuActionRef.current(id)}
         extraEntries={paletteExtraEntries}
         extraGroupTitle={pluginView?.words.paletteGroup}
+        gateReasons={{
+          canExplode: t`needs a component`,
+          canLock: componentFrameOpen ? t`close the component first` : undefined,
+          canPasteLinked: copiesLinked ? t`Paste already makes linked copies` : t`nothing copied can be linked`,
+        }}
         gates={{
           selection: selection.length > 0,
           canGroup: menuGates?.canGroup ?? false,
@@ -12286,12 +12365,10 @@ export default function App() {
           canLinkSimilar: canLinkSimilarNow,
           canPromote: menuGates?.canPromote ?? false,
           canFlip: menuGates?.canFlip ?? false,
-          // Listed as runnable while a component is open for editing, so
-          // running it says why it cannot (handleLock's toast).
-          canLock: (menuGates?.canLock ?? false) || (componentFrameOpen && selectionHasUnlocked),
+          canLock: menuGates?.canLock ?? false,
           canUnlock: menuGates?.canUnlock ?? false,
           canUnlockAll: menuGates?.canUnlockAll ?? false,
-          canPasteLinked: (menuGates?.clipboardHasContent ?? false) && !copiesLinked,
+          canPasteLinked: (menuGates?.canPasteLinked ?? false) && !copiesLinked,
           canBoolean: menuGates?.canBoolean ?? false,
           canSoften: menuGates?.canSoften ?? false,
           canSaveSelectionToLibrary: menuGates?.canSaveSelectionToLibrary ?? false,

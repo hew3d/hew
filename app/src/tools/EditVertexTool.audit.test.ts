@@ -70,15 +70,17 @@ describe('EditVertexTool audit', () => {
     expect(toolHasArmedGesture(t.tool)).toBe(true)
   })
 
-  // F21: held, needs a new message or in-place editing through the instance.
-  it.fails('a click on drawing seen through a component instance picks it up or says why not', () => {
+  // F21
+  it('a click on drawing seen through a component instance picks it up', () => {
+    const face = ctxOfPlane([0, 0, 1], [0, 0, 1], 42n) as string
     const t = setup({
       pick_sketch_vertex: vi.fn(() => undefined),
       pick_face: vi.fn(() => ({ object: () => 3n, face: () => 4n, depth: () => 5, instance: () => 42n, free: () => {} })),
+      instance_pose: vi.fn(() => new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])),
+      ...planeUnitsMock({ [face]: { units: [{ key: 1, edges: [{ key: 2, a: [1, 1, 1], b: [0, 1, 1] }] }] } }),
     })
-    const idle = t.tool.statusHint()
-    t.tool.onPointerDown(snap(1, 1), RAY)
-    expect(t.preview.children.length > 0 || t.onToast.mock.calls.length > 0 || t.tool.statusHint() !== idle).toBe(true)
+    t.tool.onPointerDown(snap(1, 1), { origin: [1, 1, 5], direction: [0, 0, -1] })
+    expect(t.preview.children.length).toBeGreaterThan(0)
   })
 
   // A drawing frozen by a lock is listed as context drawing, like one outside

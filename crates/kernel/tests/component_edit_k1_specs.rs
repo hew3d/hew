@@ -16,8 +16,8 @@
 //! - extruding such a sketch ([`extrude_region_in_instance`]) births the solid
 //!   as a definition member — visible, and edited, through **every** instance
 //!   of that definition, not just the one it was drawn through — and maps its
-//!   WORLD-space `distance` through the pose's uniform scale, refusing typed
-//!   under a non-uniformly-scaled instance where a single scalar is ambiguous;
+//!   WORLD-space `distance` through the pose along the drawing's own normal,
+//!   so it is that far in the world under any scale;
 //! - `delete_def_member` refuses to delete a definition's last live member;
 //! - the pre-existing WORLD-only surfaces (`extrude_region`, `follow_me*`)
 //!   refuse a def-owned sketch exactly like `apply_object_op` refuses a
@@ -325,21 +325,17 @@ fn extrude_region_in_instance_round_trips_through_a_mirrored_pose() {
     );
 }
 
-/// A non-uniformly-scaled instance cannot map a typed WORLD-space distance
-/// unambiguously (which axis's scale would it be?), so
-/// `extrude_region_in_instance` refuses typed — the document untouched —
-/// even though the SKETCH PLANE itself maps through the plane map just fine
-/// under non-uniform scale (no ambiguity for a plane/point mapping, only for
-/// a bare scalar length).
+/// A non-uniformly-scaled instance still has one local length for a WORLD
+/// distance along a flat drawing's normal: the far side stands that far from
+/// the drawing in the world.
 #[test]
-fn extrude_region_in_instance_refuses_a_typed_distance_under_non_uniform_scale() {
+fn extrude_region_in_instance_maps_a_typed_distance_under_non_uniform_scale() {
     let mut doc = Document::new();
     let (comp, inst) = component_with_instance(&mut doc);
 
     let pose = Transform::scale(Vec3::new(2.0, 3.0, 0.5));
     doc.transform_instance(inst, &pose).unwrap();
 
-    // The plane itself maps fine under non-uniform scale.
     let (sid, _) = doc
         .begin_sketch_on_plane_in_instance(inst, ground())
         .expect("begin sketch in instance under non-uniform scale");
@@ -354,14 +350,15 @@ fn extrude_region_in_instance_refuses_a_typed_distance_under_non_uniform_scale()
         ],
     );
 
-    let members_before = doc.def_members(comp).unwrap();
-    let result = doc.extrude_region_in_instance(inst, sid, region, 5.0);
-    assert_eq!(result, Err(DocumentError::AmbiguousInstanceScale));
-    assert_eq!(
-        doc.def_members(comp).unwrap(),
-        members_before,
-        "a refused extrude touches nothing"
-    );
+    let (made, _) = doc
+        .extrude_region_in_instance(inst, sid, region, 5.0)
+        .expect("a flat drawing maps under any pose");
+    assert!(doc.def_members(comp).unwrap().contains(&made));
+    let top = vertex_positions(doc.object(made).unwrap())
+        .into_iter()
+        .map(|p| pose.apply_point(p).z)
+        .fold(f64::MIN, f64::max);
+    assert!((top - 5.0).abs() < 1e-9, "got world z={top}");
 }
 
 // ------------------------------------------- instance-propagation spec

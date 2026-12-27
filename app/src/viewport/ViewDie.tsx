@@ -19,6 +19,7 @@ import { msg } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { useLingui } from '@lingui/react/macro'
 import type { DrawPlaneState, PlanePip } from '../tools/drawPlane'
+import { kernelErrorMessage } from '../kernelErrors'
 import {
   DIE_SIZE_PX,
   FACET_MIN_FACING_COS,
@@ -51,6 +52,8 @@ export interface ViewDieApi {
   goHomeView?: () => void
   orbitDrag?: (dxPx: number, dyPx: number) => void
   endOrbitDrag?: () => void
+  /** True while a drag on the die cannot orbit (a walkthrough tool). */
+  orbitBlocked?: () => boolean
   subscribeCameraOrientation?: (cb: (q: [number, number, number, number]) => void) => () => void
   getDrawPlaneState?: () => DrawPlaneState | null
   pipClick?: (pip: PipId) => void
@@ -153,6 +156,7 @@ export function ViewDie({ apiRef }: ViewDieProps) {
   const [plane, setPlane] = useState<DrawPlaneState | null>(null)
   const [hover, setHover] = useState<Hover | null>(null)
   const [inside, setInside] = useState(false)
+  const [orbitOff, setOrbitOff] = useState(false)
   const svgRef = useRef<SVGSVGElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
 
@@ -216,6 +220,7 @@ export function ViewDie({ apiRef }: ViewDieProps) {
       const offPlane = api.subscribeDrawPlaneState?.(() => {
         const next = apiRef.current?.getDrawPlaneState?.() ?? null
         setPlane(next === null ? null : { ...next })
+        setOrbitOff(apiRef.current?.orbitBlocked?.() ?? false)
       })
       if (offPlane !== undefined) offs.push(offPlane)
       syncPlane()
@@ -382,7 +387,10 @@ export function ViewDie({ apiRef }: ViewDieProps) {
     if (hit.kind === 'step') return i18n._(FACE_NAME[hit.target])
     return i18n._(FACE_NAME[hit.face])
   }
-  const tip = tipText(hover)
+  const tip =
+    orbitOff && hover?.kind === 'die'
+      ? `${tipText(hover)}\n${kernelErrorMessage('OrbitDuringWalkthrough', '')}`
+      : tipText(hover)
   // The home pill sits beside the house button at the die's upper-left.
   const homeGlyph = hover?.kind === 'home' ? 'var(--text-primary)' : 'var(--text-secondary)'
 
@@ -416,6 +424,7 @@ export function ViewDie({ apiRef }: ViewDieProps) {
       data-view={viewName}
       data-on-view={solid ? 'true' : 'false'}
       data-draw-active={drawActive ? 'true' : 'false'}
+      data-orbit={orbitOff ? 'off' : 'on'}
       onPointerEnter={() => { setInside(true); syncPlane() }}
       onPointerLeave={() => { setInside(false); if (press.current === null) setHover(null) }}
       onContextMenu={(e) => e.preventDefault()}
@@ -491,7 +500,8 @@ export function ViewDie({ apiRef }: ViewDieProps) {
           pointerEvents: 'none',
           display: 'block',
           overflow: 'visible',
-          opacity: rootOpacity,
+          // Dimmed while a drag cannot orbit; a click still turns the view.
+          opacity: orbitOff ? 0.4 : rootOpacity,
           transition: 'opacity 120ms ease',
           cursor: hover?.kind === 'die' ? 'pointer' : 'default',
         }}

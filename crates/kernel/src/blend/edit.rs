@@ -1918,6 +1918,23 @@ impl Object {
         self.lift_blends_for_push_with(face, distance, &BTreeSet::new())
     }
 
+    /// [`Object::push_pull_overshoots`] on the solid a push of `face` by
+    /// `distance` is judged on: without the blends beside the face or in
+    /// reach of the push, where any come off, else this one. What
+    /// [`Document::push_pull_check`](crate::Document::push_pull_check) reads
+    /// to tell a push in place from a push through.
+    pub fn push_pull_judged_overshoots(&self, face: FaceId, distance: f64) -> bool {
+        let beside = self.face_borders_blend(face)
+            || (!self.is_flat_sub_face(face) && self.push_meets_blend(face, distance));
+        match beside
+            .then(|| self.sharp_for_push(face, distance))
+            .flatten()
+        {
+            Some((sharp, target)) => sharp.push_pull_overshoots(target, distance),
+            None => self.push_pull_overshoots(face, distance),
+        }
+    }
+
     /// The solid without the blends that a push of `face` by `distance`
     /// is judged on, and the face there: what [`Object::push_pull_with_blends`]
     /// and [`Object::push_through_with_blends`] push first. `None` when no
@@ -2102,8 +2119,11 @@ impl Object {
     /// blend touches the face, or the room the push sweeps reaches one.
     /// A blend the push reaches that cannot be taken off counts as met (the
     /// push must not go on as if it were not there), except one already
-    /// broken, which is ordinary geometry.
-    pub(crate) fn push_meets_blend(&self, face: FaceId, distance: f64) -> bool {
+    /// broken, which is ordinary geometry. `distance` is in this object's own
+    /// units, and nothing is changed. The wasm boundary asks it to keep
+    /// refusing a push beside or into a round through an unevenly scaled
+    /// instance.
+    pub fn push_meets_blend(&self, face: FaceId, distance: f64) -> bool {
         self.faces().get(face).is_some()
             && (self.face_borders_blend(face)
                 || match self.lift_blends_for_push(face, distance) {

@@ -31,19 +31,19 @@ const size = (scene: Scene, id: bigint): number[] => {
 
 describe('Paste at the cursor with the drawing axes turned', () => {
   // H8
-  // H8: does not pass the placement's orientation, as App does for a paste.
-  it.fails('keeps the orientation of what was copied', () => {
+  it('keeps the orientation of what was copied', () => {
     const scene = new Scene()
     const obj = box(scene)
     const c = Math.cos(Math.PI / 6)
     const s = Math.sin(Math.PI / 6)
     scene.set_axes(0, 0, 0, c, s, 0, -s, c, 0)
     const bytes = scene.extract_clipboard(new Uint8Array([0]), new BigUint64Array([obj]), '[]', 'w')
+    const orientation = Array.from(scene.extract_clipboard_placement(new Uint8Array([0]), new BigUint64Array([obj]), '[]')!)
     let placed: LibraryInsertResult | null = null
     const tool = new LibraryPlaceTool(
       scene as unknown as WasmScene,
       new THREE.Group(),
-      { bytes, sourceId: null, contentHash: null, origin: 'w:independent', displayName: 'Pasted objects', ghost: new THREE.Group(), bboxMin: [0, 0, 0], bboxMax: [2, 1, 1] },
+      { bytes, sourceId: null, contentHash: null, origin: 'w:independent', orientation, displayName: 'Pasted objects', ghost: new THREE.Group(), bboxMin: [0, 0, 0], bboxMax: [2, 1, 1] },
       (r) => { placed = r },
       vi.fn(),
       vi.fn(),

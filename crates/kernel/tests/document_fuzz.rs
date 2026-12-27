@@ -349,12 +349,11 @@ enum DocOp {
     /// Draw a fixed 1×1 rectangle through the `inst_sel`-th instance
     /// (component-edit-parity.md phase K1: `begin_sketch_on_plane_in_instance`
     /// maps the ground plane through the pose⁻¹) and extrude it by `distance`
-    /// (`extrude_region_in_instance`, mapped through the pose's uniform
-    /// scale) — a shared-geometry BIRTH, unlike `DefOp`'s edit of an
-    /// existing member. A degenerate rectangle is filtered by the strategy
-    /// below; a non-uniformly-scaled instance's typed `AmbiguousInstanceScale`
-    /// refusal is an accepted no-op, not a fuzz failure (same treatment as
-    /// every other typed refusal in this harness).
+    /// (`extrude_region_in_instance`, mapped through the pose along the
+    /// drawing's normal) — a shared-geometry BIRTH, unlike `DefOp`'s edit of
+    /// an existing member. A degenerate rectangle is filtered by the strategy
+    /// below; a typed refusal is an accepted no-op, not a fuzz failure (same
+    /// treatment as every other typed refusal in this harness).
     DrawAndExtrudeInInstance {
         inst_sel: usize,
         distance: f64,
@@ -7473,17 +7472,28 @@ fn apply_follow_op(doc: &mut Document, op: &DocOp) -> Result<(), TestCaseError> 
                 fuzz_stat(&base, "skipped no face with a loop");
                 return Ok(());
             };
-            let non_similarity = frame
-                .inst
-                .is_some_and(|(_, p)| p.similarity_scale().is_none());
-            let scale = frame
-                .inst
-                .and_then(|(_, p)| p.similarity_scale())
-                .unwrap_or(1.0);
+            // A curved or blend face has no one length under an uneven
+            // pose; any other face, a flat one drawn on a curved wall
+            // included, maps along its own normal.
+            let (ambiguous, local) = match frame.inst {
+                None => (false, *distance),
+                Some((_, p)) => {
+                    let obj = doc.object(oid).expect("live");
+                    let f = &obj.faces()[face];
+                    let curved = obj.blend_of_face(face).is_some()
+                        || (f.surface.is_some() && !obj.is_flat_sub_face(face));
+                    let mapped =
+                        Document::map_world_distance_along_normal(&p, f.plane.normal(), *distance);
+                    (
+                        curved && p.similarity_scale().is_none(),
+                        mapped.unwrap_or(*distance),
+                    )
+                }
+            };
             let allow = Allow {
                 extrude: true,
-                tiny_distance: distance.abs() / scale < 1e-6,
-                scale: non_similarity,
+                tiny_distance: local.abs() < 1e-6,
+                scale: ambiguous,
                 face: true,
                 ..Allow::default()
             };

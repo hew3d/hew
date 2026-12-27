@@ -17,6 +17,7 @@
 
 import { Trans, useLingui } from '@lingui/react/macro'
 import { useBusyReason } from './busyReason'
+import { hidingTag } from '../io/hiddenNodes'
 import { createContext, useContext, useMemo, useState, useEffect, useRef, useCallback, memo } from 'react'
 import type { Scene as WasmScene } from '../wasm/loader'
 import {
@@ -127,6 +128,8 @@ interface Props {
   onSetContextDepth: (depth: number) => void
   /** Set of nodeKey strings for nodes that are currently hidden. */
   hiddenKeys: Set<string>
+  /** Tag paths (`tagPathKey`) currently hidden. */
+  hiddenTagPaths?: ReadonlySet<string>
   /** Toggle hide/show for a single node (and its descendants if it's a group). */
   onToggleHidden: (node: NodeRef) => void
   /** Batch hide/show — the per-container "hide/show all children" control
@@ -188,6 +191,10 @@ interface LockRowContext {
   onUnlock: ((node: NodeRef) => void) | undefined
 }
 const LockRowCtx = createContext<LockRowContext>({ onUnlock: undefined })
+
+/** The hidden tags, for the rows' eyes. */
+const NO_HIDDEN_TAGS: ReadonlySet<string> = new Set()
+const HiddenTagsCtx = createContext<ReadonlySet<string>>(NO_HIDDEN_TAGS)
 
 /** How a row shows the lock: its own padlock (click unlocks), or a dimmed
  *  one when it is inside something locked (the way a row hidden by its
@@ -282,6 +289,7 @@ export function DocumentTree({
   onExitContext,
   onSetContextDepth,
   hiddenKeys,
+  hiddenTagPaths = NO_HIDDEN_TAGS,
   onToggleHidden,
   onSetHiddenMany,
   onReparent,
@@ -823,6 +831,7 @@ export function DocumentTree({
   return (
     <LinkedRowCtx.Provider value={linkedCtx}>
     <LockRowCtx.Provider value={lockCtx}>
+    <HiddenTagsCtx.Provider value={hiddenTagPaths}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
       {dragGhost !== null && (
         <div
@@ -1128,6 +1137,7 @@ export function DocumentTree({
         )}
       </div>
     </div>
+    </HiddenTagsCtx.Provider>
     </LockRowCtx.Provider>
     </LinkedRowCtx.Provider>
   )
@@ -1344,7 +1354,14 @@ const NodeRow = memo(function NodeRowInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [node.kind, node.id, scene, docRev, hiddenKeys, ownHidden],
   )
-  const hidden = ownHidden || hiddenByParent
+  const hiddenTagPaths = useContext(HiddenTagsCtx)
+  // The hidden tag that hides this row, which the eye cannot undo.
+  const tagName = useMemo(
+    () => hidingTag(scene, node, hiddenTagPaths)?.join(' / ') ?? null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [node.kind, node.id, scene, docRev, hiddenTagPaths],
+  )
+  const hidden = ownHidden || hiddenByParent || tagName !== null
   // The padlock: own when this node is locked, dimmed when it sits inside
   // something locked (a locked group above it, or a member of a locked shape).
   const lockCtx = useContext(LockRowCtx)
@@ -1406,6 +1423,7 @@ const NodeRow = memo(function NodeRowInner({
           dimmed={dimmed}
           hidden={hidden}
           hiddenByParent={hiddenByParent}
+          hiddenByTag={tagName}
           indent={depth}
           rowRef={rowRef}
           onClick={(additive) => onSelect(node, additive)}
@@ -1474,6 +1492,7 @@ const NodeRow = memo(function NodeRowInner({
         dimmed={dimmed}
         hidden={hidden}
         hiddenByParent={hiddenByParent}
+        hiddenByTag={tagName}
         indent={depth}
         rowRef={rowRef}
         onClick={(additive) => onSelect(node, additive)}
@@ -1554,6 +1573,7 @@ const NodeRow = memo(function NodeRowInner({
         dimmed={dimmed}
         hidden={hidden}
         hiddenByParent={hiddenByParent}
+        hiddenByTag={tagName}
         indent={depth}
         isGroup
         expanded={expanded}
@@ -1830,6 +1850,7 @@ function Row({
   dimmed,
   hidden,
   hiddenByParent,
+  hiddenByTag,
   indent,
   isGroup,
   expanded,
@@ -1859,6 +1880,8 @@ function Row({
   /** Hidden only because an ancestor group is hidden, not this row's own
    *  key — renders the eye more faintly than a directly-hidden row. */
   hiddenByParent?: boolean
+  /** The hidden tag that hides this row, or null. */
+  hiddenByTag?: string | null
   indent: number
   isGroup?: boolean
   expanded?: boolean
@@ -1895,6 +1918,7 @@ function Row({
   lock?: RowLock | null
   onUnlock?: (node: NodeRef) => void
 }) {
+  const byTag = typeof hiddenByTag === 'string'
   const { t } = useLingui()
   const busyReason = useBusyReason()
   const copyCount = copies?.count ?? 0
@@ -2146,18 +2170,18 @@ function Row({
             onToggleHidden()
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          disabled={busyReason !== undefined}
-          title={busyReason ?? (hidden === true ? 'Show' : 'Hide')}
+          disabled={busyReason !== undefined || byTag}
+          title={busyReason ?? (byTag ? t`Hidden by the tag ${hiddenByTag}. Show it in the Tags panel.` : hidden === true ? 'Show' : 'Hide')}
           style={{
             background: 'none',
             border: 'none',
             color: hidden === true ? 'var(--text-section)' : 'var(--text-muted)',
-            cursor: 'pointer',
+            cursor: byTag ? 'default' : 'pointer',
             padding: '0 2px',
             fontSize: '11px',
             lineHeight: 1,
             flexShrink: 0,
-            opacity: hiddenByParent === true ? 0.55 : 1,
+            opacity: hiddenByParent === true || byTag ? 0.55 : 1,
           }}
         >
           {hidden === true ? '○' : '●'}

@@ -452,7 +452,7 @@ describe('ProtractorTool — a clicked angle is exactly the displayed angle', ()
 // A typed value is committed as typed or not at all: no key is dropped on the
 // way to the parser, and an entry that cannot be read says so.
 describe('ProtractorTool — an angle that cannot be read is refused, never rewritten', () => {
-  it.each(['22,5', '3:12', '1.2.3', '3d'])('%s places no guide and says why', (text) => {
+  it.each(['22,5,1', '3:12', '1.2.3', '3d'])('%s places no guide and says why', (text) => {
     const { tool, wasmScene, onToast } = makeTool()
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
     tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), RAY)

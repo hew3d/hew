@@ -24,11 +24,12 @@ const BARE_NUMBER_RE = /^-?(?:\d+\.?\d*|\.\d+)$/
 // unit (3.5 m in meters mode, 3.5" in the imperial modes).
 const BARE_FRACTION_RE = /^(-)?(?:(\d+)(?:\s+|-))?(\d+)\/(\d+)$/
 
-/** `text` with the decimal separator of `locale` written as `.`, the only
- * one the grammar below reads. */
+/** `text` with its decimal marks written as `.`, the only one the grammar
+ * below reads: the separator of `locale`, and a comma in every language (no
+ * single length is a list, so a comma can mean nothing else). */
 function pointDecimals(text: string, locale: string): string {
   const separator = formatNumberIn(locale, 1.5, { fractionDigits: 1 }).charAt(1)
-  return separator === '.' ? text : text.split(separator).join('.')
+  return text.split(separator).join('.').split(',').join('.')
 }
 
 /** Parse a bare number in display units: a plain decimal ("60", "-3.5",
@@ -155,9 +156,15 @@ export function stripApproxPrefix(input: string): string {
  * ("-5'6\"" is -66", "-1/2\"" is -0.5"); interior signs are rejected.
  *
  * `locale` is a BCP 47 tag and decides only which decimal separator is read
- * beside `.`, so the text a readout wrote in that locale reads back.
+ * beside `.` and `,`, so the text a readout wrote in that locale reads back.
  */
 export function parseLengthWith(text: string, format: LengthFormat, locale: string): number | null {
+  const meters = readLength(text, format, locale)
+  // A number too large to hold (or to scale to meters) is not a length.
+  return meters === null || isFinite(meters) ? meters : null
+}
+
+function readLength(text: string, format: LengthFormat, locale: string): number | null {
   const trimmed = stripApproxPrefix(pointDecimals(text, locale))
   if (trimmed === '') return null
 

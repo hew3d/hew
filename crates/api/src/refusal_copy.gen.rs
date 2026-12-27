@@ -111,9 +111,15 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "RegionSliver" => {
             "That shape is too thin to push or pull — the face can't hold a sliver that small."
         }
+        "OrbitDuringWalkthrough" => {
+            "Dragging can’t orbit while you walk or look around. Click a face to turn, or press Esc."
+        }
         "LockEndOn" => {
             "The pointer can’t set a length along this lock from here. Type one, point at something to match it, or use Orbit to change the view."
         }
+        "PaintNeedsSolid" => "Only solids can be painted, not drawings. Use Push/Pull to make one.",
+        "RotateStartOnAxis" => "Pick a point off the rotation axis.",
+        "SameBasePoint" => "Click a second point, different from the first.",
         "SketchGestureNotOpen" => "The drawing tools got out of step. Press Escape and try again.",
         "DegenerateGuide" => {
             "The guide needs a definite direction. Drag a little further before dropping it."

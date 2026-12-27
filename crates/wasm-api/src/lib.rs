@@ -2908,6 +2908,57 @@ impl RegionOffsetJs {
     }
 }
 
+/// The definition-local length of a WORLD push of `faces` of `object`, a
+/// member of the definition `instance` places.
+///
+/// Under a uniform scale that is the world length over the scale. Under an
+/// uneven one a flat face still has one answer, along its own normal:
+/// [`kernel::Document::map_world_distance_along_normal`].
+///
+/// # Errors
+/// As [`kernel::Document::map_instance_world_distance`]; its
+/// `AmbiguousInstanceScale` stands where there is no one answer: a curved or
+/// blend face, or faces whose lengths differ.
+fn member_push_distance(
+    doc: &Document,
+    instance: kernel::InstanceId,
+    object: ObjectId,
+    faces: &[FaceId],
+    distance: f64,
+) -> Result<(kernel::ComponentId, f64), kernel::DocumentError> {
+    let refused = match doc.map_instance_world_distance(instance, distance) {
+        Err(e @ kernel::DocumentError::AmbiguousInstanceScale) => e,
+        other => return other,
+    };
+    let (Some(component), Some(pose), Some(o)) = (
+        doc.instance_def(instance),
+        doc.instance_pose(instance),
+        doc.object(object),
+    ) else {
+        return Err(refused);
+    };
+    if doc.object_owner_component(object) != Some(component) {
+        return Err(refused);
+    }
+    let mut per_world: Option<f64> = None;
+    for &id in faces {
+        let Some(face) = o.faces().get(id) else {
+            return Err(refused);
+        };
+        let curved =
+            o.blend_of_face(id).is_some() || (face.surface.is_some() && !o.is_flat_sub_face(id));
+        let k = Document::map_world_distance_along_normal(&pose, face.plane.normal(), 1.0)?;
+        if curved || per_world.is_some_and(|first| (first - k).abs() > first * 1e-9) {
+            return Err(refused);
+        }
+        per_world.get_or_insert(k);
+    }
+    match per_world {
+        Some(k) => Ok((component, distance * k)),
+        None => Err(refused),
+    }
+}
+
 /// What [`Scene::push_pull_verdict`] says about a Push/Pull before the click:
 /// whether the push is blocked, and if so its error code and the sentence
 /// the person reads.
@@ -2924,8 +2975,8 @@ impl PushPullVerdictJs {
     pub fn blocked(&self) -> bool {
         self.blocked.is_some()
     }
-    /// The error code of a blocked push (`TouchingHolesThrough` or
-    /// `NonManifoldResult`), else
+    /// The error code of a blocked push (`WouldVanish`,
+    /// `TouchingHolesThrough` or `NonManifoldResult`), else
     /// `undefined`.
     pub fn code(&self) -> Option<String> {
         self.blocked.as_ref().map(|(c, _)| c.clone())
@@ -2937,7 +2988,8 @@ impl PushPullVerdictJs {
     }
     /// The distance (the object's own units, unsigned) from which on every
     /// push or pull of the same sign has this same verdict: how far the
-    /// sweep must go to leave nothing of the object beyond its end. `NaN`
+    /// sweep must go to leave nothing of the object beyond its end, rounds
+    /// the push would take off first left out. `NaN`
     /// for an unknown object or face.
     pub fn same_from(&self) -> f64 {
         self.same_from
@@ -6307,17 +6359,15 @@ impl Scene {
     /// [`Scene::extrude_region`] for a sketch owned by `instance`'s
     /// definition (component-edit-parity.md phase K1): births the solid as a
     /// member of the definition (seen by every instance at once) instead of
-    /// a world Object. `distance` is a WORLD-space length, mapped through
-    /// the instance pose's uniform scale — see
-    /// [`kernel::Document::extrude_region_in_instance`] for the exact rule
-    /// and its typed refusal under non-uniform scale.
+    /// a world Object. `distance` is a WORLD-space length along the drawing's
+    /// world normal, mapped through the instance's pose under any scale — see
+    /// [`kernel::Document::extrude_region_in_instance`] for the exact rule.
     ///
     /// # Errors
     /// - `UnknownInstance` — `instance` is stale/hidden.
     /// - `UnknownSketch` — `sketch` is stale/hidden or not owned by
     ///   `instance`'s own definition.
-    /// - `AmbiguousInstanceScale` — the instance's pose is not a similarity
-    ///   (non-uniform scale); the typed `distance` cannot map unambiguously.
+    /// - `AmbiguousInstanceScale` — the instance's pose has no inverse.
     pub fn extrude_region_in_instance(
         &mut self,
         instance: u64,
@@ -6763,8 +6813,8 @@ impl Scene {
     /// `UnknownInstance` — a stale, hidden or definition-owned placement;
     /// `ExplodeSessionOpen` — its definition is open for editing;
     /// `UnknownObject` — `object` is not a member of the placement's own
-    /// definition; `UnknownFace`; `AmbiguousInstanceScale` — a non-uniformly
-    /// scaled placement; `Extrude` — a degenerate profile or distance. The
+    /// definition; `UnknownFace`; `AmbiguousInstanceScale` — a curved or
+    /// blend face through a non-uniformly scaled placement; `Extrude` — a degenerate profile or distance. The
     /// document is untouched on error.
     pub fn extrude_face_as_new_object_in_instance(
         &mut self,
@@ -7370,6 +7420,23 @@ impl Scene {
         self.reconcile(&change);
         recording::record(recording::RecordedCall::SliceObject { object, plane: *p });
         Ok(vec![a.data().as_ffi(), b.data().as_ffi()])
+    }
+
+    /// Read-only: whether [`Scene::slice_object`] (`instance` absent) or
+    /// [`Scene::slice_def_member`] (`instance` given) would refuse this
+    /// `plane` with `PlaneMissesSolid`. `false` for a cut that would succeed,
+    /// for one refused for another reason first, and for a bad plane. See
+    /// [`kernel::Document::slice_misses`].
+    pub fn slice_misses(&self, instance: Option<u64>, object: u64, plane: &[f64]) -> bool {
+        let Ok(p) = <&[f64; 6]>::try_from(plane) else {
+            return false;
+        };
+        let point = Point3::new(p[0], p[1], p[2]);
+        let normal = kernel::Vec3::new(p[3], p[4], p[5]);
+        Plane::from_point_normal(point, normal).is_ok_and(|plane| {
+            self.doc
+                .slice_misses(instance.map(instance_id), object_id(object), &plane)
+        })
     }
 
     /// Move/rotate/scale an object by baking an affine transform into its
@@ -8802,6 +8869,67 @@ impl Scene {
         Ok(instance.data().as_ffi())
     }
 
+    /// Whether [`Scene::wrap_linked`] would accept this node right now
+    /// ([`kernel::Document::can_wrap_linked`]). Read-only, so a paste can
+    /// ask before it promises a link. `false` for an instance, which needs
+    /// no wrap, and for a stale node.
+    ///
+    /// `kind`: 0 = object, 1 = group, 2 = instance.
+    pub fn can_wrap_linked(&self, kind: u8, id: u64) -> Result<bool, ApiError> {
+        Ok(self.doc.can_wrap_linked(node_id(kind, id)?))
+    }
+
+    /// Gives node `to` what node `from` carries besides its name and shape:
+    /// every tag, with each tag path kept in its own segments (a segment may
+    /// itself hold a "/", which [`Scene::node_tags`] cannot tell apart), and
+    /// every attribute. One undo entry per value, so call it inside a
+    /// history bracket.
+    ///
+    /// `kind`: 0 = object, 1 = group, 2 = instance.
+    pub fn copy_node_data(
+        &mut self,
+        from_kind: u8,
+        from: u64,
+        to_kind: u8,
+        to: u64,
+    ) -> Result<(), ApiError> {
+        self.ensure_not_busy()?;
+        let source = node_id(from_kind, from)?;
+        let target = node_id(to_kind, to)?;
+        let entity = |node: kernel::NodeId| {
+            kernel::AttrTarget::Entity(match node {
+                kernel::NodeId::Object(o) => kernel::EntityRef::Object(o),
+                kernel::NodeId::Group(g) => kernel::EntityRef::Group(g),
+                kernel::NodeId::Instance(i) => kernel::EntityRef::Instance(i),
+            })
+        };
+        let attrs = self
+            .doc
+            .attr_get(&entity(source))
+            .map_err(doc_err)?
+            .cloned();
+        for path in self.doc.node_tags(source).to_vec() {
+            let change = self.doc.add_node_tag(target, path).map_err(doc_err)?;
+            self.reconcile(&change);
+        }
+        for (ns, values) in attrs.into_iter().flatten() {
+            for (key, value) in values {
+                let change = self
+                    .doc
+                    .attr_set(entity(target), &ns, &key, value)
+                    .map_err(doc_err)?;
+                self.reconcile(&change);
+            }
+        }
+        recording::record(recording::RecordedCall::CopyNodeData {
+            from_kind,
+            from,
+            to_kind,
+            to,
+        });
+        Ok(())
+    }
+
     /// "Link identical copies": replaces the loose world Object `joiner`
     /// with a new placement of `set_instance`'s linked set at `affine`
     /// (row-major 3x4, 12 finite floats; a reflection is allowed and makes
@@ -9213,6 +9341,16 @@ impl Scene {
         self.doc
             .explode_session_sketches()
             .map(|v| v.iter().map(|s| s.data().as_ffi()).collect())
+    }
+
+    /// The drawing of the innermost open group or component edit, the list
+    /// [`Scene::rescale_session`] resizes; empty when nothing is open.
+    pub fn session_frame_sketches(&self) -> Vec<u64> {
+        self.doc
+            .session_frame_sketches()
+            .iter()
+            .map(|s| s.data().as_ffi())
+            .collect()
     }
 
     /// Opens a group editing session on `group`
@@ -10352,7 +10490,8 @@ impl Scene {
     /// `instance` — the Push/Pull tool pulling a flat surface inside a
     /// component: `distance` is the WORLD drag distance, mapped through the
     /// instance's pose like [`Scene::push_pull_in_component`]'s, pulled out
-    /// of the surface's front (`0 → distance`).
+    /// of the surface's front (`0 → distance`). Under an uneven scale every
+    /// face of the surface must map the distance to the same length.
     ///
     /// # Errors
     /// `UnknownInstance`, `AmbiguousInstanceScale`, or as
@@ -10364,10 +10503,32 @@ impl Scene {
         distance: f64,
     ) -> Result<Vec<u64>, ApiError> {
         self.ensure_not_busy()?;
-        let (component, local) = self
+        let faces: Vec<FaceId> = self
             .doc
-            .map_instance_world_distance(instance_id(instance), distance)
-            .map_err(doc_err)?;
+            .object(object_id(object))
+            .map(|o| o.faces().keys().collect())
+            .unwrap_or_default();
+        let (component, local) = member_push_distance(
+            &self.doc,
+            instance_id(instance),
+            object_id(object),
+            &faces,
+            distance,
+        )
+        .map_err(|refused| {
+            // A bent sheet has no one length either; that it is not flat
+            // is the thing to say.
+            let not_flat = kernel::repair::RepairError::NotAFlatSheet;
+            let bent = self
+                .doc
+                .object(object_id(object))
+                .is_some_and(|o| o.thicken_sheet(0.0, distance).err().as_ref() == Some(&not_flat));
+            doc_err(if bent {
+                kernel::DocumentError::Repair(not_flat)
+            } else {
+                refused
+            })
+        })?;
         if self.doc.object_owner_component(object_id(object)) != Some(component) {
             return Err(stale("UnknownObject", "definition member"));
         }
@@ -10493,17 +10654,17 @@ impl Scene {
     /// it cannot touch world objects.
     ///
     /// `distance` is a WORLD-space length — the ghost preview sweeps the
-    /// world drag distance — mapped through `instance`'s pose via
-    /// [`kernel::Document::map_instance_world_distance`] exactly like
-    /// [`Scene::extrude_region_in_instance`]'s `distance` (see that doc for
-    /// the exact rule and its typed refusal under non-uniform scale): a
-    /// scaled instance's ghost and its committed geometry must agree, and a
-    /// raw (unmapped) distance previously let them diverge.
+    /// world drag distance — mapped through `instance`'s whole pose, so the
+    /// face ends that far from where it was, under any scale: a uniform one
+    /// divides it, and an uneven one multiplies it by `|M^-T n|` for the
+    /// face's own normal `n`.
     ///
     /// # Errors
     /// - `UnknownInstance` — `instance` is stale/hidden.
-    /// - `AmbiguousInstanceScale` — the instance's pose is not a similarity
-    ///   (non-uniform scale); the typed `distance` cannot map unambiguously.
+    /// - `AmbiguousInstanceScale` — the instance is scaled unevenly, and
+    ///   `face` is curved or part of a blend (so no one local length is
+    ///   `distance` all over it), or it borders a blend or its push reaches
+    ///   one.
     /// - `UnknownComponent` / `UnknownObject` — `object` is not a member of
     ///   `instance`'s definition.
     pub fn push_pull_in_component(
@@ -10515,12 +10676,24 @@ impl Scene {
     ) -> Result<PushPullJs, ApiError> {
         self.ensure_not_busy()?;
         let iid = instance_id(instance);
-        let (component, local_distance) = self
-            .doc
-            .map_instance_world_distance(iid, distance)
-            .map_err(doc_err)?;
         let oid = object_id(object);
         let face_id = FaceId::from(KeyData::from_ffi(face));
+        let (component, local_distance) =
+            member_push_distance(&self.doc, iid, oid, &[face_id], distance).map_err(doc_err)?;
+        // Beside or into a round, an unevenly scaled instance refuses: the
+        // blend would be made again in the definition's units.
+        let uneven = self
+            .doc
+            .instance_pose(iid)
+            .is_some_and(|p| p.similarity_scale().is_none());
+        if uneven
+            && self
+                .doc
+                .object(oid)
+                .is_some_and(|o| o.push_meets_blend(face_id, local_distance))
+        {
+            return Err(doc_err(kernel::DocumentError::AmbiguousInstanceScale));
+        }
         // The blend routing runs first, as on a world object; a fallback
         // (every blend the push meets already broken) continues through
         // the steps below.
@@ -11337,7 +11510,8 @@ impl Scene {
     /// Whether pushing `face` of `object` by `distance` is blocked before the
     /// click: a read-only dry run of [`Scene::push_pull`]
     /// ([`kernel::Document::push_pull_check`]) that changes nothing and
-    /// records nothing. Two cases block: a push all the way through that
+    /// records nothing. Three cases block: a push that would remove the whole
+    /// object (`WouldVanish`), a push all the way through that
     /// would make two holes touch along a line (`TouchingHolesThrough`),
     /// and a push short of the far side that would leave a sliver joined
     /// to the solid only along lines (`NonManifoldResult`). `object` may be a component member, named
@@ -11357,7 +11531,10 @@ impl Scene {
             .doc
             .push_pull_check(object_id(object), face_id, distance)
         {
-            Err(e @ kernel::PushPullError::TouchingHolesThrough) => {
+            Err(
+                e @ (kernel::PushPullError::TouchingHolesThrough
+                | kernel::PushPullError::WouldVanish),
+            ) => {
                 let code = format!("{e:?}");
                 let reason = api::refusal::explanation_for(&api::refusal::snake_case(&code))
                     .map_or_else(|| e.to_string(), str::to_owned);
@@ -11385,12 +11562,14 @@ impl Scene {
             }
             // Short of the far side the check refuses only the sliver a
             // blind sweep would leave beside a hole; its copy is the
-            // `NonManifoldResult/sliver` entry of the UI table.
+            // `NonManifoldResult/sliver` entry of the UI table. Short of or
+            // past it is read on the solid the check judged, without the
+            // blends the push lifts.
             Err(e @ kernel::PushPullError::NonManifoldResult)
                 if self
                     .doc
                     .object(object_id(object))
-                    .is_some_and(|o| !o.push_pull_overshoots(face_id, distance)) =>
+                    .is_some_and(|o| !o.push_pull_judged_overshoots(face_id, distance)) =>
             {
                 let code = format!("{e:?}");
                 let reason = api::refusal::explanation_for(&format!(
@@ -11404,8 +11583,7 @@ impl Scene {
         };
         let same_from = self
             .doc
-            .object(object_id(object))
-            .and_then(|o| o.push_pull_reach(face_id, distance))
+            .push_pull_check_reach(object_id(object), face_id, distance)
             .unwrap_or(f64::NAN);
         Ok(PushPullVerdictJs { blocked, same_from })
     }
@@ -16743,6 +16921,14 @@ impl Scene {
                 SetNodeName { kind, id, name } => {
                     self.set_node_name(kind, id, name)?;
                 }
+                CopyNodeData {
+                    from_kind,
+                    from,
+                    to_kind,
+                    to,
+                } => {
+                    self.copy_node_data(from_kind, from, to_kind, to)?;
+                }
                 AddNodeTag { kind, id, path } => {
                     self.add_node_tag(kind, id, path)?;
                 }
@@ -18005,6 +18191,47 @@ mod load_notes_tests;
 mod tests {
     mod offset_touch_verdict;
     mod push_verdict_cache_oracle;
+    mod push_verdict_vanish_specs;
+
+    #[test]
+    fn copy_node_data_keeps_tag_segments_and_attributes() {
+        let mut doc_scene = Scene::new();
+        let material = kernel::AttrValue::Text("oak".to_string());
+        let mut doc = Document::new();
+        let plane = kernel::Plane::from_point_normal(
+            kernel::Point3::new(0.0, 0.0, 0.0),
+            kernel::Vec3::new(0.0, 0.0, 1.0),
+        )
+        .expect("plane");
+        let mut build = |x: f64| {
+            let s = doc.add_sketch(plane);
+            let c = [(x, 0.0), (x + 1.0, 0.0), (x + 1.0, 1.0), (x, 1.0)]
+                .map(|(x, y)| kernel::Point3::new(x, y, 0.0));
+            for i in 0..4 {
+                let sketch = doc.sketch_mut(s).expect("live");
+                sketch.add_segment(c[i], c[(i + 1) % 4]).expect("segment");
+            }
+            let region = doc.extrudable_regions(s).expect("live")[0];
+            doc.extrude_region(s, region, 1.0).expect("extrude").0
+        };
+        let (from, to) = (build(0.0), build(3.0));
+        let tag = vec!["Doors/Windows".to_string()];
+        doc.add_node_tag(kernel::NodeId::Object(from), tag.clone())
+            .expect("tag");
+        let target = |o| kernel::AttrTarget::Entity(kernel::EntityRef::Object(o));
+        doc.attr_set(target(from), "com.example", "wood", material.clone())
+            .expect("attr");
+        doc_scene.doc = doc;
+
+        use slotmap::Key as _;
+        doc_scene
+            .copy_node_data(0, from.data().as_ffi(), 0, to.data().as_ffi())
+            .expect("copy");
+
+        assert_eq!(doc_scene.doc.node_tags(kernel::NodeId::Object(to)), [tag]);
+        let dict = doc_scene.doc.attr_get(&target(to)).expect("live");
+        assert_eq!(dict.expect("attrs")["com.example"]["wood"], material);
+    }
 
     /// The refusal a Push/Pull returns after a blend fallback: the blend's
     /// cause only when it names the obstacle.
@@ -28411,14 +28638,77 @@ mod tests {
         );
     }
 
-    /// The typed refusal counterpart: a non-uniformly-scaled instance has no
-    /// single local-frame equivalent for a world-space scalar distance —
-    /// same rule `extrude_region_in_instance` and every other `_in_instance`
-    /// typed scalar already enforce
-    /// (`Document::map_world_distance_through_pose`, reused here through
-    /// `Document::map_instance_world_distance`).
+    /// A flat surface pulled inside an unevenly scaled instance thickens by
+    /// the world distance, along the surface's own normal.
     #[test]
-    fn push_pull_in_component_refuses_a_non_uniformly_scaled_pose() {
+    fn thicken_sheet_in_instance_uses_the_surface_normal_under_uneven_scale() {
+        let mut scene = Scene::new();
+        let tri = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+            format!(
+                "facet normal 0 0 1\nouter loop\nvertex {} {} 0\nvertex {} {} 0\n\
+                 vertex {} {} 0\nendloop\nendfacet\n",
+                a[0], a[1], b[0], b[1], c[0], c[1]
+            )
+        };
+        let stl = format!(
+            "solid s\n{}{}endsolid s\n",
+            tri([0.0, 0.0], [1.0, 0.0], [1.0, 1.0]),
+            tri([0.0, 0.0], [1.0, 1.0], [0.0, 1.0]),
+        );
+        scene
+            .import_stl_core(stl.as_bytes(), 1.0, Some("sheet".into()))
+            .unwrap();
+        let sheet = scene.object_ids()[0];
+        assert!(
+            !scene.object_watertight(sheet).unwrap(),
+            "sanity: a surface"
+        );
+        let inst = scene.make_component(&[0], &[sheet]).unwrap();
+        let pose = [2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0];
+        scene.transform_instance(inst, &pose).unwrap();
+        let comp = scene.instance_def(inst).unwrap();
+        let member = scene.component_member_objects(comp)[0];
+
+        scene.thicken_sheet_in_instance(inst, member, 0.8).unwrap();
+
+        assert!(scene.object_watertight(member).unwrap());
+        let b = scene.object_bounds(member, Some(pose.to_vec())).unwrap();
+        assert!((b[5] - b[2] - 0.8).abs() < 1e-9, "{b:?}");
+    }
+
+    /// A bent sheet says it is not flat, whether or not the instance's
+    /// scale is even.
+    #[test]
+    fn thickening_a_bent_sheet_inside_an_instance_says_it_is_not_flat() {
+        for [x, y, z] in [[2.0, 1.0, 4.0], [2.0, 2.0, 2.0]] {
+            let mut scene = Scene::new();
+            let stl = "solid s\n\
+                facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\n\
+                vertex 1 1 0.01\nendloop\nendfacet\n\
+                facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 1 0.01\n\
+                vertex 0 1 0\nendloop\nendfacet\n\
+                endsolid s\n";
+            scene
+                .import_stl_core(stl.as_bytes(), 1.0, Some("sheet".into()))
+                .unwrap();
+            let sheet = scene.object_ids()[0];
+            let inst = scene.make_component(&[0], &[sheet]).unwrap();
+            let pose = [x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0];
+            scene.transform_instance(inst, &pose).unwrap();
+            let comp = scene.instance_def(inst).unwrap();
+            let member = scene.component_member_objects(comp)[0];
+
+            let err = scene
+                .thicken_sheet_in_instance(inst, member, 0.8)
+                .unwrap_err();
+            assert_eq!(code_of(&err.0), "NotAFlatSheet", "{x} {y} {z}: {err}");
+        }
+    }
+
+    /// Under a non-uniformly-scaled instance a flat face still has one
+    /// local length for a world one: the face's own normal fixes it.
+    #[test]
+    fn push_pull_in_component_maps_a_flat_face_through_a_non_uniform_pose() {
         let mut scene = Scene::new();
         let (s, r) = ground_unit_square(&mut scene);
         let o = scene.extrude_region(s, r, 1.0).unwrap();
@@ -28438,17 +28728,18 @@ mod tests {
         let member = scene.component_member_objects(comp)[0];
         let top = wasm_face_matching(&scene, member, kernel::Vec3::new(0.0, 0.0, 1.0));
 
-        // `PushPullJs` (the `Ok` payload) has no `Debug` impl, so
-        // `expect_err`/`unwrap_err` (which require `T: Debug` to format a
-        // panic message on the non-error branch) don't fit — match instead.
-        let err = match scene.push_pull_in_component(inst, member, top, 4.0) {
-            Err(e) => e,
-            Ok(_) => panic!("a non-uniform scale must refuse rather than guess an axis"),
-        };
-        assert!(
-            format!("{err:?}").contains("AmbiguousInstanceScale"),
-            "got {err:?}"
-        );
+        scene
+            .push_pull_in_component(inst, member, top, 4.0)
+            .expect("a flat face maps under any pose");
+
+        // Z is unscaled: local top at 1.0 + 4.0.
+        let object = scene.doc.object(object_id(member)).unwrap();
+        let max_z = object
+            .vertices()
+            .values()
+            .map(|v| v.position.z)
+            .fold(f64::MIN, f64::max);
+        assert!((max_z - 5.0).abs() < 1e-9, "got local z={max_z}");
     }
 
     // ---------------------------------------------------------------
@@ -28843,6 +29134,31 @@ mod tests {
             assert_eq!(code_of(&err), "AmbiguousInstanceScale", "{what}: {err}");
             assert_eq!(scene.state_hash(), before, "{what}: nothing changed");
         }
+    }
+
+    /// A face that touches no round still refuses under an uneven scale when
+    /// its push, as deep as it goes in the definition, reaches one; a push
+    /// that stops short of the round moves the face.
+    #[test]
+    fn push_pull_in_component_refuses_a_push_that_reaches_a_round_under_uneven_scale() {
+        // The round starts 0.9 up a member 1 high: 1.8 in the world.
+        let up = kernel::Vec3::new(0.0, 0.0, -1.0);
+        let (mut scene, inst, member) = rounded_part(Some(pose_scaled(1.0, 1.0, 2.0)));
+        let bottom = wasm_face_matching(&scene, member, up);
+        let obj = scene.doc.object(object_id(member)).unwrap();
+        assert!(!obj.face_borders_blend(FaceId::from(KeyData::from_ffi(bottom))));
+        let before = scene.state_hash();
+        let err = pp_in(&mut scene, inst, member, bottom, -1.9).unwrap_err();
+        assert_eq!(code_of(&err), "AmbiguousInstanceScale", "{err}");
+        assert_eq!(scene.state_hash(), before, "nothing changed");
+
+        let size = the_blend(&scene, member).expect("a round").0;
+        pp_in(&mut scene, inst, member, bottom, -0.95).unwrap();
+        assert_size(the_blend(&scene, member), size);
+        assert!(scene.object_watertight(member).unwrap());
+        let pose = pose_scaled(1.0, 1.0, 2.0).to_affine().to_vec();
+        let b = scene.object_bounds(member, Some(pose)).unwrap();
+        assert!((b[2] - 0.95).abs() < 1e-9, "{b:?}");
     }
 
     /// The same pulls on a world object are the control the component

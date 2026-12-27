@@ -145,6 +145,12 @@ function normalizeOrZ(v: V3): V3 {
   return len < 1e-9 ? [0, 0, 1] : [v[0] / len, v[1] / len, v[2] / len]
 }
 
+/** Whether `ray` looks along the unit `normal`, within about 0.08 degrees. */
+function isEndOn(ray: Ray, normal: V3): boolean {
+  const d = normalizeOrZ(ray.direction)
+  return Math.abs(d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2]) > 1 - 1e-6
+}
+
 type Stage =
   | { kind: 'idle' }
   | {
@@ -166,6 +172,8 @@ export class SectionPlaneTool implements Tool {
   /** Live status-bar guidance (see Tool.statusHint). */
   statusHint(): string {
     if (this.stage.kind === 'offsetting') {
+      // Seen straight along its normal the plane cannot follow the pointer.
+      if (this.sweepEndOn) return t`Type a distance to slide the cut, then press Enter. From this view the pointer can't move it. Esc reverts.`
       return t`Move to sweep the cut, click to set it — or type an exact distance. Esc reverts.`
     }
     return this.getCurrentPlane() !== null
@@ -178,6 +186,8 @@ export class SectionPlaneTool implements Tool {
   lastSnap: Snap | null = null
 
   private stage: Stage = { kind: 'idle' }
+  /** Whether the last ray of a live sweep ran along the plane's normal. */
+  private sweepEndOn = false
   private preview: THREE.Group
   private previewPlane: THREE.Group | null = null
   private wasmScene: WasmScene
@@ -282,7 +292,7 @@ export class SectionPlaneTool implements Tool {
   private _ownsRetypeKey(key: string): boolean {
     if (this._recallBase === null) return false
     if (this.typed !== '') return key === 'Enter' || key === 'Backspace' || isLengthInputKey(key)
-    return /^[0-9.-]$/.test(key)
+    return /^[0-9.,-]$/.test(key)
   }
 
   /** Escape belongs to the tool while a drag is live or a retype buffer is open. */
@@ -336,6 +346,7 @@ export class SectionPlaneTool implements Tool {
     this._settleSweep()
     if (this.stage.kind === 'offsetting') {
       const { basePlane, baseDistance } = this.stage
+      this.sweepEndOn = isEndOn(ray, basePlane.normal)
       const cursorDistance = projectRayOntoAxis(ray.origin, ray.direction, basePlane.origin, basePlane.normal)
       const delta = cursorDistance - baseDistance
       this.stage = { ...this.stage, delta }
@@ -383,6 +394,7 @@ export class SectionPlaneTool implements Tool {
     const hit = this._hitWidget(ray)
     if (hit !== null) {
       this.typed = ''
+      this.sweepEndOn = isEndOn(ray, hit.plane.normal)
       this.stage = { kind: 'offsetting', basePlane: hit.plane, baseDistance: hit.distanceAlongNormal, delta: 0 }
       this._clearPreview()
       return

@@ -47,7 +47,7 @@ export interface ParsedFovEntry {
 
 // A leading run of digits with an optional single decimal point — the
 // numeric part shared by every accepted spelling below.
-const NUMBER = '[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+'
+const NUMBER = '[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+'
 
 // "45", "45.5", "45deg", "45 deg", "45°", "45 °" — degrees. The unit suffix
 // is optional (a bare number IS degrees, matching the existing typed-entry
@@ -82,13 +82,13 @@ export function parseFovEntry(buffer: string): ParsedFovEntry | null {
 
   const mm = MM_RE.exec(lower)
   if (mm !== null) {
-    const value = Number(mm[1])
+    const value = Number(mm[1].replace(',', '.'))
     return Number.isFinite(value) && value > 0 ? { fovDeg: focalMmToFovDeg(value) } : null
   }
 
   const deg = DEGREES_RE.exec(lower)
   if (deg !== null) {
-    const value = Number(deg[1])
+    const value = Number(deg[1].replace(',', '.'))
     return Number.isFinite(value) && value > 0 ? { fovDeg: value } : null
   }
 

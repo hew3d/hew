@@ -51,3 +51,15 @@ describe('CircleTool with a refused commit', () => {
     expect(tool.capturingInput()).toBe(true)
   })
 })
+
+describe('CircleTool: a typed size a click refused', () => {
+  it('is replaced by the next digit', () => {
+    const { tool, onMeasurement } = makeTool(makeScene({ refuse: true }))
+    tool.onPointerDown(snapAt(0, 0), down(0, 0))
+    tool.onPointerMove(snapAt(1, 2), down(1, 2))
+    tool.onKey(key('3'))
+    tool.onPointerDown(snapAt(1, 2), down(1, 2))
+    tool.onKey(key('4'))
+    expect(onMeasurement.mock.calls.at(-1)?.[0]).toBe('4 m')
+  })
+})

@@ -145,8 +145,7 @@ describe('ScaleTool audit: retype window', () => {
     return t
   }
 
-  // C21 held: closing the window on a retype to 1 is documented, and ScaleTool.test.ts asserts it.
-  it.fails('the window stays usable after a retype back to 1', () => {
+  it('the window stays usable after a retype back to 1', () => {
     const t = scaled()
     typeText(t.tool, '1')
     enter(t.tool)
@@ -154,8 +153,7 @@ describe('ScaleTool audit: retype window', () => {
     expect(t.tool.capturesKey('3')).toBe(true)
   })
 
-  // C24 held: Move and Rotate keep their windows across a selection change too, so it is one rule for all three.
-  it.fails('a value typed after selecting something else does not rescale the previous object', () => {
+  it('a value typed after selecting something else does not rescale the previous object', () => {
     const t = scaled()
     t.tool.setSelection([B])
     typeText(t.tool, '3')

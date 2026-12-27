@@ -6138,3 +6138,39 @@ fn follow_me_tangent_arc_joint_seams_on_the_straight_whatever_the_listing() {
         }
     }
 }
+
+/// `slice_misses` is the verdict `slice` gives, asked without cutting: it is
+/// true exactly when `slice` answers `PlaneMissesSolid`.
+#[test]
+fn slice_misses_agrees_with_slice_around_a_face() {
+    let cube = unit_cube();
+    let offsets = [
+        -1.0, -0.5, -1e-6, -2e-9, -5e-10, 0.0, 5e-10, 2e-9, 1e-6, 0.5, 1.0,
+    ];
+    for normal in [
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(1.0, 1.0, 1.0),
+    ] {
+        for z in offsets {
+            for base in [0.0, 1.0] {
+                let plane =
+                    Plane::from_point_normal(Point3::new(base, base, base + z), normal).unwrap();
+                assert_eq!(
+                    cube.slice_misses(&plane),
+                    matches!(cube.slice(&plane), Err(SliceError::PlaneMissesSolid)),
+                    "normal {normal:?}, point {base} + z {z}"
+                );
+            }
+        }
+    }
+}
+
+/// An open object is refused as not a solid, which is not a miss.
+#[test]
+fn slice_misses_is_false_for_an_open_object() {
+    let tri = Object::triangle();
+    let plane =
+        Plane::from_point_normal(Point3::new(0.0, 0.0, 9.0), Vec3::new(0.0, 0.0, 1.0)).unwrap();
+    assert!(!tri.slice_misses(&plane));
+}

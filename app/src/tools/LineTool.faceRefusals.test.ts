@@ -166,3 +166,20 @@ describe('LineTool — a face chain is never refused for where it ends or what i
     expect(t.topFaceAt(0.65, 0.35)).not.toBe(t.topFaceAt(0.2, 0.8))
   })
 })
+
+describe('LineTool — a lock that leaves the face is blocked before the click', () => {
+  it('a second segment locked blue on a top face is neither committed nor toasted', () => {
+    const t = setup()
+    t.click(t.onFace(0.2, 0.2))
+    t.click(t.onFace(0.5, 0.5))
+    const steps = t.scene.history_memory().undo_steps()
+    t.tool.onKey({ key: 'ArrowUp' } as KeyboardEvent)
+    const up: Snap = { x: 0.5, y: 0.5, z: 1.4, kind: 'on-axis' }
+    t.tool.onPointerMove(up, rayThrough(0.5, 0.5))
+    expect(t.tool.blockedReason()).not.toBeNull()
+    t.tool.onPointerDown(up, rayThrough(0.5, 0.5))
+    for (const k of ['0', '.', '3', 'Enter']) t.tool.onKey({ key: k } as KeyboardEvent)
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.scene.history_memory().undo_steps()).toBe(steps)
+  })
+})

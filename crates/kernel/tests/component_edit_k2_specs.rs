@@ -2327,3 +2327,43 @@ fn apply_def_op_refuses_a_tombstoned_member() {
         "a refused def op must leave the document untouched"
     );
 }
+
+/// `Document::slice_misses` answers true exactly when the slice it asks
+/// about would be refused as missing the solid: in world space, and through
+/// a placement's pose. A refusal that comes first (a lock) is not a miss.
+#[test]
+fn slice_misses_agrees_with_slice_node_and_slice_def_member() {
+    let mut doc = Document::new();
+    let (_comp, inst, member) = boxed_component(&mut doc);
+    doc.transform_instance(
+        inst,
+        &Transform::scale(Vec3::new(-2.0, 3.0, 0.5))
+            .then(&Transform::translation(Vec3::new(5.0, 5.0, 0.0))),
+    )
+    .unwrap();
+    let across = |x: f64| {
+        Plane::from_point_normal(Point3::new(x, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)).unwrap()
+    };
+    // The 4 m member, mirrored and doubled in x, spans -3 ..= 5.
+    for x in [-9.0, -3.0, 5.0, 9.0] {
+        assert!(doc.slice_misses(Some(inst), member, &across(x)), "x = {x}");
+    }
+    assert!(!doc.slice_misses(Some(inst), member, &across(1.0)));
+    // A member is not a world object, so the world question has no verdict.
+    assert!(!doc.slice_misses(None, member, &across(9.0)));
+
+    doc.set_nodes_locked(&[NodeId::Instance(inst)], true)
+        .unwrap();
+    assert!(!doc.slice_misses(Some(inst), member, &across(9.0)));
+    doc.set_nodes_locked(&[NodeId::Instance(inst)], false)
+        .unwrap();
+
+    let ((a, _), _) = doc
+        .slice_def_member(inst, member, &across(1.0))
+        .expect("the verdict said it cuts");
+    assert!(
+        !doc.slice_misses(Some(inst), member, &across(9.0)),
+        "a consumed member has no verdict"
+    );
+    assert!(doc.slice_misses(Some(inst), a, &across(-9.0)));
+}

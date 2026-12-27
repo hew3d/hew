@@ -10,7 +10,9 @@
  * `pickPolicyGeneration` moves on every change, so a pick memoized for a ray
  * before the switch (the per-event `FacePickCache` / `SketchPickCache`, keyed
  * by the Ray object a held pointer's re-resolve reuses) is never served
- * after it.
+ * after it. It moves on a change to the editing scope or to the model too:
+ * a memoized pick holds handles, and a commit, Undo or retype can retire
+ * them while the same ray is still in use.
  *
  * The pick aperture (`setPickAperture`) is the camera's projection as the
  * same helpers need it: `FacePickCache.faceThrough`'s boundary ring and lean
@@ -52,8 +54,8 @@ export function pickRenderMode(): RenderMode {
   return mode
 }
 
-/** A counter that moves whenever the render mode does: memoized picks keyed
- *  to an older value are stale. */
+/** A counter that moves whenever the render mode, the editing scope or the
+ *  model does: memoized picks keyed to an older value are stale. */
 export function pickPolicyGeneration(): number {
   return generation
 }
@@ -62,6 +64,12 @@ export function pickPolicyGeneration(): number {
  *  older generation are stale even though no pointer moved and the render
  *  mode is unchanged. */
 export function bumpPickScopeGeneration(): void {
+  generation += 1
+}
+
+/** The model changed (the renderer is re-reading it): memoized picks may
+ *  name faces and sketches that are gone, though no pointer moved. */
+export function bumpPickDocumentGeneration(): void {
   generation += 1
 }
 

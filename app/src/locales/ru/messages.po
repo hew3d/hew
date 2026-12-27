@@ -2915,6 +2915,10 @@ msgstr "Щёлкните точку, от которой мерить, — ил�
 msgid "Click a point to set the baseline direction."
 msgstr "Щёлкните точку, чтобы задать направление базовой линии."
 
+#: src/kernelErrors.ts
+msgid "Click a second point, different from the first."
+msgstr ""
+
 #: src/tools/EditVertexTool.ts
 msgid "Click a sketch point to pick it up."
 msgstr "Щёлкните точку эскиза, чтобы её выбрать."
@@ -3116,8 +3120,12 @@ msgid "Click to stand at a point facing your view, or drag to look toward where 
 msgstr "Щёлкните, чтобы встать в точку лицом к текущему виду, или перетащите, чтобы смотреть туда, где отпустите."
 
 #: src/tools/PositionCameraTool.ts
-msgid "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select."
-msgstr "Щёлкните, чтобы встать там лицом к текущему виду, или перетащите, чтобы смотреть туда, где отпустите. Введите высоту + Enter, чтобы задать высоту глаз. Esc возвращает к инструменту «Выбрать»."
+msgid "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select (inside a group or component, Esc leaves that first)."
+msgstr ""
+
+#: src/tools/PositionCameraTool.ts
+#~ msgid "Click to stand there, facing your current view — or drag to look toward where you release. Type a height + Enter to set eye height. Esc returns to Select."
+#~ msgstr "Щёлкните, чтобы встать там лицом к текущему виду, или перетащите, чтобы смотреть туда, где отпустите. Введите высоту + Enter, чтобы задать высоту глаз. Esc возвращает к инструменту «Выбрать»."
 
 #: src/tools/LineTool.ts
 msgid "Click to start a line — on the ground plane or any face or sketch."
@@ -3190,6 +3198,10 @@ msgstr "Закрыть плагины"
 #: src/App.tsx
 msgid "Close settings"
 msgstr "Закрыть настройки"
+
+#: src/App.tsx
+msgid "close the component first"
+msgstr ""
 
 #: src/panels/DocumentTree.tsx
 msgid "Close the group you are editing before moving items between groups."
@@ -4358,6 +4370,7 @@ msgid "Drag first to set a direction — a typed length moves along it"
 msgstr "Сначала перетащите, чтобы задать направление — введённая длина откладывается вдоль него"
 
 #: src/tools/OffsetTool.ts
+#: src/tools/PushPullTool.ts
 msgid "Drag inward or outward, click to commit — or type an exact distance."
 msgstr "Перетащите внутрь или наружу, щёлкните для фиксации — или введите точное расстояние."
 
@@ -4406,8 +4419,12 @@ msgid "Drag to look around from a fixed eye position."
 msgstr "Перетащите, чтобы осмотреться из фиксированной точки обзора."
 
 #: src/tools/LookAroundTool.ts
-msgid "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select."
-msgstr "Перетащите, чтобы осмотреться. Введите высоту + Enter, чтобы изменить высоту точки обзора на месте. Esc возвращает к инструменту «Выбрать»."
+msgid "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select (inside a group or component, Esc leaves that first)."
+msgstr ""
+
+#: src/tools/LookAroundTool.ts
+#~ msgid "Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select."
+#~ msgstr "Перетащите, чтобы осмотреться. Введите высоту + Enter, чтобы изменить высоту точки обзора на месте. Esc возвращает к инструменту «Выбрать»."
 
 #: src/tools/PositionTextureTool.ts
 msgid "Drag to move (snaps apply), or type an exact length — Enter sets it, Esc clears."
@@ -4418,8 +4435,16 @@ msgid "Drag to walk forward/back and turn; hold Shift to strafe and change heigh
 msgstr "Перетащите, чтобы идти вперёд/назад и поворачивать; удерживайте Shift для бокового смещения и изменения высоты."
 
 #: src/tools/WalkTool.ts
-msgid "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select."
-msgstr "Перетаскивайте вверх/вниз, чтобы идти вперёд/назад, влево/вправо — чтобы поворачивать. Удерживайте Shift для бокового смещения и изменения высоты. Esc возвращает к инструменту «Выбрать»."
+msgid "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select (inside a group or component, Esc leaves that first)."
+msgstr ""
+
+#: src/tools/WalkTool.ts
+#~ msgid "Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select."
+#~ msgstr "Перетаскивайте вверх/вниз, чтобы идти вперёд/назад, влево/вправо — чтобы поворачивать. Удерживайте Shift для бокового смещения и изменения высоты. Esc возвращает к инструменту «Выбрать»."
+
+#: src/kernelErrors.ts
+msgid "Dragging can’t orbit while you walk or look around. Click a face to turn, or press Esc."
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "drape"
@@ -6185,6 +6210,10 @@ msgstr "hex"
 #: src/palette/registry.ts
 msgid "hexagon"
 msgstr "шестиугольник"
+
+#: src/panels/DocumentTree.tsx
+msgid "Hidden by the tag {hiddenByTag}. Show it in the Tags panel."
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "hidden line"
@@ -8097,6 +8126,10 @@ msgstr "Требуется: {names}. Сначала установите это.
 msgid "Needs {needed}"
 msgstr "Требуется: {needed}"
 
+#: src/App.tsx
+msgid "needs a component"
+msgstr ""
+
 #: src/plugins/cardParts.tsx
 msgid "Needs a different version of {wrongVersion}"
 msgstr "Требуется другая версия: {wrongVersion}"
@@ -8469,6 +8502,10 @@ msgstr "заметка"
 #: src/health/healthCopy.ts
 msgid "Nothing changed"
 msgstr "Ничего не изменилось"
+
+#: src/App.tsx
+msgid "nothing copied can be linked"
+msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Nothing has been imported yet."
@@ -8919,6 +8956,14 @@ msgstr "записывается только в режиме отладки"
 #: src/kernelErrors.ts
 msgid "Only siblings can be grouped — everything selected must be top-level, or all inside the same group. Move them to one level first."
 msgstr "Группировать можно только соседние элементы — всё выбранное должно быть верхнего уровня или находиться внутри одной группы. Сначала переместите их на один уровень."
+
+#: src/kernelErrors.ts
+msgid "Only solids can be painted, not drawings. Use Push/Pull to make one."
+msgstr ""
+
+#: src/App.tsx
+msgid "Only the components were exploded. The rest of the selection was left as it was."
+msgstr ""
 
 #: src/panels/PrintDialog.tsx
 msgid "Only the selected parts"
@@ -9417,6 +9462,10 @@ msgstr "Вставить"
 msgid "Paste a web address"
 msgstr "Вставьте веб-адрес"
 
+#: src/App.tsx
+msgid "Paste already makes linked copies"
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
@@ -9452,6 +9501,14 @@ msgstr "вставить новый"
 #: src/palette/registry.ts
 msgid "paste unlinked"
 msgstr "вставить без связи"
+
+#: src/clipboard/linkedPaste.ts
+msgid "Pasted as an independent copy: the original can't be linked right now."
+msgstr ""
+
+#: src/clipboard/linkedPaste.ts
+msgid "Pasted as an independent copy: the original is gone."
+msgstr ""
 
 #: src/App.tsx
 msgid "Pasted objects"
@@ -9504,6 +9561,10 @@ msgstr "Перспективный вид"
 #: src/palette/registry.ts
 msgid "photo"
 msgstr "фото"
+
+#: src/kernelErrors.ts
+msgid "Pick a point off the rotation axis."
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "Pick faces, edges, and objects in the model."
@@ -12851,6 +12912,10 @@ msgstr "Загружаемый файл слишком большой."
 msgid "The drawing tools got out of step. Press Escape and try again."
 msgstr "Инструменты рисования рассинхронизировались. Нажмите Esc и повторите попытку."
 
+#: src/App.tsx
+msgid "The drawn lines and shapes were left out of the group."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "The drawn outline and its circle disagree, so the imprint was refused. Redraw the circle; if it keeps failing, use Report Bug."
 msgstr "Нарисованный контур и его окружность не совпадают, поэтому отпечаток отклонён. Перерисуйте окружность; если снова не выйдет, воспользуйтесь «Сообщить об ошибке»."
@@ -13261,6 +13326,10 @@ msgstr "Плоскость разреза не проходит через об�
 msgid "The solid has a face that isn't flat enough to join the sweep to — left as a separate object."
 msgstr "У тела есть грань, недостаточно плоская, чтобы присоединить к ней ведение, — оставлено отдельным объектом."
 
+#: src/tools/FollowMeTool.ts
+msgid "The solid is inside a group — left as a separate object."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "The source lists this item incorrectly. Hew did not add it."
 msgstr "Источник указывает этот элемент неверно. Hew его не добавлял."
@@ -13487,6 +13556,10 @@ msgstr "Этот код предназначен для <0>{foreignHost}</0>, а
 msgid "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Click the profile to sweep the whole path instead."
 msgstr "Масштаб этого экземпляра компонента неравномерен, поэтому частичное ведение по пути внутри него невозможно. Щёлкните профиль, чтобы провести его по всему пути."
 
+#: src/tools/FollowMeTool.ts
+msgid "This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Press Esc to clear the length, then click the profile."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This component is already open for editing further out. Step back out to it (Escape) instead of opening it again — and close the editor before saving."
 msgstr "Этот компонент уже открыт для редактирования на более высоком уровне. Вернитесь к нему (Esc), а не открывайте заново — и закройте редактор перед сохранением."
@@ -13522,6 +13595,10 @@ msgstr "Эта копия Hew установлена через pacman, поэт
 #: src/updater/UpdateWindow.tsx
 msgid "This copy of Hew was installed with Portage, so Portage updates it. To update, run this in a terminal:"
 msgstr "Эта копия Hew установлена через Portage, поэтому её обновляет Portage. Чтобы обновить, выполните в терминале:"
+
+#: src/tools/SliceTool.ts
+msgid "This cut would miss the solid. Type a distance; a minus sign goes the other way."
+msgstr ""
 
 #: src/panels/UnsavedChangesDialog.tsx
 msgid "This document has unsaved changes."
@@ -14531,6 +14608,10 @@ msgstr "Введите расстояние и нажмите Enter, чтобы 
 #: src/tools/PushPullTool.ts
 msgid "Type a distance other than 0."
 msgstr "Введите расстояние, отличное от 0."
+
+#: src/tools/SectionPlaneTool.ts
+msgid "Type a distance to slide the cut, then press Enter. From this view the pointer can't move it. Esc reverts."
+msgstr ""
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Type a length greater than zero to resize the model."

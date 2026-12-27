@@ -12,6 +12,16 @@
 //! every `Ok` from an editing method here — because a lost Scene is a lost
 //! hour, whereas a lost camera position is nothing.
 //!
+//! One exception to "undo never touches a Scene": Resize Model
+//! ([`Document::rescale_document`]). It scales the lengths each Scene
+//! captured (camera positions and view heights, the section plane's
+//! origin) and the document's own section plane, because a view left at
+//! the old size no longer shows what it was saved to show. Its undo puts
+//! those values back and its redo scales them again, exactly. Neither
+//! writes over a value captured again since, nor touches a Scene added or
+//! deleted since. A resize inside an open group or component
+//! ([`Document::rescale_session`]) leaves every view alone.
+//!
 //! Stable ids: a Scene has its own `sid`, minted from the document's shared
 //! counter (so it can never collide with an entity's), but Scenes are NOT
 //! entities — they do not appear in [`Document::sids`], carry no attrs, and

@@ -4,6 +4,7 @@ import {
   updateZoomWindowDrag,
   finishZoomWindowDrag,
   ZOOM_WINDOW_DRAG_THRESHOLD_PX,
+  zoomWindowDistance,
 } from './zoomWindowDrag'
 
 describe('zoomWindowDrag — arm/drag decision logic', () => {
@@ -71,5 +72,18 @@ describe('zoomWindowDrag — arm/drag decision logic', () => {
     const { state } = updateZoomWindowDrag(armed, 0, 0, true)
     const committed = finishZoomWindowDrag(state as NonNullable<typeof state>, 0, 0)
     expect(committed).toEqual({ minX: 0, minY: 0, maxX: 50, maxY: 50 })
+  })
+})
+
+describe('zoomWindowDistance', () => {
+  it('measures from the eye to the new target, so a near target never zooms out', () => {
+    // The old pivot was 10 away, what is under the rectangle only 2: half the
+    // old distance would have left the eye at 5, farther than it started.
+    expect(zoomWindowDistance(2, 0.5, 0.1)).toBe(1)
+  })
+
+  it('stops at the minimum distance without pushing the eye back', () => {
+    expect(zoomWindowDistance(2, 0.01, 0.1)).toBe(0.1)
+    expect(zoomWindowDistance(0.05, 0.5, 0.1)).toBe(0.05)
   })
 })

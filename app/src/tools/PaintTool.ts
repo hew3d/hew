@@ -13,7 +13,8 @@
  * Modifiers, read at pointerdown (the Viewport idiom Ctrl/Cmd already uses
  * for the whole-object fill below):
  *   - Alt held: eyedropper. Samples the clicked face's EFFECTIVE material
- *     (its own, else the object's base, else the Default swatch) and makes
+ *     (its own, else the object's base, else its placement's color, else the
+ *     Default swatch) and makes
  *     it current — the palette selection follows via `onSample`.
  *   - Shift: replace every face/object-default in the DOCUMENT whose
  *     material equals the clicked face's effective material with the
@@ -38,12 +39,16 @@
  * show the color, painted faces and painted bases keep theirs. Plain click
  * and ⌘/Ctrl-click do the same (an instance has one knob). Inside the
  * instance's own editing context the faces are the definition's, painted
- * one by one as above. Alt on a placement samples the material the clicked
- * member inherits (the nearest painted placement on its path, the same
- * nearest-wins rule the renderer draws with) when there is one, else the
- * face's own or base material. Shift replace sweeps placement materials
+ * one by one as above. Alt on a placement samples what the face shows: its
+ * own paint, else the object's base, else the material the clicked member
+ * inherits (the nearest painted placement on its path, the same nearest-wins
+ * rule the renderer draws with). Shift replace sweeps placement materials
  * across the document; Ctrl/Cmd+Shift repaints the clicked placement when
- * the clicked face takes its color from it.
+ * the clicked face takes its color from it, and colors only the clicked copy
+ * when it is a linked copy whose face has no color at all.
+ *
+ * A drawing that is not a solid has no faces to paint: the line beside the
+ * cursor says so, and the click does nothing.
  */
 
 import { t } from '@lingui/core/macro'
@@ -56,6 +61,7 @@ import { inHistoryBracket } from './transformSelection'
 import { isLinkedSet, isWrapperPlacement } from '../linkedCopies'
 import { lockHintForPick, type LockHint } from '../lock/lockModel'
 import { leaveBehind } from '../lock/lockGate'
+import { sketchPickRadius } from './pickPolicy'
 import { canPaintAlone, paintLook, paintedCopies, type LinkedPaint } from '../linkedNoticeReach'
 import { linkedCopyNoticeAvailable } from '../settings/linkedCopyNotices'
 
@@ -119,21 +125,46 @@ export type OnFillCommit = (objectIds: bigint[]) => void
 /** `u64::MAX` as a BigInt — sentinel for "default / unpaint". */
 export const MATERIAL_SENTINEL: bigint = BigInt('18446744073709551615')
 
+/** How much nearer (meters) a drawing must be than the face under the cursor
+ *  to be what is pointed at; one on the face itself is the face's. */
+const DRAWING_DEPTH = 1e-4
+
+/** The point of the segment `[ax, ay, az, bx, by, bz]` nearest the ray's line:
+ *  an end when that falls past it. */
+function closestOnSegment(ray: Ray, ends: ArrayLike<number>): number[] {
+  const d = ray.direction
+  const len = Math.hypot(d[0], d[1], d[2])
+  const u = [d[0] / len, d[1] / len, d[2] / len]
+  const a = [ends[0], ends[1], ends[2]]
+  const seg = [ends[3] - a[0], ends[4] - a[1], ends[5] - a[2]]
+  const w = [ray.origin[0] - a[0], ray.origin[1] - a[1], ray.origin[2] - a[2]]
+  const dot = (p: readonly number[], q: readonly number[]): number => p[0] * q[0] + p[1] * q[1] + p[2] * q[2]
+  const raySeg = dot(u, seg)
+  const denom = dot(seg, seg) - raySeg * raySeg
+  const s = denom > 1e-12 ? Math.min(1, Math.max(0, (dot(seg, w) - raySeg * dot(u, w)) / denom)) : 0
+  return [a[0] + seg[0] * s, a[1] + seg[1] * s, a[2] + seg[2] * s]
+}
+
+function drawingNotPaintable(): Error {
+  return new Error('PaintNeedsSolid: the thing under the cursor is a drawing, not a solid')
+}
+
 /** The material `member` inherits as drawn by `instance`: the nearest
  *  painted placement on its path (`instance_expanded_inherited`, parallel
- *  to `instance_expanded_members`; a member placed more than once reads
- *  its first placement, as a pick names the member, not the placement),
- *  or the sentinel. A face shows it only when it has no paint of its own
+ *  to `instance_expanded_members`), or the sentinel. `occurrence` says which
+ *  of a member placed more than once: a pick's `occurrence()`. A face shows it only when it has no paint of its own
  *  and its Object no base. */
 export function inheritedMaterialAt(
   scene: Pick<WasmScene, 'instance_expanded_members' | 'instance_expanded_inherited'>,
   instance: bigint,
   member: bigint,
+  occurrence = 0,
 ): bigint {
   const members = scene.instance_expanded_members(instance)
   const inherited = scene.instance_expanded_inherited(instance)
+  let seen = 0
   for (let i = 0; i < members.length; i++) {
-    if (members[i] === member) return inherited[i] ?? MATERIAL_SENTINEL
+    if (members[i] === member && seen++ === occurrence) return inherited[i] ?? MATERIAL_SENTINEL
   }
   return MATERIAL_SENTINEL
 }
@@ -245,8 +276,8 @@ export class PaintTool implements Tool {
   }
 
   /** See `inheritedMaterialAt`. */
-  private _inheritedAt(instance: bigint, member: bigint): bigint {
-    return inheritedMaterialAt(this.wasmScene, instance, member)
+  private _inheritedAt(instance: bigint, member: bigint, occurrence: number): bigint {
+    return inheritedMaterialAt(this.wasmScene, instance, member, occurrence)
   }
 
   private _setHoveredInstance(id: bigint | null): void {
@@ -304,11 +335,111 @@ export class PaintTool implements Tool {
   /** The ray of the last hover, to look again after an undo or redo. */
   private _hoverRay: Ray | null = null
 
+  /** Whether the last hover rested on a drawing that is not a solid. */
+  private _hoverDrawing = false
+
   hoverHint(): string | null {
-    return this.eyedropper ? null : (this._hoverLock?.message ?? null)
+    if (this.eyedropper) return null
+    if (this._hoverDrawing) {
+      const err = drawingNotPaintable()
+      return kernelErrorMessage(parseKernelErrorCode(err) ?? 'Unknown', err.message)
+    }
+    return this._hoverLock?.message ?? null
+  }
+
+  /** Whether a drawn region or line, not a face, is what the ray meets first.
+   *  A region counts where the ray meets it. A line is found within an
+   *  aperture, so its hit is a point beside the ray: it counts only when it
+   *  is nearer than the face under the cursor and stands clear of the faces
+   *  behind it. A line lying on a tilted face is nearer than the face just
+   *  past it, and is still that face's. */
+  private _overDrawing(ray: Ray): boolean {
+    const scene = this.wasmScene
+    const at = [
+      ray.origin[0], ray.origin[1], ray.origin[2],
+      ray.direction[0], ray.direction[1], ray.direction[2],
+    ] as const
+    // The face under the cursor, asked only once a drawing is under it.
+    let faceDepth: number | undefined
+    const depthOfFace = (): number => {
+      if (faceDepth !== undefined) return faceDepth
+      const face = scene.pick_face(...at)
+      if (face === undefined) return (faceDepth = Infinity)
+      try {
+        return (faceDepth = face.depth())
+      } finally {
+        face.free()
+      }
+    }
+    const inFront = (depth: number): boolean => depth < depthOfFace() - DRAWING_DEPTH
+    const lineInFront = (depth: number, point: ArrayLike<number> | null): boolean =>
+      inFront(depth) && (depthOfFace() === Infinity || point === null || this._clearOfFaces(point, ray))
+
+    if (typeof scene.pick_sketch_region === 'function') {
+      const hit = scene.pick_sketch_region(...at)
+      if (hit !== undefined) {
+        try {
+          if (inFront(hit.depth())) return true
+        } finally {
+          hit.free()
+        }
+      }
+    }
+    if (typeof scene.pick_sketch_edge === 'function') {
+      const hit = scene.pick_sketch_edge(...at, sketchPickRadius())
+      if (hit !== undefined) {
+        try {
+          const ends = typeof scene.sketch_edge_endpoints === 'function'
+            ? scene.sketch_edge_endpoints(hit.sketch(), hit.edge())
+            : undefined
+          if (lineInFront(hit.depth(), ends === undefined ? null : closestOnSegment(ray, ends))) return true
+        } finally {
+          hit.free()
+        }
+      }
+    }
+    // Drawn inside a placed component.
+    if (typeof scene.pick_instance_sketch_region === 'function') {
+      const hits = scene.pick_instance_sketch_region(...at)
+      try {
+        if (Array.from(hits.depths()).some(inFront)) return true
+      } finally {
+        hits.free()
+      }
+    }
+    if (typeof scene.pick_instance_sketch_edge === 'function') {
+      const hits = scene.pick_instance_sketch_edge(...at, sketchPickRadius())
+      try {
+        const points = typeof hits.points === 'function' ? hits.points() : null
+        const found = Array.from(hits.depths()).some((depth, i) =>
+          lineInFront(depth, points === null ? null : points.slice(3 * i, 3 * i + 3)))
+        if (found) return true
+      } finally {
+        hits.free()
+      }
+    }
+    return false
+  }
+
+  /** Whether no face lies at or before `point` along the view through it. */
+  private _clearOfFaces(point: ArrayLike<number>, ray: Ray): boolean {
+    const d = ray.direction
+    const len = Math.hypot(d[0], d[1], d[2])
+    const [ux, uy, uz] = [d[0] / len, d[1] / len, d[2] / len]
+    const along = (point[0] - ray.origin[0]) * ux + (point[1] - ray.origin[1]) * uy + (point[2] - ray.origin[2]) * uz
+    const hit = this.wasmScene.pick_face(
+      point[0] - ux * along, point[1] - uy * along, point[2] - uz * along, ux, uy, uz,
+    )
+    if (hit === undefined) return true
+    try {
+      return hit.depth() > along + DRAWING_DEPTH
+    } finally {
+      hit.free()
+    }
   }
 
   onPointerLeave(): void {
+    this._hoverDrawing = false
     this._hoverLock = null
     this._hoverRay = null
   }
@@ -316,6 +447,17 @@ export class PaintTool implements Tool {
   onPointerMove(snap: Snap | null, ray: Ray): void {
     this.lastSnap = snap
     this._hoverRay = ray
+
+    // A drawing in front offers no face: nothing to highlight.
+    this._hoverDrawing = this._overDrawing(ray)
+    // Sampling only reads, so a drawing does not hide the face from it.
+    if (this._hoverDrawing && !this.eyedropper) {
+      this._hoverLock = null
+      this.hoveredObject = null
+      this.hoveredFace = null
+      this._setHoveredInstance(null)
+      return
+    }
 
     // Ray-cast for the nearest face to drive the hover highlight.
     const pick = this.wasmScene.pick_face(
@@ -341,6 +483,13 @@ export class PaintTool implements Tool {
   }
 
   onPointerDown(snap: Snap | null, ray: Ray): void {
+    if (!this.eyedropper && this._overDrawing(ray)) {
+      // Said beside the cursor before the click; the click does nothing.
+      this.wholeObject = false
+      this.replaceScope = null
+      return
+    }
+
     // Re-pick at click position (move may have been slightly different).
     const pick = this.wasmScene.pick_face(
       ray.origin[0], ray.origin[1], ray.origin[2],
@@ -358,6 +507,8 @@ export class PaintTool implements Tool {
       const objectHandle = pick.object()
       const faceHandle = pick.face()
       const instance = this._paintableInstance(pick)
+      // Which placement of the member was clicked.
+      const occurrence = typeof pick.occurrence === 'function' ? pick.occurrence() : 0
       // A locked thing is not painted: the click says so and offers Unlock.
       // Sampling (Alt) only reads, so it stays allowed.
       if (!this.eyedropper) {
@@ -376,16 +527,9 @@ export class PaintTool implements Tool {
       // parity, and it keeps the gesture unambiguous (Alt+Shift held together
       // samples, it never also replaces).
       if (this.eyedropper) {
-        const inherited =
-          pick.instance() !== undefined ? this._inheritedAt(pick.instance() as bigint, objectHandle) : MATERIAL_SENTINEL
-        if (inherited !== MATERIAL_SENTINEL) {
-          this.currentMaterialId = inherited
-          this.onSample(inherited)
-        } else {
-          this._sample(objectHandle, faceHandle)
-        }
+        this._sample(objectHandle, faceHandle, pick.instance(), occurrence)
       } else if (replaceScope !== null) {
-        this._commitReplace(objectHandle, faceHandle, replaceScope, pick.instance(), instance)
+        this._commitReplace(objectHandle, faceHandle, replaceScope, pick.instance(), instance, occurrence)
       } else if (selectionPlan !== null) {
         this._fill(selectionPlan.objects, selectionPlan.message, selectionPlan.instances ?? [], {
           object: objectHandle,
@@ -415,6 +559,7 @@ export class PaintTool implements Tool {
     this.hoveredObject = null
     this.hoveredFace = null
     this.lastSnap = null
+    this._hoverDrawing = false
     this._hoverLock = null
     this._hoverRay = null
     this._setHoveredInstance(null)
@@ -553,21 +698,24 @@ export class PaintTool implements Tool {
     }
   }
 
-  /** Alt-click: sample the clicked face's effective material (its own,
-   *  else the object's base, else the Default swatch) and make it current —
-   *  the palette selection follows via `onSample`. A stale pick (the object
-   *  vanished between the hover-pick and this click) is a silent no-op,
-   *  same posture as a pick miss elsewhere in this tool. */
-  private _sample(objectHandle: bigint, faceHandle: bigint): void {
+  /** Alt-click: sample what the clicked face shows (its own paint, else the
+   *  object's base, else what its placement gives it, else the Default
+   *  swatch) and make it current — the palette selection follows via
+   *  `onSample`. A stale pick (the object vanished between the hover-pick and
+   *  this click) is a silent no-op, same posture as a pick miss elsewhere in
+   *  this tool. */
+  private _sample(objectHandle: bigint, faceHandle: bigint, instance: bigint | undefined, occurrence: number): void {
     const info = this.wasmScene.face_material(objectHandle, faceHandle)
     if (info === undefined) return
+    let shown: bigint
     try {
-      const effective = this._effectiveMaterial(info)
-      this.currentMaterialId = effective
-      this.onSample(effective)
+      shown = this._effectiveMaterial(info)
     } finally {
       info.free()
     }
+    if (shown === MATERIAL_SENTINEL && instance !== undefined) shown = this._inheritedAt(instance, objectHandle, occurrence)
+    this.currentMaterialId = shown
+    this.onSample(shown)
   }
 
   /** Shift/Ctrl+Shift-click: replace every assignment (in `scope`) equal to
@@ -583,6 +731,7 @@ export class PaintTool implements Tool {
     scope: 'document' | 'object',
     instance: bigint | undefined,
     placement: bigint | undefined,
+    occurrence: number,
   ): void {
     const info = this.wasmScene.face_material(objectHandle, faceHandle)
     if (info === undefined) return
@@ -594,10 +743,19 @@ export class PaintTool implements Tool {
     }
     let inherited = false
     if (from === MATERIAL_SENTINEL && instance !== undefined) {
-      from = this._inheritedAt(instance, objectHandle)
+      from = this._inheritedAt(instance, objectHandle, occurrence)
       inherited = from !== MATERIAL_SENTINEL
     }
     const to = this.currentMaterialId
+    // A linked copy with no color of its own: replacing "no color" on the
+    // shared solid would color every copy, so only this one is painted.
+    if (
+      scope === 'object' && from === MATERIAL_SENTINEL && to !== MATERIAL_SENTINEL &&
+      placement !== undefined && isLinkedSet(this.wasmScene, placement)
+    ) {
+      this._commitInstance(placement)
+      return
+    }
     try {
       // A document-wide replace already sweeps placement materials.
       const restamp =

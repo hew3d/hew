@@ -19,7 +19,7 @@
 
 import type { Scene as WasmScene } from '../../wasm/loader'
 import type { ChainInfo, Hover } from '../filletPick'
-import { readChain } from '../filletPick'
+import { kernelLength, readChain, throughInstance } from '../filletPick'
 import type { FilletProfile } from '../filletSettings'
 import type { GripState } from '../filletGrips'
 import { scaledSized, sizeOf } from './helpers'
@@ -378,18 +378,19 @@ export class ChainPlans {
     const nominal = nominalOf(sized)
     let out: Candidate[] = []
     try {
-      // World meters with an instance; the object's own are the world's
-      // without one.
+      // World meters with an instance; the object's own without one.
+      const k = kernelLength(t.frame)
       const answers = this.scene.pick_candidates(
         t.object,
-        t.frame.instance,
+        throughInstance(t.frame),
         seed,
         true,
-        specJson(t, nominal, profile, 1, null, facetsFor ?? nominal),
+        specJson(t, nominal, profile, k, null, facetsFor ?? nominal),
       )
       out = answers.map((a) => {
         try {
-          return { chain: readChain(a.chain()), max: a.max() }
+          const max = a.max()
+          return { chain: readChain(a.chain()), max: max === undefined ? max : max / k }
         } finally {
           a.free()
         }

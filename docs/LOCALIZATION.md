@@ -219,9 +219,10 @@ layout bug. Run the app in it after any sweep of UI text.
 ### Numbers, units, and dates
 
 Decimal and grouping separators follow the active locale for display.
-Parsing in the Measurements box accepts a period as the decimal separator
-in every locale today; locale-specific parsing for comma-decimal
-languages is a planned, separate change.
+A typed value accepts a period or a comma as the decimal mark in every
+locale. Where a box takes a list (a rectangle's two sides, a scale on two
+axes, a chamfer's two distances), the comma separates the values and the
+period is the decimal mark.
 
 On first launch the length unit defaults from the region: millimeters for
 Japan, meters for other metric regions, architectural feet and inches for

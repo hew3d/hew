@@ -78,6 +78,9 @@ export interface ToolContext {
    *  placement: Push/Pull edits a copy's shared solid from outside the
    *  component. */
   pushPullEligibility(objectId: bigint, instanceId: bigint | undefined): boolean
+  /** Whether a plain face on `objectId` is inside a closed group selectable
+   *  here (Follow Me's path). Absent: no grouped face is read. */
+  closedGroupFace?(objectId: bigint): boolean
 
   /** Hit-test the node a click would select (editing-context aware). */
   resolveSelectable(snap: Snap | null, ray: Ray): NodeRef | null

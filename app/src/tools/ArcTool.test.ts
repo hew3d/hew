@@ -605,21 +605,22 @@ describe('ArcTool — typed VCB entry ', () => {
     expect(Math.max(...ys)).toBeCloseTo(1, 6) // committed on the remembered +y side
   })
 
-  it('bulge stage: no side ever established refuses the typed commit (same hint as a flat pointer commit)', () => {
-    const { scene } = makeWasmScene()
-    const { tool, onCommit, onMeasurement } = makeTool(scene)
+  it('bulge stage: a bulge typed with no side shown takes a default side, and a minus flips it', () => {
+    const heights = (typed: string): number => {
+      const { scene, segments } = makeWasmScene()
+      const { tool, onCommit } = makeTool(scene)
+      tool.onPointerDown(makeSnap({ x: 0, y: 0 }), RAY) // A
+      tool.onPointerDown(makeSnap({ x: 2, y: 0 }), RAY) // B — no pointer move since
+      typeDigits(tool, typed)
+      tool.onKey(makeKeyEvent('Enter'))
+      expect(onCommit).toHaveBeenCalledTimes(1)
+      const ys = segments.flatMap((s) => [s[1], s[4]])
+      return Math.max(...ys) > 0.5 ? Math.max(...ys) : Math.min(...ys)
+    }
 
-    tool.onPointerDown(makeSnap({ x: 0, y: 0 }), RAY) // A
-    tool.onPointerDown(makeSnap({ x: 2, y: 0 }), RAY) // B — no pointer move since
-    typeDigits(tool, '1')
-    tool.onKey(makeKeyEvent('Enter'))
-
-    expect(onCommit).not.toHaveBeenCalled()
-    expect(onMeasurement).toHaveBeenLastCalledWith('Pull out the bulge')
-
-    // The gesture is still alive — a real pointer bulge still commits.
-    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY)
-    expect(onCommit).toHaveBeenCalledTimes(1)
+    const plain = heights('1')
+    expect(Math.abs(plain)).toBeCloseTo(1, 6)
+    expect(heights('-1')).toBeCloseTo(-plain, 6)
   })
 
   it('the typed buffer readout replaces the live measurement until committed', () => {

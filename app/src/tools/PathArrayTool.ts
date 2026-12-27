@@ -35,7 +35,9 @@ import { editCurveBuffer, isCurveInputKey, parseArrayInput } from './curveInput'
 import { pickPath, pathHighlight, pathJson, type PathTarget, type PathFaceEligible } from './pathPick'
 import { pathHoverColors } from './FollowMeTool'
 import { defaultFaceEligible } from './faceDraw'
+import { shapeKey } from './heldShape'
 import { worldBoundsForSelection } from '../panels/objectBounds'
+import { keptEntry } from './typedEntry'
 
 export type OnPathArrayCommit = (created: NodeRef[]) => void
 export type OnToast = (message: string, code?: string) => void
@@ -60,6 +62,8 @@ export class PathArrayTool implements Tool {
   readonly name = 'Array along Path'
 
   private path: PathTarget | null = null
+  /** The path's lines as they stood when it was clicked (`shapeKey`). */
+  private pathShape = ''
   private count = DEFAULT_COUNT
   private from = 1
   private to = 1
@@ -69,7 +73,6 @@ export class PathArrayTool implements Tool {
   private problem: string | null = null
   /** A note on the array just committed ("Copies overlap at this count."). */
   private note: string | null = null
-  private missNotified = false
   private readonly retype: RetypeWindow<ArraySpec>
   /** The text of the ended window's buffer, as last shown. Non-empty only in
    *  the ended state (lost-actions D39). */
@@ -172,10 +175,35 @@ export class PathArrayTool implements Tool {
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
-    if (!this.retype.check()) return
-    this.buffer = ''
-    this._endedText = ''
-    this.onMeasurement('')
+    if (this.retype.check()) {
+      this.buffer = ''
+      this._endedText = ''
+      this.onMeasurement('')
+    }
+    this._revalidate()
+  }
+
+  onHistoryChanged(): void {
+    this._revalidate()
+  }
+
+  /** The model changed under the picked path (Undo, Redo, an outside write):
+   *  drop the path if it is no longer what was clicked, otherwise redraw the
+   *  ghosts from the model as it is now. */
+  private _revalidate(): void {
+    this._clearHover()
+    if (this.path === null) return
+    if (shapeKey(pathHighlight(this.wasmScene, this.path).points) !== this.pathShape) {
+      this.path = null
+      this.problem = null
+      this.note = null
+      if (this.buffer !== '') this._setBuffer('')
+      this._clearGhosts()
+      this._disposeLine(this.pathLine)
+      this.pathLine = null
+      return
+    }
+    if (this.ghosts !== null || this.problem !== null) this._drawGhosts()
   }
 
   /** Key-time staleness (D37 a): a value half typed in the open window moves
@@ -214,12 +242,10 @@ export class PathArrayTool implements Tool {
       pick = { kind: 'none' as const }
     }
     if (pick.kind === 'target') {
-      this.missNotified = false
       const { key, points } = pathHighlight(this.wasmScene, pick.path)
       this._showHover(key, points)
       return
     }
-    if (pick.kind === 'ineligible-face') this.missNotified = false
     this._clearHover()
   }
 
@@ -243,14 +269,11 @@ export class PathArrayTool implements Tool {
       return
     }
     if (pick.kind === 'none') {
-      if (!this.missNotified) {
-        this.missNotified = true
-        this.onToast('Click a path: a drawn line or curve, or the edge of a face.')
-      }
+      this.onToast('Click a path: a drawn line or curve, or the edge of a face.')
       return
     }
-    this.missNotified = false
     this.path = pick.path
+    this.pathShape = shapeKey(pathHighlight(this.wasmScene, pick.path).points)
     this._clearHover()
     this._drawPath()
     this._drawGhosts()
@@ -280,7 +303,7 @@ export class PathArrayTool implements Tool {
       return
     }
     if (!this.capturesKey(ev.key)) return
-    this._setBuffer(editCurveBuffer(this.buffer, ev.key))
+    this._setBuffer(editCurveBuffer(keptEntry(this.buffer, ev.key, editCurveBuffer), ev.key))
   }
 
   private _setBuffer(text: string): void {
@@ -388,6 +411,8 @@ export class PathArrayTool implements Tool {
       this.align = spec.align
       this.problem = null
       this.note = this._overlapNote(spec, nodes)
+      // The commit's own document change must not redraw the ghosts.
+      this._clearGhosts()
       this.onCommit(created.map(nodeRefFromJs))
       return true
     } catch (err) {

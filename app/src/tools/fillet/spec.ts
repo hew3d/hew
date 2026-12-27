@@ -281,7 +281,7 @@ export function editProfileJson(s: EditStage, size: number, k: number, facetSize
 
 export function currentAmount(s: ArmedStage): Amount | null {
   if (s.typed !== '') {
-    const parsed = parseCurveInput(s.typed, getLengthUnit())
+    const parsed = parseCurveInput(s.typed, getLengthUnit(), getFilletSettings().profile.kind === 'chamfer')
     if (!('error' in parsed) && parsed.kind !== 'segments') return { src: 'typed', token: parsed }
   }
   return s.amount
@@ -289,7 +289,7 @@ export function currentAmount(s: ArmedStage): Amount | null {
 
 export function editSize(s: EditStage): number | null {
   if (s.typed !== '') {
-    const t = parseCurveInput(s.typed, getLengthUnit())
+    const t = parseCurveInput(s.typed, getLengthUnit(), false)
     if (!('error' in t) && t.kind === 'length') return t.meters
     return null
   }

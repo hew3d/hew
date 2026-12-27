@@ -42,6 +42,7 @@ import {
   ringAllDrawn,
   type PlaneUnitsScene,
 } from '../tools/planeUnitsCore'
+import { bumpPickDocumentGeneration } from '../tools/pickPolicy'
 import { readPreviewTint } from '../tools/previewTint'
 import { DEPTH_BIAS } from './depthPolicy'
 import { mapThroughPose, trianglesInVertexRange, triangulatePlanarLoop } from './faceCueGeometry'
@@ -1230,6 +1231,7 @@ export class SceneRenderer {
 
   /** Rebuild all object geometry from the WASM scene. Returns watertight map. */
   refresh(): Map<bigint, boolean> {
+    bumpPickDocumentGeneration()
     this.built = true
     const ids = this.wasmScene.object_ids()
 
@@ -1294,6 +1296,7 @@ export class SceneRenderer {
    * Returns the (full) watertight map, like `refresh()`.
    */
   refreshTouched(touched: RefreshTouched): Map<bigint, boolean> {
+    bumpPickDocumentGeneration()
     const touchedObjects = touched.objectIds ?? []
     const touchedInstances = touched.instanceIds ?? []
     const touchedComponents = touched.componentIds ?? []
@@ -3189,6 +3192,7 @@ export class SceneRenderer {
     // Every mutation (and every hide/unhide) lands here: what the plane-unit
     // listings answer may have changed, so drop their cache.
     invalidatePlaneUnits()
+    bumpPickDocumentGeneration()
     this.drawColors = this._readDrawColors()
     this._clearSketchLines()
     this._clearSketchRegions()

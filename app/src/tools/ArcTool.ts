@@ -70,12 +70,11 @@
  *     (sign taken from the live cursor's sagitta). If the cursor sits
  *     exactly on the chord (sagitta ~0) or hasn't moved since B was placed,
  *     this falls back to the last nonzero side seen during this bulge stage;
- *     with no side ever established, the commit is refused (mirrors the
- *     pointer path's flat-bulge refusal — same hint text). This resolution
- *     order (live side, then last-seen side, then refuse) was picked over
- *     "always refuse without a live side" because it lets a user nudge the
- *     mouse to declare a side ONCE and then type an exact radius/sagitta
- *     repeatedly without having to keep the mouse perfectly off the chord.
+ *     with no side ever established, the arc takes a default side and a
+ *     minus puts it on the other. The order (live side, then last-seen
+ *     side, then default) lets a user nudge the mouse to declare a side
+ *     ONCE and then type an exact radius/sagitta repeatedly without having
+ *     to keep the mouse perfectly off the chord.
  *
  * The typed buffer is cleared on every stage transition (pointer- or
  * VCB-driven) and the live measurement readout shows the typed text instead
@@ -108,7 +107,7 @@ import { displayedLength, isFreePick, sagittaForDisplayedRadius } from './displa
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { segmentLength, directionBetween, rehomePlaneNormal, dotV3 } from './lineInput'
 import { editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { extendsEntry, isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
@@ -1535,6 +1534,8 @@ export class ArcTool implements Tool {
   /** A click with a typed value Enter would accept commits that value,
    *  toward `cursor` when the click gives one. */
   private _commitTypedClick(cursor: V3 | null): boolean {
+    // The click uses the typed value, so one it leaves in the box was refused.
+    if (this.typed !== '') noteTypedAttempt()
     const meters = this.typed === '' ? null : parseLengthToMeters(this.typed)
     if (meters === null) return false
     if (cursor !== null) {
@@ -1558,14 +1559,13 @@ export class ArcTool implements Tool {
     if (this.faceStage.kind === 'chord') return points(this.faceStage.a, this._lastFaceCursor)
     if (this.planeStage.kind === 'bulge') {
       const { plane, a, b } = this.planeStage
-      const sign = this._resolvePlaneSagittaSign(plane, a, b)
-      return sign !== null && this._planeChain(plane, a, b, sign * meters) !== null
+      return this._planeChain(plane, a, b, this._resolvePlaneSagittaSign(plane, a, b) * meters) !== null
     }
     if (this.faceStage.kind !== 'bulge') return false
     const { a, b, normal } = this.faceStage
     const sign = this._resolveFaceSagittaSign()
     const basis = facePlaneBasis(normal)
-    return sign !== null && basis !== null && arcPolylineOnPlane(a, b, sign * meters, basis.u, basis.v) !== null
+    return basis !== null && arcPolylineOnPlane(a, b, sign * meters, basis.u, basis.v) !== null
   }
 
   /** Chord stage (plane mode, ground or non-ground): place B at `distance`
@@ -1590,15 +1590,11 @@ export class ArcTool implements Tool {
 
   /** Bulge stage (plane mode): commit the arc with |sagitta| == `distance`,
    *  on the side resolved by `_resolvePlaneSagittaSign`. Refused (same hint
-   *  as a flat pointer-commit) with no side resolvable, or a flat result. */
+   *  as a flat pointer-commit) on a flat result. */
   private _commitTypedPlaneBulge(distance: number): void {
     if (this.planeStage.kind !== 'bulge') return
     const { plane, target, a, b } = this.planeStage
     const sign = this._resolvePlaneSagittaSign(plane, a, b)
-    if (sign === null) {
-      this.onMeasurementCb(flatBulgeHint())
-      return
-    }
     const chain = this._planeChain(plane, a, b, sign * distance)
     if (chain === null) {
       this.onMeasurementCb(flatBulgeHint())
@@ -1638,10 +1634,6 @@ export class ArcTool implements Tool {
   private _commitTypedFaceBulge(distance: number): void {
     if (this.faceStage.kind !== 'bulge') return
     const sign = this._resolveFaceSagittaSign()
-    if (sign === null) {
-      this.onMeasurementCb(flatBulgeHint())
-      return
-    }
     const { object, face, a, b, normal } = this.faceStage
     const basis = facePlaneBasis(normal)
     const verts = basis === null ? null : arcPolylineOnPlane(a, b, sign * distance, basis.u, basis.v)
@@ -1738,11 +1730,12 @@ export class ArcTool implements Tool {
   /**
    * Resolve the bulge side for a typed plane-mode commit: the sign of the
    * live cursor's sagitta if it's non-negligible, else the last nonzero side
-   * seen this bulge stage, else null (refuse — see module doc). Ground uses
+   * seen this bulge stage, else +1: a bulge typed before the pointer has
+   * shown a side takes a default one, and a minus flips it. Ground uses
    * the exact legacy 2D `chordSagitta`; any other plane uses the generic
    * in-plane sagitta (`_faceChordSagitta`) — the same math face mode uses.
    */
-  private _resolvePlaneSagittaSign(plane: DrawPlane, a: V3, b: V3): -1 | 1 | null {
+  private _resolvePlaneSagittaSign(plane: DrawPlane, a: V3, b: V3): -1 | 1 {
     const cursor = this._lastPlaneCursor
     if (cursor !== null) {
       const s = plane.ground
@@ -1750,19 +1743,19 @@ export class ArcTool implements Tool {
         : this._faceChordSagitta(a, b, plane.normal, cursor)
       if (s !== null && Math.abs(s) >= ARC_MIN_SAGITTA_M) return Math.sign(s) as -1 | 1
     }
-    return this._lastSagittaSign
+    return this._lastSagittaSign ?? 1
   }
 
   /** Face-mode counterpart of `_resolvePlaneSagittaSign`. */
-  private _resolveFaceSagittaSign(): -1 | 1 | null {
-    if (this.faceStage.kind !== 'bulge') return null
+  private _resolveFaceSagittaSign(): -1 | 1 {
+    if (this.faceStage.kind !== 'bulge') return 1
     const { a, b, normal } = this.faceStage
     const cursor = this._lastFaceCursor
     if (cursor !== null) {
       const s = this._faceChordSagitta(a, b, normal, cursor)
       if (s !== null && Math.abs(s) >= ARC_MIN_SAGITTA_M) return Math.sign(s) as -1 | 1
     }
-    return this._lastSagittaSign
+    return this._lastSagittaSign ?? 1
   }
 
   // ------------------------------------------------------------------ plane mode

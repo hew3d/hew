@@ -50,15 +50,15 @@ export class DashedLink {
   }
 
   /** Run the line from `a` to `b`, in the color of the drawing axis it lies
-   * along, else `LINK_COLOR`. */
-  set(a: Vec3, b: Vec3): void {
+   * along, else `LINK_COLOR`; `override` wins (a blocked state). */
+  set(a: Vec3, b: Vec3, override?: number): void {
     const match = axisColorForDirection(
       [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
       ON_AXIS_TOL_DOT,
       axisColorsForTheme(getResolvedTheme()),
       this.axes(),
     )
-    const color = match !== null ? match.color : LINK_COLOR
+    const color = override ?? (match !== null ? match.color : LINK_COLOR)
     const last = this.last
     if (last !== null && last.color === color && sameVec(last.a, a) && sameVec(last.b, b)) return
     this.last = { a: [a[0], a[1], a[2]], b: [b[0], b[1], b[2]], color }

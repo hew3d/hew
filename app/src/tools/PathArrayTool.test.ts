@@ -97,6 +97,14 @@ describe('PathArrayTool', () => {
     )
   })
 
+  it('a click that misses the path says what to aim at every time', () => {
+    const { tool, scene, onToast } = makeTool()
+    scene.pick_sketch_edge = () => undefined as never
+    tool.onPointerDown(null, RAY)
+    tool.onPointerDown(null, RAY)
+    expect(onToast).toHaveBeenCalledTimes(2)
+  })
+
   it('takes digits only once a path is picked', () => {
     const { tool } = makeTool()
     expect(tool.capturesKey('6')).toBe(false)

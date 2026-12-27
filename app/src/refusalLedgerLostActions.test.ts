@@ -45,9 +45,9 @@ describe('lost-actions ledger rows', () => {
     expect(surfaces.some((s) => s.startsWith('busy notice'))).toBe(false)
   })
 
-  it('the budget counts late 96 and prevented 12', () => {
+  it('the budget counts late 95 and prevented 17', () => {
     const count = (cls: string) => budget.find((c) => c[0] === cls)?.[1]
-    expect(count('late')).toBe('96')
-    expect(count('prevented')).toBe('12')
+    expect(count('late')).toBe('95')
+    expect(count('prevented')).toBe('17')
   })
 })

@@ -99,7 +99,7 @@ export type RetypeStatus = 'open' | 'ended' | 'none'
 
 /** Whether a key edits a typed-entry buffer: digits, `-` and `.`. */
 export function isTypedEntryKey(key: string): boolean {
-  return (key >= '0' && key <= '9') || key === '-' || key === '.'
+  return (key >= '0' && key <= '9') || key === '-' || key === '.' || key === ','
 }
 
 /**
@@ -415,10 +415,10 @@ export class RetypeWindow<Spec> {
     if (recommit(hot.spec)) {
       // Entries the commit left on the undo stack, counted by depth (a
       // bracketed gesture is one step however many edits it drained).
-      const steps = this.stepsSince(depthAfterUndo, genAfterUndo)
-      // A re-commit that recorded nothing (a held Line segment) leaves zero
-      // entries, so the next retype undoes no step it did not make.
-      this.hot = { spec: next(hot.spec), historyGen: this.gen(), entries: this.entriesFor(hot.entries, steps), depth: this.depth() }
+      // A re-commit that recorded nothing leaves zero entries, so the next
+      // retype undoes no step it did not make.
+      const entries = this.entriesFor(hot.entries, depthAfterUndo, genAfterUndo)
+      this.hot = { spec: next(hot.spec), historyGen: this.gen(), entries, depth: this.depth() }
       return 'ok'
     }
     try {
@@ -439,8 +439,7 @@ export class RetypeWindow<Spec> {
           this.hot = null
           return 'failed'
         }
-        const restored = this.stepsSince(depthBeforeRestore, genBeforeRestore)
-        entries = this.entriesFor(hot.entries, restored)
+        entries = this.entriesFor(hot.entries, depthBeforeRestore, genBeforeRestore)
       }
       this.hot = { spec: hot.spec, historyGen: this.gen(), entries, depth: this.depth() }
       stepTaken('restored')
@@ -450,10 +449,13 @@ export class RetypeWindow<Spec> {
     return 'failed'
   }
 
-  /** Entries a window keeps after a re-commit or restore that recorded
-   *  `steps`: zero when nothing was recorded and the window was held or its
-   *  tool holds (`holds`), otherwise at least one. */
-  private entriesFor(before: number, steps: number): number {
+  /** Entries a window keeps after the re-commit or restore that followed
+   *  `depthBefore` and `genBefore`: zero when nothing was recorded. A write
+   *  that moved the generation but not the depth counts one, unless the
+   *  window was held or its tool holds (`holds`). */
+  private entriesFor(before: number, depthBefore: number | null, genBefore: bigint): number {
+    if (this.genN() === genBefore) return 0
+    const steps = this.stepsSince(depthBefore, genBefore)
     if (steps === 0 && (before === 0 || this.holds)) return 0
     return Math.max(1, steps)
   }
@@ -504,7 +506,7 @@ export function idleRetypeCapturesKey(
   isBufferKey: (key: string) => boolean,
 ): boolean {
   // A digit, a leading minus (a flipped value), or a leading point opens it.
-  if ((key >= '0' && key <= '9') || key === '-' || key === '.') return true
+  if ((key >= '0' && key <= '9') || key === '-' || key === '.' || key === ',') return true
   if (buffer === '') return false
   // Space is NEVER taken while idle: it is the global reset-to-Select, and
   // the tool switch it triggers closes the window quietly (MoveTool's array

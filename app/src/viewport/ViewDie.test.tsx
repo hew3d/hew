@@ -413,3 +413,25 @@ describe('ViewDie', () => {
     })
   })
 })
+
+describe('ViewDie under a walkthrough tool', () => {
+  it('is dimmed and says why before the press, and goes back after', () => {
+    const h = makeApi()
+    let blocked = false
+    h.api.orbitBlocked = () => blocked
+    mount(h)
+    const die = screen.getByTestId('view-die')
+    const svg = screen.getByTestId('view-die-svg')
+    expect(die.getAttribute('data-orbit')).toBe('on')
+
+    blocked = true
+    h.pushPlane(null)
+    expect(die.getAttribute('data-orbit')).toBe('off')
+    expect(svg.style.opacity).toBe('0.4')
+
+    blocked = false
+    h.pushPlane(null)
+    expect(die.getAttribute('data-orbit')).toBe('on')
+    expect(svg.style.opacity).not.toBe('0.4')
+  })
+})

@@ -20,13 +20,15 @@ import {
 } from '../viewport/geoHelpers'
 import { ctxOfFace, ctxOfSketch, readPlaneUnits, type PlaneUnitsScene } from './planeUnits'
 import { sketchPickRadius } from './pickPolicy'
+import { parseKernelErrorCode } from '../kernelErrors'
 
 /** How far the cursor may be from an edge or a drawn corner and still pick it,
  *  in CSS pixels. */
 export const PICK_APERTURE_PX = 8
 
-/** The placement of the picked object: identity for a world object, else its
- *  instance's pose. Maps the object's frame to the world and back. */
+/** The placement of the picked object: identity for a world object, else the
+ *  pose it is drawn at through its world instance. Maps the object's frame to
+ *  the world and back. */
 export interface Frame {
   instance: bigint | null
   /** Row-major 3x4 pose, or null for the world frame. */
@@ -34,19 +36,92 @@ export interface Frame {
   inverse: number[] | null
   /** The pose's uniform scale (1 for the world). */
   scale: number
+  /** The object belongs to a component placed inside `instance`'s, not to
+   *  `instance`'s component itself: the kernel calls that go through an
+   *  instance do not reach it, so it is blended as the object it is, with
+   *  lengths in its own units. */
+  nested?: boolean
+  /** A nested placement stretched unevenly: it cannot be blended through. */
+  skewed?: boolean
+}
+
+/** Any well-formed blend, for asking about a placement alone. */
+export const PLACEMENT_PROBE = JSON.stringify({ edges: [], profile: { kind: 'round', radius: 0.001, segments: 4 } })
+
+/** The instance a kernel call on this pick goes through, or null to call on
+ *  the object itself. */
+export function throughInstance(f: Frame): bigint | null {
+  return f.nested === true ? null : f.instance
+}
+
+/** What a world length is multiplied by for a kernel call on this pick: the
+ *  calls through an instance take world lengths, a nested object its own. */
+export function kernelLength(f: Frame): number {
+  return f.nested === true ? 1 / f.scale : 1
 }
 
 export const WORLD_FRAME: Frame = { instance: null, pose: null, inverse: null, scale: 1 }
 
-export function frameOf(scene: WasmScene, instance: bigint | null): Frame | null {
+/** Whether `object` sits in a component placed inside `instance`'s. */
+function isNested(scene: WasmScene, instance: bigint, object: bigint): boolean {
+  const def = scene.instance_def(instance)
+  if (def === undefined || !scene.component_has_nested_members(def)) return false
+  try {
+    // Asks the placement alone; it refuses an object that is not a member.
+    for (const c of scene.pick_candidates(object, instance, 0n, false, PLACEMENT_PROBE)) c.free()
+  } catch (err) {
+    return parseKernelErrorCode(err) === 'UnknownObject'
+  }
+  return false
+}
+
+/** `outer` after `inner` (row-major 3x4). */
+function composeAffine(outer: Affine3x4, inner: ArrayLike<number>): Affine3x4 {
+  const column = (j: number): V3 => applyAffine3x4Linear(outer, [inner[j], inner[4 + j], inner[8 + j]])
+  const [x, y, z] = [column(0), column(1), column(2)]
+  const t = applyAffine3x4(outer, [inner[3], inner[7], inner[11]])
+  return [x[0], y[0], z[0], t[0], x[1], y[1], z[1], t[1], x[2], y[2], z[2], t[2]] as unknown as Affine3x4
+}
+
+/** The kernel's similarity test (`Transform::similarity_scale`). */
+function unevenlyStretched(m: Affine3x4): boolean {
+  const cols = [0, 1, 2].map((j): V3 => [m[j], m[4 + j], m[8 + j]])
+  const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const n = cols.map((c) => dot(c, c))
+  const s2 = (n[0] + n[1] + n[2]) / 3
+  const tol = 1e-9 * s2
+  return (
+    n.some((v) => Math.abs(v - s2) > tol) ||
+    [[0, 1], [0, 2], [1, 2]].some(([a, b]) => Math.abs(dot(cols[a], cols[b])) > tol)
+  )
+}
+
+/** The frame of a face pick: `hit` says which object was picked, and which of
+ *  its placements inside `instance`. */
+export function frameOf(
+  scene: WasmScene,
+  instance: bigint | null,
+  hit?: { object: bigint; occurrence: number },
+): Frame | null {
   if (instance === null) return WORLD_FRAME
   const pose = scene.instance_pose(instance)
   if (pose === undefined) return null
-  const m = Array.from(pose) as unknown as Affine3x4
+  let m = Array.from(pose) as unknown as Affine3x4
+  const nested = hit !== undefined && isNested(scene, instance, hit.object)
+  if (nested) {
+    const members = scene.instance_expanded_members(instance)
+    const poses = scene.instance_expanded_local_poses(instance)
+    let seen = 0
+    const at = members.findIndex((id) => id === hit.object && seen++ === hit.occurrence)
+    if (at < 0) return null
+    m = composeAffine(m, poses.subarray(at * 12, at * 12 + 12))
+  }
   const inverse = invertAffine3x4(m)
   if (inverse === null) return null
   const scale = Math.hypot(m[0], m[4], m[8])
-  return { instance, pose: m, inverse, scale: scale > 0 ? scale : 1 }
+  const frame: Frame = { instance, pose: m, inverse, scale: scale > 0 ? scale : 1 }
+  if (!nested) return frame
+  return { ...frame, nested: true, skewed: unevenlyStretched(m) }
 }
 
 export function toWorldPoint(f: Frame, p: V3): V3 {
@@ -172,6 +247,7 @@ export function blendHoverAt(scene: WasmScene, ray: Ray): Extract<Hover, { kind:
   let object: bigint
   let face: bigint
   let instance: bigint | null
+  let occurrence: number
   let point: V3
   try {
     const depth = fp.depth()
@@ -179,6 +255,7 @@ export function blendHoverAt(scene: WasmScene, ray: Ray): Extract<Hover, { kind:
     object = fp.object()
     face = fp.face()
     instance = fp.instance() ?? null
+    occurrence = fp.occurrence()
     point = [
       ray.origin[0] + (ray.direction[0] / dl) * depth,
       ray.origin[1] + (ray.direction[1] / dl) * depth,
@@ -194,7 +271,7 @@ export function blendHoverAt(scene: WasmScene, ray: Ray): Extract<Hover, { kind:
     return null
   }
   if (blendId === undefined) return null
-  const frame = frameOf(scene, instance)
+  const frame = frameOf(scene, instance, { object, occurrence })
   if (frame === null) return null
   return {
     kind: 'blend',
@@ -318,10 +395,12 @@ export function resolveHover(scene: WasmScene, ray: Ray, opts: PickOptions): Hov
     ray.direction[0], ray.direction[1], ray.direction[2],
   )
   let faceHit: { object: bigint; face: bigint; point: V3; instance: bigint | null; depth: number } | null = null
+  let occurrence = 0
   if (fp !== undefined) {
     try {
       const depth = fp.depth()
       const dl = Math.hypot(ray.direction[0], ray.direction[1], ray.direction[2]) || 1
+      occurrence = fp.occurrence()
       faceHit = {
         object: fp.object(),
         face: fp.face(),
@@ -345,7 +424,7 @@ export function resolveHover(scene: WasmScene, ray: Ray, opts: PickOptions): Hov
   if (corner !== null) return corner
   if (faceHit === null) return { kind: 'none' }
 
-  const frame = frameOf(scene, faceHit.instance)
+  const frame = frameOf(scene, faceHit.instance, { object: faceHit.object, occurrence })
   if (frame === null) return { kind: 'none' }
 
   // Edge: the nearest sharp edge of the face under the cursor.

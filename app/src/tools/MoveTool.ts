@@ -128,6 +128,8 @@ import {
 } from './moveInput'
 import { isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, EndedEntry, isTypedEntryKey } from './retypeWindow'
+import { LandedSelection } from './landedSelection'
+import { lockedLine } from './lockedLine'
 import { buildGuidePreview, withGuidePreviews } from './guidePreview'
 import { GuideTarget, type OnGuideCommit } from './guideTarget'
 import type { NodeRef } from '../panels/treeModel'
@@ -139,6 +141,7 @@ import { nextCopyState, linkedFor, type CopyState, type OnCopyModeChange } from 
 import { getCopiesLinked } from '../settings/editing'
 import { parseLinkedResult, type LinkedWrapRef } from '../viewport/linkedWraps'
 import { DashedLink } from './dashedLink'
+import { planeStamp, targetStamp } from './targetStamp'
 import {
   buildVertexGhost,
   commitCornerMove,
@@ -222,7 +225,7 @@ type Stage =
  *  copies, or a lone guide's (the last one). */
 type ArrayLanding = { nodes: NodeRef[]; guides: bigint[] } | { guide: bigint }
 
-type RetypeSpec = { nodes: NodeRef[]; guide: bigint | null; guides: bigint[]; vector: [number, number, number]; copyState: CopyState; linked: boolean; vertex?: VertexGrab }
+type RetypeSpec = { nodes: NodeRef[]; guide: bigint | null; guides: bigint[]; vector: [number, number, number]; copyState: CopyState; linked: boolean; vertex?: VertexGrab; zeroed?: boolean }
 
 /** The keys the open window takes, which the ended one takes too (Q1). */
 const isArrayToken = (k: string): boolean => k === 'x' || k === 'X' || k === '*' || k === '/'
@@ -258,9 +261,13 @@ export class MoveTool implements Tool {
     return (this._lockDir() !== null ? this.endOn.reason() : null) ?? this.heldReason
   }
 
-  /** Beside the cursor: the reason while it blocks the click. */
+  /** Beside the cursor: the reason while it blocks the click, or "Locked"
+   *  when everything selected is. */
   hoverHint(): string | null {
-    return this.blockedReason()
+    const blocked = this.blockedReason()
+    if (blocked !== null) return blocked
+    if (this.stage.kind !== 'idle' || this.guides.selected !== null) return null
+    return lockedLine(this.wasmScene, this.selection, this.copyMode)
   }
 
   /** Live status-bar guidance for the current stage (see Tool.statusHint). */
@@ -268,12 +275,13 @@ export class MoveTool implements Tool {
     const blocked = this.blockedReason()
     if (blocked !== null) return blocked
     if (this.stage.kind === 'idle') {
-      if (this.retype.isOpen) {
+      const moved = this._selectionMoved()
+      if (this.retype.isOpen && !moved) {
         return this.arrayHot !== null
           ? this._armedArrayHint(true)
           : t`Type an exact distance to redo the move you just made — or click a base point to start another.`
       }
-      if (this.arrayHot !== null) {
+      if (this.arrayHot !== null && !moved) {
         return this._armedArrayHint()
       }
       if (this.selection.length === 0 && this.guides.selected === null && this.carriedGuides.length === 0) {
@@ -300,7 +308,7 @@ export class MoveTool implements Tool {
   private _arrowsAreGridKeys(key: string): boolean {
     if (this.arrayHot === null) return false
     if (arrowToAxis(key) === null && key !== 'ArrowDown') return false
-    return this.arrayLast?.count2 !== undefined || this.typed.includes(',')
+    return this.arrayLast?.count2 !== undefined || /x.*,/.test(this.typed)
   }
 
   /** The hint while the array window is armed: what to type, and, once a
@@ -396,6 +404,12 @@ export class MoveTool implements Tool {
    *  next pointer action, Escape, tool switch, or other document mutation
    *  (see `RetypeSpec` and retypeWindow.ts). */
   private readonly retype: RetypeWindow<RetypeSpec>
+  /** What the latest commit left selected: a typed value stops once the
+   *  selection is something else. */
+  private readonly landedSel = new LandedSelection()
+  /** The copy state tapped to since the commit the open window would redo,
+   *  which the typed value then redoes it in; null when not tapped. */
+  private tapped: CopyState | null = null
   /** The ended state of the array window (a copy arms both windows; when they
    *  end, this is the one that shows and takes keys). */
   private readonly endedArray = new EndedEntry({ opener: isArrayOpener, buffer: isArrayBufferKey })
@@ -446,6 +460,7 @@ export class MoveTool implements Tool {
   /** The app's selected guide, pushed by the Viewport like `setSelection`. */
   setGuideTarget(guide: bigint | null): void {
     this.guides.selected = guide
+    this.landedSel.push()
   }
   /** The guides carried with the node selection: every selected guide when
    *  nodes are selected too, or when several guides are (never the lone
@@ -455,6 +470,24 @@ export class MoveTool implements Tool {
    *  the guides it started with. */
   setCarriedGuides(guides: readonly bigint[]): void {
     this.carriedGuides = [...guides]
+    this.landedSel.push()
+  }
+  private _guidesNow(): bigint[] {
+    return this.guides.selected === null ? this.carriedGuides : [this.guides.selected, ...this.carriedGuides]
+  }
+  /** A commit landed, leaving `this.selection` and the guides as they are. */
+  private _noteLanded(): void {
+    this.tapped = null
+    this.landedSel.landed(this.selection, this._guidesNow())
+  }
+  /** Whether what the live gesture works on has changed since it began. */
+  private _targetsMoved: () => boolean = () => false
+  private _holdTargets(stamp: () => string): void {
+    const was = stamp()
+    this._targetsMoved = () => stamp() !== was
+  }
+  private _selectionMoved(): boolean {
+    return this.landedSel.changed(this.selection, this._guidesNow())
   }
   /** The Viewport's guide click pick and post-commit refresh. */
   setGuideHooks(
@@ -522,6 +555,7 @@ export class MoveTool implements Tool {
    */
   setSelection(nodes: NodeRef[]): void {
     this.selection = nodes
+    this.landedSel.push()
     // Something else selected between gestures: no longer ours to release.
     if (this.stage.kind === 'idle' && nodes.length > 0) this.nodesAcquired = false
   }
@@ -580,6 +614,12 @@ export class MoveTool implements Tool {
     if (this.stage.kind === 'base' && this.stage.vertex !== null) return
     this.copyState = nextCopyState(this.copyState)
     this.onCopyModeChange(this.copyState, linkedFor(this.copyState, getCopiesLinked()))
+    // Tapped after a commit: the typed value redoes it this way. A dragged
+    // point has no copy.
+    if (this.stage.kind === 'idle' && this.retype.isOpen && this.retype.spec?.vertex === undefined) {
+      this.tapped = this.copyState
+      if (this.typed !== '') this.onMeasurementCb(this._idleReadout())
+    }
     if (this.stage.kind === 'base') {
       this._reportMeasurement(this.stage.base, this.stage.dest)
       // A copy takes the selected lines alone: nothing stretches.
@@ -595,7 +635,7 @@ export class MoveTool implements Tool {
   private retypeLinked: boolean | null = null
   /** The copy state a typed value would redo or apply: the one the open retype window holds, else the current one. */
   private _shownCopyState(): CopyState {
-    return this.retype.isOpen && this.retype.spec !== null ? this.retype.spec.copyState : this.copyState
+    return this.retype.isOpen && this.retype.spec !== null ? (this.tapped ?? this.retype.spec.copyState) : this.copyState
   }
   /** The current copy state, for the host to badge the cursor when the preference changes mid-gesture. */
   currentCopyState(): CopyState {
@@ -758,10 +798,10 @@ export class MoveTool implements Tool {
     if (this.retype.status() === 'ended') return this._endedCaptures(key)
     // After a refused click (a locked thing) digits belong to nobody: they
     // are ignored rather than jumping the view.
-    if (this.refusedClick && ((key >= '0' && key <= '9') || key === '-' || key === '.')) return true
+    if (this.refusedClick && ((key >= '0' && key <= '9') || key === '-' || key === '.' || key === ',')) return true
     if (this.arrayHot === null && !this.retype.isOpen) return false
     const arrayKey = key === 'x' || key === 'X' || key === '*' || key === '/'
-    if ((key >= '0' && key <= '9') || key === '-' || key === '.') return true
+    if ((key >= '0' && key <= '9') || key === '-' || key === '.' || key === ',') return true
     // The array window's own set, unchanged: its tokens and the guarded
     // Delete keystroke, whatever the buffer holds.
     if (this.arrayHot !== null && (arrayKey || key === ',' || key === 'Backspace' || key === 'Delete' || key === 'Enter')) return true
@@ -823,11 +863,12 @@ export class MoveTool implements Tool {
     if (this.stage.kind !== 'idle') this.cancel()
   }
 
+  /** End a gesture whose targets have gone, or moved under it. */
   private _dropGestureWithoutTargets(): void {
     if (this.stage.kind !== 'base') return
     const { nodes, guide, guides } = this.stage
     const held = guide === null ? guides : [...guides, guide]
-    if (gestureTargetsGone(this.wasmScene, nodes, held, this._activeInstance)) this.cancel()
+    if (gestureTargetsGone(this.wasmScene, nodes, held, this._activeInstance) || this._targetsMoved()) this.cancel()
   }
 
   /** The document changed: a window another write made stale ends now, with
@@ -845,7 +886,11 @@ export class MoveTool implements Tool {
   /** Key-time staleness (D37 a). A value half typed in the open window moves
    *  into the ended buffer. */
   private _checkRetype(): void {
-    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    if (this.stage.kind !== 'idle') return
+    if (!this.retype.check()) {
+      if (!this.retype.isOpen || !this._selectionMoved()) return
+      this.retype.end()
+    }
     const carried = this.typed || this.arrayTyped
     this.typed = ''
     this.arrayTyped = ''
@@ -1048,6 +1093,7 @@ export class MoveTool implements Tool {
         this.hoverVertex = false
         this.arrayHot = null
         this.arrayTyped = ''
+        this._holdTargets(() => planeStamp(this.wasmScene, grab.ctx))
         this.stage = { kind: 'base', nodes: [], guide: null, guides: [], base: grab.base, previewMesh: null, dest: [...grab.base], vertex: grab, drawn: [], stretch: null }
         this._setLink(grab.base, grab.base)
         this._showVertexGhost(grab, grab.base)
@@ -1106,6 +1152,9 @@ export class MoveTool implements Tool {
         this.preview.add(stretch.lines)
         stretch.update(affineToFloat64(translationAffine(0, 0, 0)))
       }
+      const held = guide === null ? carried : [...carried, guide]
+      const inside = this._activeInstance
+      this._holdTargets(() => targetStamp(this.wasmScene, nodes, held, inside))
       this.stage = { kind: 'base', nodes, guide, guides: carried, base, previewMesh, dest: [...base], vertex: null, drawn, stretch }
       this._setLink(base, base)
       this._updateGuideLine()
@@ -1347,6 +1396,7 @@ export class MoveTool implements Tool {
     }
     this.vertexCommit?.()
     this.retype.arm({ nodes: [], guide: null, guides: [], vector: [tx, ty, tz], copyState: 'off', linked: false, vertex: grab })
+    this._noteLanded()
     return true
   }
 
@@ -1523,6 +1573,7 @@ export class MoveTool implements Tool {
         }
         surfaceSketchTransformReports((m) => this.onToast(m))
         this._armRetype({ nodes, guide: null, guides, vector: [tx, ty, tz], copyState: this.copyState, linked }, recorded)
+        this._noteLanded()
       } else {
         // Copy may have been switched off after the gesture began, with
         // locked things admitted as copy sources: a move leaves them behind.
@@ -1534,15 +1585,20 @@ export class MoveTool implements Tool {
         // The whole selection: the planner leaves riding shapes to their
         // owner and hands them back re-found where they landed.
         const committed = commitSelectionTransform(this.wasmScene, movable, affineF64, this._activeInstance, undefined, guides)
+        this.selection = committed
         this.onCommit(committed, guides)
         surfaceSketchTransformReports((m) => this.onToast(m))
         this._landedOnAcquired()
+        // A move has no copies left to array.
+        this.arrayHot = null
+        this.arrayTyped = ''
         // The window is armed with the PRE-commit `nodes`, not `committed`:
         // its apply() undoes the commit first, which restores the drawing
         // with its ORIGINAL unit keys (they are geometry hashes), and an
         // arranging landing's re-resolved refs name the moved geometry.
         this._armRetype({ nodes: movable, guide: null, guides, vector: [tx, ty, tz], copyState: 'off', linked: false },
           this.wasmScene.history_generation() !== genAtStart)
+        this._noteLanded()
       }
       return true
     } catch (err) {
@@ -1592,8 +1648,11 @@ export class MoveTool implements Tool {
       } else {
         this.wasmScene.transform_guide(guide, affineF64)
         this.guides.landed(guide)
+        this.arrayHot = null
+        this.arrayTyped = ''
         this.retype.arm({ nodes: [], guide, guides: [], vector: [tx, ty, tz], copyState: 'off', linked: false })
       }
+      this._noteLanded()
       return true
     } catch (err) {
       const code = parseKernelErrorCode(err)
@@ -1613,20 +1672,73 @@ export class MoveTool implements Tool {
     if (spec === null) return
     const [vx, vy, vz] = spec.vector
     const len = Math.hypot(vx, vy, vz)
-    if (len < 1e-12 || Math.abs(d) < 1e-9) return
+    if (len < 1e-12) return
+    if (Math.abs(d) < 1e-9) {
+      if (!spec.zeroed) this._takeBack(spec, typedText)
+      return
+    }
     const k = d / len
     const v: [number, number, number] = [vx * k, vy * k, vz * k]
-    const arrayed = this.arrayLast !== null && this.arrayHot !== null
+    const copyState = this.tapped ?? spec.copyState
+    const linked = copyState === spec.copyState ? spec.linked : linkedFor(copyState, getCopiesLinked())
+    const arrayLast = this.arrayLast
+    const arrayHot = this.arrayHot
+    const arrayed = arrayLast !== null && arrayHot !== null
+    const lay = (hot: RetypeSpec, along: [number, number, number]): boolean =>
+      arrayed && hot.copyState !== 'off' ? this._relayArray(hot, along) : this._commitHot(hot, along)
     const outcome = this.retype.apply(
-      (hot) => (arrayed ? this._relayArray(hot, v) : this._commitHot(hot, v)),
-      (hot) => (arrayed ? this._relayArray(hot, hot.vector) : this._commitHot(hot, hot.vector)),
-      (hot) => ({ ...hot, vector: v }),
+      (hot) => lay({ ...hot, copyState, linked }, v),
+      (hot) => {
+        // A refused plain move has already dropped the array it replaced.
+        this.arrayLast = arrayLast
+        this.arrayHot = arrayHot
+        // Taken back by a typed 0: there is nothing to lay again.
+        return hot.zeroed === true || lay(hot, hot.vector)
+      },
+      (hot) => ({ ...hot, vector: v, copyState, linked, zeroed: false }),
     )
     if (outcome === 'stale') {
       // Found too late: the window is over and the text goes back (D41).
       this._noteEnded()
       this._carryIntoEnded(typedText)
-    } else if (outcome === 'failed') this._restampArrayWindow()
+    } else if (outcome === 'failed') {
+      if (this.retype.isOpen) {
+        this.arrayLast = arrayLast
+        this.arrayHot ??= arrayHot
+      }
+      this._restampArrayWindow()
+    }
+  }
+
+  /** A typed 0: take the commit back, copies included, and leave the sources
+   *  as they were. The window stays open on them, holding no history step,
+   *  so a following value lays the commit again. */
+  private _takeBack(spec: RetypeSpec, typedText: string): void {
+    const outcome = this.retype.retract()
+    if (outcome === 'stale') {
+      this._noteEnded()
+      this._carryIntoEnded(typedText)
+    }
+    if (outcome !== 'ok') return
+    const copyState = this.tapped ?? spec.copyState
+    const linked = copyState === spec.copyState ? spec.linked : linkedFor(copyState, getCopiesLinked())
+    this.arrayHot = null
+    this.arrayTyped = ''
+    this.arrayLast = null
+    this.tapped = null
+    if (spec.vertex !== undefined) {
+      this.vertexCommit?.()
+    } else if (spec.guide !== null) {
+      this.guides.landed(spec.guide)
+    } else {
+      this.selection = spec.nodes
+      this.carriedGuides = spec.guides
+      // A full refresh: the copies' meshes have to go.
+      this.onArrayCommit(spec.nodes, spec.guides)
+      this._landedOnAcquired()
+    }
+    this._noteLanded()
+    this.retype.armHeld({ ...spec, copyState, linked, zeroed: true })
   }
 
   /** After a refused retype whose window survived (the document was put
@@ -1652,9 +1764,10 @@ export class MoveTool implements Tool {
     if (arr === null) return this._commitHot(hot, v)
     try {
       const genBefore = this.wasmScene.history_generation()
-      const created = this._arrayAt(arr, v, spec)
+      const laid = { ...arr, linked: hot.linked, copyState: hot.copyState }
+      const created = this._arrayAt(laid, v, spec)
       this.arrayHot = {
-        ...arr,
+        ...laid,
         recorded: this.wasmScene.history_generation() !== genBefore,
         vector: v,
         historyGen: this.wasmScene.history_generation().toString(),
@@ -1865,6 +1978,7 @@ export class MoveTool implements Tool {
       surfaceSketchTransformReports((m) => this.onToast(m))
       this._landedOnAcquired()
     }
+    this._noteLanded()
   }
 
   /** One `duplicate_selection_array` call over `nodes`, mapped to NodeRefs.
@@ -1953,7 +2067,10 @@ export class MoveTool implements Tool {
     // A chosen direction takes effect only if the re-lay succeeds. An arrow
     // held back while text was typed applies now.
     const chosen = axis2 !== undefined ? axis2 : current.pendingAxis2
-    const hot = chosen === undefined ? current : { ...current, axis2: chosen }
+    const aimed = chosen === undefined ? current : { ...current, axis2: chosen }
+    // A copy kind tapped since the copy applies to its array too.
+    const kind = this.tapped
+    const hot = kind === null || kind === 'off' ? aimed : { ...aimed, copyState: kind, linked: linkedFor(kind, getCopiesLinked()) }
 
     const cap = this.wasmScene.max_array_count()
     // A grid's copies are its lattice slots less the original's own.

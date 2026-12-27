@@ -178,8 +178,7 @@ function close(actual: number[], expected: number[]) {
 }
 
 describe('Paste into an open group (G1)', () => {
-  // G1 held: falling back to an unlinked paste, or wrapping from inside an open group, is undecided.
-  it.fails('G1: Paste In Place of a loose box inside another group places a copy', async () => {
+  it('G1: Paste In Place of a loose box inside another group places a copy', async () => {
     const loose = makeBox(0, 0)
     const inner = makeBox(5, 0)
     const other = makeBox(8, 0)
@@ -247,8 +246,7 @@ describe('Paste linked that cannot link (G7)', () => {
 })
 
 describe('Paste of things under a lock (G8, G10)', () => {
-  // G8 held: same decision as G1.
-  it.fails('G8: a copied member of a locked group can be pasted', async () => {
+  it('G8: a copied member of a locked group can be pasted', async () => {
     const a = makeBox(0, 0)
     const b = makeBox(3, 0)
     const group = scene.group_nodes(Uint8Array.of(0, 0), BigUint64Array.of(a, b))
@@ -279,8 +277,7 @@ describe('Paste of things under a lock (G8, G10)', () => {
 })
 
 describe('Paste independent (G9)', () => {
-  // G9 held: reusing a definition on repeat pastes is documented behavior.
-  it.fails('G9: two independent pastes of one component do not share a definition', async () => {
+  it('G9: two independent pastes of one component do not share a definition', async () => {
     const box = makeBox(0, 0)
     scene.make_component(Uint8Array.of(0), BigUint64Array.of(box))
     const inst = scene.instance_ids()[0]
@@ -314,8 +311,7 @@ describe('Paste with moved drawing axes (G11, G12)', () => {
     close([b[3] - b[0], b[4] - b[1], b[5] - b[2]], [2, 1, 1])
   })
 
-  // G12 held: how to record the copy-time position is undecided.
-  it.fails('G12: linked Paste In Place lands where the box was copied from', async () => {
+  it('G12: linked Paste In Place lands where the box was copied from', async () => {
     const box = makeBox(2, 0)
     moveAxes(1, 1, 0)
     const app = await start()
@@ -387,5 +383,102 @@ describe('An armed linked paste that falls back to a plain one (Q2)', () => {
     expect(ids).toHaveLength(1)
     const b = bounds(ids[0])
     close([b[3] - b[0], b[4] - b[1], b[5] - b[2]], [2, 1, 1])
+  })
+})
+
+/** Whether an Edit menu item is drawn greyed. */
+async function greyed(label: string): Promise<boolean> {
+  await settle()
+  act(() => { fireEvent.click(within(screen.getByTestId('menu-bar')).getByText('Edit')) })
+  const row = within(screen.getByTestId('menu-bar')).getByText(label).closest('div') as HTMLElement
+  const off = row.style.cursor === 'default'
+  act(() => { fireEvent.click(within(screen.getByTestId('menu-bar')).getByText('Edit')) })
+  return off
+}
+
+describe('Paste linked is greyed when nothing can be linked', () => {
+  it('greys it once the original is deleted', async () => {
+    setCopiesLinked(false)
+    const box = makeBox(0, 0)
+    const app = await start()
+    app.select({ kind: 'object', id: box })
+    await app.copy()
+    expect(await greyed('Paste linked')).toBe(false)
+    act(() => { scene.delete_selection(Uint8Array.of(0), BigUint64Array.of(box)) })
+    app.select()
+    expect(await greyed('Paste linked')).toBe(true)
+  })
+
+  it('greys it while another group is open, and a paste says it is independent', async () => {
+    setCopiesLinked(false)
+    const loose = makeBox(0, 0)
+    const group = scene.group_nodes(Uint8Array.of(0), BigUint64Array.of(makeBox(5, 0)))
+    const app = await start()
+    app.select({ kind: 'object', id: loose })
+    await app.copy()
+    app.openGroup(group)
+    expect(await greyed('Paste linked')).toBe(true)
+    setCopiesLinked(true)
+    await app.pasteInPlace()
+    expect(toasts().join(' ')).toContain('Pasted as an independent copy')
+    expect(scene.instance_ids()).toHaveLength(0)
+  })
+
+  it('says so after a cursor paste that could not link', async () => {
+    const a = makeBox(0, 0)
+    const group = scene.group_nodes(Uint8Array.of(0, 0), BigUint64Array.of(a, makeBox(3, 0)))
+    scene.set_nodes_locked(Uint8Array.of(1), BigUint64Array.of(group), true)
+    const app = await start()
+    app.select({ kind: 'object', id: a })
+    await app.copy()
+    await app.paste()
+    const { ids, said } = clickPlacement(8, 8)
+    expect(ids).toHaveLength(1)
+    expect(said).toEqual(["Pasted as an independent copy: the original can't be linked right now."])
+  })
+
+  it('says the original is gone when it was deleted while the preview was up', async () => {
+    const box = makeBox(0, 0)
+    const app = await start()
+    app.select({ kind: 'object', id: box })
+    await app.copy()
+    await app.paste()
+    scene.delete_selection(Uint8Array.of(0), BigUint64Array.of(box))
+    const { ids, said } = clickPlacement(5, 0)
+    expect(ids).toHaveLength(1)
+    expect(said).toEqual(['Pasted as an independent copy: the original is gone.'])
+  })
+})
+
+describe('A linked paste places what was copied', () => {
+  const quarter = Float64Array.of(0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0)
+
+  it('keeps the turn a component had at Copy, in the preview and the copy', async () => {
+    scene.make_component(Uint8Array.of(0), BigUint64Array.of(makeBox(2, 0, 2, 1)))
+    const inst = scene.instance_ids()[0]
+    const app = await start()
+    app.select({ kind: 'instance', id: inst })
+    await app.copy()
+    scene.transform_selection(Uint8Array.of(2), BigUint64Array.of(inst), new BigUint64Array(0), quarter)
+    await app.paste()
+    expect(placement!.bboxMax[0] - placement!.bboxMin[0]).toBeCloseTo(2, 5)
+    const { ids } = clickPlacement(10, 10)
+    const b = bounds(ids[0])
+    close([b[3] - b[0], b[4] - b[1]], [2, 1])
+    close([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2], [10, 10])
+  })
+
+  it('puts two moved loose boxes back in their copied places', async () => {
+    const a = makeBox(2, 0)
+    const b = makeBox(5, 0)
+    const app = await start()
+    app.select({ kind: 'object', id: a }, { kind: 'object', id: b })
+    await app.copy()
+    scene.transform_selection(Uint8Array.of(0), BigUint64Array.of(b), new BigUint64Array(0), Float64Array.of(1, 0, 0, 7, 0, 1, 0, 3, 0, 0, 1, 0))
+    const before = tops()
+    await app.pasteInPlace()
+    // The two wraps stand where the originals are; the copies come after.
+    const xs = newSince(before).map((n) => Math.round(bounds(n)[0])).sort((x, y) => x - y)
+    expect(xs).toEqual([2, 2, 5, 12])
   })
 })

@@ -156,12 +156,27 @@ export function facePlaneBasis(normal: V3): { u: V3; v: V3 } | null {
 }
 
 /**
+ * The in-plane basis a rectangle's sides run along: `facePlaneBasis`, unless
+ * the caller names a level `heading` lying in the plane (turned drawing axes
+ * on a horizontal plane, or the level direction across a slope). Then `u`
+ * runs along it and `v` a quarter turn left, or up the slope.
+ */
+export function rectangleBasis(normal: V3, heading?: V3): { u: V3; v: V3 } | null {
+  if (heading === undefined) return facePlaneBasis(normal)
+  const [nx, ny, nz] = normal
+  const [hx, hy] = heading
+  // A horizontal plane reads from above whichever way its normal points.
+  if (Math.abs(nx) < 1e-9 && Math.abs(ny) < 1e-9) return { u: heading, v: [-hy, hx, 0] }
+  return { u: heading, v: [-nz * hy, nz * hx, nx * hy - ny * hx] }
+}
+
+/**
  * Build a rectangle's 4 world-space corners lying on an arbitrary plane,
  * given two diagonal corner points and the face's unit outward normal.
  *
  * Algorithm:
  *   1. Build an orthonormal in-plane basis (u, v) from the normal (see
- *      `facePlaneBasis`).
+ *      `rectangleBasis`).
  *   2. Project (cursor - anchor) onto u and v to get signed extents du, dv.
  *   3. Return the 4 CCW corners (as seen from the +normal side):
  *      anchor, anchor+u·du, anchor+u·du+v·dv, anchor+v·dv
@@ -175,8 +190,9 @@ export function faceRectangleCorners(
   anchor: V3,
   cursor: V3,
   normal: V3,
+  heading?: V3,
 ): [V3, V3, V3, V3] | null {
-  const basis = facePlaneBasis(normal)
+  const basis = rectangleBasis(normal, heading)
   if (basis === null) return null
   const { u, v } = basis
 
@@ -224,16 +240,18 @@ export function faceRectangleCorners(
  *   (drawPlane.ts) uses to call a plane horizontal, so a plane that code
  *   canonicalises to the ground reads here as the ground does too.
  *
- * Both are `facePlaneBasis`'s own axes, only reordered, so extents measured
+ * Both are `rectangleBasis`'s own axes, only reordered (and under a
+ * `heading` not even that: W runs along it), so extents measured
  * along them are the same two numbers `faceRectangleCorners` builds from;
  * only which one is called W changes. Signs are irrelevant to callers: every
  * extent is an absolute value and growth follows the cursor. Returns null
- * exactly when `facePlaneBasis` does.
+ * exactly when `rectangleBasis` does.
  */
-export function rectangleDimensionAxes(normal: V3): { first: V3; second: V3 } | null {
-  const basis = facePlaneBasis(normal)
+export function rectangleDimensionAxes(normal: V3, heading?: V3): { first: V3; second: V3 } | null {
+  const basis = rectangleBasis(normal, heading)
   if (basis === null) return null
   const { u, v } = basis
+  if (heading !== undefined) return { first: u, second: v }
   const uz = Math.abs(u[2])
   const vz = Math.abs(v[2])
   if (Math.abs(uz - vz) < 1e-9) {

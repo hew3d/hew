@@ -11,7 +11,8 @@
  * same lossless graft Library placement uses, provenance-stamped with a
  * `sourceId`/`contentHash` derived from the bytes themselves so repeated
  * pastes of the SAME copy reuse whatever definitions the first paste
- * created rather than minting duplicates.
+ * created rather than minting duplicates. Paste independent is the
+ * exception: it passes no provenance, so each one gets its own shape.
  *
  * Component instances stay LINKED within a document: Copy passes the
  * window's nonce as `extract_item`'s `origin`, which stamps each carried
@@ -103,11 +104,20 @@ export interface LinkSource {
    *  New / Open / Revert), so a copy never links across a reload of the
    *  same document. */
   generation: number
-  nodes: { kind: 'object' | 'group' | 'instance'; id: bigint }[]
+  nodes: LinkNode[]
   /** The placements that stand for `nodes` after a linked paste wrapped a
    *  loose source. Kept beside `nodes`, not instead of them: undoing that
    *  paste unwraps the source, and then `nodes` are the live ones again. */
-  repointed?: { kind: 'object' | 'group' | 'instance'; id: bigint }[]
+  repointed?: LinkNode[]
+}
+
+export interface LinkNode {
+  kind: 'object' | 'group' | 'instance'
+  id: bigint
+  /** Where the node stood at Copy (row-major 3×4): an instance's pose, or a
+   *  translation to the bottom center of an Object or Group. A linked paste
+   *  places from here, whatever has moved since. */
+  at?: number[]
 }
 
 let current: ClipboardContent | null = null

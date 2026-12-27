@@ -189,8 +189,7 @@ describe('Delete that fails', () => {
 
 describe('Outliner eye', () => {
   // H5
-  // H5: what Show does under a hidden group is undecided.
-  it.fails('"Show" on a row hidden by its group shows it', async () => {
+  it('"Show" on a row hidden by its group shows it', async () => {
     const scene = new Scene()
     const obj = box(scene, 0)
     const group = scene.group_nodes(new Uint8Array([0]), new BigUint64Array([obj]))
@@ -203,8 +202,7 @@ describe('Outliner eye', () => {
   })
 
   // H14
-  // H14: what the eye does on a tag-hidden row is undecided.
-  it.fails('reads hidden on a row whose tag is hidden', async () => {
+  it('reads hidden on a row whose tag is hidden', async () => {
     const scene = new Scene()
     const obj = box(scene, 0)
     scene.add_node_tag(0, obj, ['Roof'])

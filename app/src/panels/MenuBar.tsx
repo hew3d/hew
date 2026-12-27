@@ -289,6 +289,8 @@ export interface MenuBarProps {
     hasStructuralSelection?: boolean
     /** Paste/Paste In Place (Lane D): this window's clipboard has content. */
     clipboardHasContent?: boolean
+    /** Paste linked: the copied originals can be linked right now. */
+    canPasteLinked?: boolean
   }
   /** Zoom the camera to fit all scene geometry (View → Zoom Extents). */
   onZoomExtents?: () => void
@@ -1378,7 +1380,7 @@ export function MenuBar({
             {copiesLinked === false && (
               <MenuItem
                 label={t`Paste linked`} command="edit-paste-linked"
-                disabled={!(editGates?.clipboardHasContent ?? false)}
+                disabled={!(editGates?.canPasteLinked ?? editGates?.clipboardHasContent ?? false)}
                 onClick={withClose(() => onEditAction?.('edit-paste-linked'))}
               />
             )}

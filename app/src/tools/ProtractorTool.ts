@@ -296,7 +296,7 @@ export class ProtractorTool implements Tool {
     // Empty buffer: a digit, '.' or '-' (a negative angle) opens it, so only
     // Backspace and Enter fall through to their global meanings (delete, etc.).
     // Once the retype window is open a bare '-' is captured too.
-    if (this.typed === '') return /^[0-9.-]$/.test(key)
+    if (this.typed === '') return /^[0-9.,-]$/.test(key)
     return key === 'Enter' || isNumericInputKey(key)
   }
 
@@ -375,6 +375,12 @@ export class ProtractorTool implements Tool {
     }
     const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Protractor already finished. Click to start again.` }
     this.onMeasurementCb(angleReadout(text), { blocked })
+  }
+
+  /** Undo or redo ends a live gesture: the apex and baseline it holds may no
+   *  longer be where they were picked. The plane lock stays. */
+  onHistoryChanged(): void {
+    if (this.stage.kind !== 'idle') this._resetToIdle()
   }
 
   /** A new or loaded document replaced the Scene: rewind completely. */

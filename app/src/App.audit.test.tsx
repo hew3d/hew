@@ -501,8 +501,7 @@ const viewportProps = (): ViewportProps => {
 
 describe('App — Delete right after entering a group from the Outliner', () => {
   // A3
-  // Skipped: A3 held, an existing test asserts the container stays selected.
-  it.fails('does not send the opened group itself to Delete', async () => {
+  it('does not send the opened group itself to Delete', async () => {
     vi.clearAllMocks()
     Element.prototype.scrollIntoView = vi.fn()
     const priorTopLevel = mockScene.top_level_nodes

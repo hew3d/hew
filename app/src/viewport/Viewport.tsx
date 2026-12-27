@@ -57,17 +57,17 @@ import { DrawPlaneCueLayer, planeCueFor, type PlaneCueSpec } from './DrawPlaneCu
 import { FaceCueLayer, type FaceCueShown, type FaceCueSource } from './FaceCueLayer'
 import { mapThroughPose } from './faceCueGeometry'
 import { pipArrowKey, type DrawPlaneState, type PlanePip } from '../tools/drawPlane'
-import { isFovEntryKey, refusalFor } from '../tools/typedEntry'
+import { isFovEntryKey, keptEntry, noteTypedAttempt, refusalFor } from '../tools/typedEntry'
 import { carriedGuides, soleGuideTarget } from '../tools/guideTarget'
 import { viewTurnEye, viewTurnRotation } from './viewTurn'
 import { PLANE_PIPS, cursorPlaneOf, pipClickAction, pipEnabledFor, pipWillReleaseFor, type PipContext } from './drawPlanePips'
 import { SnapService, SNAP_RADIUS_PX } from './snapService'
 import { SceneRenderer, type AnnotationDrawing, type RefreshTouched, type RenderMode } from './SceneRenderer'
 import { appSceneEnv } from './appSceneEnv'
-import { buildAncestorChain, computeLitInstances, resolvePickToSelectable } from './pickResolve'
+import { buildAncestorChain, closedGroupFace, computeLitInstances, resolvePickToSelectable } from './pickResolve'
 export { buildAncestorChain, computeLitInstances, resolvePickToSelectable } from './pickResolve'
 import { expandByVisibleObject } from './visibleBounds'
-import { SectionManager, rescaleSectionPlane } from './sectionManager'
+import { SectionManager } from './sectionManager'
 import { isVisiblePartSnap, isClearFaceSnap, classifyTapeHold } from './tapePartsGate'
 import * as inputRecorder from '../recording/inputRecorder'
 import { isViewerEvent } from '../viewer/viewerRoot'
@@ -187,6 +187,7 @@ import {
   beginZoomWindowDrag as beginZoomWindowDragState,
   updateZoomWindowDrag as updateZoomWindowDragState,
   finishZoomWindowDrag as finishZoomWindowDragRect,
+  zoomWindowDistance,
   type ZoomWindowDragState,
 } from './zoomWindowDrag'
 import { CleanModifierTap } from './cleanModifierTap'
@@ -237,6 +238,7 @@ import { pushActiveScope } from './pickScope'
 import { followsViewPlane, hoversFace, leftCanvasBounds, replaysWithoutSnap, shouldReplayHeldPointer } from './heldPointerReplay'
 import { getLengthSystem, getLengthUnit, homeFramingScale, subscribe as subscribeLengthUnit } from '../settings/units'
 import type { EnterOutcome } from '../api/liveBridge'
+import { parseSectionJson } from '../scenes/scenesModel'
 import { InfiniteGrid } from './InfiniteGrid'
 import { documentBackdropColors } from './documentBackdrop'
 
@@ -257,6 +259,21 @@ import {
   sessionRenderProfile,
   shouldShowSoftwareNotice,
 } from './gpuCapability'
+
+/** The placements to remove when `nodes` delete every member of `component`
+ *  and none of its drawing stays; `false` when its members delete one by one. */
+function placementsOfEmptied(scene: WasmScene, component: bigint, nodes: readonly NodeRef[]): bigint[] | false {
+  const members = Array.from(scene.component_member_objects(component))
+  const going = new Set(nodes.filter((n) => n.kind === 'object').map((n) => n.id))
+  if (members.length === 0 || !members.every((id) => going.has(id))) return false
+  const drawingStays = Array.from(scene.component_member_sketches(component)).some(
+    (s) => !nodes.some((n) => n.kind === 'sketch' && n.id === s) && scene.sketch_lines(s).length > 0,
+  )
+  if (drawingStays) return false
+  // A placement inside another component cannot be removed from here.
+  const placements = Array.from(scene.instances_of(component))
+  return placements.every((id) => scene.node_is_live(2, id)) && placements
+}
 
 /**
  * Centered message overlay shown over the viewport when the WebGL2 context is
@@ -629,6 +646,12 @@ interface Props {
    *  resolves it via `ViewportApi.confirmPendingRescale` /
    *  `cancelPendingRescale`. */
   onRescaleArmed?: (info: RescaleConfirmInfo) => void
+  /** Fired when that request ends for any reason (answered, Undo or Redo,
+   *  the tool put away): the parent closes its confirmation. */
+  onRescaleDismissed?: () => void
+  /** Fired when the Tape Measure places a guide, so the parent can turn
+   *  hidden guides back on. */
+  onGuidePlaced?: () => void
   /** Fired when a pointer-drag camera navigation (orbit/pan/dolly-drag via
    * OrbitControls) starts (true) / ends (false) —; App.tsx fades the
    * contextual dock out while active. Wheel dollies are deliberately NOT
@@ -1066,6 +1089,8 @@ export interface ViewportApi {
   orbitDrag: (dxPx: number, dyPx: number) => void
   /** Ends a die-driven orbit drag started by `orbitDrag` (idempotent). */
   endOrbitDrag: () => void
+  /** True under a walkthrough tool, where `orbitDrag` cannot turn the view. */
+  orbitBlocked: () => boolean
   /**
    * Subscribe to the live camera orientation (`[x, y, z, w]`, camera to
    * world). Called once at subscription and then after every rendered
@@ -2629,6 +2654,8 @@ export default function Viewport({
   apiRef,
   onMeasurement,
   onRescaleArmed,
+  onRescaleDismissed,
+  onGuidePlaced,
   onCameraDragChange,
   onHoverSketchRegionChange,
   currentMaterialId = MATERIAL_SENTINEL,
@@ -2708,6 +2735,10 @@ export default function Viewport({
   onFlyChangeRef.current = onFlyChange
   const onRescaleArmedRef = useRef(onRescaleArmed)
   onRescaleArmedRef.current = onRescaleArmed
+  const onRescaleDismissedRef = useRef(onRescaleDismissed)
+  onRescaleDismissedRef.current = onRescaleDismissed
+  const onGuidePlacedRef = useRef(onGuidePlaced)
+  onGuidePlacedRef.current = onGuidePlaced
   const onCameraDragChangeRef = useRef(onCameraDragChange)
   onCameraDragChangeRef.current = onCameraDragChange
   // View die (docs/design/view-die.md): listeners for the live camera
@@ -3275,7 +3306,10 @@ export default function Viewport({
         state: tool.drawPlaneState?.() ?? null,
         pinnable: tool.pinnablePlane?.() ?? null,
         customPlane: tool.customPipPlane?.() ?? null,
-        capturing: key !== null && toolCapturesKey(tool, key),
+        // Read only by a click. Asking the tool can end a stale retype window
+        // and write the measurement box, which the die's render-time
+        // `pipEnabled` and `pipWillRelease` must never do.
+        get capturing() { return key !== null && toolCapturesKey(tool, key) },
         frame: getDrawingAxes(wasmScene),
         readOnly: readOnlyRef.current,
         arrowReleases: key !== null && (tool.planeKeyReleases?.(key) ?? false),
@@ -3292,6 +3326,8 @@ export default function Viewport({
       const ctx = pipContext(tool, pip)
       const action = pipClickAction(pip, ctx)
       if (action.kind === 'none') return
+      // Before the action: what the tool was doing when the pip was clicked.
+      const capturing = ctx.capturing
       if (action.kind === 'togglePin') {
         // The pinned pip: release, as a Shift press would.
         tool.togglePlanePin?.()
@@ -3305,7 +3341,6 @@ export default function Viewport({
         // where it is.
         tool.onKey(new KeyboardEvent('keydown', { key: action.key }))
       }
-      const capturing = ctx.capturing
       // The refresh the key router does after the same key. The pointer is
       // on the pip, off the canvas, so there is no hover to replay: the
       // held-pointer replay declines, and a gesture's preview follows on the
@@ -3316,8 +3351,14 @@ export default function Viewport({
       scheduleRender()
       notifyDrawPlaneState()
     }
+    function orbitBlocked(): boolean {
+      const name = toolController.activeToolName
+      return name === 'Position Camera' || name === 'Look Around' || name === 'Walk'
+    }
     function drawPlaneStateSignature(state: DrawPlaneState | null): string {
-      if (state === null) return 'none'
+      // The die also hears about orbiting going on and off through this.
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- change-detection keys, not copy
+      if (state === null) return orbitBlocked() ? 'none|no-orbit' : 'none'
       const n = state.plane.normal.map((c) => c.toFixed(6)).join(',')
       const releases = PLANE_PIPS.map((pip) => (pipWillRelease(pip) ? 1 : 0)).join('')
       return `${state.pip}|${state.hold}|${n}|${pipEnabled('custom') ? 1 : 0}|${releases}`
@@ -3525,7 +3566,8 @@ export default function Viewport({
       scheduleRender()
     }
 
-    const toolController = new ToolController(wasmScene, handleSelect)
+    const toolController = new ToolController(wasmScene, handleSelect,
+      (snap, ray) => resolveSelectableRef(snap, ray, selectionDeps()))
     toolControllerRef.current = toolController
 
     // Orbit/Pan/Zoom/Zoom Window are just OrbitControls `mouseButtons` remaps
@@ -5590,7 +5632,7 @@ export default function Viewport({
         fovEntryBuffer = (fovEntryBuffer ?? '').slice(0, -1)
         onMeasurementRef.current?.(fovEntryBuffer)
       } else {
-        fovEntryBuffer = (fovEntryBuffer ?? '') + ev.key
+        fovEntryBuffer = keptEntry(fovEntryBuffer ?? '', ev.key) + ev.key
         onMeasurementRef.current?.(fovEntryBuffer)
       }
       return true
@@ -5719,10 +5761,11 @@ export default function Viewport({
 
       const oldDistance = controls.getDistance()
       const dir = new THREE.Vector3().subVectors(camera.position, controls.target).normalize()
+      const newDepth = new THREE.Vector3().subVectors(camera.position, newTarget).dot(dir)
       controls.target.copy(newTarget)
 
       if (rig.projection === 'perspective') {
-        const newDist = Math.max(oldDistance * scale, controls.minDistance)
+        const newDist = zoomWindowDistance(newDepth, scale, controls.minDistance)
         camera.position.copy(newTarget).addScaledVector(dir, newDist)
       } else {
         camera.position.copy(newTarget).addScaledVector(dir, oldDistance)
@@ -6051,6 +6094,23 @@ export default function Viewport({
       // (addGuideLine/addGuidePoint/deleteGuide); keep their overlay faithful
       // too (annotations are covered inside handleSceneRefresh itself).
       sceneRenderer.refreshGuides()
+      followKernelSectionPlane()
+    }
+
+    /** A history step sent through the API moves the kernel's section plane
+     *  without passing `stepHistory`, and the next section change here would
+     *  write the old place back. Such a step only moves a plane, never adds or
+     *  removes one, so this acts only when both sides hold one. */
+    function followKernelSectionPlane(): void {
+      const held = sectionManager.current
+      const json = wasmSceneRef.current.section_plane_json()
+      if (held === null || json === undefined) return
+      const plane = parseSectionJson(JSON.parse(json))
+      if (plane === null || plane === undefined) return
+      const same = plane.active === held.active
+        && plane.origin.every((x, i) => Math.abs(x - held.origin[i]) <= 1e-9)
+        && plane.normal.every((x, i) => Math.abs(x - held.normal[i]) <= 1e-9)
+      if (!same) setSectionPlane(plane)
     }
 
     // Apply a committed palette-opacity edit in place (ViewportApi.
@@ -6477,11 +6537,15 @@ export default function Viewport({
       // above, since `delete_selection` only takes world NodeIds.
       const worldDeleteKinds: number[] = []
       const worldDeleteIds: bigint[] = []
+      // A definition cannot lose its last member. When every member goes,
+      // with no drawing of the component left, its placements go instead.
+      const emptied = activeComponent !== null && placementsOfEmptied(wasmScene, activeComponent, ordered)
       for (const n of ordered) {
         try {
           if (n.kind === 'sketch') {
             wasmScene.delete_sketch(n.id)
           } else if (n.kind === 'object' && activeComponent !== null && activeMembers.has(n.id)) {
+            if (emptied !== false) continue
             // Editing INSIDE a component instance's own definition (component-
             // edit-parity.md phase A2): an 'object' node here is a definition
             // member — `delete_def_member` splices it out of the definition
@@ -6499,6 +6563,10 @@ export default function Viewport({
           const rawMsg = err instanceof Error ? err.message : String(err)
           handleToast(kernelErrorMessage(code ?? 'Unknown', rawMsg), code ?? undefined)
         }
+      }
+      for (const id of emptied || []) {
+        worldDeleteKinds.push(2)
+        worldDeleteIds.push(id)
       }
       // The selection's guides and annotations go in the same call as its
       // world nodes: nodes first, so an annotation anchored to a deleted
@@ -6731,20 +6799,12 @@ export default function Viewport({
      *  drill-down. */
     /** The live session-scope object/instance/sketch id sets Tape Measure's
      *  scoped-rescale arm gate needs (finding 6, group-session.md) — `null`
-     *  when no session is open. Sketch scope is only tracked for a COMPONENT
-     *  frame (`explode_session_sketches()`, kernel truth); a GROUP frame has
-     *  no app-side "sketches created since open" tracking (the design
-     *  itself defers this for the rescale's own sketch-scaling step), so a
-     *  sketch-edge measurement inside an open group session always reads as
-     *  out of scope — a documented, conservative gap: it can produce a
-     *  false decline, never the wrong-anchor rescale the gate exists to
-     *  prevent. */
+     *  when no session is open. The sketch ids are the frame's drawing as
+     *  `rescale_session` scales it, for a group and a component alike. */
     function sessionScopeForTapeMeasure(): SessionScopeIds | null {
       const innermost = sessionStackRef.current[sessionStackRef.current.length - 1]
       if (innermost === undefined) return null
-      const sketchIds = innermost.kind === 'instance'
-        ? new Set(Array.from(wasmScene.explode_session_sketches() ?? []))
-        : new Set<bigint>()
+      const sketchIds = new Set(Array.from(wasmScene.session_frame_sketches()))
       return {
         objectIds: explodeSessionObjectIdsRef.current ?? new Set<bigint>(),
         instanceIds: sessionInstanceIdsRef.current ?? new Set<bigint>(),
@@ -7144,6 +7204,8 @@ export default function Viewport({
       if ('onHistoryChanged' in historyChangedTool) {
         (historyChangedTool as { onHistoryChanged(): void }).onHistoryChanged()
       }
+      // A gesture the step ended is named in the status bar at once.
+      reportToolHint()
       // Undo/redo can cross a session's open/close boundary — push/pop BOTH
       // frame kinds now (docs/design/group-session.md) — so resync the
       // WHOLE stack from the kernel's own answer rather than assuming it
@@ -7181,17 +7243,25 @@ export default function Viewport({
       if (mapped !== null) handleToast(mapped.message, mapped.code)
     }
 
+    /** An open "resize the model?" was computed from the model as it stood:
+     *  a history step ends it. */
+    function dismissArmedRescale(): void {
+      const at = toolController.activeTool
+      if (at instanceof TapeMeasureTool) at.dismissRescale()
+    }
+
     function runUndo(): void {
       if (wasmSceneRef.current.can_scene_undo()) {
         // As explicit as menu delete: the undo executes AND ends the armed
         // array window (the generation guard already prevented any
         // wrong-action harm; this releases the window's keyboard capture).
+        dismissArmedRescale()
         disarmActivePostCommitWindow()
         // A drag in hand holds what it pressed on; the history step ends it.
         abortDragMove()
         _cancelAnnotationDrag()
         try {
-          applyHistoryChange(wasmSceneRef.current.scene_undo())
+          stepHistory(() => wasmSceneRef.current.scene_undo())
           onHistoryChangedRef.current?.()
         } catch (err) {
           console.warn('[Viewport] scene_undo failed:', err)
@@ -7203,12 +7273,13 @@ export default function Viewport({
     function runRedo(): void {
       if (wasmSceneRef.current.can_scene_redo()) {
         // Mirror runUndo — see disarmActivePostCommitWindow.
+        dismissArmedRescale()
         disarmActivePostCommitWindow()
         // A drag in hand holds what it pressed on; the history step ends it.
         abortDragMove()
         _cancelAnnotationDrag()
         try {
-          applyHistoryChange(wasmSceneRef.current.scene_redo())
+          stepHistory(() => wasmSceneRef.current.scene_redo())
           onHistoryChangedRef.current?.()
         } catch (err) {
           console.warn('[Viewport] scene_redo failed:', err)
@@ -7888,11 +7959,11 @@ export default function Viewport({
      *    endpoints visible inside the frustum instead of running off it.
      *    (Shared with `zoomExtents`/`setStandardView` via
      *    `syncWorldLengthViewState` — see its doc comment.)
-     *  - the active section plane's `origin` (`rescaleSectionPlane`) — a
-     *    session-only, app-side position the kernel rescale never touches;
-     *    left unscaled, an active cut lands at the wrong position in the
-     *    now-rescaled model. `normal` is a direction, not a position, and is
-     *    left unchanged. This is deliberately handled HERE ONLY, not inside
+     *  - the section plane — the kernel scaled the document's own, and the
+     *    viewport's copy is read back from it (`readSectionPlaneFromKernel`),
+     *    never scaled a second time here; left stale, an active cut lands at
+     *    the wrong position in the now-rescaled model. This is deliberately
+     *    handled HERE ONLY, not inside
      *    `syncWorldLengthViewState`: the plane is anchored to the MODEL, and
      *    this is the one caller where the model itself actually changed
      *    size. `zoomExtents`/`setStandardView` call the same shared helper
@@ -7901,11 +7972,12 @@ export default function Viewport({
      *    an active cut away from the (unchanged) geometry it's slicing,
      *    corrupting it for a reason that has nothing to do with a reframe.
      *
-     * All of this is a view-side adjustment only — none of it has an undo
-     * of its own (camera moves, the grid, the axes, and the section plane
-     * are all outside undo by design in this app), so it is applied on the
-     * forward commit only; undoing the rescale does not restore any of
-     * these to their pre-rescale values. There is no generic hook to do so:
+     * The camera, its limits, the grid and the axes are a view-side
+     * adjustment only — none of it has an undo of its own (all outside undo
+     * by design in this app), so it is applied on the forward commit only;
+     * undoing the rescale does not restore any of these to their pre-rescale
+     * values. (The section plane is the kernel's: `runUndo`/`runRedo` read
+     * it back when the step changed it.) There is no generic hook to do so:
      * `runUndo`/`runRedo` resolve through the kernel's `DocChange`, which
      * carries no op-kind signal that would let them recognize "this undo
      * was specifically a rescale" without new kernel plumbing this fix
@@ -7929,15 +8001,26 @@ export default function Viewport({
       controls.target.set(target[0], target[1], target[2])
       controls.update()
 
-      // The section plane is model-anchored — scale it here, and ONLY
-      // here (see this function's doc comment for the asymmetry vs
+      // The section plane is model-anchored: the kernel moved it with the
+      // model (see this function's doc comment for the asymmetry vs
       // `zoomExtents`/`setStandardView`, which never touch it).
-      const plane = sectionManager.current
-      if (plane !== null) {
-        sectionManager.setPlane(rescaleSectionPlane(plane, factor))
-        sceneRenderer.setSectionPlane(sectionManager.current)
-        onSectionChangedRef.current?.()
-      }
+      readSectionPlaneFromKernel()
+    }
+
+    /** Take the section plane the kernel holds after a step that moved it
+     *  (a resize of the model, or that step's undo or redo). */
+    function readSectionPlaneFromKernel(): void {
+      const json = wasmSceneRef.current.section_plane_json()
+      const plane = json === undefined ? null : parseSectionJson(JSON.parse(json))
+      if (plane !== undefined) setSectionPlane(plane)
+    }
+
+    /** Runs a history step, and takes the section plane from the kernel when
+     *  the step changed it (undo and redo of a resize do). */
+    function stepHistory(step: () => DocChangeJs): void {
+      const before = wasmSceneRef.current.section_plane_json()
+      applyHistoryChange(step())
+      if (wasmSceneRef.current.section_plane_json() !== before) readSectionPlaneFromKernel()
     }
 
     function getCamera(): {
@@ -8954,7 +9037,7 @@ export default function Viewport({
         toolController.setTool(tool)
       }
 
-      apiRefRef.current.current = { refreshSelectionColors: () => { sceneRenderer.refreshSelectionColors(); scheduleRender() }, runBoolean, operandTriangles, runGroup, runUngroup, runReparent, runDelete, runMakeComponent, runPlaceInstance, runExplodeInstance, runMakeUnique, runFlipAlong, runOpenExplodeSession, runOpenExplodeSessionOrFallback: openExplodeSessionOrFallback, runCloseExplodeSession, explodeSessionInstance: () => explodeSessionInstanceRef.current, runOpenGroupSession, runCloseGroupSession, runCloseInnermostSession, sessionStack: () => [...sessionStackRef.current], sessionMembers: () => (sessionDirectMembersRef.current === null ? null : [...sessionDirectMembersRef.current]), hasArmedGesture: () => toolHasArmedGesture(toolController.activeTool), settleForContextChange: () => toolController.activeTool.settleForContextChange?.() ?? false, confirmPendingRescale, cancelPendingRescale, notifyLoaded, refreshScene, refreshSketches, refreshSessionScope, syncMaterialOpacity, isCapturingInput, documentChanged: () => { toolController.activeTool.onDocumentChanged?.() }, runUndo, runRedo, zoomExtents, zoomToWorldBounds, setHealthOverlay, setStandardView, setViewDirection, orbitDrag, endOrbitDrag, subscribeCameraOrientation, setCamera, captureFrame, renderPrintPages, getPrintView, computePrintExtent, getSelectedIds: () => sceneRenderer.getSelectedIds(), getHiddenIds: () => ({ objects: [...baseHidden.objects], instances: [...baseHidden.instances] }), getEffectiveHiddenIds, isolate, clearIsolation, setFramingInset: (rightPx: number, leftPx = 0) => { framingInset = { left: leftPx, right: rightPx } }, refreshIsolation, getIsolation: () => {
+      apiRefRef.current.current = { refreshSelectionColors: () => { sceneRenderer.refreshSelectionColors(); scheduleRender() }, runBoolean, operandTriangles, runGroup, runUngroup, runReparent, runDelete, runMakeComponent, runPlaceInstance, runExplodeInstance, runMakeUnique, runFlipAlong, runOpenExplodeSession, runOpenExplodeSessionOrFallback: openExplodeSessionOrFallback, runCloseExplodeSession, explodeSessionInstance: () => explodeSessionInstanceRef.current, runOpenGroupSession, runCloseGroupSession, runCloseInnermostSession, sessionStack: () => [...sessionStackRef.current], sessionMembers: () => (sessionDirectMembersRef.current === null ? null : [...sessionDirectMembersRef.current]), hasArmedGesture: () => toolHasArmedGesture(toolController.activeTool), settleForContextChange: () => toolController.activeTool.settleForContextChange?.() ?? false, confirmPendingRescale, cancelPendingRescale, notifyLoaded, refreshScene, refreshSketches, refreshSessionScope, syncMaterialOpacity, isCapturingInput, documentChanged: () => { toolController.activeTool.onDocumentChanged?.(); reportToolHint() }, runUndo, runRedo, zoomExtents, zoomToWorldBounds, setHealthOverlay, setStandardView, setViewDirection, orbitDrag, endOrbitDrag, orbitBlocked, subscribeCameraOrientation, setCamera, captureFrame, renderPrintPages, getPrintView, computePrintExtent, getSelectedIds: () => sceneRenderer.getSelectedIds(), getHiddenIds: () => ({ objects: [...baseHidden.objects], instances: [...baseHidden.instances] }), getEffectiveHiddenIds, isolate, clearIsolation, setFramingInset: (rightPx: number, leftPx = 0) => { framingInset = { left: leftPx, right: rightPx } }, refreshIsolation, getIsolation: () => {
         const isolation = isolationCtl.state()
         return isolation === null ? null : [...isolation.targets]
       }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, setRealisticMaterials, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), getWorldBatchInfo: () => sceneRenderer.getWorldBatchInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, placementArmed, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
@@ -9013,6 +9096,8 @@ export default function Viewport({
       // A1 — the single channel every tool consults).
       scopeToEditContext: (tool) => { applyEditContext(tool, computeEditContext(wasmScene, activeContextRef.current)) },
       faceEligibility: faceDrawEligible,
+      closedGroupFace: (object) =>
+        closedGroupFace(wasmScene, object, activeContextRef.current, sessionScopeFor(activeContextRef.current)),
       pushPullEligibility: pushPullEligible,
       resolveSelectable: (snap, ray) => resolveSelectableRef(snap, ray, selectionDeps()),
       selectClickAt,
@@ -9385,6 +9470,7 @@ export default function Viewport({
         wasmScene,
         previewGroup,
         () => {
+          onGuidePlacedRef.current?.()
           sceneRenderer.refreshGuides()
           onDocumentChangedRef.current?.()
           scheduleRender()
@@ -9427,6 +9513,7 @@ export default function Viewport({
         onTapeMeasurePointsRef.current === undefined
           ? undefined
           : (points) => onTapeMeasurePointsRef.current?.(points),
+        () => { onRescaleDismissedRef.current?.() },
       )
       applyEditContext(tool, computeEditContext(wasmScene, activeContextRef.current))
       // Finding 6 (group-session.md): `refreshSessionScope` pushes fresh
@@ -12628,6 +12715,8 @@ export default function Viewport({
         dropToolKey(ev)
         return
       }
+      // A typed value still in its box at the next edit was refused.
+      if (ev.key === 'Enter') noteTypedAttempt()
       // Field of View typed entry (design §2) takes priority over everything
       // below while the Zoom camera mode is active and a digit has started
       // the buffer — mirrors how a real tool's capturesKey pre-empts the
@@ -12790,6 +12879,15 @@ export default function Viewport({
       // keys its buffer actually needs — Move's armed ×N / /N window must
       // never eat Space (always reset-to-Select) or the letter shortcuts.
       const fieldOrDialogOwnsKeys = keyboardBelongsToFieldOrDialog(ev.target)
+      // Ctrl/Cmd+Enter is Follow Me's own: it commits a typed partial sweep
+      // merged with the path's solid. No command is bound to it.
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- a key and a tool id
+      if (isMod && ev.key === 'Enter' && !fieldOrDialogOwnsKeys && toolController.activeToolName === 'Follow Me') {
+        ev.preventDefault()
+        toolController.activeTool.onKey(ev)
+        scheduleRender()
+        return
+      }
       if (!isMod && ev.key !== 'Escape' && !fieldOrDialogOwnsKeys) {
         const activeTool = toolController.activeTool
         const toolEv = keyForLockedGesture(ev, activeTool)

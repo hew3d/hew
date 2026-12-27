@@ -81,8 +81,8 @@ export function nextIdlePlaneLock(current: 0 | 1 | 2 | null, key: string): 0 | 1
  * Immutably edit a numeric string buffer.
  *
  * Rules:
- * - Digits 0–9 and `.` are appended.
- * - A second `.` is rejected (buffer returned unchanged).
+ * - Digits 0–9, `.` and `,` are appended; the comma is a decimal mark.
+ * - A second decimal mark is rejected (buffer returned unchanged).
  * - `-` toggles/replaces a leading minus sign:
  *     - If buffer starts with `-`, strip it.
  *     - Otherwise, prepend `-`.
@@ -101,9 +101,9 @@ export function editNumericBuffer(buf: string, key: string): string {
     return buf.startsWith('-') ? buf.slice(1) : '-' + buf
   }
 
-  if (key === '.') {
-    if (buf.includes('.')) return buf  // reject second dot
-    return buf + '.'
+  if (key === '.' || key === ',') {
+    if (/[.,]/.test(buf)) return buf  // reject a second decimal mark
+    return buf + key
   }
 
   if (key >= '0' && key <= '9') {
@@ -128,7 +128,7 @@ const UNIT_SUFFIX_LETTER_RE = /^[mckftinMCKFTIN]$/
  * a key into `editLengthBuffer`.
  */
 export function isLengthInputKey(key: string): boolean {
-  return key === 'Backspace' || /^[0-9.\-'"/ ]$/.test(key) || UNIT_SUFFIX_LETTER_RE.test(key)
+  return key === 'Backspace' || /^[0-9.,\-'"/ ]$/.test(key) || UNIT_SUFFIX_LETTER_RE.test(key)
 }
 
 /**
@@ -164,7 +164,7 @@ export function editLengthBuffer(buf: string, key: string, _format: LengthFormat
     return buf
   }
 
-  if (key === '.') {
+  if (key === '.' || key === ',') {
     // Reject a second dot within the current numeric token — i.e. since the
     // last grammar token boundary (', ", /, space), same spirit as
     // editNumericBuffer's single-dot rule but scoped to the active token.
@@ -175,8 +175,8 @@ export function editLengthBuffer(buf: string, key: string, _format: LengthFormat
       buf.lastIndexOf(' '),
     )
     const currentToken = buf.slice(lastBoundary + 1)
-    if (currentToken.includes('.')) return buf
-    return buf + '.'
+    if (/[.,]/.test(currentToken)) return buf
+    return buf + key
   }
 
   if (key >= '0' && key <= '9') {
@@ -246,7 +246,7 @@ const DEGREE_MARK_RE = /\s*(?:°|deg|degs|degree|degrees)$/i
  *  in `buf`: the "e" of "45deg", but not an "e" straight after "45". */
 export function continuesDegreeMark(buf: string, key: string): boolean {
   if (key.length !== 1) return false
-  const m = /[\d.]\s*([a-z]*)$/i.exec(buf)
+  const m = /[\d.,]\s*([a-z]*)$/i.exec(buf)
   if (m === null) return false
   if (key === '°') return m[1] === ''
   const word = (m[1] + key).toLowerCase()
@@ -260,11 +260,11 @@ export function stripDegreeMark(buf: string): string {
 
 /**
  * Parse the numeric buffer to a finite number, or null unless the WHOLE
- * buffer is one number (`parseFloat` alone would read "2,5" as 2).
+ * buffer is one number. A comma is a decimal mark, as a point is.
  */
 export function parseDistance(buf: string): number | null {
-  if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(buf)) return null
-  const n = parseFloat(buf)
+  if (!/^-?(?:\d+[.,]?\d*|[.,]\d+)$/.test(buf)) return null
+  const n = parseFloat(buf.replace(',', '.'))
   if (!isFinite(n)) return null
   return n
 }
@@ -282,7 +282,7 @@ export function parseDistance(buf: string): number | null {
 export function editScaleOrRotateBuffer(buf: string, key: string): string {
   if (/x$/i.test(buf) && key !== 'Backspace') return buf
   if (key === 'x' || key === 'X') {
-    return /^-?(?:\d+\.?\d*|\.\d+)$/.test(buf) ? buf + 'x' : buf
+    return /^-?(?:\d+[.,]?\d*|[.,]\d+)$/.test(buf) ? buf + 'x' : buf
   }
   return editNumericBuffer(buf, key)
 }
@@ -300,9 +300,9 @@ export function parseScaleOrRotate(
   buf: string,
   defaultMode: 'rotate' | 'scale',
 ): { mode: 'rotate' | 'scale'; value: number } | null {
-  const xMatch = /^(-?(?:\d+\.?\d*|\.\d+))x$/i.exec(buf.trim())
+  const xMatch = /^(-?(?:\d+[.,]?\d*|[.,]\d+))x$/i.exec(buf.trim())
   if (xMatch !== null) {
-    const n = parseFloat(xMatch[1])
+    const n = parseFloat(xMatch[1].replace(',', '.'))
     return isFinite(n) ? { mode: 'scale', value: n } : null
   }
   const angle = stripDegreeMark(buf)

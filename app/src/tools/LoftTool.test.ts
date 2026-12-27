@@ -290,14 +290,14 @@ describe('LoftTool — refusals and grips', () => {
     ])
   })
 
-  it('a rail with nothing under the cursor says what to aim at, once', () => {
+  it('a rail with nothing under the cursor says what to aim at, on every miss', () => {
     const t = setup()
     t.tool.onPointerDown(null, rayAt(1))
     t.tool.onPointerDown(null, rayAt(2))
     t.tool.setAltModifier(true)
     t.tool.onPointerDown(null, rayAt(9))
     t.tool.onPointerDown(null, rayAt(9))
-    expect(t.onToast).toHaveBeenCalledTimes(1)
+    expect(t.onToast).toHaveBeenCalledTimes(2)
     expect(t.onToast).toHaveBeenCalledWith('Alt-click a drawn line or curve to add a rail.')
     expect(lastSpec(t.scene.loft_preview).rails).toEqual([])
   })

@@ -41,6 +41,7 @@ import { applyAffine3x4 } from '../viewport/geoHelpers'
 import { pickRegionAt, pickFaceAt, regionRing, ringSegments, rayAtProfile } from './profilePick'
 import { isDraftRef, readPlaneUnits, regionRingEdges, resolveDraft } from './planeUnits'
 import { LineSlot } from './previewLines'
+import { readShapeKey, shapeKey } from './heldShape'
 import { buildMeshPreview } from './meshPreview'
 import { cueColors, pathHoverColors } from './FollowMeTool'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
@@ -70,6 +71,7 @@ import {
   type RevolveFrame,
   type V3,
 } from './revolveMath'
+import { keptEntry } from './typedEntry'
 
 export type OnRevolveCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
@@ -138,7 +140,6 @@ export class RevolveTool implements Tool {
   private axisProblem = ''
   /** The kernel's reason the ghost couldn't be built ('' when it was). */
   private previewProblem = ''
-  private missNotified = false
 
   private _editContext: EditContext = { kind: 'top' }
   /** True once `setEditContext` has been called. The Viewport always calls it
@@ -310,6 +311,7 @@ export class RevolveTool implements Tool {
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
+    this._revalidate()
     if (this.stage.kind !== 'pick-profile' || !this.retype.check()) return
     this.typed = ''
     this._endedText = ''
@@ -350,6 +352,30 @@ export class RevolveTool implements Tool {
     // The host disarms the window before this call (Viewport's
     // disarmActivePostCommitWindow): an ended window keeps its red buffer.
     if (this.retype.status() !== 'ended') this.retype.close()
+    this._revalidate()
+  }
+
+  /** The model changed under the picked profile (Undo, Redo, an outside
+   *  write): end the gesture if the profile is no longer what was picked,
+   *  otherwise rebuild the ghost from the model as it is now. */
+  private _revalidate(): void {
+    this.hoverLine.clear()
+    this.hovered = null
+    if (this.stage.kind === 'pick-profile') return
+    const { profile, ring } = this.stage.info
+    const now = readShapeKey(() =>
+      profile.kind === 'region'
+        ? regionRing(this.wasmScene, profile.sketch, profile.region)
+        : (this._faceInfo(profile.object, profile.face, profile.instance)?.ring ?? []),
+    )
+    if (now !== shapeKey(ring)) {
+      this.cancel()
+      return
+    }
+    if (this.stage.kind === 'angle') {
+      this.ghostKey = ''
+      this._updatePreview()
+    }
   }
 
   onDocumentReset(): void {
@@ -384,7 +410,6 @@ export class RevolveTool implements Tool {
     this.hovered = null
     this.axisProblem = ''
     this.previewProblem = ''
-    this.missNotified = false
     this.retype.close()
     this._endedText = ''
     this._clearAll()
@@ -516,7 +541,7 @@ export class RevolveTool implements Tool {
       return
     }
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(this.typed, ev.key, getLengthUnit())
+      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
       this.onMeasurementCb(shapeReadout(this.typed, 'angle'))
     }
   }
@@ -544,7 +569,7 @@ export class RevolveTool implements Tool {
       return
     }
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(this.typed, ev.key, getLengthUnit())
+      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
       this.onMeasurementCb(shapeReadout(this.typed, 'angle'))
     }
   }
@@ -638,22 +663,14 @@ export class RevolveTool implements Tool {
   private _pickProfile(ray: Ray): void {
     const { info, problem } = this._profileAt(ray)
     if (info === null) {
-      if (problem !== '') this._notifyMiss(problem)
-      else this._notifyMiss('Click a drawn shape or a solid face to revolve.')
+      this.onToast(problem !== '' ? problem : 'Click a drawn shape or a solid face to revolve.')
       return
     }
-    this.missNotified = false
     this.hoverLine.clear()
     this.profileLine.set(ringSegments(info.ring), pathHoverColors().path)
     this.hovered = null
     this.stage = { kind: 'axis', info, first: null }
     this.axisProblem = ''
-  }
-
-  private _notifyMiss(message: string): void {
-    if (this.missNotified) return
-    this.missNotified = true
-    this.onToast(message)
   }
 
   // ------------------------------------------------------------------ stage 2: axis

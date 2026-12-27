@@ -38,6 +38,9 @@ struct PushCheckEntry {
     wall_starts: BTreeMap<crate::ids::FaceId, Option<f64>>,
     /// The same on the solid without the blends beside the face.
     sharp_wall_starts: BTreeMap<crate::ids::FaceId, Option<f64>>,
+    /// How deep a push of a face reaches through the solid without the
+    /// blends it meets, by face (`None`: it meets none).
+    sharp_reaches: BTreeMap<crate::ids::FaceId, Option<f64>>,
     /// [`Object::wall_touch_prep`] by face.
     wall_touches: BTreeMap<crate::ids::FaceId, std::sync::Arc<WallTouchPrep>>,
 }
@@ -92,6 +95,7 @@ impl PushCheckMemo {
                 overshoots: BTreeMap::new(),
                 wall_starts: BTreeMap::new(),
                 sharp_wall_starts: BTreeMap::new(),
+                sharp_reaches: BTreeMap::new(),
                 wall_touches: BTreeMap::new(),
             });
         }
@@ -186,6 +190,35 @@ impl PushCheckMemo {
             start
         });
         Object::wall_line_within(start, distance)
+    }
+
+    /// [`Object::push_pull_reach`] of a push of `face` of `obj` (the
+    /// document's `object`) on the solid without the blends a push by
+    /// `reach`, the object's own reach, meets. `None` when it meets none
+    /// that comes off. Remembered.
+    pub(super) fn sharp_reach(
+        &self,
+        object: ObjectId,
+        obj: &Object,
+        face: crate::ids::FaceId,
+        reach: f64,
+    ) -> Option<f64> {
+        let held = self
+            .lock()
+            .as_ref()
+            .filter(|e| e.object == object && obj.has_stamp(&e.stamp))
+            .and_then(|e| e.sharp_reaches.get(&face).copied());
+        held.unwrap_or_else(|| {
+            #[cfg(test)]
+            count_scan();
+            let deep = obj
+                .sharp_for_push(face, -reach.max(tol::POINT_MERGE))
+                .and_then(|(sharp, target)| sharp.push_pull_reach(target, -reach));
+            Self::current(&mut self.lock(), object, obj)
+                .sharp_reaches
+                .insert(face, deep);
+            deep
+        })
     }
 
     /// `Object::wall_offset_meets_prepared` of `face` of `obj`

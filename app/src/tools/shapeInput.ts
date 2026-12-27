@@ -19,6 +19,9 @@
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import type { LengthFormat } from '../settings/units'
 
+/** A typed number, `.` or `,` marking the decimals. */
+const toNumber = (text: string): number => parseFloat(text.replace(',', '.'))
+
 /** A parsed suffix token. `null` from `parseShapeToken` means the buffer is a
  *  bare number (or empty/incomplete), which each tool reads in its own way. */
 export type ShapeToken =
@@ -26,7 +29,7 @@ export type ShapeToken =
   | { kind: 'percent'; ratio: number }
   | { kind: 'count'; n: number }
 
-const NUM = '-?(?:\\d+\\.?\\d*|\\.\\d+)'
+const NUM = '-?(?:\\d+[.,]?\\d*|[.,]\\d+)'
 const ANGLE_RE = new RegExp(`^(${NUM})(?:°|deg|d)$`)
 const PERCENT_RE = new RegExp(`^(${NUM})%$`)
 const COUNT_RE = /^(\d+)s$/
@@ -56,7 +59,7 @@ export function editShapeBuffer(buf: string, key: string, format: LengthFormat):
   if (isFrozen(buf)) return buf
   if (SHAPE_SUFFIX_KEY_RE.test(key)) {
     const lower = key.toLowerCase()
-    const endsDigit = /[0-9.]$/.test(buf)
+    const endsDigit = /[0-9.,]$/.test(buf)
     if (key === '°' || key === '%' || lower === 's') return endsDigit ? buf + (lower === 's' ? 's' : key) : buf
     if (lower === 'd') return endsDigit ? buf + 'd' : buf
     if (lower === 'e') return /d$/.test(buf) ? buf + 'e' : buf
@@ -72,12 +75,12 @@ export function editShapeBuffer(buf: string, key: string, format: LengthFormat):
 export function parseShapeToken(buf: string): ShapeToken | null {
   const a = ANGLE_RE.exec(buf)
   if (a !== null) {
-    const degrees = parseFloat(a[1])
+    const degrees = toNumber(a[1])
     return Number.isFinite(degrees) ? { kind: 'angle', radians: (degrees * Math.PI) / 180, degrees } : null
   }
   const p = PERCENT_RE.exec(buf)
   if (p !== null) {
-    const pct = parseFloat(p[1])
+    const pct = toNumber(p[1])
     return Number.isFinite(pct) && pct > 0 ? { kind: 'percent', ratio: pct / 100 } : null
   }
   const c = COUNT_RE.exec(buf)
@@ -98,7 +101,7 @@ export function isBareModifier(key: string): boolean {
  *  either, so a tool can say why it was not taken. */
 export function isZeroPercent(buf: string): boolean {
   const p = PERCENT_RE.exec(buf)
-  return p !== null && !(parseFloat(p[1]) > 0)
+  return p !== null && !(toNumber(p[1]) > 0)
 }
 
 /** An angle in the buffer: `90°`, `90d`, `90deg`, or a bare number read as degrees. */
@@ -106,7 +109,7 @@ export function parseAngleBuffer(buf: string): { radians: number; degrees: numbe
   const t = parseShapeToken(buf)
   if (t !== null) return t.kind === 'angle' ? { radians: t.radians, degrees: t.degrees } : null
   if (!BARE_RE.test(buf)) return null
-  const degrees = parseFloat(buf)
+  const degrees = toNumber(buf)
   return Number.isFinite(degrees) ? { radians: (degrees * Math.PI) / 180, degrees } : null
 }
 
@@ -115,7 +118,7 @@ export function parseRatioBuffer(buf: string): number | null {
   const t = parseShapeToken(buf)
   if (t !== null) return t.kind === 'percent' ? t.ratio : null
   if (!BARE_RE.test(buf)) return null
-  const pct = parseFloat(buf)
+  const pct = toNumber(buf)
   return Number.isFinite(pct) && pct > 0 ? pct / 100 : null
 }
 

@@ -20,9 +20,11 @@
  *   - Otherwise the plane is the ground plane — PLANE MODE, today's
  *     behavior — segments land in the shared per-plane cached sketch
  *     (`SketchTarget.plane`; `begin_ground_sketch()` on a cache miss).
- *   On the ground plane every corner is computed by the EXACT legacy
- *   `rectangleCorners` (z = 0, no basis math) — bit-identical committed
- *   coordinates. On any other plane, corners come from `faceRectangleCorners`
+ *   On the ground plane, with the drawing axes not turned, every corner is
+ *   computed by the EXACT legacy `rectangleCorners` (z = 0, no basis math) —
+ *   bit-identical committed coordinates. With turned drawing axes the sides
+ *   of a horizontal plane's rectangle follow red and green. On any other
+ *   plane, corners come from `faceRectangleCorners`
  *   (the same helper face mode uses), and the cursor is the snap (already
  *   plane-constrained via `snapConstraint`) or, absent one, ray∩plane.
  *
@@ -57,7 +59,7 @@ import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { formatLength, parseDimensionsToMeters, parseLengthToMeters, typedPairReadout } from '../settings/units'
 import { editDimsBuffer, nextIdlePlaneLock, axisLockColorName, arrowToAxis } from './moveInput'
-import { extendsEntry, isEntryKey, notPositive, refusalFor, typeDims } from './typedEntry'
+import { extendsEntry, isEntryKey, notPositive, refusalFor, typeDims, noteTypedAttempt } from './typedEntry'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
 import { runDraft, addDraftLoop, refreshAfterDraft, refreshAfterUndone, draftTargetFromSketchTarget, faceDrawsDetached } from './draftCommit'
@@ -68,18 +70,11 @@ import { ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, 
 import { ineligibleFacePlane, FacePickCache, defaultFaceEligible, worldFaceNormal, worldFacePlane, snapOnObjectBoundary, type FaceEligible, type FaceThroughPick, cursorOnFrozenPlane, firstPointOnFace } from './faceDraw'
 import { pickRenderMode } from './pickPolicy'
 import { displayedLength, isFreePick } from './displayedValue'
-import { RetypeWindow, idleRetypeCapturesKey, type RetypeMark } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey, isTypedEntryKey, type RetypeMark } from './retypeWindow'
 import { PlanePin } from './planePin'
 import { heldFaceStands, heldPlaneStands, withoutStaleSketch } from './gestureAnchor'
 import type { ReferenceEdge, ReferenceEdgeGesture } from './referenceEdge'
 import { ShiftHold } from './shiftHold'
-
-/** A line along one of the rectangle's own sides would draw it flat. */
-function rectangleEdgeUnusable(dir: [number, number, number], normal: [number, number, number]): boolean {
-  const axes = rectangleDimensionAxes(normal)
-  return axes !== null && [axes.first, axes.second].some((a) =>
-    Math.abs(dir[0] * a[0] + dir[1] * a[1] + dir[2] * a[2]) > 1 - 1e-9)
-}
 
 /** Smallest side, in metres, a ground rectangle may commit with. See the
  *  degeneracy check in `onPointerDown` for why this is per-axis and why it
@@ -343,7 +338,8 @@ export class RectangleTool implements Tool {
     this.sep = new DetachedMode(onMeasurement, onDetachedChange)
     this.onMeasurementCb = this.sep.report
     this.onMeasurementRaw = onMeasurement
-    this.retype = new RetypeWindow(wasmScene, { buffer: isDimsBufferKey }, false, (touched) => {
+    // A comma separates the two sides here, so it never opens an entry.
+    this.retype = new RetypeWindow(wasmScene, { opener: (k) => k !== ',' && isTypedEntryKey(k), buffer: isDimsBufferKey }, false, (touched) => {
       refreshAfterUndone(touched, {
         onObject: (o) => this.onFaceImprint(o),
         onSketch: (sketch) => this.onCommit({ sketchHandle: sketch, regionsCreated: [] }),
@@ -493,6 +489,33 @@ export class RectangleTool implements Tool {
   /** Shift's hold on the direction the cursor shows (`shiftHold.ts`). */
   private readonly shiftHold = new ShiftHold()
 
+  /** The level direction W runs along where `facePlaneBasis` is not what a
+   *  person expects: across a plane sloped two ways (a hip roof), and, off a
+   *  face, along the red axis of a horizontal plane when the drawing axes are
+   *  turned. Undefined everywhere else, which keeps the usual arithmetic. */
+  private _heading(normal: V3, onPlane = true): V3 | undefined {
+    const [nx, ny, nz] = normal
+    if (Math.abs(nx) > 1e-9 && Math.abs(ny) > 1e-9 && Math.abs(nz) > 1e-9) {
+      const run = Math.hypot(nx, ny)
+      return [-ny / run, nx / run, 0]
+    }
+    if (!onPlane || Math.abs(Math.abs(nz) - 1) > 1e-9) return undefined
+    const { x, y } = drawingFrame(this.wasmScene)
+    // Red standing upright leaves green level: red's heading is a quarter
+    // turn right of it.
+    const [hx, hy] = Math.hypot(x[0], x[1]) > 1e-6 ? [x[0], x[1]] : [y[1], -y[0]]
+    const len = Math.hypot(hx, hy)
+    if (hx > 0 && Math.abs(hy) <= 1e-9 * len) return undefined
+    return [hx / len, hy / len, 0]
+  }
+
+  /** A line along one of the rectangle's own sides would draw it flat. */
+  private readonly _edgeUnusable = (dir: [number, number, number], normal: [number, number, number]): boolean => {
+    const axes = rectangleDimensionAxes(normal, this._heading(normal, this.faceStage.kind !== 'anchored'))
+    return axes !== null && [axes.first, axes.second].some((a) =>
+      Math.abs(dir[0] * a[0] + dir[1] * a[1] + dir[2] * a[2]) > 1 - 1e-9)
+  }
+
   /** `_planeCursor` for an anchored gesture, then the reference lines
    *  (`resolveDrawCursor`): the point to use and the snap to draw. */
   private _anchoredCursor(snap: Snap | null, ray: Ray, plane: DrawPlane, anchor: V3): { point: V3; snap: Snap | null } | null {
@@ -505,7 +528,7 @@ export class RectangleTool implements Tool {
       projected: this._snapProjected,
     })
     if (out.reference) this._snapProjected = false
-    const held = this.shiftHold.resolve(anchor, out.point, out.snap, (d) => !rectangleEdgeUnusable(d, plane.normal))
+    const held = this.shiftHold.resolve(anchor, out.point, out.snap, (d) => !this._edgeUnusable(d, plane.normal))
     if (held.held) this._snapProjected = false
     return { point: held.point, snap: held.snap }
   }
@@ -905,8 +928,9 @@ export class RectangleTool implements Tool {
         return
       }
       this._lastFaceCursor = cursorOnPlane
-      const corners = faceRectangleCorners(anchor, cursorOnPlane, normal)
-      const extents = this._planeExtents(anchor, cursorOnPlane, normal)
+      const heading = this._heading(normal, false)
+      const corners = faceRectangleCorners(anchor, cursorOnPlane, normal, heading)
+      const extents = this._planeExtents(anchor, cursorOnPlane, normal, heading)
       if (corners !== null && extents !== null) {
         this._drawRubberBandCorners(corners, !this._faceDetached(this.faceStage.object))
         this._reportMeasurement(extents[0], extents[1])
@@ -932,14 +956,15 @@ export class RectangleTool implements Tool {
         return
       }
       this._lastPlaneCursor = cursor
-      if (plane.ground) {
+      const heading = this._heading(plane.normal)
+      if (plane.ground && heading === undefined) {
         // EXACT legacy ground fast path — no basis math.
         const corners = rectangleCorners([anchor[0], anchor[1]], [cursor[0], cursor[1]])
         this._drawRubberBandCorners(corners, false)
         this._reportMeasurement(Math.abs(cursor[0] - anchor[0]), Math.abs(cursor[1] - anchor[1]))
       } else {
-        const corners = faceRectangleCorners(anchor, cursor, plane.normal)
-        const extents = this._planeExtents(anchor, cursor, plane.normal)
+        const corners = faceRectangleCorners(anchor, cursor, plane.normal, heading)
+        const extents = this._planeExtents(anchor, cursor, plane.normal, heading)
         if (corners !== null && extents !== null) {
           this._drawRubberBandCorners(corners, false)
           this._reportMeasurement(extents[0], extents[1])
@@ -986,11 +1011,11 @@ export class RectangleTool implements Tool {
     const plane = this.planeStage.kind === 'anchored' ? this.planeStage.plane
       : this.faceStage.kind === 'anchored' ? faceStageDrawPlane(this.faceStage.planePoint, this.faceStage.normal)
       : null
-    return edgeUsableOn(dir, plane, rectangleEdgeUnusable)
+    return edgeUsableOn(dir, plane, this._edgeUnusable)
   }
 
   setReferenceEdge(ref: ReferenceEdge | null): void {
-    this.refs.edgeUnusable = rectangleEdgeUnusable
+    this.refs.edgeUnusable = this._edgeUnusable
     this.refs.edge = ref?.dir ?? null
   }
 
@@ -1014,7 +1039,7 @@ export class RectangleTool implements Tool {
     this._checkRetype()
     if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (!this.retype.isOpen) return false
-    return idleRetypeCapturesKey(key, this.retypeTyped, isDimsBufferKey)
+    return (this.retypeTyped !== '' || key !== ',') && idleRetypeCapturesKey(key, this.retypeTyped, isDimsBufferKey)
   }
 
   /**
@@ -1208,7 +1233,7 @@ export class RectangleTool implements Tool {
         const next = nextGestureLockPlane(null, ev.key, anchor, natural, getDrawingAxes(this.wasmScene), this._editContext)
         if (next.lock === null) return // Down with no lock: nothing to release
         this.idlePlaneLock = next.lock
-        this.shiftHold.replane(next.plane.normal, (d) => !rectangleEdgeUnusable(d, next.plane.normal))
+        this.shiftHold.replane(next.plane.normal, (d) => !this._edgeUnusable(d, next.plane.normal))
         // A lock displaces a Shift pin mid-gesture too (the idle rule), so
         // after the commit or an Escape only one plane choice is left.
         if (next.lock !== null) this.pin.clear()
@@ -1226,7 +1251,7 @@ export class RectangleTool implements Tool {
           this.idlePlaneLock, ev.key, anchor, natural, getDrawingAxes(this.wasmScene), this._editContext,
         )
         this.idlePlaneLock = next.lock
-        this.shiftHold.replane(next.plane.normal, (d) => !rectangleEdgeUnusable(d, next.plane.normal))
+        this.shiftHold.replane(next.plane.normal, (d) => !this._edgeUnusable(d, next.plane.normal))
         // A lock displaces a Shift pin mid-gesture too (the idle rule), so
         // after the commit or an Escape only one plane choice is left.
         if (next.lock !== null) this.pin.clear()
@@ -1356,8 +1381,8 @@ export class RectangleTool implements Tool {
    * to is what keeps the readout and the commit talking about the same two
    * numbers.
    */
-  private _planeExtents(anchor: V3, cursor: V3, normal: V3): [number, number] | null {
-    const axes = rectangleDimensionAxes(normal)
+  private _planeExtents(anchor: V3, cursor: V3, normal: V3, heading?: V3): [number, number] | null {
+    const axes = rectangleDimensionAxes(normal, heading)
     if (axes === null) return null
     const [w, d] = projectOntoAxes(anchor, cursor, axes)
     return [Math.abs(w), Math.abs(d)]
@@ -1371,12 +1396,13 @@ export class RectangleTool implements Tool {
    * `defaultGrowthSigns` — right and up, +X then +Y on a horizontal plane.
    * Null only for a degenerate normal.
    */
-  private _typedCorners(anchor: V3, cursor: V3, normal: V3, w: number, d: number): [V3, V3, V3, V3] | null {
-    const axes = rectangleDimensionAxes(normal)
+  private _typedCorners(anchor: V3, cursor: V3, normal: V3, w: number, d: number, heading?: V3): [V3, V3, V3, V3] | null {
+    const axes = rectangleDimensionAxes(normal, heading)
     if (axes === null) return null
     const { first, second } = axes
     const [dw, dd] = projectOntoAxes(anchor, cursor, axes)
-    const [defW, defD] = defaultGrowthSigns(normal, axes)
+    // Turned axes grow toward +red and +green.
+    const [defW, defD] = heading !== undefined ? [1, 1] : defaultGrowthSigns(normal, axes)
     const sw = Math.abs(dw) < HEADING_EPSILON ? defW : dw < 0 ? -1 : 1
     const sd = Math.abs(dd) < HEADING_EPSILON ? defD : dd < 0 ? -1 : 1
     const b: V3 = [anchor[0] + first[0] * sw * w, anchor[1] + first[1] * sw * w, anchor[2] + first[2] * sw * w]
@@ -1392,11 +1418,11 @@ export class RectangleTool implements Tool {
    * fast path (|dx|, |dy|). Returns false (caller commits the raw click)
    * for a hard snap, a degenerate normal, or a displayed side of zero.
    */
-  private _commitDisplayed(snap: Snap | null, anchor: V3, cursor: V3, normal: V3 | null): boolean {
+  private _commitDisplayed(snap: Snap | null, anchor: V3, cursor: V3, normal: V3 | null, heading?: V3): boolean {
     if (!isFreePick(snap, anchor)) return false
     let ext: [number, number] | null
     if (normal === null) ext = [Math.abs(cursor[0] - anchor[0]), Math.abs(cursor[1] - anchor[1])]
-    else ext = this._planeExtents(anchor, cursor, normal)
+    else ext = this._planeExtents(anchor, cursor, normal, heading)
     if (ext === null) return false
     const w = displayedLength(ext[0])
     const d = displayedLength(ext[1])
@@ -1431,14 +1457,15 @@ export class RectangleTool implements Tool {
       const cursor = this._lastPlaneCursor ?? anchor
 
       let corners: [V3, V3, V3, V3]
-      if (plane.ground) {
+      const heading = this._heading(plane.normal)
+      if (plane.ground && heading === undefined) {
         // EXACT legacy ground fast path — no basis math.
         const signX = cursor[0] - anchor[0] < 0 ? -1 : 1
         const signY = cursor[1] - anchor[1] < 0 ? -1 : 1
         const farCorner: [number, number] = [anchor[0] + signX * w, anchor[1] + signY * d]
         corners = rectangleCorners([anchor[0], anchor[1]], farCorner)
       } else {
-        const typed = this._typedCorners(anchor, cursor, plane.normal, w, d)
+        const typed = this._typedCorners(anchor, cursor, plane.normal, w, d, heading)
         if (typed === null) {
           this.cancel()
           return
@@ -1460,7 +1487,7 @@ export class RectangleTool implements Tool {
       }
     } else if (this.faceStage.kind === 'anchored') {
       const { object, face, normal, anchor } = this.faceStage
-      const corners = this._typedCorners(anchor, this._lastFaceCursor ?? anchor, normal, w, d)
+      const corners = this._typedCorners(anchor, this._lastFaceCursor ?? anchor, normal, w, d, this._heading(normal, false))
       if (corners === null) {
         this.cancel()
         return
@@ -1498,6 +1525,8 @@ export class RectangleTool implements Tool {
   /** A click with a readable size typed commits that size, as Push/Pull does.
    *  `cursor` (when the click gives one) says which way the rectangle grows. */
   private _commitTypedClick(cursor: V3 | null): boolean {
+    // The click uses the typed value, so one it leaves in the box was refused.
+    if (this.typed !== '') noteTypedAttempt()
     const dims = parseDimensionsToMeters(this.typed)
     if (dims === null) return false
     if (cursor !== null) {
@@ -1525,18 +1554,19 @@ export class RectangleTool implements Tool {
    */
   private _retypeCorners(hot: RetypeSpec, w: number, d: number): [V3, V3, V3, V3] | null {
     const { anchor, far } = hot
-    if (hot.mode === 'plane' && hot.plane.ground) {
+    const heading = hot.mode === 'plane' ? this._heading(hot.plane.normal) : this._heading(hot.normal, false)
+    if (hot.mode === 'plane' && hot.plane.ground && heading === undefined) {
       const signX = far[0] - anchor[0] < 0 ? -1 : 1
       const signY = far[1] - anchor[1] < 0 ? -1 : 1
       if (w < RECTANGLE_MIN_SIDE || d < RECTANGLE_MIN_SIDE) return null
       return rectangleCorners([anchor[0], anchor[1]], [anchor[0] + signX * w, anchor[1] + signY * d])
     }
     const normal = hot.mode === 'plane' ? hot.plane.normal : hot.normal
-    const typed = this._typedCorners(anchor, far, normal, w, d)
+    const typed = this._typedCorners(anchor, far, normal, w, d, heading)
     if (typed === null) return null
     // Rebuilt at the new far corner by the very helper a second click uses,
     // so the retyped rectangle winds exactly as a clicked one would.
-    return faceRectangleCorners(anchor, typed[2], normal)
+    return faceRectangleCorners(anchor, typed[2], normal, heading)
   }
 
   /**
@@ -1580,11 +1610,12 @@ export class RectangleTool implements Tool {
    *  redrawing it as-was after a refused retype. */
   private _retypeDims(hot: RetypeSpec): [number, number] {
     const { anchor, far } = hot
-    if (hot.mode === 'plane' && hot.plane.ground) {
+    const heading = hot.mode === 'plane' ? this._heading(hot.plane.normal) : this._heading(hot.normal, false)
+    if (hot.mode === 'plane' && hot.plane.ground && heading === undefined) {
       return [Math.abs(far[0] - anchor[0]), Math.abs(far[1] - anchor[1])]
     }
     const normal = hot.mode === 'plane' ? hot.plane.normal : hot.normal
-    return this._planeExtents(anchor, far, normal) ?? [0, 0]
+    return this._planeExtents(anchor, far, normal, heading) ?? [0, 0]
   }
 
   // ------------------------------------------------------------------ plane mode
@@ -1624,7 +1655,8 @@ export class RectangleTool implements Tool {
       const pickSnap = resolvedCursor.snap
       this.lastSnap = null
 
-      if (plane.ground) {
+      const heading = this._heading(plane.normal)
+      if (plane.ground && heading === undefined) {
         // Skip degenerate rectangles (same point, or zero area).
         //
         // PER-AXIS on purpose, and deliberately NOT harmonised with the
@@ -1660,9 +1692,9 @@ export class RectangleTool implements Tool {
           keep()
         }
       } else {
-        const corners = faceRectangleCorners(anchor, cursor, plane.normal)
+        const corners = faceRectangleCorners(anchor, cursor, plane.normal, heading)
         if (corners === null) return // degenerate — ignore
-        if (this._commitDisplayed(pickSnap, anchor, cursor, plane.normal)) return
+        if (this._commitDisplayed(pickSnap, anchor, cursor, plane.normal, heading)) return
         const keep = this._keepGesture()
         this.planeStage = { kind: 'idle' }
         this.typed = ''
@@ -1751,9 +1783,10 @@ export class RectangleTool implements Tool {
       if (this._commitTypedClick(cursorOnPlane)) return
       if (cursorOnPlane === null) return
 
-      const corners = faceRectangleCorners(anchor, cursorOnPlane, normal)
+      const heading = this._heading(normal, false)
+      const corners = faceRectangleCorners(anchor, cursorOnPlane, normal, heading)
       if (corners === null) return // degenerate — ignore
-      if (this._commitDisplayed(this._faceReferenceSnap ?? snap, anchor, cursorOnPlane, normal)) return
+      if (this._commitDisplayed(this._faceReferenceSnap ?? snap, anchor, cursorOnPlane, normal, heading)) return
 
       const keep = this._keepGesture()
       this.faceStage = { kind: 'idle' }
@@ -1799,7 +1832,7 @@ export class RectangleTool implements Tool {
       projected: at.projected,
       frame: () => drawingFrame(this.wasmScene),
     })
-    const held = this.shiftHold.resolve(this.faceStage.anchor, hit?.point ?? at.point, hit?.snap ?? snap, (d) => !rectangleEdgeUnusable(d, normal))
+    const held = this.shiftHold.resolve(this.faceStage.anchor, hit?.point ?? at.point, hit?.snap ?? snap, (d) => !this._edgeUnusable(d, normal))
     this._faceReferenceSnap = held.held ? held.snap : hit?.snap ?? null
     this.lastSnap = this._faceReferenceSnap
     if (hit === null && !held.held) return at.point

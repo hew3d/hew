@@ -123,9 +123,6 @@ impl Tally {
             | DocAction::TransformSelection {
                 objects, sketches, ..
             }
-            | DocAction::Rescale {
-                objects, sketches, ..
-            }
             | DocAction::SessionOpened {
                 pristine_objects: objects,
                 pristine_sketches: sketches,
@@ -133,6 +130,19 @@ impl Tally {
             } => {
                 bytes += objects.iter().map(|(_, o)| self.object(o)).sum::<usize>();
                 bytes += sketches.iter().map(|(_, s)| self.sketch(s)).sum::<usize>();
+            }
+            DocAction::Rescale {
+                objects,
+                sketches,
+                views,
+                ..
+            } => {
+                bytes += objects.iter().map(|(_, o)| self.object(o)).sum::<usize>();
+                bytes += sketches.iter().map(|(_, s)| self.sketch(s)).sum::<usize>();
+                if let Some(views) = views {
+                    bytes += std::mem::size_of::<super::ViewRescale>()
+                        + views.scenes.capacity() * std::mem::size_of::<super::SceneRescale>();
+                }
             }
             DocAction::SessionClosed { record_drops, .. } => {
                 bytes += record_drops

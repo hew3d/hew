@@ -463,3 +463,14 @@ describe('PlaceImageTool — a document reset', () => {
     expect(clear).toHaveBeenCalled()
   })
 })
+
+describe('PlaceImageTool: a width a click refused', () => {
+  it('is replaced by the next digit', () => {
+    const { tool } = makeTool()
+    tool.onPointerDown(ground(0, 0), down(0, 0))
+    for (const k of '1000000001') tool.onKey(key(k))
+    tool.onPointerDown(ground(1, 1), down(1, 1))
+    tool.onKey(key('2'))
+    expect(tool.debugState().typed).toBe('2')
+  })
+})

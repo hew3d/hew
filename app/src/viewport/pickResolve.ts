@@ -92,6 +92,18 @@ export function resolvePickToSelectable(
   return resolved
 }
 
+/** Whether a plain face picked on `object` belongs to a closed group that is
+ *  selectable in this context: somewhere geometry can be read from (a Follow
+ *  Me path) without entering the group. */
+export function closedGroupFace(
+  wasmScene: PickResolveScene,
+  object: bigint,
+  activeContext: NodeRef[],
+  sessionScope?: Set<string> | null,
+): boolean {
+  return resolvePickToSelectable(wasmScene, object, activeContext, undefined, sessionScope)?.kind === 'group'
+}
+
 function resolvePickToSelectableUnscoped(
   wasmScene: PickResolveScene,
   pickedObjectId: bigint,

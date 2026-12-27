@@ -116,7 +116,7 @@ export class LookAroundTool implements Tool {
   }
 
   statusHint(): string {
-    return t`Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select.`
+    return t`Drag to look around. Type a height + Enter to re-height the eye in place. Esc returns to Select (inside a group or component, Esc leaves that first).`
   }
 
   // Not used for this tool's own gesture (see the module doc), but the

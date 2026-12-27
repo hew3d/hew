@@ -1180,6 +1180,20 @@ describe('PositionTextureTool — component instances', () => {
     expect(scene.material_info).toHaveBeenCalledWith(9n)
   })
 
+  it('reads the texture of the placement clicked, for a part placed twice in one component', () => {
+    const pose = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    const scene = instanceFixtureScene(pose, {
+      facePick: { ...makeFacePick(3n, 4n, 77n), occurrence: () => 1 } as ReturnType<typeof makeFacePick>,
+      faceMaterial: makeFaceMaterial(MATERIAL_SENTINEL, MATERIAL_SENTINEL),
+      expanded: { members: [3n, 3n], inherited: [MATERIAL_SENTINEL, 9n] },
+    })
+    const { tool, onToast } = makeTool(scene)
+    tool.setEditContext({ kind: 'instance', id: 77n, component: 55n })
+    tool.onPointerDown(makeSnap(), worldRayForLocalPoint(pose, [0, 0, 0]))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(scene.material_info).toHaveBeenCalledWith(9n)
+  })
+
   it('an unpainted member under an unpainted placement still says to pick a textured face', () => {
     const pose = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
     const scene = instanceFixtureScene(pose, {
@@ -1858,5 +1872,15 @@ describe('PositionTextureTool — the session ends when the model changes (D42)'
     tool.onKey(keyEvent('Escape'))
     tool.cancel()
     expect(onToast).not.toHaveBeenCalled()
+  })
+})
+
+describe('PositionTextureTool — a factor typed with a decimal comma', () => {
+  it('echoes it as a factor', () => {
+    const scene = texturedFixtureScene()
+    const { tool, onMeasurement } = makeTool(scene)
+    enterIdle(tool)
+    for (const k of ['2', ',', '5', 'x']) tool.onKey(keyEvent(k))
+    expect(onMeasurement.mock.calls.at(-1)?.[0]).toBe('×2,5')
   })
 })

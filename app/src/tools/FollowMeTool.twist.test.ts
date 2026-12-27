@@ -66,8 +66,9 @@ function setup(o: Opts = {}) {
   const scene = makeScene(o)
   const onCommit = vi.fn()
   const onToast = vi.fn()
-  const tool = new FollowMeTool(scene as unknown as WasmScene, new THREE.Group(), onCommit, onToast, vi.fn(), [])
-  return { scene, tool, onCommit, onToast }
+  const onMeasurement = vi.fn()
+  const tool = new FollowMeTool(scene as unknown as WasmScene, new THREE.Group(), onCommit, onToast, onMeasurement, [])
+  return { scene, tool, onCommit, onToast, onMeasurement }
 }
 
 describe('FollowMeTool — twist, end scale and stations', () => {
@@ -187,16 +188,62 @@ describe('FollowMeTool — twist, end scale and stations', () => {
     expect(tool.statusHint()).not.toContain('Twist')
   })
 
-  it('a twist on a face-loop path is refused before any call, with the open-path copy', (ctx) => {
+  it('a twist on a face-loop path blocks the click in red, with no call and no toast', (ctx) => {
     needsTwist(ctx)
-    const { scene, tool, onToast } = setup({ edgePath: false })
+    const { scene, tool, onToast, onCommit, onMeasurement } = setup({ edgePath: false })
     tool.onPointerDown(null, RAY) // face loop path
     typeText(tool, '30°')
     tool.onKey(key('Enter'))
+    const blocked = () => onMeasurement.mock.calls.at(-1)
+    expect(blocked()?.[0]).toBe('Twist 30°')
+    expect(blocked()?.[1]?.blocked.reason).toMatch(/path is closed/i)
     tool.onPointerDown(null, RAY)
+    tool.onPointerUp(null, RAY)
     expect(scene.follow_me_around_face_with).not.toHaveBeenCalled()
-    expect(onToast.mock.calls[0][0]).toMatch(/open path/i)
-    expect(onToast.mock.calls[0][1]).toBe('TwistNeedsOpenPath')
+    expect(scene.follow_me_around_face).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(blocked()?.[1]?.blocked).toBeDefined()
+    // A length typed over it and taken back leaves the red option showing.
+    typeText(tool, '1')
+    tool.onKey(key('Backspace'))
+    expect(blocked()?.[0]).toBe('Twist 30°')
+    expect(blocked()?.[1]?.blocked).toBeDefined()
+  })
+
+  it('a length entered with a twist on a closed path stays in the red box', (ctx) => {
+    needsTwist(ctx)
+    const { scene, tool, onToast, onMeasurement } = setup({ edgePath: false })
+    tool.onPointerDown(null, RAY)
+    typeText(tool, '40%')
+    tool.onKey(key('Enter'))
+    tool.onPointerMove(null, RAY)
+    typeText(tool, '1')
+    tool.onKey(key('Enter'))
+    expect(scene.follow_me_around_face_with).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[0]).not.toBe('')
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toBeDefined()
+  })
+
+  it('a retype the kernel refuses says nothing was set', (ctx) => {
+    needsTwist(ctx)
+    const { scene, tool, onToast } = setup()
+    tool.onPointerDown(null, RAY)
+    tool.onPointerDown(null, RAY)
+    // A refusal that moved the history: the window sweeps the original again.
+    const real = scene.history_generation
+    let churn = 0n
+    scene.history_generation = vi.fn(() => real() + churn)
+    ;(scene.follow_me_along_edges_with as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      churn += 1n
+      throw new Error('SweepSelfIntersects: no')
+    })
+    typeText(tool, '90°')
+    tool.onKey(key('Enter'))
+    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(scene.follow_me_along_edges).toHaveBeenCalledTimes(2) // the sweep, then its restore
+    expect(tool.statusHint()).not.toContain('set to')
   })
 
   it('a twist on a closed path says so before the click, and Escape clears it but keeps the path', (ctx) => {

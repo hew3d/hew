@@ -544,9 +544,11 @@ describe('LineTool — a locked first segment that leaves the face (playtest ste
     for (const c of onToast.mock.calls) expect(String(c[0])).not.toContain('Move the cursor to point the line')
   })
 
-  it('a later locked segment of a chain already on the face still stays on the face', () => {
+  it('a later locked segment of a chain already on the face is blocked before it is tried', () => {
     const scene = strictScene()
-    const { tool, onToast } = makeTool(scene)
+    const onMeasurement = vi.fn()
+    const onToast = vi.fn()
+    const tool = new LineTool(scene, new THREE.Group(), vi.fn(), onToast, vi.fn(), onMeasurement)
     tool.onPointerDown(onEdge(0, 0.5), rayThrough(0, 0.5))
     tool.onPointerDown(onFace(0.5, 0.5), rayThrough(0.5, 0.5))
     expectFaceDrafts(scene, 1)
@@ -554,9 +556,20 @@ describe('LineTool — a locked first segment that leaves the face (playtest ste
     tool.onPointerMove(makeSnap({ x: 0.5, y: 0.5, z: 1.3, kind: 'on-axis' }), fromFrontAbove([0.5, 0.5, 1.3]))
     for (const k of '0.3') tool.onKey({ key: k } as KeyboardEvent)
     tool.onKey({ key: 'Enter' } as KeyboardEvent)
-    // Refused, and said so: face chains never re-home once they have a segment.
-    expect(onToast).toHaveBeenCalledTimes(1)
+    // Face chains never re-home once they have a segment: blocked with the
+    // reason on the box, the status bar and the cursor; Enter and the click
+    // do nothing, and nothing is toasted.
+    const reason = tool.blockedReason()
+    expect(reason).toMatch(/drawing surface/)
+    expect(tool.hoverHint()).toBe(reason)
+    expect(tool.statusHint()).toBe(reason)
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'PointOffPlane', reason })
+    tool.onPointerDown(makeSnap({ x: 0.5, y: 0.5, z: 1.3, kind: 'on-axis' }), fromFrontAbove([0.5, 0.5, 1.3]))
+    expect(onToast).not.toHaveBeenCalled()
     expect(scene.log.segments).toHaveLength(1)
+    // Releasing the lock frees the chain again.
+    tool.onKey({ key: 'ArrowUp' } as KeyboardEvent)
+    expect(tool.blockedReason()).toBeNull()
   })
 })
 

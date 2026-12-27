@@ -110,6 +110,7 @@ interface MountOptions {
   select?: boolean
   /** Add more geometry before the viewport mounts. */
   setup?: (scene: Scene) => void
+  onToolHint?: (hint: string | null) => void
 }
 
 function mount(tool = 'Push/Pull', options: MountOptions = {}): Mounted {
@@ -128,6 +129,7 @@ function mount(tool = 'Push/Pull', options: MountOptions = {}): Mounted {
     apiRef,
     onMeasurement: measurement,
     onToast: toast,
+    onToolHint: options.onToolHint,
     // App.handleDocumentChanged's half of D37 (b).
     onDocumentChanged: () => {
       ;(apiRef.current as { documentChanged?: () => void } | null)?.documentChanged?.()
@@ -208,6 +210,9 @@ interface Scenario {
   /** Commit something so the retype window is open. */
   commit: (m: Mounted) => void
   options?: MountOptions
+  /** Undo and Redo leave the gesture running (a Line chain), so a length
+   *  typed after them is its next segment's. */
+  goesOnAfterHistory?: boolean
 }
 
 const FINISHED = (name: string) => `${name} already finished. Click to start again.`
@@ -225,7 +230,7 @@ const SCENARIOS: Scenario[] = [
   { label: 'Rectangle', tool: 'Rectangle', reason: FINISHED('Rectangle'), commit: (m) => { click(m, CENTER); key('1', ',', '1', 'Enter') } },
   { label: 'Circle', tool: 'Circle', reason: FINISHED('Circle'), commit: (m) => { click(m, CENTER); key('1', 'Enter') } },
   { label: 'Polygon', tool: 'Polygon', reason: FINISHED('Polygon'), commit: (m) => { click(m, CENTER); key('1', 'Enter') } },
-  { label: 'Line', tool: 'Line', reason: FINISHED('Line'), commit: (m) => { click(m, CENTER); pointer(m, 'pointermove', [450, 300], 0); key('1', 'Enter') } },
+  { label: 'Line', tool: 'Line', reason: FINISHED('Line'), goesOnAfterHistory: true, commit: (m) => { click(m, CENTER); pointer(m, 'pointermove', [450, 300], 0); key('1', 'Enter') } },
   { label: 'Arc', tool: 'Arc', reason: FINISHED('Arc'), commit: (m) => { click(m, CENTER); click(m, [450, 300]); pointer(m, 'pointermove', [425, 250], 0); click(m, [425, 250]) } },
   { label: 'Offset', tool: 'Offset', reason: FINISHED('Offset'), commit: (m) => { click(m, CENTER); key('0', '.', '1', 'Enter') } },
   { label: 'Protractor', tool: 'Protractor', reason: FINISHED('Protractor'), commit: (m) => { click(m, CENTER); click(m, [450, 300]); key('3', '0', 'Enter') } },
@@ -310,6 +315,24 @@ describe.each(SCENARIOS)('$label: a host disarm ends the retype window', (sc) =>
     m.measurement.mockClear()
     key('4')
     expect(text(m), 'the box shows the typed digit').toContain('4')
-    expect(blocked(m)).toEqual({ code: 'RetypeEnded', reason: sc.reason })
+    if (sc.goesOnAfterHistory === true && kind !== 'a host delete') expect(blocked(m)).toBeUndefined()
+    else expect(blocked(m)).toEqual({ code: 'RetypeEnded', reason: sc.reason })
+  })
+})
+
+describe('Dimension: the status line follows a gesture ended from outside', () => {
+  it.each([
+    ['Undo', (m: Mounted) => act(() => { m.api().runUndo() })],
+    ['a document change', (m: Mounted) => act(() => {
+      m.scene.transform_object(m.scene.object_ids()[0], new Float64Array([1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0]))
+      m.api().refreshScene()
+    })],
+  ])('%s: at once, with no pointer move', (_label, end) => {
+    const onToolHint = vi.fn()
+    const m = mount('Dimension', { onToolHint })
+    click(m, project(1.5, -1.5, 1))
+    expect(onToolHint.mock.calls.at(-1)?.[0]).toBe('Click the second point.')
+    end(m)
+    expect(onToolHint.mock.calls.at(-1)?.[0]).toMatch(/^Click a point to dimension from/)
   })
 })

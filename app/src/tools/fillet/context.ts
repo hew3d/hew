@@ -12,7 +12,7 @@ import { typedReadout } from '../../settings/units'
 import { setFilletMeasurementLabelOverride, type FilletProfile } from '../filletSettings'
 import { FilletGrips } from '../filletGrips'
 import { FilletLabels } from '../filletLabels'
-import { type Frame, type Hover, type PickOptions } from '../filletPick'
+import { PLACEMENT_PROBE, type Frame, type Hover, type PickOptions } from '../filletPick'
 import { kernelErrorMessage, parseKernelErrorCode } from '../../kernelErrors'
 import type { Pick, Stage, RetypeSpec, FilletHooks, FilletOptions } from './types'
 import { INLINE_PROBE_EDGES, MIN_COMMIT_MOVE_PX } from './constants'
@@ -24,9 +24,6 @@ import type { PreviewStage } from './preview'
 import type { CommitStage } from './commit'
 import { editSizeLabel, type EditStageOps } from './edit'
 import { effectsPreviewText, type BlendEffects } from './effectsText'
-
-/** Any well-formed blend, for asking about a placement alone. */
-const PLACEMENT_PROBE = JSON.stringify({ edges: [], profile: { kind: 'round', radius: 0.001, segments: 4 } })
 
 export class FilletContext {
   stage: Stage = { kind: 'idle' }
@@ -214,6 +211,14 @@ export class FilletContext {
       // A drawn corner has neither: it is never inside a placement.
       const { object, frame } = pick as { object?: bigint; frame?: Frame }
       if (object === undefined || frame === undefined || frame.instance === null) continue
+      // A nested object's placement is judged here: the kernel only answers
+      // for a member of the instance's own component.
+      if (frame.nested === true) {
+        if (frame.skewed === true) {
+          return { code: 'NonUniformInstance', reason: kernelErrorMessage('NonUniformInstance', '') }
+        }
+        continue
+      }
       try {
         // The placement is checked before the edge: no edge and no
         // propagation asks for the verdict alone, with no limit search.

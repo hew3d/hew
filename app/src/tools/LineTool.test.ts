@@ -995,7 +995,7 @@ describe('LineTool — a hidden point that is no part of the face, clicked first
 // A typed value is committed as typed or not at all: no key is dropped on the
 // way to the parser, and an entry that cannot be read says so.
 describe('LineTool — an entry that cannot be read is refused, never rewritten', () => {
-  it.each(['2,5', '3yd', '1+1', '2*3', '2)', '2.5.1', '1,2,0]', '48s'])('%s draws nothing and says why', (text) => {
+  it.each(['2,5,3', '3yd', '1+1', '2*3', '2)', '2.5.1', '1,2,0]', '48s'])('%s draws nothing and says why', (text) => {
     const scene = makeWasmScene()
     const { tool, onToast, onMeasurement } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))

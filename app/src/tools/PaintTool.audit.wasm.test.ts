@@ -102,8 +102,7 @@ describe('PaintTool audit (real kernel)', () => {
   })
 
   // D3
-  // D3 held: what "within the object" means for an unpainted linked copy is undecided.
-  it.fails('Ctrl+Shift-click on an unpainted linked copy leaves the other copy its own color', () => {
+  it('Ctrl+Shift-click on an unpainted linked copy leaves the other copy its own color', () => {
     const { scene, tool, blue, green } = setup()
     const { b } = linkedPair(scene)
     scene.set_instance_material(b, green)
@@ -116,8 +115,7 @@ describe('PaintTool audit (real kernel)', () => {
   })
 
   // D7
-  // D7 held: sampling the face paint first changes a documented, tested eyedropper rule.
-  it.fails('Alt-click through a painted placement samples the face its own paint', () => {
+  it('Alt-click through a painted placement samples the face its own paint', () => {
     const { scene, tool, red, blue } = setup()
     const solid = box(scene, 0, 1)
     paintFace(scene, down(0.5), red)
@@ -130,8 +128,7 @@ describe('PaintTool audit (real kernel)', () => {
   })
 
   // D8
-  // D8 held: the pick would have to carry the placement, a wasm-api change.
-  it.fails('Alt-click on the second placement of a part inside a component samples its own color', () => {
+  it('Alt-click on the second placement of a part inside a component samples its own color', () => {
     const { scene, tool, red, blue } = setup()
     scene.make_component(new Uint8Array([0]), new BigUint64Array([box(scene, 0, 1)]))
     const first = [...scene.instance_ids()][0]
@@ -145,6 +142,24 @@ describe('PaintTool audit (real kernel)', () => {
     tool.onPointerDown(null, down(3.5))
     sampled.push(tool.getCurrentMaterial())
     expect(sampled).toEqual([red, blue])
+  })
+
+  it('Shift-click on the second placement of a part inside a component replaces its own color', () => {
+    const { scene, tool, red, blue, green } = setup()
+    scene.make_component(new Uint8Array([0]), new BigUint64Array([box(scene, 0, 1)]))
+    const first = [...scene.instance_ids()][0]
+    const second = scene.place_instance(scene.instance_def(first)!, shift(3))
+    scene.set_instance_material(first, red)
+    scene.set_instance_material(second, blue)
+    scene.make_component(new Uint8Array([2, 2]), new BigUint64Array([first, second]))
+    tool.setCurrentMaterial(green)
+    tool.setReplaceScope('document')
+    tool.onPointerDown(null, down(3.5))
+    tool.setEyedropper(true)
+    tool.onPointerDown(null, down(0.5))
+    expect(tool.getCurrentMaterial()).toBe(red)
+    tool.onPointerDown(null, down(3.5))
+    expect(tool.getCurrentMaterial()).toBe(green)
   })
 
   // D16
@@ -202,5 +217,103 @@ describe('PaintTool audit (real kernel)', () => {
     onToast.mockClear()
     tool.onPointerDown(null, down(0.5))
     if (hint === null) expect(scene.instance_material(a)).toBe(green)
+  })
+
+  it('a drawing that is not a solid says so before the click and the click paints nothing', () => {
+    const { scene, tool, onToast, blue } = setup()
+    const sketch = scene.begin_sketch_on_plane(0, 0, 0, 0, 0, 1)
+    const c: Array<[number, number]> = [[0, 0], [1, 0], [1, 1], [0, 1]]
+    for (let i = 0; i < 4; i++) {
+      const [a, b] = [c[i], c[(i + 1) % 4]]
+      scene.sketch_add_segment(sketch, a[0], a[1], 0, b[0], b[1], 0)
+    }
+    tool.setCurrentMaterial(blue)
+    // Inside the region, then on a line that closes nothing.
+    scene.sketch_add_segment(sketch, 3, 0.5, 0, 4, 0.5, 0)
+    for (const x of [0.5, 3.5]) {
+      tool.onPointerMove(null, down(x))
+      expect(tool.hoverHint()).toMatch(/drawing/i)
+      tool.onPointerDown(null, down(x))
+    }
+    expect(onToast).not.toHaveBeenCalled()
+    tool.onPointerMove(null, down(2))
+    expect(tool.hoverHint()).toBeNull()
+    tool.setEyedropper(true)
+    tool.onPointerMove(null, down(0.5))
+    expect(tool.hoverHint()).toBeNull()
+    scene.free()
+  })
+
+  it('a drawing on a solid face, or behind a solid, leaves the solid paintable', () => {
+    const { scene, tool, blue } = setup()
+    const under = scene.begin_sketch_on_plane(0, 0, 0, 0, 0, 1)
+    scene.sketch_add_segment(under, 0.2, 0.5, 0, 0.8, 0.5, 0)
+    const obj = box(scene, 0, 1)
+    const face = scene.pick_face(...down(0.5).origin, ...down(0.5).direction)!
+    const d = scene.draft_begin_face(obj, face.face(), 'Line')
+    face.free()
+    scene.draft_add_segment(d, 0, 0.5, 1, 0.5, 0.5, 1).free()
+    scene.draft_end(d)
+    tool.setCurrentMaterial(blue)
+    tool.onPointerMove(null, down(0.25))
+    expect(tool.hoverHint()).toBeNull()
+    tool.onPointerDown(null, down(0.25))
+    expect(shown(scene, down(0.25))).toBe(blue)
+    scene.free()
+  })
+
+  /** A perspective ray that meets the plane z=1 at (x, y). */
+  const tilted = (x: number, y: number, z = 1): Ray => {
+    const origin: [number, number, number] = [0.25, -2, 3]
+    const d = [x - origin[0], y - origin[1], z - origin[2]]
+    const n = Math.hypot(...d)
+    return { origin, direction: [d[0] / n, d[1] / n, d[2] / n] }
+  }
+
+  /** A line at height `z` from x 0 to 0.5 along y = 0.5. */
+  const drawLine = (scene: Scene, z: number): void => {
+    const sketch = scene.begin_sketch_on_plane(0, 0, z, 0, 0, 1)
+    scene.sketch_add_segment(sketch, 0, 0.5, z, 0.5, 0.5, z)
+  }
+
+  it('paints a tilted face just beside a line lying on it', () => {
+    for (const y of [0.45, 0.501, 0.53, 0.56]) {
+      const { scene, tool, blue } = setup()
+      box(scene, 0, 1)
+      drawLine(scene, 1)
+      tool.setCurrentMaterial(blue)
+      tool.onPointerMove(null, tilted(0.25, y))
+      expect(tool.hoverHint(), `y ${y}`).toBeNull()
+      tool.onPointerDown(null, tilted(0.25, y))
+      expect(shown(scene, tilted(0.25, y)), `y ${y}`).toBe(blue)
+      scene.free()
+    }
+  })
+
+  it('a line floating over a tilted face is in front where the cursor is on it', () => {
+    const { scene, tool, blue } = setup()
+    box(scene, 0, 1)
+    drawLine(scene, 1.1)
+    tool.setCurrentMaterial(blue)
+    const at = tilted(0.25, 0.5, 1.1)
+    tool.onPointerMove(null, at)
+    expect(tool.hoverHint()).toMatch(/drawing/i)
+    tool.onPointerDown(null, at)
+    expect(shown(scene, at)).not.toBe(blue)
+    scene.free()
+  })
+
+  it('Alt-click over a drawing samples the face behind it', () => {
+    const { scene, tool, red, blue } = setup()
+    box(scene, 0, 1)
+    paintFace(scene, tilted(0.25, 0.8), red)
+    drawLine(scene, 1.1)
+    tool.setCurrentMaterial(blue)
+    tool.setEyedropper(true)
+    const at = tilted(0.25, 0.5, 1.1)
+    tool.onPointerMove(null, at)
+    tool.onPointerDown(null, at)
+    expect(tool.getCurrentMaterial()).toBe(red)
+    scene.free()
   })
 })

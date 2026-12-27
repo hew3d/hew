@@ -199,8 +199,15 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
   RegionSliver: msg`That shape is too thin to push or pull — the face can't hold a sliver that small.`,
   // App-minted (viewport/lockEndOn.ts): shown before the click as the
   // end-on lock's blocked state, never toasted.
+  // App-minted (viewport/ViewDie.tsx): the dimmed die's reason, never toasted.
+  OrbitDuringWalkthrough:
+    msg`Dragging can’t orbit while you walk or look around. Click a face to turn, or press Esc.`,
   LockEndOn:
     msg`The pointer can’t set a length along this lock from here. Type one, point at something to match it, or use Orbit to change the view.`,
+  PaintNeedsSolid: msg`Only solids can be painted, not drawings. Use Push/Pull to make one.`,
+  RotateStartOnAxis: msg`Pick a point off the rotation axis.`,
+  // App-minted (tools/DeformTool.ts): Bend to Path's blocked state, never toasted.
+  SameBasePoint: msg`Click a second point, different from the first.`,
   SketchGestureNotOpen: msg`The drawing tools got out of step. Press Escape and try again.`,
   DegenerateGuide: msg`The guide needs a definite direction. Drag a little further before dropping it.`,
   DuplicateTag: msg`A tag with that name already exists. Choose a different name.`,

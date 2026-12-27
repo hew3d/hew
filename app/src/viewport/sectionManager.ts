@@ -68,11 +68,10 @@ export function toggleSectionPlaneActive(plane: SectionPlane): SectionPlane {
  * A copy of `plane` with `origin` scaled by `factor` about the WORLD ORIGIN
  * — the same pivot and factor `rescale_document(factor)` scales the whole
  * model by (tool-parity design §3, Tape Measure "resize the model?", see
- * `scaleCameraAboutOrigin` in `math.ts`). A section plane is session-only
- * app state (this module's own doc comment) — the kernel rescale never
- * touches it, so without this the plane stays at its pre-rescale
- * coordinates and an active cut lands at the wrong position in the
- * now-rescaled model.
+ * `scaleCameraAboutOrigin` in `math.ts`). The kernel scales
+ * the document's plane itself when it resizes the model, and the Viewport
+ * reads that one back, so nothing in the app calls this on a resize: doing
+ * both would scale the plane twice.
  *
  * `normal` is a DIRECTION, not a position — unit length and independent of
  * where the plane sits in space — so it is unaffected by a scale about the

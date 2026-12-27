@@ -38,6 +38,8 @@ import { t } from '@lingui/core/macro'
 import { projectSourceOf, type ProjectSource } from './projectSource'
 import { takeTouched, type TouchedIds } from './offsetShared'
 import type { PlaneUnitsScene } from './planeUnits'
+import { keptEntry } from './typedEntry'
+import { targetStamp } from './targetStamp'
 
 export type OnProjectCommit = (touched: TouchedIds) => void
 export type OnToast = (message: string, code?: string) => void
@@ -153,6 +155,11 @@ export class ProjectTool implements Tool {
   /** The source the depth stage is working on (kept once the imprint is made). */
   private _stageSource: ProjectSource | null = null
 
+  /** Whether what the depth stage rides on has changed since it began. */
+  private _targetsMoved: () => boolean = () => false
+  /** True during the depth stage's own commit, whose refresh is no outside write. */
+  private _committing = false
+
   private get inDepthStage(): boolean {
     return this.faces !== null
   }
@@ -184,7 +191,7 @@ export class ProjectTool implements Tool {
     this._checkRetype()
     if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (this.retype.isOpen) {
-      return (key >= '0' && key <= '9') || key === '-' || key === '.' || (this.buffer !== '' && (key === 'Enter' || isLengthInputKey(key)))
+      return (key >= '0' && key <= '9') || key === '-' || key === '.' || key === ',' || (this.buffer !== '' && (key === 'Enter' || isLengthInputKey(key)))
     }
     return false
   }
@@ -223,10 +230,30 @@ export class ProjectTool implements Tool {
     this._setBuffer('')
   }
 
+  /** Undo or redo can remove the faces the depth stage rides on, or the
+   *  shape picked to project: both end here. */
+  onHistoryChanged(): void {
+    if (this.inDepthStage) {
+      this._endDepthStage()
+      this.onMeasurement('')
+      return
+    }
+    this._dropPicked()
+    this._clearHover()
+  }
+
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
-    if (this.inDepthStage || !this.retype.check()) return
+    if (this.inDepthStage) {
+      // A write from outside changed what the depth stage rides on: it ends.
+      if (!this._committing && this._targetsMoved()) {
+        this._endDepthStage()
+        this.onMeasurement('')
+      }
+      return
+    }
+    if (!this.retype.check()) return
     this.buffer = ''
     this._endedText = ''
     this.onMeasurement('')
@@ -381,15 +408,15 @@ export class ProjectTool implements Tool {
       this.onToast(ineligibleFaceHint('Project', this.activeContext !== null, hit.instance))
       return
     }
-    this._commitImprint(hit.object, src)
+    this._commitImprint(hit.object, src, hit.instance ?? null)
   }
 
   // ----------------------------------------------------------------- imprint
 
-  private _commitImprint(object: bigint, src: ProjectSource): void {
+  private _commitImprint(object: bigint, src: ProjectSource, instance: bigint | null): void {
     try {
       const faces = this.wasmScene.project_imprint(object, src.sketch, BigUint64Array.from(src.regions))
-      this._startDepth(object, src, faces)
+      this._startDepth(object, src, faces, instance)
     } catch (err) {
       const code = parseKernelErrorCode(err)
       const raw = err instanceof Error ? err.message : String(err)
@@ -398,7 +425,7 @@ export class ProjectTool implements Tool {
   }
 
   /** The imprint is on the surface: report it, then start the depth stage. */
-  private _startDepth(object: bigint, src: ProjectSource, faces: BigUint64Array): void {
+  private _startDepth(object: bigint, src: ProjectSource, faces: BigUint64Array, instance: bigint | null): void {
     this._clearHover()
     this.pickedLine.clear()
     this.target = object
@@ -409,6 +436,20 @@ export class ProjectTool implements Tool {
     this.problem = null
     this.dir = this._projectionDirection(object, src.sketch)
     this.anchor = this._regionCenter(object, faces)
+    // Taken before `onCommit`, whose refresh is checked against it. The
+    // bounds alone stay put when the imprint is undone, so the faces count too.
+    const stamp = (): string => [
+      targetStamp(this.wasmScene, [{ kind: 'object', id: object }], [], instance),
+      ...Array.from(faces, (face) => {
+        try {
+          return this.wasmScene.face_boundary(object, face).join()
+        } catch {
+          return '?'
+        }
+      }),
+    ].join('#')
+    const was = stamp()
+    this._targetsMoved = () => stamp() !== was
     this.onCommit({ objectIds: [object], componentIds: [], instanceIds: [] })
     this.onMeasurement(formatLength(0))
   }
@@ -553,7 +594,10 @@ export class ProjectTool implements Tool {
     // The commit refreshes the document: that is not another write (D36).
     this.retype.ownWrite(() => {
       const genBefore = this.wasmScene.history_generation()
-      if (!this._invokeDepth(spec)) return
+      this._committing = true
+      const done = this._invokeDepth(spec)
+      this._committing = false
+      if (!done) return
       this._endDepthStage()
       this.retype.armFrom(spec, genBefore)
     })
@@ -606,7 +650,7 @@ export class ProjectTool implements Tool {
       this._enter()
       return
     }
-    this._setBuffer(editLengthBuffer(this.buffer, ev.key, getLengthUnit()))
+    this._setBuffer(editLengthBuffer(keptEntry(this.buffer, ev.key), ev.key, getLengthUnit()))
     if (this.inDepthStage) {
       const meters = parseLengthToMeters(this.buffer)
       if (meters !== null) {

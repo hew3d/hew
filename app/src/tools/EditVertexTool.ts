@@ -12,6 +12,8 @@
  * drag that would move a SOLID'S OWN edge (`DraftBoundaryEdgeTouched`, raised
  * when the draft ends — the document stays untouched); all surface as a
  * toast. A solid's own corners are not drawing vertices and never pick.
+ * Drawing on a face of a placed component is picked up through the instance,
+ * and the move shows in every copy.
  *
  * Gesture (two-click, mirrors MoveTool's idle/base machine):
  *   1. idle  onPointerDown : ray-pick a drawing vertex — a free sketch's
@@ -132,7 +134,7 @@ export class EditVertexTool implements Tool {
 
   private _hover(ray: Ray): void {
     this._hoverRay = ray
-    const hit = pickDrawingVertex(this.wasmScene, ray, this._editContext)
+    const hit = pickDrawingVertex(this.wasmScene, ray, this._editContext, true)
     this._hoverLock = hit === null ? null : vertexLock(this.wasmScene, hit)
   }
 
@@ -149,7 +151,7 @@ export class EditVertexTool implements Tool {
 
   onPointerDown(snap: Snap | null, ray: Ray): void {
     if (this.stage.kind === 'idle') {
-      const hit = pickDrawingVertex(this.wasmScene, ray, this._editContext)
+      const hit = pickDrawingVertex(this.wasmScene, ray, this._editContext, true)
       if (hit === null) return // miss — stay idle
       const locked = vertexLock(this.wasmScene, hit)
       if (locked !== null) {

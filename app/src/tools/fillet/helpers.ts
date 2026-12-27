@@ -50,7 +50,7 @@ export function cornerProfileOk(): boolean {
 }
 
 export function isDigitStart(key: string): boolean {
-  return (key >= '0' && key <= '9') || key === '.' || key === '-'
+  return (key >= '0' && key <= '9') || key === '.' || key === ',' || key === '-'
 }
 
 /** Whether `b` is the pointer ray `a` again. The Viewport replays the

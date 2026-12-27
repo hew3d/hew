@@ -367,13 +367,11 @@ export interface EndedArraySpec {
   /** Build the tool, make one copy (Alt, then the commit) so the array window
    *  is armed, clear the measurement spy. */
   make(): EndedArrayFixture
-  /** Move's buffer also takes `,` (a two-count grid); Rotate's does not. */
-  comma: boolean
 }
 
 /** The ended array window of Move and Rotate (D35, D41, Q1, and section 9 row
- *  30). It captures what the open array window took: `x`, `X`, `*`, `/` and
- *  the digits to open, plus the comma in Move, and with a non-empty buffer
+ *  30). It captures what the open array window took: `x`, `X`, `*`, `/`, the
+ *  digits and the decimal marks to open, and with a non-empty buffer
  *  Backspace, Delete (as Backspace), Enter (nothing) and Escape (clear). */
 export function describeEndedArrayWindow(spec: EndedArraySpec): void {
   const ENDED = { code: 'RetypeEnded', reason: spec.message }
@@ -442,11 +440,11 @@ export function describeEndedArrayWindow(spec: EndedArraySpec): void {
       expect(lastText(f.onMeasurement)).toBe('×3')
     })
 
-    it(`the comma is ${spec.comma ? '' : 'not '}a buffer key here`, () => {
+    it('the comma is a decimal mark, so it opens the buffer as the point does', () => {
       const f = ended()
-      expect(f.tool.capturesKey!(',')).toBe(false) // never an opener
+      expect(f.tool.capturesKey!(',')).toBe(true)
       typeKeys(f.tool, '3')
-      expect(f.tool.capturesKey!(',')).toBe(spec.comma)
+      expect(f.tool.capturesKey!(',')).toBe(true)
     })
 
     it('with an empty buffer Backspace, Delete, Enter and Escape are not captured (Delete still deletes the copies)', () => {

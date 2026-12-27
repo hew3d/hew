@@ -2128,7 +2128,7 @@ describe('MoveTool — a click-taken selection lasts only for the gesture (Sketc
     expect(t.onCommit).toHaveBeenLastCalledWith([{ kind: 'object', id: expect.any(BigInt) }], [])
   })
 
-  it('a retyped distance re-lands with nothing selected; once something else is selected, it is left alone', () => {
+  it('a retyped distance re-lands with nothing selected; once something else is selected, typing stops', () => {
     const t = makeAcquiring()
     moveTwoAlongX(t.tool)
     expect(t.release).toHaveBeenCalledTimes(1)
@@ -2141,7 +2141,7 @@ describe('MoveTool — a click-taken selection lasts only for the gesture (Sketc
     t.tool.setSelection([{ kind: 'object', id: 3n }]) // picked in the Outliner
     typeKeys(t.tool, '4')
     t.tool.onKey(makeKeyEvent('Enter'))
-    expect(t.scene.transform_selection).toHaveBeenCalledTimes(3)
+    expect(t.scene.transform_selection).toHaveBeenCalledTimes(2)
     expect(t.release).toHaveBeenCalledTimes(2)
   })
 })
@@ -2306,7 +2306,7 @@ describe('MoveTool — locked items are left behind', () => {
 // A typed value is committed as typed or not at all: no key is dropped on the
 // way to the parser, and an entry that cannot be read says so.
 describe('MoveTool — a distance that cannot be read is refused, never rewritten', () => {
-  it.each(['2,5', '3yd', '48s'])('%s moves nothing and says why', (text) => {
+  it.each(['2,5,3', '3yd', '48s'])('%s moves nothing and says why', (text) => {
     const { tool, scene, onToast } = makeTool()
     beginGestureLockedX(tool)
     typeKeys(tool, text)
@@ -2328,7 +2328,7 @@ describe('MoveTool — keys after the commit', () => {
   it('leaves layout symbols and non-Latin letters to the shortcuts', () => {
     const t = moved()
     typeKeys(t.tool, '5')
-    for (const key of ['ь', 'ｍ', '&', ',']) expect(t.tool.capturesKey(key)).toBe(false)
+    for (const key of ['ь', 'ｍ', '&']) expect(t.tool.capturesKey(key)).toBe(false)
   })
 
   it('an array count with no copy to array is refused with a reason', () => {
@@ -2340,9 +2340,9 @@ describe('MoveTool — keys after the commit', () => {
 
   it('a refused entry stays, so Backspace corrects it instead of deleting', () => {
     const t = moved()
-    typeKeys(t.tool, '2,5')
+    typeKeys(t.tool, '2,5,3')
     t.tool.onKey(makeKeyEvent('Enter'))
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('2,5'))
+    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('2,5,3'))
     expect(t.tool.capturesKey('Backspace')).toBe(true)
     t.tool.onKey(makeKeyEvent('Backspace'))
     t.tool.onKey(makeKeyEvent('Backspace'))
@@ -2387,6 +2387,5 @@ describeEndedWindow({
 describeEndedArrayWindow({
   name: 'Move',
   message: 'The copies are already placed. Click to start again.',
-  comma: true,
   make: () => moveEndedFixture(true),
 })

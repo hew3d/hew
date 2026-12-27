@@ -177,3 +177,28 @@ describe('the memo bound: same_from names where a verdict starts to hold for eve
     expect(s.onCommit).not.toHaveBeenCalled()
   })
 })
+
+describe('an outside write during a drag drops the remembered verdict', () => {
+  const unblocked = () => ({
+    blocked: () => false,
+    code: () => undefined,
+    reason: () => undefined,
+    same_from: () => THICKNESS as never,
+    free: vi.fn(),
+  })
+
+  it('the ghost is judged afresh at once, and on the next move', () => {
+    const s = setup()
+    start(s.tool)
+    move(s.tool, -1.2)
+    expect(isRed(s)).toBe(true)
+    s.verdict.mockImplementation(unblocked)
+    s.tool.onDocumentChanged()
+    expect(asked(s)).toHaveLength(2)
+    expect(s.tool.statusHint()).not.toBe(REASON)
+    expect(isRed(s)).toBe(false)
+    move(s.tool, -2)
+    expect(s.tool.statusHint()).not.toBe(REASON)
+    expect(isRed(s)).toBe(false)
+  })
+})

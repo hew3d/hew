@@ -12,6 +12,7 @@ import { editCurveBuffer, isCurveInputKey, type CurveToken } from '../curveInput
 import { getFilletSettings, setFilletThreeWayCorners, type FilletProfile } from '../filletSettings'
 import { MIN_FILLET_SIZE, clampCornerSegments, parseRadiusLimit } from '../filletMath'
 import { cornerDefaultSegments } from '../filletCorner2d'
+import { kernelLength, throughInstance } from '../filletPick'
 import { emptyGripState, gripStateIsActive, type GripState } from '../filletGrips'
 import type { Amount, CornerArm, ArmTarget, Sized, Resolved, RetypeSpec, GripChain, SolidTarget } from './types'
 import { tokenOf } from './helpers'
@@ -21,6 +22,7 @@ import { gripsAsSet, gripsFor } from './gripChain'
 import type { BlendPreviewRequest } from './previewer'
 import type { FilletContext } from './context'
 import { effectsOf, effectsNoticeText, hasEffects, type BlendEffects } from './effectsText'
+import { keptEntry } from '../typedEntry'
 
 /** What one target of a commit blends. */
 interface Work {
@@ -318,11 +320,12 @@ export class CommitStage {
       this.commitCorner(t, resolved.sized)
       return
     }
-    const json = specJson(t, resolved.sized, profile, 1, grips, facetsFor, handleScale)
+    const json = specJson(t, resolved.sized, profile, kernelLength(t.frame), grips, facetsFor, handleScale)
+    const instance = throughInstance(t.frame)
     const report =
-      t.frame.instance === null
+      instance === null
         ? this.c.wasmScene.blend_edges(t.object, json)
-        : this.c.wasmScene.blend_edges_in_component(t.frame.instance, t.object, json)
+        : this.c.wasmScene.blend_edges_in_component(instance, t.object, json)
     this.gathered.removed.push(...report.removed_blends())
     this.gathered.converted.push(...report.converted_blends())
     this.gathered.extended.push(...report.extended_blends())
@@ -398,7 +401,7 @@ export class CommitStage {
       return
     }
     if (!isCurveInputKey(key)) return
-    this.c.retypeTyped = editCurveBuffer(this.c.retypeTyped, key)
+    this.c.retypeTyped = editCurveBuffer(keptEntry(this.c.retypeTyped, key, editCurveBuffer), key)
     this.c.measure(this.c.retypeTyped === '' ? '' : typedReadout(this.c.retypeTyped))
   }
 

@@ -68,3 +68,24 @@ describe('OffsetTool: a click commits the typed distance', () => {
     expect(distances()[0]).toBeCloseTo(-0.3, 9)
   })
 })
+
+describe('OffsetTool: a click with an unreadable distance typed', () => {
+  it('leaves the box red and commits nothing', () => {
+    const scene = new Scene()
+    makeBox(scene)
+    const onMeasurement = vi.fn()
+    const tool = new OffsetTool(scene as unknown as WasmScene, new THREE.Group(), vi.fn(), vi.fn(), vi.fn(), onMeasurement)
+    const drafted = vi.spyOn(scene, 'draft_offset_region')
+    tool.onPointerDown(null, down(0.5, 0.5))
+    tool.onPointerMove(null, down(0.5, 0.1))
+    for (const ch of '2,5,3') tool.onKey(key(ch))
+    tool.onPointerDown(null, down(0.5, 0.1))
+
+    expect(drafted).not.toHaveBeenCalled()
+    expect(tool.capturingInput()).toBe(true)
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({
+      code: 'TypedValueUnused',
+      reason: 'Couldn’t read “2,5,3”, so nothing was changed.',
+    })
+  })
+})

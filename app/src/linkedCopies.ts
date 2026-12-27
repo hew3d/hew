@@ -99,6 +99,15 @@ export function linkedPlacementOf(scene: LinkScene, selected: readonly NodeRef[]
   return p
 }
 
+/** What Explode takes from a selection: its component placements. A linked
+ *  set of one reads as a plain Object or Group, so it is left out. */
+export function explodableOf(scene: LinkScene, selected: readonly NodeRef[]): NodeRef[] {
+  const instances = selected.filter((n) => n.kind === 'instance')
+  // Placements alone explode together; one by itself must not read as plain.
+  if (instances.length === selected.length && selected.length > 1) return instances
+  return instances.filter((n) => wrapperPlacementOf(scene, [n]) === null || linkedPlacementOf(scene, [n]) !== null)
+}
+
 export interface LinkGates {
   canUnlink: boolean
   /** Two or more copies stand at the top level, so there is more than this one to unlink. */

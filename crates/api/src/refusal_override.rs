@@ -101,6 +101,12 @@ pub fn override_copy(code: &str) -> Option<&'static str> {
         "PreviewTooLarge" => {
             "This object is too large to preview. The operation itself has no such limit, so apply it without a preview."
         }
+        "OrbitDuringWalkthrough" => {
+            "The view can't be orbited while a walkthrough camera tool is in use."
+        }
+        "SameBasePoint" => {
+            "The two points of the base line are the same. Send two different points."
+        }
         _ => return None,
     })
 }

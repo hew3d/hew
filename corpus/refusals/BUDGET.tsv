@@ -3,9 +3,9 @@
 # decision.
 class	count
 unbuilt	187
-late	96
+late	95
 justified	0
-prevented	12
+prevented	17
 internal	17
 environment	41
 api-only	229

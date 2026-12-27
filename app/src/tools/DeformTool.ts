@@ -36,7 +36,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
 import { getLengthUnit } from '../settings/units'
-import { rayPlaneIntersect, subV3, normalizeV3 } from '../viewport/geoHelpers'
+import { rayPlaneIntersect, subV3, normalizeV3, crossV3, dotV3 } from '../viewport/geoHelpers'
 import { BoxGizmo, gripsFromBox, type Grip } from './boxGizmo'
 import { LineSlot } from './previewLines'
 import { buildMeshPreview } from './meshPreview'
@@ -44,6 +44,7 @@ import { cueColors, pathHoverColors } from './FollowMeTool'
 import { pickEdgePath, edgePathPolyline, loopPolyline, polylineSegments, type PolylinePath } from './edgePathPick'
 import { pickFaceAt } from './profilePick'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
+import { notPositive, unreadableEntry, keptEntry } from './typedEntry'
 import {
   editShapeBuffer,
   isBareModifier,
@@ -97,6 +98,9 @@ const GHOST_COLOR = 0xee8800
 const AMOUNT_EPS = 1e-5
 /** Pointer travel (as a fraction of the box length) before Bend commits to a side. */
 const BEND_DECIDE_FRACTION = 0.03
+/** Below this cosine between the view and the box axis, the moving face is
+ *  seen edge-on and a drag cannot be measured on it. */
+const EDGE_ON_COSINE = 0.1
 
 /** The opening of the status while a drag on an object too heavy to
  *  preview runs without a ghost (the kernel's preview gave up at its work
@@ -132,8 +136,12 @@ interface DragState {
   frame: DeformFrame
   /** Where the click landed on the moving face. */
   grab: V3
-  /** The plane Bend measures the pointer on (through `grab`, facing the eye). */
+  /** The plane through `grab` facing the eye: Bend and Taper measure the
+   *  pointer on it, and so does Twist when the face is seen edge-on. */
   dragNormal: V3
+  /** Twist grabbed edge-on: the screen direction whose travel is the angle
+   *  (null when the face is in view and the pointer sweeps around it). */
+  sideways: V3 | null
   tracker: TwistTracker
   grabRadius: number | null
   /** Bend: the cross axis, once the drag has chosen a side. */
@@ -178,6 +186,9 @@ export class DeformTool implements Tool {
   private ghostKey = ''
 
   private typed = ''
+  /** Why Enter could not use the typed buffer ('' while it has not been
+   *  refused): the measurement box stays red until the next edit. */
+  private unusable = ''
   private stations = 0
   private problem = ''
   private limitNote = ''
@@ -187,7 +198,8 @@ export class DeformTool implements Tool {
   private note = ''
   private noteRay: Ray | null = null
   private lastRay: Ray | null = null
-  private missNotified = false
+  /** The second base point under the cursor is the first one again. */
+  private sameBase = false
   /** Objects whose preview gave up for size (`PreviewTooLarge`): their
    *  drags run without a ghost or a clamp, and their commits go behind the
    *  busy card. */
@@ -339,6 +351,14 @@ export class DeformTool implements Tool {
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
     if (this._dropIfGone()) return
+    if (this.stage.kind === 'drag') {
+      this._remeasure()
+      return
+    }
+    if (this.stage.kind === 'path-ready') {
+      this._previewPath()
+      return
+    }
     if (this.stage.kind !== 'pick-face' || !this.retype.check()) return
     this.typed = ''
     this._endedText = ''
@@ -401,8 +421,7 @@ export class DeformTool implements Tool {
         const box = this._boxOf(st.object)
         if (box !== null && sameBox(box, st.box)) {
           // Same box: the drag goes on, previewed and limited afresh.
-          st.drag.limits = { neg: null, pos: null }
-          this._clearGhost()
+          this._redrawGhost()
           return
         }
         this._resetGesture()
@@ -417,6 +436,20 @@ export class DeformTool implements Tool {
     }
   }
 
+  /** The shape may have changed under a live drag: draw its ghost again now,
+   *  without waiting for the pointer to move. */
+  private _redrawGhost(): void {
+    if (this.stage.kind !== 'drag') return
+    const d = this.stage.drag
+    d.limits = { neg: null, pos: null }
+    if (this.ghost === null) return
+    d.limited = false
+    this.limitNote = ''
+    this._clearGhost()
+    this._previewAmount()
+    if (this.typed === '') this._reportAmount()
+  }
+
   onDocumentReset(): void {
     this.selection = []
     this.tooLarge.clear()
@@ -427,7 +460,21 @@ export class DeformTool implements Tool {
     this.gizmo.updateScale(camera, worldPerPixel)
   }
 
+  /** A second base point on the first one gives the line no direction: the
+   *  click waits. Null when nothing blocks. */
+  blockedReason(): string | null {
+    if (this.stage.kind !== 'pick-base' || this.stage.first === null || !this.sameBase) return null
+    return kernelErrorMessage('SameBasePoint', '')
+  }
+
+  /** Beside the cursor: the reason while it blocks the click. */
+  hoverHint(): string | null {
+    return this.blockedReason()
+  }
+
   statusHint(): string {
+    const blocked = this.blockedReason()
+    if (blocked !== null) return blocked
     // A limit or a problem outranks the confirmation note.
     if (this.limitNote !== '') return this.limitNote
     if (this.problem !== '') return this.problem
@@ -471,7 +518,6 @@ export class DeformTool implements Tool {
     this.retype.close()
     this._endedText = ''
     this.stage = { kind: 'pick-object' }
-    this.missNotified = false
     this.gizmo.forget()
     this.grips = null
     this.hoverLine.clear()
@@ -529,6 +575,8 @@ export class DeformTool implements Tool {
 
   private _resetGesture(): void {
     this.typed = ''
+    this.unusable = ''
+    this.sameBase = false
     this.stations = 0
     this.problem = ''
     this.limitNote = ''
@@ -699,23 +747,16 @@ export class DeformTool implements Tool {
       }
     }
     if (nodes === null || nodes.length === 0) {
-      this._notifyMiss('Click a solid to deform.')
+      this.onToast('Click a solid to deform.')
       return
     }
     if (nodes.length !== 1 || nodes[0].kind !== 'object') {
-      this._notifyMiss('Deform works on one solid at a time. Open the group or component and click the solid.')
+      this.onToast('Deform works on one solid at a time. Open the group or component and click the solid.')
       return
     }
-    this.missNotified = false
     this.selection = nodes
     this._restart()
-    if (this.stage.kind === 'pick-object') this._notifyMiss('That object has no shape to deform.')
-  }
-
-  private _notifyMiss(message: string): void {
-    if (this.missNotified) return
-    this.missNotified = true
-    this.onToast(message)
+    if (this.stage.kind === 'pick-object') this.onToast('That object has no shape to deform.')
   }
 
   // --------------------------------------------------- stage: face and the drag
@@ -751,16 +792,20 @@ export class DeformTool implements Tool {
       this.onToast('That solid is too thin along that direction to deform.')
       return
     }
-    const grab = hitMovingPlane(frame, ray) ?? movingCenter(frame)
-    const n = normalizeV3([-ray.direction[0], -ray.direction[1], -ray.direction[2]]) ?? frame.axis
-    const tracker = new TwistTracker()
     const c = movingCenter(frame)
+    const n = normalizeV3([-ray.direction[0], -ray.direction[1], -ray.direction[2]]) ?? frame.axis
+    const edgeOn = Math.abs(dotV3(n, frame.axis)) < EDGE_ON_COSINE
+    const grab = (edgeOn ? rayPlaneIntersectAny(ray, c, n) : hitMovingPlane(frame, ray)) ?? c
+    // Travel to this side turns the near side of the solid with the pointer.
+    const sideways = edgeOn && this.mode === 'twist' ? normalizeV3(crossV3(frame.axis, n)) : null
+    const tracker = new TwistTracker()
     tracker.update(angleAround(frame, c, grab))
     const r0 = radiusFromAxis(frame, c, grab)
     this.problem = ''
     this.limitNote = ''
     this.stations = 0
     this.typed = ''
+    this.unusable = ''
     this._hideGizmo()
     this.hoverLine.clear()
     this.stage = {
@@ -772,6 +817,7 @@ export class DeformTool implements Tool {
         frame,
         grab,
         dragNormal: n,
+        sideways,
         tracker,
         grabRadius: r0 > 1e-6 ? r0 : null,
         bendU: null,
@@ -789,12 +835,20 @@ export class DeformTool implements Tool {
     const mode = this.mode as BoxMode
     const c = movingCenter(d.frame)
     let amount = d.amount
-    if (mode === 'twist') {
+    if (mode === 'twist' && d.sideways !== null) {
+      const hit = rayPlaneIntersectAny(ray, d.grab, d.dragNormal)
+      if (hit === null) return
+      // As a bend measures it: one box length of travel is two radians.
+      const swept = (2 * dotV3(subV3(hit, d.grab), d.sideways)) / d.frame.length
+      amount = Math.max(-FOUR_PI, Math.min(FOUR_PI, swept))
+    } else if (mode === 'twist') {
       const hit = hitMovingPlane(d.frame, ray)
       if (hit === null) return
       amount = d.tracker.update(angleAround(d.frame, c, hit))
     } else if (mode === 'taper') {
-      const hit = hitMovingPlane(d.frame, ray)
+      // Seen edge-on, the moving face gives no point: measure facing the eye.
+      const edgeOn = Math.abs(dotV3(d.dragNormal, d.frame.axis)) < EDGE_ON_COSINE
+      const hit = edgeOn ? rayPlaneIntersectAny(ray, d.grab, d.dragNormal) : hitMovingPlane(d.frame, ray)
       if (hit === null) return
       const r = radiusFromAxis(d.frame, c, hit)
       if (d.grabRadius === null) {
@@ -830,7 +884,31 @@ export class DeformTool implements Tool {
     if (this.typed === '') this._reportAmount()
     // A typed Bend's echo follows the side the pointer is now on, as Enter
     // will commit it.
-    else this.onMeasurementCb(typedEcho(this.mode as BoxMode, this.typed, this.stage.drag.amount))
+    else this._showTyped(this.mode as BoxMode, this.stage.drag.amount)
+  }
+
+  /** The typed buffer in the measurement box, red once Enter refused it. */
+  private _showTyped(mode: BoxMode, current: number): void {
+    const text = typedEcho(mode, this.typed, current)
+    if (this.unusable === '') {
+      this.onMeasurementCb(text)
+      return
+    }
+    this.onMeasurementCb(text, { blocked: { code: 'TypedValueUnused', reason: this.unusable } })
+  }
+
+  /** Enter on a buffer that is no amount for `mode`: a value that reads but
+   *  belongs to another mode or is out of range is toasted; any other shows
+   *  red in the box. */
+  private _refuseTyped(mode: BoxMode, current: number): void {
+    const why = amountMismatch(mode, this.typed)
+    if (why !== '') {
+      this.onToast(why)
+      return
+    }
+    const zeroTaper = mode === 'taper' && /^-?[0-9.,]+%?$/.test(this.typed) && parseFloat(this.typed.replace(',', '.')) <= 0
+    this.unusable = zeroTaper ? notPositive(this.typed) : unreadableEntry(this.typed)
+    this._showTyped(mode, current)
   }
 
   /** Draw the ghost for `drag.amount`; on SelfIntersecting, clamp to the
@@ -952,8 +1030,7 @@ export class DeformTool implements Tool {
       }
       const amount = typedAmount(mode, buf)
       if (amount === null) {
-        const why = amountMismatch(mode, buf)
-        if (why !== '') this.onToast(why)
+        this._refuseTyped(mode, drag.amount)
         return
       }
       this.typed = ''
@@ -966,8 +1043,9 @@ export class DeformTool implements Tool {
       return
     }
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(this.typed, ev.key, getLengthUnit())
-      this.onMeasurementCb(typedEcho(mode, this.typed, drag.amount))
+      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
+      this.unusable = ''
+      this._showTyped(mode, drag.amount)
     }
   }
 
@@ -975,11 +1053,16 @@ export class DeformTool implements Tool {
     if (!this.retype.isOpen) return
     if (ev.key === 'Enter') {
       const buf = this.typed
+      const spec = this.retype.spec
+      const token = parseShapeToken(buf)
+      // A refused value stays in the box to be corrected.
+      if (spec !== null && buf !== '' && token?.kind !== 'count' && typedAmount(spec.mode, buf) === null) {
+        this._refuseTyped(spec.mode, spec.amount)
+        return
+      }
       this.typed = ''
       this.onMeasurementCb('')
-      const spec = this.retype.spec
       if (spec === null) return
-      const token = parseShapeToken(buf)
       if (token !== null && token.kind === 'count') {
         this._committing(() => {
           if (this._retypeApply({ ...spec, stations: token.n }, buf)) {
@@ -999,14 +1082,12 @@ export class DeformTool implements Tool {
         this._committing(() => {
           this._retypeApply({ ...spec, amount: sidedAmount(spec.mode, amount, spec.amount) }, buf)
         }, buf)
-        return
       }
-      const why = amountMismatch(spec.mode, buf)
-      if (why !== '') this.onToast(why)
       return
     }
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(this.typed, ev.key, getLengthUnit())
+      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
+      this.unusable = ''
       const spec = this.retype.spec
       this.onMeasurementCb(
         spec === null ? shapeReadout(this.typed, 'angle') : typedEcho(spec.mode, this.typed, spec.amount),
@@ -1256,6 +1337,7 @@ export class DeformTool implements Tool {
   private _hoverBase(snap: Snap | null): void {
     if (this.stage.kind !== 'pick-base') return
     const { first } = this.stage
+    this.sameBase = first !== null && snap !== null && axisFromPoints(first, [snap.x, snap.y, snap.z]) === null
     if (snap === null) {
       this.axisLine.clear()
       return
@@ -1284,10 +1366,14 @@ export class DeformTool implements Tool {
     }
     const p: V3 = [snap.x, snap.y, snap.z]
     if (first === null) {
+      this.sameBase = false
       this.stage = { kind: 'pick-base', object, first: p }
       return
     }
-    if (axisFromPoints(first, p) === null) return
+    if (axisFromPoints(first, p) === null) {
+      this.sameBase = true
+      return
+    }
     this._enterPath(object, { from: first, to: p })
   }
 
@@ -1360,10 +1446,9 @@ export class DeformTool implements Tool {
         this.onToast(PATH_FORKS)
         return
       }
-      this._notifyMiss('Click a drawn line or curve for the path.')
+      this.onToast('Click a drawn line or curve for the path.')
       return
     }
-    this.missNotified = false
     this.hoverLine.clear()
     this.pathLine.set(polylineSegments(path), pathHoverColors().path)
     this.stage = { kind: 'path-ready', object, base, path }

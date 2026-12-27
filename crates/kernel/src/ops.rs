@@ -2304,7 +2304,7 @@ impl Object {
         stop_len: Option<f64>,
         opts: &SweepOptions,
     ) -> Result<Object, FollowMeError> {
-        let ladder = |profile: &Profile| -> Result<Object, FollowMeError> {
+        let rungs = |profile: &Profile, snap: bool| -> Result<Object, FollowMeError> {
             // Anchor retry ladder (design §2d): walk candidates nearest-
             // first, stepping past one whose transport folds — a straddled
             // corner beside the profile must not shadow a clean crossing
@@ -2333,6 +2333,7 @@ impl Object {
                         stop_len,
                         skip,
                         opts,
+                        snap,
                     )
                 {
                     if first_err.is_none() {
@@ -2349,6 +2350,7 @@ impl Object {
                     stop_len,
                     skip,
                     opts,
+                    snap,
                 ) {
                     Err(
                         e @ (FollowMeError::PathTooTight
@@ -2366,6 +2368,26 @@ impl Object {
                 }
             }
             Err(first_err.unwrap_or(FollowMeError::PathTooTight))
+        };
+        // A closed sweep refused from the corner a hair away may still build
+        // from where the profile is drawn: the whole ladder is walked again
+        // there, so each rung's whole-sweep check above reads the same seam
+        // as the rung. Where both refuse, a refusal of the drawn reading that
+        // the caller retries on is the one that surfaces, so the retry is
+        // never lost to the other reading's error.
+        let ladder = |profile: &Profile| {
+            rungs(profile, true).or_else(|e| {
+                if closed {
+                    rungs(profile, false).map_err(|drawn| match drawn {
+                        FollowMeError::PathTooTight
+                        | FollowMeError::ProfileTooWideForCorner
+                        | FollowMeError::PathReverses => drawn,
+                        _ => e,
+                    })
+                } else {
+                    Err(e)
+                }
+            })
         };
         match ladder(profile) {
             Err(FollowMeError::ProfileNotPerpendicular) => {
@@ -2408,6 +2430,9 @@ impl Object {
         rank_stop: Option<f64>,
         skip_anchors: usize,
         opts: &SweepOptions,
+        // Whether a profile a hair off a corner may still be carried onto
+        // it. Off for the carried profile itself: a profile moves once.
+        snap: bool,
     ) -> Result<Object, FollowMeError> {
         // Twist and end scale (true-curves.md §5.2): checked at entry; with
         // default options the plain pipeline runs untouched.
@@ -2791,13 +2816,90 @@ impl Object {
                     .then_with(|| anchor_a.index().cmp(&anchor_b.index()))
             });
             ranked = order.into_iter().map(|i| ranked[i]).collect();
+            // A profile a hair (under the making tolerance) off a corner is
+            // a profile ON that corner: carry it along its normal onto the
+            // corner and seam there, exactly as if it had been drawn there.
+            // The scan above stays exact, so a profile already on a corner,
+            // or farther off than the tolerance, takes the path below
+            // unchanged.
+            let mut snapped_refusal = None;
+            if let Some(snapped) = {
+                let straight: Vec<bool> = (0..m).map(square_straight).collect::<Result<_, _>>()?;
+                // The nearest corner within the tolerance that ends a
+                // straight square to the profile; a tie goes to the lowest
+                // index. A vertex the path runs straight through is no
+                // corner, and an arc's own ends stay with the radial rule.
+                let mut near: Option<(f64, usize, Vec3)> = None;
+                for v in 0..m {
+                    let prev = (v + m - 1) % m;
+                    let sd = plane.signed_distance(path[v]).abs();
+                    if straight[prev] == straight[v] || sd <= tol::POINT_MERGE || sd > tol::MAKING {
+                        continue;
+                    }
+                    let d2 = (path[v] - profile_centroid).length_squared();
+                    if near.is_none_or(|(best, ..)| d2 < best) {
+                        let along = if straight[v] { (v + 1) % m } else { prev };
+                        near = Some((d2, v, path[along] - path[v]));
+                    }
+                }
+                // A profile already on a corner as near as this one stays
+                // there, whichever anchor rounding happened to rank first.
+                near.filter(|&(d2, ..)| {
+                    snap && !ranked.iter().any(|(anchor, q, ..)| {
+                        !matches!(anchor, Anchor::Split(..))
+                            && (*q - profile_centroid).length() <= d2.sqrt() + tol::MAKING
+                    })
+                })
+                .filter(|&(d2, v, leave)| match ranked.first() {
+                    // The corner's own straight, crossed a hair before its
+                    // end, is the corner. A partial sweep that walks off
+                    // that end keeps the crossing, though: a corner seam
+                    // can only leave along the straight.
+                    Some((Anchor::Split(..), q, ..)) => {
+                        let at_corner = (path[v] - *q).length() <= 2.0 * tol::MAKING;
+                        let leaves = rank_stop.is_none_or(|s| s >= 0.0 && n.dot(leave) > 0.0);
+                        d2.sqrt() <= (*q - profile_centroid).length() + tol::MAKING
+                            && (leaves || !at_corner)
+                    }
+                    // No anchor, or an exact corner farther off (above).
+                    _ => true,
+                })
+                .and_then(|(_, v, _)| {
+                    let shift = n * plane.signed_distance(path[v]);
+                    rebuild_profile(profile, n, |p| p + shift).filter(|snapped| {
+                        snapped.plane().signed_distance(path[v]).abs() <= tol::POINT_MERGE
+                    })
+                })
+            } {
+                let signed_stop = stop_len.map(|s| if reverse { -s } else { s });
+                match Self::from_follow_me_impl(
+                    &snapped,
+                    path,
+                    closed,
+                    path_curves,
+                    signed_stop,
+                    rank_stop,
+                    skip_anchors,
+                    opts,
+                    false,
+                ) {
+                    // Where the corner itself refuses a whole sweep, the
+                    // profile as drawn may still build: the hair never
+                    // costs a sweep. (A partial one is walked again as
+                    // drawn by the caller, `from_follow_me_on`.)
+                    Err(e) if rank_stop.is_none() => snapped_refusal = Some(e),
+                    r => return r,
+                }
+            }
             // The (skip_anchors)-nth nearest candidate: the retry ladder
             // (design §2d) walks past a candidate whose transport folds —
             // a straddled corner beside the profile must not shadow a
             // clean crossing farther along. Selection stays deterministic:
             // distance, then path index.
             let Some((anchor, _, _, anchor_paired)) = ranked.into_iter().nth(skip_anchors) else {
-                return Err(if skip_anchors > 0 {
+                return Err(if let Some(e) = snapped_refusal {
+                    e
+                } else if skip_anchors > 0 {
                     // Exhausted the ladder: reported to the retry loop,
                     // which surfaces the FIRST candidate's own error.
                     FollowMeError::PathDetachedFromProfile
@@ -8240,6 +8342,37 @@ impl Object {
     /// untouched).
     pub fn slice(&self, plane: &Plane) -> Result<(Object, Object), SliceError> {
         self.slice_reported(plane, &mut BooleanTidy::default())
+    }
+
+    /// Whether [`Object::slice`] would answer
+    /// [`SliceError::PlaneMissesSolid`] for `plane`. `false` for an object
+    /// that is not a solid, which `slice` refuses as
+    /// [`SliceError::NotSolid`]. Read-only, and linear in the vertex count,
+    /// except for a plane within [`tol::MAKING`] of the solid's far side:
+    /// there the booleans can find a sliver empty, so the cut is tried and
+    /// thrown away.
+    pub fn slice_misses(&self, plane: &Plane) -> bool {
+        if self.watertight != WatertightState::Watertight {
+            return false;
+        }
+        let (n_lo, n_hi) = self.extent_across(plane);
+        if n_hi <= tol::POINT_MERGE || n_lo >= -tol::POINT_MERGE {
+            return true;
+        }
+        (n_hi <= tol::MAKING || n_lo >= -tol::MAKING)
+            && matches!(self.slice(plane), Err(SliceError::PlaneMissesSolid))
+    }
+
+    /// The lowest and highest signed distance of the vertices from `plane`.
+    fn extent_across(&self, plane: &Plane) -> (f64, f64) {
+        let n = plane.normal();
+        let pp = plane.point().to_vec();
+        self.vertices
+            .values()
+            .map(|v| (v.position.to_vec() - pp).dot(n))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| {
+                (lo.min(d), hi.max(d))
+            })
     }
 
     /// [`Object::slice`], adding what its two booleans' tidy merged to

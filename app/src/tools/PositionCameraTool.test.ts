@@ -118,3 +118,10 @@ describe('PositionCameraTool', () => {
     expect(tool.capturesKey('m')).toBe(true)
   })
 })
+
+describe('PositionCameraTool hint', () => {
+  it('says Esc leaves an open group or component first', () => {
+    const { tool } = makeTool()
+    expect(tool.statusHint()).toContain('inside a group or component, Esc leaves that first')
+  })
+})

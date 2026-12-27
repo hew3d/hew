@@ -119,7 +119,7 @@ describe('LookAroundTool — an eye height that cannot be read is refused, never
     tool.onKey({ key: 'Enter' } as KeyboardEvent)
   }
 
-  it.each(['1,7', '-1', '2.5.1'])('%s leaves the eye height alone', (text) => {
+  it.each(['1,7,1', '-1', '2.5.1'])('%s leaves the eye height alone', (text) => {
     const { tool, setEyeHeight } = makeTool()
     press(tool, text)
     expect(setEyeHeight).not.toHaveBeenCalled()
@@ -131,5 +131,12 @@ describe('LookAroundTool — an eye height that cannot be read is refused, never
     const { tool } = makeTool()
     tool.onKey({ key: '5' } as KeyboardEvent)
     for (const key of ['ь', 'ｍ', '&', 'q']) expect(tool.capturesKey(key)).toBe(false)
+  })
+})
+
+describe('LookAroundTool hint', () => {
+  it('says Esc leaves an open group or component first', () => {
+    const { tool } = makeTool()
+    expect(tool.statusHint()).toContain('inside a group or component, Esc leaves that first')
   })
 })

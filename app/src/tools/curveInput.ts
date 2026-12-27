@@ -62,9 +62,11 @@ export function editCurveBuffer(buf: string, key: string): string {
   return buf + key
 }
 
-/** Parses the buffer. `format` is the display unit a bare number is in. */
-export function parseCurveInput(text: string, format: LengthFormat): CurveParseResult {
-  const t = text.trim()
+/** Parses the buffer. `format` is the display unit a bare number is in.
+ *  `takesPair`: the box reads a comma as separating two values; where it
+ *  takes one value, the comma is a decimal mark. */
+export function parseCurveInput(text: string, format: LengthFormat, takesPair = true): CurveParseResult {
+  const t = takesPair ? text.trim() : text.trim().replace(/,/g, '.')
   if (t === '') return { error: 'Type a value.' }
 
   const ramp = RAMP_RE.exec(t)
@@ -121,7 +123,7 @@ export type ArrayToken = Extract<CurveToken, { kind: 'count' | 'ramp' }>
  */
 export function parseArrayInput(text: string, format: LengthFormat): ArrayToken | { error: string } {
   const t = text.trim()
-  const r = /^\d+$/.test(t) ? parseCurveInput(`${t}x`, format) : parseCurveInput(text, format)
+  const r = /^\d+$/.test(t) ? parseCurveInput(`${t}x`, format, false) : parseCurveInput(text, format, false)
   if ('error' in r || r.kind === 'count' || r.kind === 'ramp') return r
   return { error: 'Type a count like 12 or 12x, or a scale like 100%→40%.' }
 }

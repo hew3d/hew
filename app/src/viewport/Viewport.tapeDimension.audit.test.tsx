@@ -98,6 +98,8 @@ function mount(tool: string, setup?: (scene: Scene) => void) {
   const toast = vi.fn()
   const armed = vi.fn()
   const measurement = vi.fn()
+  const dismissed = vi.fn()
+  const guidePlaced = vi.fn()
   const props = {
     wasmScene: scene as unknown as WasmScene,
     selectedIds: [],
@@ -105,6 +107,8 @@ function mount(tool: string, setup?: (scene: Scene) => void) {
     onMeasurement: measurement,
     onToast: toast,
     onRescaleArmed: armed,
+    onRescaleDismissed: dismissed,
+    onGuidePlaced: guidePlaced,
     onDocumentChanged: () => {
       ;(apiRef.current as { documentChanged?: () => void } | null)?.documentChanged?.()
     },
@@ -116,7 +120,7 @@ function mount(tool: string, setup?: (scene: Scene) => void) {
   switchTool(tool)
   const canvas = view.container.querySelector('canvas')
   if (canvas === null || apiRef.current === null) throw new Error('the viewport did not mount')
-  return { scene, canvas, api: () => apiRef.current!, toast, armed, measurement, switchTool }
+  return { scene, canvas, api: () => apiRef.current!, toast, armed, measurement, dismissed, guidePlaced, switchTool }
 }
 
 type Mounted = ReturnType<typeof mount>
@@ -233,8 +237,8 @@ describe('Tape Measure resize and the host', () => {
     for (const d of current) expect(d).toBeCloseTo(1, 6)
   })
 
-  // E9 held: whether Undo closes the resize dialog or is blocked is undecided.
-  it.fails('a confirmation left open across Undo does not apply the old factor', () => {
+  // E9
+  it('a confirmation left open across Undo does not apply the old factor', () => {
     let side = 0n
     const m = mount('Tape Measure', (scene) => {
       side = sideBox(scene)
@@ -245,6 +249,7 @@ describe('Tape Measure resize and the host', () => {
     key('2', 'Enter')
     expect(m.armed).toHaveBeenCalledTimes(1)
     undo(m)
+    expect(m.dismissed).toHaveBeenCalledTimes(1)
     act(() => { m.api().confirmPendingRescale(false, null) })
     const main = [...m.scene.object_ids()].find((id) => id !== side)!
     const mainWidth = m.scene.object_bounds(main)[3] - m.scene.object_bounds(main)[0]
@@ -252,6 +257,105 @@ describe('Tape Measure resize and the host', () => {
     const gap = m.scene.object_bounds(side)[0] - m.scene.object_bounds(main)[3]
     const untouched = Math.abs(mainWidth - 3) < 1e-6
     expect(untouched || Math.abs(gap - 2) < 1e-6, `main box width is now ${mainWidth}`).toBe(true)
+  })
+
+  // E9
+  it('Redo closes an open confirmation and leaves no guide behind', () => {
+    const m = mount('Tape Measure', (scene) => { sideBox(scene) })
+    m.scene.add_guide_point(5, 5, 0)
+    m.scene.scene_undo().free()
+    click(m, project(...A))
+    click(m, project(2, -1.5, 1))
+    key('2', 'Enter')
+    expect(m.armed).toHaveBeenCalledTimes(1)
+    act(() => { m.api().runRedo() })
+    expect(m.dismissed).toHaveBeenCalledTimes(1)
+    // Only the redone guide point; dismissing commits nothing of its own.
+    expect(m.scene.guide_ids().length).toBe(1)
+    expect(m.scene.can_scene_redo()).toBe(false)
+  })
+
+  // E19
+  it('closes the confirmation when the tool is put away', () => {
+    const m = mount('Tape Measure', (scene) => { sideBox(scene) })
+    click(m, project(...A))
+    click(m, project(2, -1.5, 1))
+    key('2', 'Enter')
+    expect(m.dismissed).not.toHaveBeenCalled()
+    m.switchTool('Select')
+    expect(m.dismissed).toHaveBeenCalledTimes(1)
+  })
+
+  // E20
+  it('tells the host when it places a guide', () => {
+    const m = mount('Tape Measure')
+    click(m, project(2.5, 0, 0))
+    expect(m.guidePlaced).not.toHaveBeenCalled()
+    click(m, project(2.5, 1, 0))
+    expect(m.scene.guide_ids().length).toBeGreaterThan(0)
+    expect(m.guidePlaced).toHaveBeenCalled()
+  })
+
+  it('a resize moves the section plane once, and Undo and Redo move it back and forth', () => {
+    let side = 0n
+    const m = mount('Tape Measure', (scene) => { side = sideBox(scene) })
+    const start = { origin: [0.3, 0.1, 0.7] as [number, number, number], normal: [0, 0, 1] as [number, number, number], active: true }
+    act(() => { m.api().setSectionPlane(start) })
+    m.scene.set_section_plane(...start.origin, ...start.normal, true)
+    m.scene.add_scene(undefined, 0b01000, undefined, undefined, undefined)
+    const sceneOrigin = () => (JSON.parse(m.scene.scenes_json()) as Array<{ section: { origin: number[] } }>)[0].section.origin
+    const kernelPlane = () => JSON.parse(m.scene.section_plane_json()!) as { origin: number[] }
+
+    click(m, project(...A))
+    click(m, project(2, -1.5, 1))
+    key('2', 'Enter')
+    const factor = (m.armed.mock.calls[0][0] as { factor: number }).factor
+    act(() => { m.api().confirmPendingRescale(false, null) })
+    expect(m.scene.object_bounds(side)[3]).not.toBeCloseTo(3, 3)
+    const resized = m.api().getSectionState()!
+    resized.origin.forEach((v, i) => { expect(v).toBeCloseTo(start.origin[i] * factor, 9) })
+    expect(kernelPlane().origin).toEqual(resized.origin)
+    expect(sceneOrigin()).toEqual(resized.origin)
+
+    undo(m)
+    expect(m.api().getSectionState()).toEqual(start)
+    expect(sceneOrigin()).toEqual(start.origin)
+    act(() => { m.api().runRedo() })
+    expect(m.api().getSectionState()).toEqual(resized)
+
+    // A plane moved after the resize stays where the person put it.
+    const moved = { ...start, origin: [0, 0, 5] as [number, number, number] }
+    act(() => { m.api().setSectionPlane(moved) })
+    m.scene.set_section_plane(...moved.origin, ...moved.normal, true)
+    undo(m)
+    expect(m.api().getSectionState()).toEqual(moved)
+  })
+
+  it('a resize undone and redone through the API moves the section cut with it', () => {
+    const m = mount('Tape Measure', (scene) => { sideBox(scene) })
+    const start = { origin: [0.3, 0.1, 0.7] as [number, number, number], normal: [0, 0, 1] as [number, number, number], active: true }
+    act(() => { m.api().setSectionPlane(start) })
+    m.scene.set_section_plane(...start.origin, ...start.normal, true)
+
+    click(m, project(...A))
+    click(m, project(2, -1.5, 1))
+    key('2', 'Enter')
+    act(() => { m.api().confirmPendingRescale(false, null) })
+    const resized = m.api().getSectionState()!
+    expect(resized).not.toEqual(start)
+
+    const conn = m.scene.api_connection_open()
+    let id = 0
+    const send = (method: string, params: object = {}) => {
+      m.scene.api_dispatch(conn, JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }))
+      act(() => { m.api().refreshScene() })
+    }
+    send('hew.meta.hello', { protocol: 1 })
+    send('hew.doc.attach')
+    send('hew.history.undo')
+    expect(m.api().getSectionState()).toEqual(start)
+    send('hew.history.redo')
+    expect(m.api().getSectionState()).toEqual(resized)
   })
 
   // E16
@@ -264,8 +368,8 @@ describe('Tape Measure resize and the host', () => {
     expect(m.armed).not.toHaveBeenCalled()
   })
 
-  // E10 held: needs a new wasm accessor for an open group's drawing.
-  it.fails('offers a resize from a measurement of the open group\'s own drawing', () => {
+  // E10
+  it('offers a resize from a measurement of the open group\'s own drawing', () => {
     const m = mount('Select')
     const group = m.scene.group_nodes(new Uint8Array([0]), new BigUint64Array([[...m.scene.object_ids()][0]]))
     act(() => {

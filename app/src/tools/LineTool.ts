@@ -108,6 +108,7 @@ import { cameraView } from './viewPlaneInference'
 import { namedPointLeavesPlane, isNamedPointSnap, pointOnPlane, drawPlaneThrough, isGroundPlane, isPointOnDrawPlane, planeKey, SketchPickCache, resolveIdleDrawTarget, resolveClickDrawTarget, DrawPlaneTracker, pinnedPlaneThrough, faceStageDrawPlane, idleFallbackPlane, customPipPlaneFor, pinCustomPlane, type DrawPlane, type IdleDrawTarget, type CameraView, type DrawPlaneState, type IdleHoverResolution } from './drawPlane'
 import { getDrawingAxes } from './drawingAxes'
 import { LockEndOnCue } from '../viewport/lockEndOn'
+import { cueColors } from './FollowMeTool'
 import { ineligibleFacePlane, FacePickCache, defaultFaceEligible, worldFaceNormal, worldFacePlane, snapOnObjectBoundary, type FaceEligible, type FaceThroughPick, cursorOnFrozenPlane, firstPointOnFace, FACE_PLANE_EPS_M } from './faceDraw'
 import { pickRenderMode } from './pickPolicy'
 import { PlanePin } from './planePin'
@@ -289,6 +290,12 @@ type ChainLatch = {
 /** A segment of a Line chain whose draft recorded nothing: the two points,
  *  kept until the chain ends (duplicate-draw-twin D6). */
 type HeldSegment = { a: V3; b: V3 }
+
+/** Why a lock that leaves the face blocks the click: the kernel's own copy
+ *  for a point off the drawing surface, shown before anything is tried. */
+function offFaceReason(): string {
+  return kernelErrorMessage('PointOffPlane', '')
+}
 
 /** How far, in canvas pixels, the pointer may drift after the commit and
  *  still count as "not moved" for the retype window — comfortably above a
@@ -539,7 +546,26 @@ export class LineTool implements Tool {
 
   /** The end-on lock's reason while its blocked state is on, else null. */
   blockedReason(): string | null {
-    return this._locked() && this.capturingInput() ? this.endOn.reason() : null
+    if (!this._locked() || !this.capturingInput()) return null
+    if (this._lastFaceCursor !== null && this._leavesFace(this._lastFaceCursor)) return offFaceReason()
+    return this.endOn.reason()
+  }
+
+  /** Whether a segment to `point` is one the face chain cannot draw: a lock
+   *  holds it off the face, and the chain cannot leave (it has a segment on
+   *  the face already, or drawing is inside an entered Object). A bare anchor
+   *  at the top level leaves the face instead (`_leaveFaceForPlane`). */
+  private _leavesFace(point: V3): boolean {
+    if (this.faceStage.kind !== 'anchored' || !this._locked()) return false
+    if (this.faceStage.points.length === 1 && this._activeContext === null) return false
+    return !this._onFacePlane(point)
+  }
+
+  /** The measurement box in the blocked state: what it would read, with the
+   *  reason. */
+  private _showOffFace(text: string): void {
+    const blocked: BlockedEntry = { code: 'PointOffPlane', reason: offFaceReason() }
+    this.onMeasurementRaw(this.sep.decorate(text), { blocked })
   }
 
   /** Beside the cursor: the end-on lock's reason while it blocks the click. */
@@ -1432,7 +1458,9 @@ export class LineTool implements Tool {
     const last = points[points.length - 1]
     this.shiftHold.observe(last, cursor, shown)
     this._clearPreview()
-    this._drawRubberBandSegment(last, cursor, this._previewStyle(shown, !faceDrawsDetached(this.wasmScene, this.faceStage.object)))
+    const leaves = this._leavesFace(cursor)
+    const style = this._previewStyle(shown, !faceDrawsDetached(this.wasmScene, this.faceStage.object))
+    this._drawRubberBandSegment(last, cursor, leaves ? { ...style, color: cueColors().blocked } : style)
     if (this._judgeEndOn(snap, ray, last, cursor)) this.endOn.show(this.preview, last)
     this._reportMeasurement(last, cursor)
     this._publishTransient()
@@ -1791,7 +1819,8 @@ export class LineTool implements Tool {
 
     if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(this._typedReadout())
+      if (this._lastFaceCursor !== null && this._leavesFace(this._lastFaceCursor)) this._showOffFace(this._typedReadout())
+      else this.onMeasurementCb(this._typedReadout())
     }
   }
 
@@ -2309,6 +2338,12 @@ export class LineTool implements Tool {
       this.planeStage = { ...this.planeStage, target: withoutStaleSketch(this.wasmScene, this.planeStage).target }
     }
     if (!this._anchorStands()) this._endChain()
+    else if (this.capturingInput() && !this._dragDone) {
+      // The chain goes on, so a length typed now is its next segment's, not
+      // a late one for the segment the step took.
+      this.retype.close()
+      this._dropEnded()
+    }
   }
 
   /** Whether the chain's surface is still where the chain froze it. A face
@@ -2325,11 +2360,9 @@ export class LineTool implements Tool {
   /** Report the live segment-length measurement from the last point to the cursor. */
   private _reportMeasurement(last: V3, cursor: V3): void {
     if (this._endedText !== '') return
-    if (this.typed !== '') {
-      this.onMeasurementCb(this._typedReadout())
-      return
-    }
-    this.onMeasurementCb(formatLength(segmentLength(last, cursor)))
+    const text = this.typed !== '' ? this._typedReadout() : formatLength(segmentLength(last, cursor))
+    if (this._leavesFace(cursor)) this._showOffFace(text)
+    else this.onMeasurementCb(text)
   }
 
   /**
@@ -2406,6 +2439,12 @@ export class LineTool implements Tool {
       }
       const first = points.length >= 3 ? points[0] : null
       const endpoint = this._closeOnChainStart(first, pointAlong(last, dir, distance))
+      // The box shows the blocked length; it stays for Backspace or an
+      // unlock.
+      if (this._leavesFace(endpoint)) {
+        this._showOffFace(this._typedReadout())
+        return
+      }
       // Clears whether the point commits or is refused (see plane mode).
       this._appendFacePoint(endpoint)
       this.endOn.clear(this.preview)
@@ -2743,6 +2782,8 @@ export class LineTool implements Tool {
         this._finishOnReclick()
         return
       }
+      // Blocked before the click: it does nothing.
+      if (this._leavesFace(end)) return
       this._appendFacePoint(end)
     }
   }

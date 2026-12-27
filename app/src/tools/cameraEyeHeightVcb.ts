@@ -21,13 +21,13 @@ import { parseLengthToMeters, type LengthFormat, typedLengthReadout } from '../s
 /** The keys that can open an entry. The minus is one of them so that "-1"
  *  is refused whole rather than read as the height 1 (no shortcut is bound
  *  to it, so it reaches the tool without being captured). */
-const OPENING_KEY_RE = /^[0-9.-]$/
+const OPENING_KEY_RE = /^[0-9.,-]$/
 
 /** Whether `key` should be routed into the eye-height VCB buffer, given the
  * buffer's current contents `typed` (see the module doc for the
  * digit-first/letter-after-start rule). */
 export function eyeHeightCapturesKey(typed: string, key: string): boolean {
-  if (/^[0-9.]$/.test(key)) return true
+  if (/^[0-9.,]$/.test(key)) return true
   if (typed === '') return false
   return isLengthInputKey(key) || key === 'Enter'
 }

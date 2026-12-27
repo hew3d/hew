@@ -65,8 +65,7 @@ function rotateTyped(tool: RotateTool, deg: string): void {
 
 describe('RotateTool audit', () => {
   // B6
-  // B6 held: taking the rotation back or saying why needs a decision.
-  it.fails('a typed zero angle after a rotation is answered, not swallowed', () => {
+  it('a typed zero angle after a rotation is answered, not swallowed', () => {
     const scene = new Scene()
     const box = makeBox(scene, 1, 0, 2, 1, 1)
     const start = bounds(scene, box)
@@ -146,8 +145,7 @@ describe('RotateTool audit', () => {
   })
 
   // B12
-  // B12 held: a new blocked state and its wording need a decision.
-  it.fails('a reference point on the rotation axis is shown as unusable before the click', () => {
+  it('a reference point on the rotation axis is shown as unusable before the click', () => {
     const scene = new Scene()
     const box = makeBox(scene, 1, 0, 2, 1, 1)
     const { tool } = makeTool(scene, [obj(box)])

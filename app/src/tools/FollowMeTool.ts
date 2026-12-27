@@ -186,7 +186,7 @@ import {
   formatPercent,
 } from './shapeInput'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { behaviorEnabled } from '../preview'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
@@ -374,8 +374,10 @@ interface DraggingStage {
    *  true direction of travel from a wrapped delta. Never itself read
    *  anywhere outside that method; `liveLen` is the value with meaning. */
   lastRawU: number
-  /** The length typed before the press, for a release that is a click. */
+  /** The length typed before the press, for a release that is a click, and
+   *  the entry as typed, to show again if the kernel refuses it. */
   clickStop: number | undefined
+  clickText: string
   /** The sweep options before the press applied a typed one; an abandoned
    *  drag puts them back. */
   optsBefore: SweepOpts
@@ -654,12 +656,6 @@ export class FollowMeTool implements Tool {
   /** Identity of what the hover currently shows, so a still cursor doesn't
    *  rebuild the same geometry every move. */
   private hoverKey: string | null = null
-  /** Whether the current run of empty/refused clicks has already been called
-   *  out, so repeated clicks on nothing (or on the same ineligible face)
-   *  don't stack identical toasts (cleared the moment a real face — eligible
-   *  or not — appears under the cursor, or a pick lands). */
-  private missNotified = false
-
   /** The picked path as this tool understands it geometrically, resolved once
    *  per path pick and reused for every hover verdict. Null when the path
    *  cannot be chained (branching/disconnected — the kernel refuses it too, so
@@ -694,6 +690,10 @@ export class FollowMeTool implements Tool {
   private typed: string = ''
   /** The box shows `typed` in red because Enter found no profile to sweep. */
   private typedUnused = false
+  /** A profile click the kernel refused: while the same entry is over that
+   *  profile the box is red and Enter does no more. Any edit of the entry, or
+   *  a change to the document, lifts it. */
+  private refused: { profile: string | null; text: string; meters: number | null; reason: string } | null = null
   /** The "swept so far" overlay during a drag — a brighter sub-segment of the
    *  path highlight, from the seam up to the live drag point. */
   private dragHighlight: LineSegments2 | null = null
@@ -734,6 +734,9 @@ export class FollowMeTool implements Tool {
   /** Richer eligibility injected by the Viewport (knows the full
    *  group/instance context path); null = the shared default policy. */
   private _faceEligible: FaceEligible | null = null
+  /** Whether an object's faces are inside a closed group the user could
+   *  select here (`closedGroupFace`), for the path pick. */
+  private _closedGroupFace: ((object: bigint) => boolean) | null = null
   /** True while ANY editing context is entered (object, group, or instance) —
    *  affects only the ineligible-face hint's wording (a generic "step out"),
    *  matching `PushPullTool`'s own `_contextScoped`; eligibility itself comes
@@ -924,6 +927,8 @@ export class FollowMeTool implements Tool {
       // point there).
       (this.stage.path.instance === undefined ||
         (this._activeInstance !== null && this.stage.path.instance === this._activeInstance)) &&
+      // A grouped solid cannot be joined to.
+      this.wasmScene.node_parent(0, this.stage.path.objectHandle) === undefined &&
       // A locked solid can be followed but not merged into.
       lockHintForPick(this.wasmScene, this.stage.path.objectHandle, this.stage.path.instance, { shape: true }) === null
     ) {
@@ -1020,6 +1025,11 @@ export class FollowMeTool implements Tool {
   /** The document changed: a window another write made stale ends now, with
    *  no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
+    // Whatever refused the click may be gone.
+    if (this.refused !== null) {
+      this.refused = null
+      if (this.stage.kind === 'pick-profile' && this.typed !== '') this._reportTyped()
+    }
     if (this.stage.kind !== 'pick-path' || !this.retype.check()) return
     this.typed = ''
     this._endedText = ''
@@ -1089,7 +1099,7 @@ export class FollowMeTool implements Tool {
     // the non-letter subset of isLengthInputKey (digits, sign, decimal
     // point, feet/inch/fraction marks, Backspace) — never a bare unit-suffix
     // letter or Space, which are indistinguishable from their shortcuts here.
-    return key === 'Backspace' || /^[0-9.\-'"/]$/.test(key)
+    return key === 'Backspace' || /^[0-9.,\-'"/]$/.test(key)
   }
 
   /** The single editing-context channel (component-edit-parity.md phase A1;
@@ -1111,6 +1121,10 @@ export class FollowMeTool implements Tool {
    *  face-eligibility system as every other face tool. */
   setFaceEligibility(pred: FaceEligible | null): void {
     this._faceEligible = pred
+  }
+
+  setClosedGroupFace(pred: ((object: bigint) => boolean) | null): void {
+    this._closedGroupFace = pred
   }
 
   /** Live Ctrl/Cmd modifier read, called by the Viewport right before
@@ -1151,6 +1165,8 @@ export class FollowMeTool implements Tool {
     const activeInstance = this._activeInstance
     if (activeInstance !== null) return instance === activeInstance
     if (instance !== undefined) return !forProfile
+    // A path is only read, so a face inside a closed group serves as one.
+    if (!forProfile && this._closedGroupFace?.(object) === true) return true
     return this._faceEligible !== null
       ? this._faceEligible(object, instance)
       : defaultFaceEligible(this.wasmScene, this._activeContext, object, instance)
@@ -1203,6 +1219,8 @@ export class FollowMeTool implements Tool {
     // would THIS profile be accepted as a start?
     if (this.stage.kind === 'pick-profile') {
       this._hoverProfile(ray)
+      // The red box belongs to the profile and length that were refused.
+      if (this.refused !== null) this._reportTyped()
       // The entry Enter could not use has a profile now.
       if (this.typedUnused && (this.hoveredRegion !== null || this.hoveredProfileFace !== null)) {
         this.typedUnused = false
@@ -1219,17 +1237,11 @@ export class FollowMeTool implements Tool {
       pick = { kind: 'none' }
     }
     if (pick.kind === 'target') {
-      // A usable target is under the cursor — any earlier "nothing there" note
-      // is stale, so the next genuine miss speaks up again.
-      this.missNotified = false
       const { key, points } = this._targetHighlight(pick.path)
       this._showHover(key, points)
       return
     }
-    // An ineligible face still counts as "a real face is here", so the next
-    // click should speak (arming the refusal toast); but it is never previewed
-    // as a sweep target.
-    if (pick.kind === 'ineligible-face') this.missNotified = false
+    // An ineligible face is never previewed as a sweep target.
     this._clearHover()
   }
 
@@ -1239,7 +1251,6 @@ export class FollowMeTool implements Tool {
     if (this.stage.kind === 'pick-path') {
       const pick = this._pickPath(ray)
       if (pick.kind === 'target') {
-        this.missNotified = false
         this.stage = { kind: 'pick-profile', path: pick.path, pathSource: 'in-tool' }
         this._highlightPath(pick.path)
         return
@@ -1247,7 +1258,7 @@ export class FollowMeTool implements Tool {
       // Never a silent no-op: a solid face cannot be preselected, so a
       // path-stage click that hits nothing — or lands on a face the tool
       // cannot correctly sweep (instanced / in-context) — says what to aim at.
-      this._notifyMiss(pick.kind === 'ineligible-face' ? pick.message : pathMiss())
+      this.onToast(pick.kind === 'ineligible-face' ? pick.message : pathMiss())
       return
     }
 
@@ -1288,10 +1299,8 @@ export class FollowMeTool implements Tool {
       if (this.stage.pathSource === 'preselection') {
         // Same frame guard as the path stage: a stale-preselection recovery
         // must not adopt an instanced/in-context face the sweep can't place.
-        // Route through _notifyMiss so repeated clicks on the same ineligible
-        // face don't stack toasts, matching the path stage's anti-spam dedup.
         if (!this._faceFollowable(object, instance, false)) {
-          this._notifyMiss(this._ineligibleFaceHint(instance, false))
+          this.onToast(this._ineligibleFaceHint(instance, false))
           return
         }
         // The recovered face is now a deliberate pick — mark it in-tool so a
@@ -1299,6 +1308,9 @@ export class FollowMeTool implements Tool {
         const path: PathTarget = { kind: 'face', objectHandle: object, faceHandle: face, instance, occurrence }
         this.stage = { kind: 'pick-profile', path, pathSource: 'in-tool' }
         this._highlightPath(path)
+        // The refusal was about the old path.
+        this.refused = null
+        if (this.typed !== '' || !isDefaultSweepOpts(this.opts)) this._reportTyped()
         return
       }
       // in-tool: try the face as a PROFILE instead. No kernel entry point
@@ -1316,6 +1328,10 @@ export class FollowMeTool implements Tool {
         this.stage.path.instance !== undefined &&
         (activeInstance === null || this.stage.path.instance !== activeInstance)
       if (pathIsOutsideInstanceFace) return
+      if (this._optionsBlocked()) {
+        if (this.typed !== '') noteTypedAttempt()
+        return
+      }
       // A face of a locked thing is not swept: the click says so and offers
       // Unlock (OW-1). The path alone may be locked — it is only read.
       const lockedProfile = lockHintForPick(this.wasmScene, object, instance, { shape: true })
@@ -1324,12 +1340,18 @@ export class FollowMeTool implements Tool {
         return
       }
       if (!this._faceFollowable(object, instance, true)) {
-        this._notifyMiss(this._ineligibleFaceHint(instance, true))
+        this.onToast(this._ineligibleFaceHint(instance, true))
         return
       }
       this._applyPendingOption(this.stage.path)
       const length = this._clickLength()
       this._commitFaceProfile(object, face, this.stage.path, this.stage.pathSource, length, length !== undefined)
+      return
+    }
+    // A twist, end size or station count set on a closed path: the profile is
+    // marked red and a click on it does nothing.
+    if (this._optionsBlocked()) {
+      if (this.typed !== '') noteTypedAttempt()
       return
     }
     const { sketchHandle, regionHandle } = regionHit
@@ -1365,6 +1387,16 @@ export class FollowMeTool implements Tool {
   onPointerUp(_snap: Snap | null, ray: Ray): void {
     if (this.stage.kind !== 'dragging') return
     const { path, pathSource, sketchHandle, regionHandle, pickRay, walk, armLen, clickStop } = this.stage
+    // An option entered mid-drag on a closed path: the release does nothing.
+    if (this._optionsBlocked()) {
+      this.stage = { kind: 'pick-profile', path, pathSource }
+      this._clearDragPreview()
+      this.typed = ''
+      this._reportTyped()
+      this.profileHoverKey = null
+      this._hoverProfile(pickRay)
+      return
+    }
     const { arcLen: rawU } = nearestOnWalk(walk, ray.origin, ray.direction)
     // Same signed accumulator as every `onPointerMove` frame (K2) — the
     // release is just one more sample of the same drag history, not a
@@ -1496,6 +1528,7 @@ export class FollowMeTool implements Tool {
     optsBefore: SweepOpts,
   ): void {
     const clickStop = this._clickLength()
+    const clickText = this.typed
     const walk = this._buildWalk(sketchHandle, regionHandle)
     if (walk === null) {
       // No drag preview possible — commit outright, exactly as a plain click
@@ -1519,6 +1552,7 @@ export class FollowMeTool implements Tool {
     this.stage = {
       kind: 'dragging',
       clickStop,
+      clickText,
       optsBefore,
       path,
       pathSource,
@@ -1677,8 +1711,7 @@ export class FollowMeTool implements Tool {
       if (this.stage.kind === 'pick-profile') {
         // Step back one stage: drop the picked path, keep the tool.
         this.stage = { kind: 'pick-path' }
-        this.missNotified = false
-        this.typed = ''
+            this.typed = ''
         this.hoveredRegion = null
         this.hoveredProfileFace = null
         this.hoverLockedHint = null
@@ -1711,7 +1744,7 @@ export class FollowMeTool implements Tool {
       if (token !== null) {
         this.opts = this._withToken(this.opts, token)
         this.typed = ''
-        this.onMeasurementCb('')
+        this._reportTyped()
         return
       }
       if (TWIST && isZeroPercent(this.typed)) {
@@ -1720,7 +1753,13 @@ export class FollowMeTool implements Tool {
         this.onMeasurementCb('')
         return
       }
+      if (this._refusedHere()) return
       const meters = parseLengthToMeters(this.typed)
+      // Blocked: the box is already red and stays so.
+      if (meters !== null && this._optionsBlocked()) {
+        this._reportTyped()
+        return
+      }
       if (meters === null) {
         if (this.typed !== '') this._refuse(this.typed)
         return
@@ -1775,23 +1814,52 @@ export class FollowMeTool implements Tool {
     if (isEntryKey(this.typed, ev.key, isInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editBuffer(b, k, getLengthUnit()))
       this.typedUnused = false
+      this.refused = null
       this._reportTyped()
     }
   }
 
   /** Show the typed entry, in red when it cannot be used as things stand. */
   private _reportTyped(): void {
+    if (this.refused !== null && this._refusedHere()) {
+      this.onMeasurementCb(typedLengthReadout(this.typed), { blocked: { code: 'TypedValueUnused', reason: this.refused.reason } })
+      return
+    }
+    // Options a closed path cannot take stay in the box, in red.
+    if (this.typed === '') {
+      const text = this._optionsBlocked() ? sweepOptsText(this.opts) : ''
+      if (text === '') this.onMeasurementCb('')
+      else this.onMeasurementCb(text, { blocked: { code: 'TypedValueUnused', reason: closedPathWarning() } })
+      return
+    }
     let reason: string | null = null
     if (this.stage.kind !== 'pick-path') {
       if (this.typedUnused) {
         reason = this.hoverLockedHint ?? t`Point at the profile to sweep, then press Enter.`
-      } else if (this._pathIsClosed(this.stage.path) && parseToken(this.typed.trim()) !== null) {
+      } else if (this._optionsBlocked() || (this._pathIsClosed(this.stage.path) && parseToken(this.typed.trim()) !== null)) {
         reason = closedPathWarning()
       }
     }
     const text = typedLengthReadout(this.typed)
     if (reason === null) this.onMeasurementCb(text)
     else this.onMeasurementCb(text, { blocked: { code: 'TypedValueUnused', reason } })
+  }
+
+  /** The profile under the pointer, or null over none. */
+  private _hoveredProfileKey(): string | null {
+    const region = this.hoveredRegion
+    if (region !== null) return `region:${region.sketchHandle}:${region.regionHandle}`
+    const face = this.hoveredProfileFace
+    return face === null ? null : `face:${face.objectHandle}:${face.faceHandle}`
+  }
+
+  /** Whether the entry shown is the one refused on the profile under the
+   *  pointer. */
+  private _refusedHere(): boolean {
+    return this.refused !== null && this.typed !== '' && this.typed === this.refused.text &&
+      this.refused.profile === this._hoveredProfileKey() &&
+      // The same digits are another length after a unit change.
+      this.refused.meters === parseLengthToMeters(this.typed)
   }
 
   /** A twist, end size or station count still in the box when the sweep is
@@ -1868,6 +1936,8 @@ export class FollowMeTool implements Tool {
     }
     if (result.id !== null) {
       this.onCommit(result.id)
+      // A refused retype that swept the original again set nothing.
+      if (outcome !== 'ok') return
       // Say what the retype did; the sweep itself looks much the same.
       const noteTwist = token.kind === 'angle' ? formatDegrees(token.radians) : ''
       const noteEnd = token.kind === 'percent' ? formatPercent(token.ratio) : ''
@@ -1890,8 +1960,8 @@ export class FollowMeTool implements Tool {
 
   cancel(): void {
     this.stage = { kind: 'pick-path' }
-    this.missNotified = false
     this.typed = ''
+    this.refused = null
     this._endedText = ''
     this.opts = { ...DEFAULT_SWEEP_OPTS }
     this.retype.close()
@@ -2023,8 +2093,8 @@ export class FollowMeTool implements Tool {
     pickRay: Ray,
     stopLen?: number,
     merge = false,
-    /** `stopLen` was typed and committed by a click: refused, the click
-     *  sweeps the whole path, as it did with nothing typed. */
+    /** `stopLen` was typed and committed by a click: refused, the click does
+     *  nothing and the box turns red. */
     fromClick = false,
   ): void {
     const fallback: Stage =
@@ -2032,6 +2102,7 @@ export class FollowMeTool implements Tool {
         ? { kind: 'pick-profile', path: this.stage.path, pathSource: this.stage.pathSource }
         : { kind: 'pick-path' }
     const opts = { ...this.opts }
+    const clickText = this.stage.kind === 'dragging' ? this.stage.clickText : this.typed
     // A retype replays the sweep after an undo, which re-keys the profile's
     // handles: find the same profile again by looking at it, not by handle.
     // A definition-owned region reads back in definition coordinates, so
@@ -2084,7 +2155,8 @@ export class FollowMeTool implements Tool {
         (code === 'DegenerateContact' ||
           code === 'ArrangementFailed' ||
           code === 'ResultTooThin' ||
-          code === 'OperandFaceNotFlat')
+          code === 'OperandFaceNotFlat' ||
+          code === 'GroupedOperand')
       ) {
         try {
           const objectId = this._invokeFollowMe(path, sketchHandle, regionHandle, stopLen, false, opts)
@@ -2097,20 +2169,22 @@ export class FollowMeTool implements Tool {
                 ? t`Hew couldn't join the sweep to the solid where they meet — left as a separate object.`
                 : code === 'ResultTooThin'
                   ? t`Joining the sweep to the solid would leave a piece too thin to keep — left as a separate object.`
-                  : t`The solid has a face that isn't flat enough to join the sweep to — left as a separate object.`,
+                  : code === 'OperandFaceNotFlat'
+                    ? t`The solid has a face that isn't flat enough to join the sweep to — left as a separate object.`
+                    : t`The solid is inside a group — left as a separate object.`,
           )
           return
         } catch (fallbackErr) {
           // The separate-birth sweep failed too — ITS refusal is what the
           // user needs to hear now, the merge's is superseded.
-          if (fromClick) this._commit(path, sketchHandle, regionHandle, pickRay, undefined, merge)
+          if (fromClick) this._blockClick(path, fallback, fallbackErr, clickText, pickRay, stopLen)
           else this._refuseCommit(path, fallback, fallbackErr, stopLen)
           return
         }
       }
       // Typed refusal: keep the picked path so the user can adjust the
       // profile and click (or drag/type) again.
-      if (fromClick) this._commit(path, sketchHandle, regionHandle, pickRay, undefined, merge)
+      if (fromClick) this._blockClick(path, fallback, err, clickText, pickRay, stopLen)
       else this._refuseCommit(path, fallback, err, stopLen)
     }
   }
@@ -2151,7 +2225,6 @@ export class FollowMeTool implements Tool {
   private _finishCommit(objectId: bigint, redo?: RetypeSpec): void {
     const closed = this.stage.kind !== 'pick-path' && this._pathIsClosed(this.stage.path)
     this.stage = { kind: 'pick-path' }
-    this.missNotified = false
     this.typed = ''
     this.opts = { ...DEFAULT_SWEEP_OPTS }
     // The options reset for the next gesture, but the sweep just made stays
@@ -2170,6 +2243,33 @@ export class FollowMeTool implements Tool {
     this._clearDragPreview()
     this.onMeasurementCb('')
     this.onCommit(objectId)
+  }
+
+  /** A click whose typed length the kernel will not sweep does nothing: no
+   *  toast, the entry stays in the box, red, with the reason, and the profile
+   *  under the cursor is marked again. */
+  private _blockClick(
+    path: PathTarget,
+    fallback: Stage,
+    err: unknown,
+    text: string,
+    ray: Ray | null,
+    stopLen?: number,
+  ): void {
+    this.stage = fallback
+    this.typed = text
+    if (text !== '') noteTypedAttempt()
+    this._clearDragPreview()
+    const code = parseKernelErrorCode(err)
+    const rawMsg = err instanceof Error ? err.message : String(err)
+    // The shared copy says to click the profile, which needs the entry gone.
+    const reason = code === 'AmbiguousInstanceScale'
+      ? t`This component instance is scaled unevenly, so Follow Me can't stop a sweep partway along the path inside it. Press Esc to clear the length, then click the profile.`
+      : this._refusalMessage(path, code, rawMsg, stopLen)
+    this.onMeasurementCb(typedLengthReadout(text), { blocked: { code: 'TypedValueUnused', reason } })
+    this.profileHoverKey = null
+    if (ray !== null) this._hoverProfile(ray)
+    this.refused = { profile: this._hoveredProfileKey(), text, meters: parseLengthToMeters(text), reason }
   }
 
   /** Shared refusal cleanup: drop back to `fallback` (the picked path stays
@@ -2378,7 +2478,7 @@ export class FollowMeTool implements Tool {
       this._guardClosedPath(path, opts)
       this._finishCommit(invoke(opts), { invoke, opts })
     } catch (err) {
-      if (fromClick) this._commitFaceProfile(profileObject, profileFace, path, pathSource)
+      if (fromClick) this._blockClick(path, fallback, err, this.typed, this.lastMoveRay, stopLen)
       else this._refuseCommit(path, fallback, err, stopLen)
     }
   }
@@ -2507,13 +2607,6 @@ export class FollowMeTool implements Tool {
     } catch {
       return false
     }
-  }
-
-  /** Toast a path-stage miss once per run of empty clicks (anti-spam). */
-  private _notifyMiss(message: string): void {
-    if (this.missNotified) return
-    this.missNotified = true
-    this.onToast(message)
   }
 
   /** Draw the picked path as the persistent highlight (viewport ephemera), and

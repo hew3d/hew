@@ -70,7 +70,7 @@ import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { displayedLength, isFreePick } from './displayedValue'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { editLengthBuffer, isLengthInputKey, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { extendsEntry, isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
@@ -1501,6 +1501,8 @@ export class CircleTool implements Tool {
   /** A click with a readable radius typed commits that radius, as Push/Pull
    *  does. `cursor` (when the click gives one) says which way the rim points. */
   private _commitTypedClick(cursor: V3 | null): boolean {
+    // The click uses the typed value, so one it leaves in the box was refused.
+    if (this.typed !== '') noteTypedAttempt()
     const meters = parseLengthToMeters(this.typed)
     if (meters === null || Math.abs(meters) < 1e-7) return false
     if (cursor !== null) {

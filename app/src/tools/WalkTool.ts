@@ -153,7 +153,7 @@ export class WalkTool implements Tool {
   }
 
   statusHint(): string {
-    return t`Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select.`
+    return t`Drag up/down to walk forward/back, left/right to turn. Hold Shift to strafe and change height. Esc returns to Select (inside a group or component, Esc leaves that first).`
   }
 
   // Not used for this tool's own gesture (see the module doc), but the

@@ -432,7 +432,7 @@ export class PositionTextureTool implements Tool {
     if (s === null) return false
     if (key === 'Enter' || key === 'Tab' || key === 'Backspace') return true
     if (s.grab !== null && s.grab.kind === 'translate') return isLengthInputKey(key)
-    return /^[0-9]$/.test(key) || key === '.' || key === '-' || key === 'x' || key === 'X' || continuesDegreeMark(this.typed, key)
+    return /^[0-9]$/.test(key) || key === '.' || key === ',' || key === '-' || key === 'x' || key === 'X' || continuesDegreeMark(this.typed, key)
   }
 
   /**
@@ -622,6 +622,8 @@ export class PositionTextureTool implements Tool {
       const object = pick.object()
       const face = pick.face()
       const instance = pick.instance()
+      // Which of a member placed more than once within that instance.
+      const occurrence = typeof pick.occurrence === 'function' ? pick.occurrence() : 0
 
       if (!this._isEligible(object, instance)) {
         this.onToast(this._ineligibleFaceHint(instance))
@@ -639,7 +641,7 @@ export class PositionTextureTool implements Tool {
         instancePoseInv = inv
       }
 
-      const texture = this._effectiveTexture(object, face, instance)
+      const texture = this._effectiveTexture(object, face, instance, occurrence)
       if (texture === null) {
         this.onToast(t`Select a textured face to position its texture`)
         return
@@ -722,6 +724,7 @@ export class PositionTextureTool implements Tool {
     object: bigint,
     face: bigint,
     instance: bigint | undefined,
+    occurrence: number,
   ): { worldW: number; worldH: number } | null {
     const info = this.wasmScene.face_material(object, face)
     if (info === undefined) return null
@@ -733,7 +736,7 @@ export class PositionTextureTool implements Tool {
       info.free()
     }
     if (effective === MATERIAL_SENTINEL && instance !== undefined) {
-      effective = inheritedMaterialAt(this.wasmScene, instance, object)
+      effective = inheritedMaterialAt(this.wasmScene, instance, object, occurrence)
     }
     if (effective === MATERIAL_SENTINEL) return null
     const mat = this.wasmScene.material_info(effective)
@@ -1441,7 +1444,7 @@ export class PositionTextureTool implements Tool {
    *  face axes and the natural tile size, never a drag's start. */
   private _reportTypedOrLiveAbsolute(kind: 'scaleRotate' | 'shear'): void {
     if (this.typed !== '') {
-      const xMatch = /^(-?(?:\d+\.?\d*|\.\d+))x$/i.exec(this.typed)
+      const xMatch = /^(-?(?:\d+[.,]?\d*|[.,]\d+))x$/i.exec(this.typed)
       if (xMatch !== null) {
         this.onMeasurementCb(`×${xMatch[1]}`)
         return

@@ -428,14 +428,28 @@ describe('PaintTool — component placements', () => {
     const scene = makeWasmScene({
       facePick: makeFacePick(3n, 4n, 9n),
       expanded: { members: [1n, 3n], inherited: [MATERIAL_SENTINEL, 12n] },
-      faceMaterial: makeFaceMaterial(5n, 6n),
+      faceMaterial: makeFaceMaterial(MATERIAL_SENTINEL, MATERIAL_SENTINEL),
     })
     const { tool, onSample } = makeInstanceTool(scene)
     tool.setEyedropper(true)
     tool.onPointerDown(makeSnap(), RAY)
     expect(onSample).toHaveBeenCalledWith(12n)
     expect(tool.getCurrentMaterial()).toBe(12n)
-    expect(scene.face_material).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['its own paint', makeFaceMaterial(5n, 6n), 5n],
+    ["the solid's base", makeFaceMaterial(MATERIAL_SENTINEL, 6n), 6n],
+  ])('the eyedropper samples %s over the placement color', (_name, faceMaterial, expected) => {
+    const scene = makeWasmScene({
+      facePick: makeFacePick(3n, 4n, 9n),
+      expanded: { members: [3n], inherited: [12n] },
+      faceMaterial,
+    })
+    const { tool, onSample } = makeInstanceTool(scene)
+    tool.setEyedropper(true)
+    tool.onPointerDown(makeSnap(), RAY)
+    expect(onSample).toHaveBeenCalledWith(expected)
   })
 
   it('the eyedropper falls back to the face when the placement has no material', () => {

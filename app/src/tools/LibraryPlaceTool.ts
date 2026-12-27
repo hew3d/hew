@@ -20,12 +20,14 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap } from './types'
+import type { Tool, Snap, SnapConstraint } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { V3 } from '../viewport/geoHelpers'
 import { rayPlaneIntersect } from '../viewport/geoHelpers'
-import { groundDrawPlane } from './drawPlane'
+import { groundDrawPlane, inferredAxisPlane, type CameraView } from './drawPlane'
+import { getDrawingAxes } from './drawingAxes'
+import { cameraView } from './viewPlaneInference'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
 
@@ -82,11 +84,11 @@ export interface LibraryPlacement {
   /**
    * A linked paste: given the item→world affine the click resolved, place
    * linked copies and report them (the tool then skips `insert_item`).
-   * Returns `null` when the copy can no longer link (a source was deleted
-   * while the ghost was up), and the tool places an independent copy as
-   * usual. Throws like the kernel on a refusal.
+   * Returns `null` when the copy cannot link, and the tool places an
+   * independent copy as usual; a string does the same and is said once the
+   * copy is placed. Throws like the kernel on a refusal.
    */
-  linkedCommit?: (affine: Float64Array) => LibraryInsertResult | null
+  linkedCommit?: (affine: Float64Array) => LibraryInsertResult | string | null
 }
 
 export type OnPlaced = (result: LibraryInsertResult) => void
@@ -113,8 +115,10 @@ export class LibraryPlaceTool implements Tool {
   private onToast: OnToast
 
   private ghostRoot: THREE.Group | null = null
-  private lastPoint: V3 | null = null
   private finished = false
+  /** The camera (forward and eye) from `updateCamera`: over empty space the
+   *  item goes on the axis plane that faces the camera. */
+  private view: CameraView | null = null
 
   constructor(
     wasmScene: WasmScene,
@@ -202,22 +206,44 @@ export class LibraryPlaceTool implements Tool {
     ])
   }
 
-  /** The placement point this event resolves: the inference snap when one
-   *  is live (Move parity), else the ground-plane hit, else the last known
-   *  point (horizon rays keep the ghost where it was rather than vanishing
-   *  it). */
+  updateCamera(camera: THREE.Camera): void {
+    this.view = cameraView(camera)
+  }
+
+  /** A miss over empty space lands on the axis plane the view faces, as the
+   *  draw tools do (`fallbackPlane` only, so any geometry still snaps). */
+  snapConstraint(): SnapConstraint | null {
+    if (this.view === null) return null
+    const inferred = inferredAxisPlane(getDrawingAxes(this.wasmScene), this.view)
+    if (inferred.ground) return null
+    return { fallbackPlane: { point: inferred.origin, normal: inferred.normal } }
+  }
+
+  /** The placement point under the cursor: the inference snap when one is
+   *  live (Move parity), else the hit on the plane the view faces. A view
+   *  along that plane (a Front view of the ground) takes the plane through
+   *  the drawing origin that looks straight back at the camera. `null` only
+   *  with no camera and no ground under the cursor. */
   private _resolvePoint(snap: Snap | null, ray: Ray): V3 | null {
     if (snap !== null) return [snap.x, snap.y, snap.z]
-    const ground = groundDrawPlane()
-    const hit = rayPlaneIntersect(ray.origin, ray.direction, ground.origin, ground.normal)
-    if (hit !== null) return hit
-    return this.lastPoint
+    const axes = this.view === null ? null : getDrawingAxes(this.wasmScene)
+    const plane = axes === null ? groundDrawPlane() : inferredAxisPlane(axes, this.view!)
+    const hit = rayPlaneIntersect(ray.origin, ray.direction, plane.origin, plane.normal)
+    if (hit !== null || axes === null) return hit
+    const { dir, eye } = this.view!
+    const ahead = rayPlaneIntersect(ray.origin, ray.direction, axes.origin, dir)
+    if (ahead !== null) return ahead
+    // The origin is behind the eye: the same plane, as far ahead of the eye
+    // as the origin is from it.
+    const far = Math.max(Math.hypot(...eye.map((v, i) => v - axes.origin[i])), 1)
+    const through: V3 = [eye[0] + dir[0] * far, eye[1] + dir[1] * far, eye[2] + dir[2] * far]
+    return rayPlaneIntersect(ray.origin, ray.direction, through, dir)
   }
 
   onPointerMove(snap: Snap | null, ray: Ray): void {
+    // A ray that resolves nothing leaves the ghost where it was.
     const point = this._resolvePoint(snap, ray)
     if (point === null) return
-    this.lastPoint = point
     const root = this._ensureGhost()
     root.position.set(point[0], point[1], point[2])
   }
@@ -228,9 +254,11 @@ export class LibraryPlaceTool implements Tool {
     if (point === null) return
     const affine = this._affineAt(point)
     let result: LibraryInsertResult
+    let notice: string | null = null
     try {
       const linked = this.placement.linkedCommit?.(affine) ?? null
-      if (linked !== null) {
+      if (typeof linked === 'string') notice = linked
+      if (linked !== null && typeof linked !== 'string') {
         result = linked
       } else {
         result = parseInsertResult(
@@ -255,6 +283,7 @@ export class LibraryPlaceTool implements Tool {
     this._teardown()
     this.finished = true
     this.onPlaced(result)
+    if (notice !== null) this.onToast(notice)
     this.onDone(true, true)
   }
 

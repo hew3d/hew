@@ -44,7 +44,7 @@ import { FacePickCache, worldFacePlane, snapOnObjectBoundary } from './faceDraw'
 import { t } from '@lingui/core/macro'
 import { formatNumber } from '../i18n/format'
 import { nextIdlePlaneLock, editLengthBuffer, isLengthInputKey, axisLockColorName } from './moveInput'
-import { isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
@@ -441,6 +441,8 @@ export class PlaceImageTool implements Tool {
     // click places (on the side the click is on), or refuses when it is
     // under the minimum.
     const typed = this.typedWidth()
+    // The click uses the typed width, so one it leaves in the box was refused.
+    if (this.typed !== '') noteTypedAttempt()
     if (typed !== null && this.refuseBadSize(typed)) return
     const rect = pictureRect(frame, corner, cursor, this.aspect, typed)
     // A second click on the corner itself has no size: stay anchored.

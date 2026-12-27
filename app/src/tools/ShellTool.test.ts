@@ -223,11 +223,11 @@ describe('ShellTool', () => {
     expect(preview.children.length).toBeGreaterThan(0)
   })
 
-  it('a click that hits nothing explains once', () => {
+  it('a click that hits nothing explains every time', () => {
     const { tool, onToast } = makeTool([], { hit: null })
     tool.onPointerDown(null, RAY)
     tool.onPointerDown(null, RAY)
-    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast).toHaveBeenCalledTimes(2)
   })
 })
 

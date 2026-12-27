@@ -64,8 +64,7 @@ describe('linked paste into an open group', () => {
 
 describe('linked paste after the source was turned', () => {
   // H17
-  // H17: which orientation the copy takes is undecided.
-  it.fails('places what the ghost showed', () => {
+  it('places what the ghost showed', () => {
     const scene = new Scene()
     scene.make_component(new Uint8Array([0]), new BigUint64Array([box(scene, 0, 0, 2, 1)]))
     const [inst] = [...scene.instance_ids()]
@@ -73,6 +72,7 @@ describe('linked paste after the source was turned', () => {
     const ids = new BigUint64Array([inst])
     const bytes = scene.extract_clipboard(kinds, ids, '[]', 'w')
     const placement = Array.from(scene.extract_clipboard_placement(kinds, ids, '[]') as ArrayLike<number>)
+    const at = Array.from(scene.instance_pose(inst)!)
     // A quarter turn of the source after Copy.
     scene.transform_selection(kinds, ids, new BigUint64Array(0), new Float64Array([0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]))
 
@@ -89,7 +89,7 @@ describe('linked paste after the source was turned', () => {
     }
     const shown = size(ghostScene, ghost.rootIds[0])
 
-    const { result } = pasteLinked(scene as unknown as WasmScene, [{ kind: 'instance', id: inst }], placement, affine)
+    const { result } = pasteLinked(scene as unknown as WasmScene, [{ kind: 'instance', id: inst, at }], placement, affine)
     expect(size(scene, result.rootIds[0])).toEqual(shown)
   })
 })

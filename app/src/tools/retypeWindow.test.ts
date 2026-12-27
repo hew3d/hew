@@ -706,3 +706,30 @@ describe.each([
     expect(w.endedCaptures('5')).toBe(false)
   })
 })
+
+describe('RetypeWindow — a retype that records nothing', () => {
+  it('leaves nothing for the next retype to undo', () => {
+    const scene = makeScene()
+    scene.record() // an earlier, unrelated step that must survive
+    const w = new RetypeWindow<Spec>(scene)
+    const g0 = scene.history_generation()
+    scene.record()
+    w.armFrom({ size: 1 }, g0)
+    expect(w.apply(() => true, () => true, () => ({ size: 2 }))).toBe('ok')
+    expect(w.apply(() => { scene.record(); return true }, () => true, () => ({ size: 3 }))).toBe('ok')
+    expect(scene.scene_undo).toHaveBeenCalledTimes(1)
+  })
+
+  it('likewise when the original is restored without recording anything', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    const g0 = scene.history_generation()
+    scene.record()
+    w.armFrom({ size: 1 }, g0)
+    // A refused retype that left a partial step, then a restore with nothing to do.
+    expect(w.apply(() => { scene.record(); return false }, () => true, (s) => s)).toBe('failed')
+    scene.scene_undo.mockClear()
+    expect(w.apply(() => { scene.record(); return true }, () => true, (s) => s)).toBe('ok')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
+})

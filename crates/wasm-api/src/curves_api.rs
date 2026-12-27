@@ -2284,9 +2284,22 @@ impl Scene {
         let world_hit = hit;
         let mut placed = None;
         if let Some(i) = source.instance {
-            let Some(pose) = self.doc.instance_pose(i) else {
+            let Some(mut pose) = self.doc.instance_pose(i) else {
                 return Ok(None);
             };
+            // A member of a component placed inside this one is drawn at its
+            // placement's own pose first, then the instance's.
+            if let Some(def) = self.doc.instance_def(i) {
+                let local = self
+                    .doc
+                    .expanded_def_placements(def)
+                    .into_iter()
+                    .filter(|(o, _)| *o == source.object)
+                    .nth(source.occurrence as usize);
+                if let Some((_, local)) = local {
+                    pose = local.then(&pose);
+                }
+            }
             let Ok(inv) = pose.inverse() else {
                 return Ok(None);
             };

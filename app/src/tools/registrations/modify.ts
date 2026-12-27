@@ -65,6 +65,7 @@ export const followMeTool = defineTool({
     // family; a group context births the sweep inside the group.
     ctx.scopeToEditContext(tool)
     tool.setFaceEligibility(ctx.faceEligibility)
+    tool.setClosedGroupFace((object) => ctx.closedGroupFace?.(object) === true)
     return tool
   },
   // Cmd/Ctrl-click on the profile commits the MERGED sweep: a live read of

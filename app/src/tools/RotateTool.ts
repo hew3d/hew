@@ -143,9 +143,13 @@ import {
   normalize3,
 } from './transformMath'
 import { rayPlaneIntersect } from '../viewport/geoHelpers'
-import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
+import { parseKernelErrorCode, kernelErrorMessage, friendlyErrorText } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
 import { leaveBehind } from '../lock/lockGate'
+import { MAKING_TOL } from './tolerance'
+import { cueColors } from './FollowMeTool'
+import { LandedSelection } from './landedSelection'
+import { lockedLine } from './lockedLine'
 import {
   commitSelectionTransform,
   buildSelectionPreview,
@@ -162,6 +166,7 @@ import {
 } from './moveInput'
 import { angleReadout, isEntryKey, isNumericInputKey, parseAngle, refusalFor, typeInto } from './typedEntry'
 import { gestureTargetsGone } from './MoveTool'
+import { targetStamp } from './targetStamp'
 import { EndedEntry, RetypeWindow, isTypedEntryKey } from './retypeWindow'
 import { buildGuidePreview, withGuidePreviews } from './guidePreview'
 import { GuideTarget, type OnGuideCommit } from './guideTarget'
@@ -184,6 +189,14 @@ export type OnToast = (message: string, code?: string) => void
 export type { OnCopyModeChange } from './copyMode'
 
 type Vec3 = [number, number, number]
+
+/** The refusal, minted in the "Code: detail" form every refusal takes, so
+ *  its copy comes from the one table (`kernelErrors.ts`) and the ledger's
+ *  scrape finds the code here. Never thrown: the state prevents the click. */
+function refOnAxisRefusal(): Error {
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal code and log detail, not copy
+  return new Error('RotateStartOnAxis: the start point lies on the rotation axis')
+}
 
 type Stage =
   | { kind: 'idle' }
@@ -265,7 +278,7 @@ interface Spoke {
  * at the commit. Lives beside the ×N / /N array window exactly as in
  * MoveTool: one idle buffer, routed by what it parses as.
  */
-type RetypeSpec = { nodes: NodeRef[]; guide: bigint | null; guides: bigint[]; pivot: Vec3; axis: Vec3; theta: number; copyState: CopyState; linked: boolean }
+type RetypeSpec = { nodes: NodeRef[]; guide: bigint | null; guides: bigint[]; pivot: Vec3; axis: Vec3; theta: number; copyState: CopyState; linked: boolean; zeroed?: boolean }
 
 /** The array window's keys (Q1): the digits, `-`, `.`, and the `x`, `X`, `*`
  *  and `/` tokens. Rotate's array buffer takes no comma (Move's does). */
@@ -295,17 +308,38 @@ export class RotateTool implements Tool {
     return guides || nodes ? { guides, nodes } : null
   }
 
+  /** A start point under the cursor that lies on the rotation axis sets no
+   *  angle: the click waits. Null when nothing blocks. */
+  private refOnAxis = false
+  /** The point last hovered while choosing the first point. */
+  private refHover: Vec3 | null = null
+  blockedReason(): string | null {
+    return this.stage.kind === 'pivot' && this.refOnAxis ? friendlyErrorText(refOnAxisRefusal()) : null
+  }
+
+  /** Beside the cursor: the reason while it blocks the click, or "Locked"
+   *  when everything selected is. */
+  hoverHint(): string | null {
+    const blocked = this.blockedReason()
+    if (blocked !== null) return blocked
+    if (this.stage.kind !== 'idle' || this.guides.selected !== null) return null
+    return lockedLine(this.wasmScene, this.selection, false)
+  }
+
   /** Live status-bar guidance for the current stage (see Tool.statusHint). */
   statusHint(): string {
+    const blocked = this.blockedReason()
+    if (blocked !== null) return blocked
     const kind = this._copyKindLabel()
     const next = this._cycleNextLabel()
     if (this.stage.kind === 'idle') {
-      if (this.retype.isOpen) {
+      const moved = this._selectionMoved()
+      if (this.retype.isOpen && !moved) {
         return this.arrayHot !== null
           ? t`Type an exact angle to redo the copy you just made, or 3x / 3/ for an array — Enter applies.`
           : t`Type an exact angle to redo the rotation you just made — or click to set the center of another.`
       }
-      if (this.arrayHot !== null) {
+      if (this.arrayHot !== null && !moved) {
         return t`Type 3x to make 3 copies, or 3/ to divide the angle — Enter applies.`
       }
       if (this.selection.length === 0 && this.guides.selected === null && this.carriedGuides.length === 0) {
@@ -445,6 +479,7 @@ export class RotateTool implements Tool {
    * handles after an undo/redo prune. */
   setSelection(nodes: NodeRef[]): void {
     this.selection = nodes
+    this.landedSel.push()
     // Something else selected between gestures: no longer ours to release.
     if (this.stage.kind === 'idle' && nodes.length > 0) this.nodesAcquired = false
   }
@@ -455,6 +490,7 @@ export class RotateTool implements Tool {
   /** The app's selected guide, pushed by the Viewport like `setSelection`. */
   setGuideTarget(guide: bigint | null): void {
     this.guides.selected = guide
+    this.landedSel.push()
   }
   /** The guides carried with the node selection: every selected guide when
    *  nodes are selected too, or when several guides are (never the lone
@@ -464,6 +500,18 @@ export class RotateTool implements Tool {
    *  the guides it started with. */
   setCarriedGuides(guides: readonly bigint[]): void {
     this.carriedGuides = [...guides]
+    this.landedSel.push()
+  }
+  private _guidesNow(): bigint[] {
+    return this.guides.selected === null ? this.carriedGuides : [this.guides.selected, ...this.carriedGuides]
+  }
+  /** A commit landed, leaving `this.selection` and the guides as they are. */
+  private _noteLanded(): void {
+    this.tapped = null
+    this.landedSel.landed(this.selection, this._guidesNow())
+  }
+  private _selectionMoved(): boolean {
+    return this.landedSel.changed(this.selection, this._guidesNow())
   }
   /** The Viewport's guide click pick and post-commit refresh. */
   setGuideHooks(acquire: ((ray: Ray) => bigint | null) | null, onCommit: OnGuideCommit): void {
@@ -550,6 +598,12 @@ export class RotateTool implements Tool {
    *  next pointer action, Escape, tool switch, or other document mutation
    *  (see `RetypeSpec` and retypeWindow.ts). */
   private readonly retype: RetypeWindow<RetypeSpec>
+  /** What the latest commit left selected: a typed angle stops once the
+   *  selection is something else. */
+  private readonly landedSel = new LandedSelection()
+  /** The copy state tapped to since the commit the open window would redo,
+   *  which the typed angle then redoes it in; null when not tapped. */
+  private tapped: CopyState | null = null
   /**
    * Commit callback for an ×N / /N array re-resolve. Unlike `onCommit`'s
    * targeted refresh, this must trigger a FULL scene refresh — see
@@ -592,7 +646,7 @@ export class RotateTool implements Tool {
   private retypeLinked: boolean | null = null
   /** The copy state a typed value would redo or apply: the one the open retype window holds, else the current one. */
   private _shownCopyState(): CopyState {
-    return this.retype.isOpen && this.retype.spec !== null ? this.retype.spec.copyState : this.copyState
+    return this.retype.isOpen && this.retype.spec !== null ? (this.tapped ?? this.retype.spec.copyState) : this.copyState
   }
   /** The current copy state, for the host to badge the cursor when the preference changes mid-gesture. */
   currentCopyState(): CopyState {
@@ -638,6 +692,8 @@ export class RotateTool implements Tool {
     if (this.stage.kind === 'ref') {
       this._reportAngleOrTyped(this.stage.lastDelta)
     }
+    // Tapped after a commit: the typed angle redoes it this way.
+    if (this.stage.kind === 'idle' && this.retype.isOpen) this.tapped = this.copyState
   }
 
   // ── Optional Tool interface extensions ─────────────────────────────────────
@@ -687,11 +743,11 @@ export class RotateTool implements Tool {
     if (this.retype.status() === 'ended') return this._endedCaptures(key)
     if (this.arrayHot === null && !this.retype.isOpen) return false
     const arrayKey = key === 'x' || key === 'X' || key === '*' || key === '/'
-    if ((key >= '0' && key <= '9') || key === '-' || key === '.') return true
+    if ((key >= '0' && key <= '9') || key === '-' || key === '.' || key === ',') return true
     // The array window's own set, unchanged (see MoveTool.capturesKey).
     if (this.arrayHot !== null && (arrayKey || key === 'Backspace' || key === 'Delete' || key === 'Enter')) return true
     if (this.typed === '') return false
-    return key === 'Enter' || key === 'Backspace' || arrayKey || key === '.' || key === '-'
+    return key === 'Enter' || key === 'Backspace' || arrayKey || key === '.' || key === ',' || key === '-'
   }
 
   /** Armed for Escape's purposes while a gesture is live, the array window
@@ -819,6 +875,7 @@ export class RotateTool implements Tool {
       // No point to run the center→first-point line to (a ray parallel to the
       // plane): hide it rather than leave it at the last point it had.
       if (this.refLink !== null) this.refLink.line.visible = false
+      this.refOnAxis = false
       return
     }
     if (this.stage.kind === 'idle') {
@@ -829,7 +886,8 @@ export class RotateTool implements Tool {
       // the click would put it (`_refPointFor`), so it does not jump there
       // on the click.
       const pivot = this.stage.pivot
-      this._setRefLink(pivot, this._refPointFor(pivot, [snap.x, snap.y, snap.z]) ?? [snap.x, snap.y, snap.z])
+      this.refHover = [snap.x, snap.y, snap.z]
+      this._showRefHover(pivot, this.refHover)
     }
     this._refreshDisk()
   }
@@ -855,15 +913,24 @@ export class RotateTool implements Tool {
       : rawRef
   }
 
+  /** The line to where a click at `at` would put the first point, shown
+   *  blocked when `at` is on the axis. */
+  private _showRefHover(pivot: Vec3, at: Vec3): void {
+    const ref = this._refPointFor(pivot, at)
+    // On the center itself there is no line yet to show it on.
+    this.refOnAxis = ref === null && Math.hypot(at[0] - pivot[0], at[1] - pivot[1], at[2] - pivot[2]) > MAKING_TOL
+    this._setRefLink(pivot, ref ?? at, this.refOnAxis ? cueColors().blocked : undefined)
+  }
+
   /** Run the center→first-point dashed line from `pivot` to `to`, creating
    * it on first use (`_resetToIdle` clears it with the rest of the preview). */
-  private _setRefLink(pivot: Vec3, to: Vec3): void {
+  private _setRefLink(pivot: Vec3, to: Vec3, color?: number): void {
     if (this.refLink === null) {
       this.refLink = new DashedLink(() => getDrawingAxes(this.wasmScene))
       this.preview.add(this.refLink.line)
     }
     this.refLink.line.visible = true
-    this.refLink.set(pivot, to)
+    this.refLink.set(pivot, to, color)
   }
 
   onPointerDown(snap: Snap | null, ray: Ray): void {
@@ -914,6 +981,12 @@ export class RotateTool implements Tool {
       this.candidateNormal = this._resolveAxis(snap, ray)
       const axis = this._effectiveAxis()
       this.typed = ''
+      this.refOnAxis = false
+      this.refHover = null
+      const held = guide === null ? carried : [...carried, guide]
+      const inside = this._activeInstance
+      const was = targetStamp(this.wasmScene, nodes, held, inside)
+      this._targetsMoved = () => targetStamp(this.wasmScene, nodes, held, inside) !== was
       this.stage = { kind: 'pivot', nodes, guide, guides: carried, pivot, axis }
       this.lastSnapPoint = pivot
       this._refreshDisk()
@@ -1340,6 +1413,7 @@ export class RotateTool implements Tool {
    */
   private _afterAxisChange(): void {
     this._refreshDisk()
+    if (this.stage.kind === 'pivot' && this.refHover !== null) this._showRefHover(this.stage.pivot, this.refHover)
     if (this.stage.kind === 'ref' && this.stage.previewMesh !== null) {
       const axis = this._effectiveAxis()
       this._applyPreviewRotation(this.stage.previewMesh, this.stage.pivot, axis, this.stage.lastDelta)
@@ -1433,6 +1507,7 @@ export class RotateTool implements Tool {
         }
         surfaceSketchTransformReports((m) => this.onToast(m))
         this._armRetype({ nodes, guide: null, guides, pivot, axis, theta, copyState: this.copyState, linked }, recorded)
+        this._noteLanded()
       } else {
         // The whole selection: the planner leaves riding shapes to their
         // owner and hands them back re-found where they landed.
@@ -1444,14 +1519,19 @@ export class RotateTool implements Tool {
           t({ context: 'tool', message: 'Rotate' }),
           guides,
         )
+        this.selection = committed
         this.onCommit(committed, guides)
         surfaceSketchTransformReports((m) => this.onToast(m))
         this._landedOnAcquired()
+        // A rotation has no copies left to array.
+        this.arrayHot = null
+        this.arrayTyped = ''
         // Armed with the PRE-commit `nodes`: the window's undo restores the
         // original unit keys (geometry hashes), which the re-resolved
         // `committed` refs of an arranging landing do not name.
         this._armRetype({ nodes: allNodes, guide: null, guides, pivot, axis, theta, copyState: 'off', linked: false },
           this.wasmScene.history_generation() !== genAtStart)
+        this._noteLanded()
       }
       return true
     } catch (err) {
@@ -1503,8 +1583,11 @@ export class RotateTool implements Tool {
       } else {
         this.wasmScene.transform_guide(guide, affineF64)
         this.guides.landed(guide)
+        this.arrayHot = null
+        this.arrayTyped = ''
         this.retype.arm({ nodes: [], guide, guides: [], pivot, axis, theta, copyState: 'off', linked: false })
       }
+      this._noteLanded()
       return true
     } catch (err) {
       const code = parseKernelErrorCode(err)
@@ -1528,6 +1611,7 @@ export class RotateTool implements Tool {
       surfaceSketchTransformReports((m) => this.onToast(m))
       this._landedOnAcquired()
     }
+    this._noteLanded()
   }
 
   /**
@@ -1539,18 +1623,68 @@ export class RotateTool implements Tool {
     const spec = this.retype.spec
     if (spec === null) return
     const theta = (spec.theta < 0 ? -1 : 1) * (deg * Math.PI) / 180
-    if (Math.abs(theta) < 1e-9) return
-    const arrayed = this.arrayLast !== null && this.arrayHot !== null
+    if (Math.abs(theta) < 1e-9) {
+      if (!spec.zeroed) this._takeBack(spec, typedText)
+      return
+    }
+    const copyState = this.tapped ?? spec.copyState
+    const linked = copyState === spec.copyState ? spec.linked : linkedFor(copyState, getCopiesLinked())
+    const arrayLast = this.arrayLast
+    const arrayHot = this.arrayHot
+    const arrayed = arrayLast !== null && arrayHot !== null
+    const lay = (hot: RetypeSpec, angle: number): boolean =>
+      arrayed && hot.copyState !== 'off' ? this._relayArray(hot, angle) : this._commitHot(hot, angle)
     const outcome = this.retype.apply(
-      (hot) => (arrayed ? this._relayArray(hot, theta) : this._commitHot(hot, theta)),
-      (hot) => (arrayed ? this._relayArray(hot, hot.theta) : this._commitHot(hot, hot.theta)),
-      (hot) => ({ ...hot, theta }),
+      (hot) => lay({ ...hot, copyState, linked }, theta),
+      (hot) => {
+        // A refused plain rotation has already dropped the array it replaced.
+        this.arrayLast = arrayLast
+        this.arrayHot = arrayHot
+        // Taken back by a typed 0: there is nothing to lay again.
+        return hot.zeroed === true || lay(hot, hot.theta)
+      },
+      (hot) => ({ ...hot, theta, copyState, linked, zeroed: false }),
     )
     if (outcome === 'stale') {
       // Found too late: the window is over and the text goes back (D41).
       this._noteEnded()
       this._carryIntoEnded(typedText)
-    } else if (outcome === 'failed') this._restampArrayWindow()
+    } else if (outcome === 'failed') {
+      if (this.retype.isOpen) {
+        this.arrayLast = arrayLast
+        this.arrayHot ??= arrayHot
+      }
+      this._restampArrayWindow()
+    }
+  }
+
+  /** A typed 0: take the commit back, copies included, and leave the sources
+   *  as they were. The window stays open on them, holding no history step,
+   *  so a following value lays the commit again. */
+  private _takeBack(spec: RetypeSpec, typedText: string): void {
+    const outcome = this.retype.retract()
+    if (outcome === 'stale') {
+      this._noteEnded()
+      this._carryIntoEnded(typedText)
+    }
+    if (outcome !== 'ok') return
+    const copyState = this.tapped ?? spec.copyState
+    const linked = copyState === spec.copyState ? spec.linked : linkedFor(copyState, getCopiesLinked())
+    this.arrayHot = null
+    this.arrayTyped = ''
+    this.arrayLast = null
+    this.tapped = null
+    if (spec.guide !== null) {
+      this.guides.landed(spec.guide)
+    } else {
+      this.selection = spec.nodes
+      this.carriedGuides = spec.guides
+      // A full refresh: the copies' meshes have to go.
+      this.onArrayCommit(spec.nodes, spec.guides)
+      this._landedOnAcquired()
+    }
+    this._noteLanded()
+    this.retype.armHeld({ ...spec, copyState, linked, zeroed: true })
   }
 
   /** The window just ended: a hot array becomes the array window's ended
@@ -1616,11 +1750,15 @@ export class RotateTool implements Tool {
     if (this.stage.kind !== 'idle') this.cancel()
   }
 
+  /** Whether what the live gesture works on has changed since it began. */
+  private _targetsMoved: () => boolean = () => false
+
+  /** End a gesture whose targets have gone, or moved under it. */
   private _dropGestureWithoutTargets(): void {
     if (this.stage.kind === 'idle') return
     const { nodes, guide, guides } = this.stage
     const held = guide === null ? guides : [...guides, guide]
-    if (gestureTargetsGone(this.wasmScene, nodes, held, this._activeInstance)) this.cancel()
+    if (gestureTargetsGone(this.wasmScene, nodes, held, this._activeInstance) || this._targetsMoved()) this.cancel()
   }
 
   /** The document changed: a window another write made stale ends now, with
@@ -1650,7 +1788,11 @@ export class RotateTool implements Tool {
   /** Key-time staleness (D37 a): a value half typed in the open window moves
    *  into the ended buffer, so the keys already typed are not lost. */
   private _checkRetype(): void {
-    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    if (this.stage.kind !== 'idle') return
+    if (!this.retype.check()) {
+      if (!this.retype.isOpen || !this._selectionMoved()) return
+      this.retype.end()
+    }
     const carried = this.typed
     this.typed = ''
     this.arrayTyped = ''
@@ -1686,9 +1828,10 @@ export class RotateTool implements Tool {
         )))
       }
       const genBefore = this.wasmScene.history_generation()
-      const created = this._layArray(arr, affines, spec.count)
+      const laid = { ...arr, linked: hot.linked, copyState: hot.copyState }
+      const created = this._layArray(laid, affines, spec.count)
       this.arrayHot = {
-        ...arr,
+        ...laid,
         recorded: this.wasmScene.history_generation() !== genBefore,
         theta,
         historyGen: this.wasmScene.history_generation().toString(),
@@ -1820,7 +1963,12 @@ export class RotateTool implements Tool {
   }
 
   private _resolveArrayOwn(): void {
-    const hot = this.arrayHot
+    const current = this.arrayHot
+    // A copy kind tapped since the copy applies to its array too.
+    const kind = this.tapped
+    const hot = current === null || kind === null || kind === 'off'
+      ? current
+      : { ...current, copyState: kind, linked: linkedFor(kind, getCopiesLinked()) }
     const typedText = this.arrayTyped
     const spec = parseArraySpec(this.arrayTyped)
     this.arrayTyped = ''
@@ -1871,7 +2019,7 @@ export class RotateTool implements Tool {
       }
       created = this._layArray(hot, affines, spec.count)
     } catch (err) {
-      this._restoreAfterRefusedArray(hot, genBefore)
+      this._restoreAfterRefusedArray(current ?? hot, genBefore)
       const code = parseKernelErrorCode(err)
       const rawMsg = err instanceof Error ? err.message : String(err)
       this.onToast(kernelErrorMessage(code ?? 'Unknown', rawMsg), code ?? undefined)

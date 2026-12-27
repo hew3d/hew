@@ -8,7 +8,7 @@
 
 import type { Tool } from './types'
 import { SelectTool } from './SelectTool'
-import type { OnSelect } from './SelectTool'
+import type { OnSelect, ResolveClick } from './SelectTool'
 import type { Scene as WasmScene } from '../wasm/loader'
 
 /** Callback invoked when the active tool name changes */
@@ -20,10 +20,13 @@ export class ToolController {
   private _wasmScene: WasmScene
   private _onSelect: OnSelect
 
-  constructor(wasmScene: WasmScene, onSelect: OnSelect) {
+  private _resolveClick?: ResolveClick
+
+  constructor(wasmScene: WasmScene, onSelect: OnSelect, resolveClick?: ResolveClick) {
     this._wasmScene = wasmScene
     this._onSelect = onSelect
-    this._activeTool = new SelectTool(wasmScene, onSelect)
+    this._resolveClick = resolveClick
+    this._activeTool = new SelectTool(wasmScene, onSelect, resolveClick)
   }
 
 
@@ -50,7 +53,7 @@ export class ToolController {
   }
 
   resetToSelect(): void {
-    this.setTool(new SelectTool(this._wasmScene, this._onSelect))
+    this.setTool(new SelectTool(this._wasmScene, this._onSelect, this._resolveClick))
   }
 
   onToolChange(listener: ToolChangeListener): () => void {

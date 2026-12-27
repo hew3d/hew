@@ -155,3 +155,50 @@ export function unionHiddenLeafIds(
     instanceIds: [...new Set(hiddenInstanceIds)],
   }
 }
+
+/** `node` and the groups above it, nearest first. */
+export function nodeAndGroupsAbove(
+  scene: { node_parent(kind: number, id: bigint): bigint | undefined },
+  node: NodeRef,
+): NodeRef[] {
+  const chain: NodeRef[] = [node]
+  if (nodeKindToNumber(node.kind) < 0) return chain
+  // A group met twice is a parent cycle from a malformed file: stop there.
+  const climbed = new Set<bigint>()
+  let parent = scene.node_parent(nodeKindToNumber(node.kind), node.id)
+  while (parent !== undefined && !climbed.has(parent)) {
+    climbed.add(parent)
+    chain.push({ kind: 'group', id: parent })
+    parent = scene.node_parent(1, parent)
+  }
+  return chain
+}
+
+type TagScene = Pick<HiddenScene, 'node_tags'> & Parameters<typeof nodeAndGroupsAbove>[0]
+
+/** The hidden tag that hides `node` (its own, or a group's above it), as its
+ *  path; `null` when no tag does. */
+export function hidingTag(scene: TagScene, node: NodeRef, hiddenTagPaths: ReadonlySet<string>): string[] | null {
+  if (hiddenTagPaths.size === 0 || nodeKindToNumber(node.kind) < 0) return null
+  const anchors = [...hiddenTagPaths].map((key) => JSON.parse(key) as string[])
+  for (const n of nodeAndGroupsAbove(scene, node)) {
+    for (const raw of scene.node_tags(nodeKindToNumber(n.kind), n.id)) {
+      const path = raw.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
+      const anchor = anchors.find((a) => path.length > 0 && isPathUnder(path, a))
+      if (anchor !== undefined) return anchor
+    }
+  }
+  return null
+}
+
+/** Whether `node` is hidden: by its own eye, a group above it, or a tag. */
+export function isNodeHidden(
+  scene: TagScene,
+  node: NodeRef,
+  hiddenKeys: ReadonlySet<string>,
+  hiddenTagPaths: ReadonlySet<string>,
+): boolean {
+  if (nodeKindToNumber(node.kind) < 0) return false
+  if (hiddenKeys.size > 0 && nodeAndGroupsAbove(scene, node).some((n) => hiddenKeys.has(nodeKey(n)))) return true
+  return hidingTag(scene, node, hiddenTagPaths) !== null
+}
