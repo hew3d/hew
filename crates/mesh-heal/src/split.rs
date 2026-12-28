@@ -14,7 +14,10 @@
 //!    direction twice, stops being a connection: faces connect only across
 //!    clean two-use opposite-direction edges. Connected components become
 //!    separate meshes. A cut edge turns into ordinary boundary — the pieces
-//!    are honestly *open* (leaky) shells, never patched shut.
+//!    are honestly *open* (leaky) shells, never patched shut. The exception
+//!    is an edge where solids touch face to face, both faces present: each
+//!    solid's own two faces stay connected across it, so the solids come
+//!    apart whole.
 //! 2. **Pinch fallback (vertex split)** — when both traversals of a
 //!    duplicated directed edge end up in the SAME component (connected
 //!    around a pinch), the later edge-use is detached by re-indexing one
@@ -34,7 +37,7 @@
 
 use std::collections::BTreeMap;
 
-use kernel::Point3;
+use kernel::{Point3, Vec3, trig};
 
 /// One split-off piece: the same parallel arrays `heal_mesh` produces,
 /// re-indexed against its own compacted `positions`.
@@ -109,8 +112,10 @@ pub fn split_non_manifold_mapped(
 
     // ── Union faces across CLEAN edges only ──────────────────────────────
     // Clean = exactly two uses, opposite directions, distinct faces. (Two
-    // uses by the SAME face — a slit — is not a connection anyway.)
+    // uses by the SAME face — a slit — is not a connection anyway.) Where
+    // solids touch, each solid's own faces also connect.
     let mut parent: Vec<usize> = (0..faces.len()).collect();
+    let normals = crate::face_normals(faces, positions);
     fn find(parent: &mut [usize], mut x: usize) -> usize {
         while parent[x] != x {
             parent[x] = parent[parent[x]];
@@ -118,13 +123,18 @@ pub fn split_non_manifold_mapped(
         }
         x
     }
-    for eu in edges.values() {
+    for (&edge, eu) in &edges {
         if let [(f0, d0), (f1, d1)] = eu.uses[..]
             && f0 != f1
             && d0 != d1
         {
             let (r0, r1) = (find(&mut parent, f0), find(&mut parent, f1));
             parent[r0] = r1;
+        } else if eu.uses.len() >= 4 {
+            for (f0, f1) in contact_connections(positions, &normals, edge, &eu.uses) {
+                let (r0, r1) = (find(&mut parent, f0), find(&mut parent, f1));
+                parent[r0] = r1;
+            }
         }
     }
 
@@ -234,6 +244,92 @@ pub fn split_non_manifold_mapped(
     }
 
     Some(pieces)
+}
+
+/// The faces around the undirected edge `(low, high)`, in turn: each group
+/// holds the faces that lie on each other there, those that run the edge
+/// from low to high first. `uses` are the edge's (face, runs low to high)
+/// uses, `normals` every face's. `None` when a direction cannot be told.
+pub(crate) fn faces_around(
+    positions: &[Point3],
+    normals: &[Option<Vec3>],
+    (low, high): (usize, usize),
+    uses: &[(usize, bool)],
+) -> Option<Vec<Vec<(usize, bool)>>> {
+    /// Faces nearer than this around the edge, in radians, lie on each other.
+    const SAME_PLANE: f64 = 1e-3;
+    let along = positions[high] - positions[low];
+    // The way each face lies from the edge, square to it.
+    let away: Vec<Vec3> = uses
+        .iter()
+        .map(|&(f, forward)| {
+            let away = normals[f]?.cross(along).normalized().ok()?;
+            Some(if forward { away } else { away * -1.0 })
+        })
+        .collect::<Option<_>>()?;
+    let side = along.normalized().ok()?.cross(*away.first()?);
+    let mut around: Vec<(f64, (usize, bool))> = uses
+        .iter()
+        .zip(&away)
+        .map(|(&used, d)| {
+            let turn = trig::atan2(d.dot(side), d.dot(away[0]));
+            let turn = if turn < -SAME_PLANE {
+                turn + std::f64::consts::TAU
+            } else {
+                turn
+            };
+            (turn, used)
+        })
+        .collect();
+    around.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.0.cmp(&b.1.0)));
+    let mut groups: Vec<Vec<(usize, bool)>> = around
+        .chunk_by(|a, b| b.0 - a.0 <= SAME_PLANE)
+        .map(|here| here.iter().map(|&(_, used)| used).collect())
+        .collect();
+    for here in &mut groups {
+        here.sort_by_key(|used| !used.1);
+    }
+    Some(groups)
+}
+
+/// Whether a group of [`faces_around`] is where two solids may touch: faces
+/// lying on each other, turned opposite ways.
+pub(crate) fn is_contact(group: &[(usize, bool)]) -> bool {
+    group.iter().any(|used| used.1) && group.iter().any(|used| !used.1)
+}
+
+/// Which faces connect across an undirected edge where solids touch face to
+/// face: `uses` are its (face, runs low vertex to high) uses. Around such an
+/// edge the faces alternate between the two directions, each solid filling
+/// the wedge between one that runs back and the next that runs forward, and
+/// each such two connect. Empty when the edge is not one: no two faces lie on
+/// each other there, or the uses do not alternate.
+pub(crate) fn contact_connections(
+    positions: &[Point3],
+    normals: &[Option<Vec3>],
+    edge: (usize, usize),
+    uses: &[(usize, bool)],
+) -> Vec<(usize, usize)> {
+    let forward = uses.iter().filter(|u| u.1).count();
+    if 2 * forward != uses.len() {
+        return Vec::new();
+    }
+    let Some(groups) = faces_around(positions, normals, edge, uses) else {
+        return Vec::new();
+    };
+    // Of two faces lying on each other, the one that ends a wedge comes
+    // before the one that starts the next.
+    let around = groups.concat();
+    let n = around.len();
+    let next = |i: usize| around[(i + 1) % n];
+    if !groups.iter().any(|g| is_contact(g)) || (0..n).any(|i| around[i].1 == next(i).1) {
+        return Vec::new();
+    }
+    (0..n)
+        .filter(|&i| !around[i].1)
+        .map(|i| (around[i].0, next(i).0))
+        .filter(|(a, b)| a != b)
+        .collect()
 }
 
 /// The pinch fallback of [`split_non_manifold`]: within one component's
@@ -472,45 +568,16 @@ pub fn orient_pieces_outward(pieces: Vec<MeshPiece>) -> Vec<MeshPiece> {
             crate::rings_with_holes(&p.faces, &holes)
         })
         .collect();
-    let shells: Vec<(bool, f64)> = pieces
+    let shells: Vec<_> = pieces
         .iter()
         .zip(&rings)
         .map(|(p, rings)| {
-            let closed = crate::is_closed(rings);
-            let volume6 = if closed {
-                crate::signed_volume6(rings, &p.positions)
-            } else {
-                0.0
-            };
-            (closed, volume6)
+            let volume6 =
+                crate::is_closed(rings).then(|| crate::signed_volume6(rings, &p.positions));
+            (p.positions.as_slice(), rings.as_slice(), volume6)
         })
         .collect();
-    let flip: Vec<bool> = pieces
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let (closed, volume6) = shells[i];
-            if !closed || volume6 >= 0.0 {
-                return false;
-            }
-            let Some(probe) = p
-                .faces
-                .iter()
-                .find(|f| !f.is_empty())
-                .map(|f| p.positions[f[0]])
-            else {
-                return false;
-            };
-            let enclosed = pieces.iter().enumerate().any(|(j, other)| {
-                j != i
-                    && shells[j].0
-                    && shells[j].1 > 0.0
-                    && crate::winding_number(probe, &rings[j], &other.positions).abs()
-                        > crate::WINDING_ENCLOSED
-            });
-            !enclosed
-        })
-        .collect();
+    let flip = crate::free_standing_inside_out(&shells);
     pieces
         .into_iter()
         .zip(flip)

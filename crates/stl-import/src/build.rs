@@ -91,12 +91,12 @@
 
 use std::cell::OnceCell;
 
-use kernel::trig;
 use kernel::{ImportNode, ImportScene, MeshRecipe, NO_MATERIAL, Point3};
-use mesh_heal::nesting::ShellSurface;
+use mesh_heal::nesting::{Aabb, BoxTree, ClosedShell, ShellSurface};
 use mesh_heal::split::{MeshPiece, orient_pieces_outward, split_non_manifold};
+use mesh_heal::{HealNotes, HealOptions};
 
-use crate::parse::RawTriangles;
+use crate::parse::{RawTriangles, Soup};
 
 /// Fallback base name when the caller passes no usable `name_hint` (STL has no
 /// internal name of its own) — DESIGN §3's documented "no filename" case.
@@ -125,12 +125,6 @@ const STL_WELD_TOL_FLOOR: f64 = 1e-7;
 /// rounded up. The weld tolerance never goes below this.
 const STL_FLOAT_STEP_FACTOR: f64 = 2.4e-7;
 
-/// Generalized-winding-number magnitude above which a probe point counts as
-/// enclosed by a closed shell: ±1 strictly inside, 0 strictly outside, so the
-/// half-integer midpoint discriminates robustly (a topological threshold, not
-/// a length tolerance). Mirrors `mesh_heal`'s own private `WINDING_ENCLOSED`.
-const WINDING_ENCLOSED: f64 = 0.5;
-
 /// Upper bound on how many of a candidate cavity's vertices the containment
 /// test samples against its host (evenly strided across the vertex array).
 /// The full O(vertices × host-faces) winding sum would stall a dense scanned
@@ -156,14 +150,23 @@ pub fn build_scene(
     unit_scale: f64,
     name_hint: Option<&str>,
 ) -> (ImportScene, Vec<String>) {
+    build_soup(raw.into(), unit_scale, name_hint)
+}
+
+/// [`build_scene`] for the triangles as the parser gives them.
+pub(crate) fn build_soup(
+    raw: Soup,
+    unit_scale: f64,
+    name_hint: Option<&str>,
+) -> (ImportScene, Vec<String>) {
     let mut warnings = Vec::new();
 
     // 1. Scale to meters. STL carries no units; the caller (UI) decided.
-    let scaled: Vec<Point3> = raw
-        .positions
-        .iter()
-        .map(|p| Point3::new(p.x * unit_scale, p.y * unit_scale, p.z * unit_scale))
-        .collect();
+    let precision = raw.precision;
+    let mut scaled = raw.positions;
+    for p in &mut scaled {
+        *p = Point3::new(p.x * unit_scale, p.y * unit_scale, p.z * unit_scale);
+    }
 
     // 2. Coarse weld at the f32 tolerance + remap faces. This collapses STL's
     // massive vertex duplication into a shared set and is what discovers
@@ -172,7 +175,7 @@ pub fn build_scene(
     // runs only per already-separated shell in step 4 (see module docs).
     // A triangle with a coordinate that is not a finite number has no shape;
     // it is left out here, counted, and has no say in the tolerance.
-    let (scaled, raw_faces, unusable) = drop_non_finite_faces(scaled, raw.faces);
+    let unusable = drop_non_finite_triangles(&mut scaled);
     if unusable > 0 {
         warnings.push(format!(
             "{unusable} triangle{} had a coordinate that is not a number and {} left out, so a part may have gaps",
@@ -181,19 +184,25 @@ pub fn build_scene(
         ));
     }
     let weld_tol = stl_weld_tol(&scaled);
-    let n = raw_faces.len();
-    let no_mats = vec![NO_MATERIAL; n];
-    let no_uvs: Vec<Vec<[f64; 2]>> = vec![Vec::new(); n];
-    let no_holes: Vec<Vec<Vec<usize>>> = vec![Vec::new(); n];
     let (welded, old_to_new) = mesh_heal::weld_with_tol(&scaled, weld_tol);
-    let (faces, face_materials, face_uvs, face_holes) =
-        mesh_heal::remap_faces(&raw_faces, &no_mats, &no_uvs, &no_holes, &old_to_new);
-    // Collapsing a face thinner than the modeling tolerance is ordinary
-    // cleanup; losing one with real size is reported.
-    let welded_away = raw_faces
+    // Triangles welding collapsed are left out. For one thinner than the
+    // modeling tolerance that is ordinary cleanup; losing one with real size
+    // is reported.
+    let mut faces: Vec<Vec<usize>> = Vec::with_capacity(old_to_new.len() / 3);
+    let mut welded_away = 0usize;
+    for (corners, ids) in scaled
+        .as_chunks::<3>()
+        .0
         .iter()
-        .filter(|f| is_collapsed(f, &old_to_new) && height(f, &scaled) > kernel::tol::MAKING)
-        .count();
+        .zip(old_to_new.as_chunks::<3>().0)
+    {
+        if ids[0] != ids[1] && ids[1] != ids[2] && ids[2] != ids[0] {
+            faces.push(ids.to_vec());
+        } else if height(corners) > kernel::tol::MAKING {
+            welded_away += 1;
+        }
+    }
+    drop((scaled, old_to_new));
     if welded_away > 0 {
         warnings.push(format!(
             "{welded_away} small face{} closed up when nearby points were joined and {} left out",
@@ -207,7 +216,7 @@ pub fn build_scene(
 
     // 3. Split into geometrically-disjoint shells (see module docs for why
     // this is not `split_non_manifold`).
-    let shells = split_into_shells(&welded, &faces, &face_materials, &face_uvs, &face_holes);
+    let shells = split_into_shells(welded, faces);
 
     // 4. Heal each shell (dedup, T-junction stitch, orient outward,
     // coplanar-merge). Heal runs BEFORE the non-manifold split so the split's
@@ -219,11 +228,13 @@ pub fn build_scene(
     // empty shells are filtered out, so a shell made entirely of such slivers
     // still reports its drops instead of vanishing without a trace.
     let mut degenerate_dropped_total = 0usize;
+    let mut not_joined_total = 0usize;
     let healed: Vec<Shell> = shells
         .into_iter()
-        .map(heal_shell)
-        .map(|(shell, dropped)| {
-            degenerate_dropped_total += dropped;
+        .map(|(positions, faces)| {
+            let (shell, notes) = heal_shell(positions, faces, precision);
+            degenerate_dropped_total += notes.dropped_degenerate;
+            not_joined_total += notes.faces_not_joined;
             shell
         })
         .filter(|shell| !shell.faces.is_empty())
@@ -283,7 +294,7 @@ pub fn build_scene(
     // 6. Reconstruct hollows: group each solid with the cavities nested
     // directly inside it (flipped inward) into ONE recipe (see module docs).
     clean_shells.append(&mut closed_pieces);
-    let assemblies = reconstruct_solids(&clean_shells);
+    let assemblies = reconstruct_solids(clean_shells);
 
     let mut recipes: Vec<MeshRecipe> = Vec::with_capacity(assemblies.len() + open_pieces.len());
     for a in assemblies {
@@ -309,6 +320,13 @@ pub fn build_scene(
             "{degenerate_dropped_total} face{} too thin to build {} left out, so a part may have small gaps",
             if degenerate_dropped_total == 1 { "" } else { "s" },
             if degenerate_dropped_total == 1 { "was" } else { "were" },
+        ));
+    }
+    if not_joined_total > 0 {
+        warnings.push(format!(
+            "{not_joined_total} face{} not joined to every point along {} edges because the file has too many of them, so a part may have gaps",
+            if not_joined_total == 1 { " was" } else { "s were" },
+            if not_joined_total == 1 { "its" } else { "their" },
         ));
     }
     cap_warnings(&mut warnings);
@@ -380,6 +398,15 @@ fn cap_warnings(warnings: &mut Vec<String>) {
 /// below what float rounding alone moves a corner ([`STL_FLOAT_STEP_FACTOR`])
 /// or [`STL_WELD_TOL_FLOOR`].
 fn stl_weld_tol(positions: &[Point3]) -> f64 {
+    let (magnitude, span) = magnitude_and_span(positions);
+    (magnitude * STL_WELD_TOL_FACTOR)
+        .min(span * 1e-3)
+        .max(magnitude * STL_FLOAT_STEP_FACTOR)
+        .max(STL_WELD_TOL_FLOOR)
+}
+
+/// The largest coordinate magnitude, and the largest extent along an axis.
+fn magnitude_and_span(positions: &[Point3]) -> (f64, f64) {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for p in positions {
@@ -389,45 +416,34 @@ fn stl_weld_tol(positions: &[Point3]) -> f64 {
         }
     }
     let largest = |v: [f64; 3]| v.into_iter().fold(0.0_f64, f64::max);
-    let magnitude = largest([0, 1, 2].map(|i| lo[i].abs().max(hi[i].abs())));
-    let span = largest([0, 1, 2].map(|i| hi[i] - lo[i]));
-    (magnitude * STL_WELD_TOL_FACTOR)
-        .min(span * 1e-3)
-        .max(magnitude * STL_FLOAT_STEP_FACTOR)
-        .max(STL_WELD_TOL_FLOOR)
+    (
+        largest([0, 1, 2].map(|i| lo[i].abs().max(hi[i].abs()))),
+        largest([0, 1, 2].map(|i| hi[i] - lo[i])),
+    )
 }
 
-/// Leave out every face with a non-finite coordinate, returning the rest with
-/// their positions and how many were left out.
-fn drop_non_finite_faces(
-    positions: Vec<Point3>,
-    faces: Vec<Vec<usize>>,
-) -> (Vec<Point3>, Vec<Vec<usize>>, usize) {
+/// Leave out every triangle with a non-finite coordinate, returning how many
+/// there were.
+fn drop_non_finite_triangles(positions: &mut Vec<Point3>) -> usize {
     let finite = |p: &Point3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
     if positions.iter().all(finite) {
-        return (positions, faces, 0);
+        return 0;
     }
-    let mut kept_positions = Vec::with_capacity(positions.len());
-    let mut kept_faces = Vec::with_capacity(faces.len());
-    for face in &faces {
-        if face.iter().all(|&i| finite(&positions[i])) {
-            let start = kept_positions.len();
-            kept_positions.extend(face.iter().map(|&i| positions[i]));
-            kept_faces.push((start..kept_positions.len()).collect());
-        }
-    }
-    let left_out = faces.len() - kept_faces.len();
-    (kept_positions, kept_faces, left_out)
-}
-
-/// True when welding made two corners of `face` one.
-fn is_collapsed(face: &[usize], old_to_new: &[usize]) -> bool {
-    (0..face.len()).any(|i| (0..i).any(|j| old_to_new[face[i]] == old_to_new[face[j]]))
+    let before = positions.len();
+    *positions = positions
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|corners| corners.iter().all(finite))
+        .flatten()
+        .copied()
+        .collect();
+    (before - positions.len()) / 3
 }
 
 /// A triangle's height over its longest edge; zero when it has no edge.
-fn height(face: &[usize], positions: &[Point3]) -> f64 {
-    let [a, b, c] = [0, 1, 2].map(|k| positions[face[k]]);
+fn height(corners: &[Point3]) -> f64 {
+    let (a, b, c) = (corners[0], corners[1], corners[2]);
     let longest = (b - a).length().max((c - b).length()).max((a - c).length());
     if longest > 0.0 {
         (b - a).cross(c - a).length() / longest
@@ -438,9 +454,8 @@ fn height(face: &[usize], positions: &[Point3]) -> f64 {
 
 /// Run the full heal pass on one already-separated shell (dedup two-sided,
 /// T-junction stitch, orient outward, coplanar-merge into editable n-gons),
-/// returning the healed shell plus the number of kernel-degenerate sliver
-/// faces heal removed (surfaced in the import warnings — a geometry-altering
-/// drop is never silent). The shell is returned EVEN when nothing survived
+/// returning the healed shell plus what the heal did (surfaced in the import
+/// warnings — a geometry-altering drop is never silent). The shell is returned EVEN when nothing survived
 /// heal (empty faces): the caller filters empty shells but must still see the
 /// count, or a shell made entirely of degenerate slivers would vanish with no
 /// warning at all. The weld tolerance is recomputed from the shell's own
@@ -448,19 +463,32 @@ fn height(face: &[usize], positions: &[Point3]) -> f64 {
 /// already welded, so this weld is idempotent and only the subsequent
 /// (post-heal) non-manifold split may introduce coincident duplicates, which
 /// are then never re-welded.
-fn heal_shell(shell: Shell) -> (Shell, usize) {
-    let weld_tol = stl_weld_tol(&shell.positions);
-    let (positions, faces, face_materials, face_corner_uvs, face_holes, dropped_degenerate) =
-        mesh_heal::heal_mesh_with_tol(
-            &shell.positions,
-            &shell.faces,
-            &shell.face_materials,
-            &shell.face_corner_uvs,
-            &shell.face_holes,
-            &kernel::Transform::IDENTITY,
+///
+/// Triangles merge into one face only where they are flat to the file's own
+/// `precision` ([`mesh_heal::flatness_tol`]), so a finely cut shallow curve
+/// keeps its shape.
+fn heal_shell(
+    positions: Vec<Point3>,
+    faces: Vec<Vec<usize>>,
+    precision: f64,
+) -> (Shell, HealNotes) {
+    let weld_tol = stl_weld_tol(&positions);
+    let (magnitude, _) = magnitude_and_span(&positions);
+    let n = faces.len();
+    let healed = mesh_heal::heal_mesh_noted(
+        &positions,
+        &faces,
+        &vec![NO_MATERIAL; n],
+        &vec![Vec::new(); n],
+        &vec![Vec::new(); n],
+        &kernel::Transform::IDENTITY,
+        &HealOptions {
             weld_tol,
-            kernel::tol::IMPORT_PLANE_DIST,
-        );
+            merge_plane_tol: Some(mesh_heal::flatness_tol(magnitude, precision).max(weld_tol)),
+            ..Default::default()
+        },
+    );
+    let (positions, faces, face_materials, face_corner_uvs, face_holes) = healed.mesh;
     (
         Shell {
             positions,
@@ -469,7 +497,7 @@ fn heal_shell(shell: Shell) -> (Shell, usize) {
             face_corner_uvs,
             face_holes,
         },
-        dropped_degenerate,
+        healed.notes,
     )
 }
 
@@ -484,8 +512,8 @@ struct Assembly {
 }
 
 /// True only when `inner` is UNAMBIGUOUSLY inside the closed shell `outer`:
-/// every sampled vertex of `inner` tests strictly inside `outer` (generalized
-/// winding magnitude > [`WINDING_ENCLOSED`]). A shell that straddles `outer`'s
+/// every sampled vertex of `inner` tests strictly inside `outer`
+/// ([`ClosedShell::encloses`]). A shell that straddles `outer`'s
 /// boundary — some vertices in, some out, i.e. the two meshes intersect — is
 /// rejected (the honest, conservative result: do NOT flip-and-merge two
 /// intersecting shells into a nonsense self-intersecting "watertight" solid).
@@ -493,26 +521,16 @@ struct Assembly {
 /// dense hollow does not stall; a straddling shell still fails because a large
 /// fraction of its vertices fall outside. A shell can also leave a concave
 /// `outer` between its vertices (a bar whose ends sit in the two prongs of a
-/// U), so the caller asks [`ShellSurface::crosses`] as well. The caller has
-/// already verified `outer` is closed (winding is only meaningful there).
-fn shell_strictly_inside(inner: &Shell, outer: &Shell) -> bool {
+/// U), so the caller asks [`ShellSurface::crosses`] as well.
+fn shell_strictly_inside(inner: &Shell, outer: &ClosedShell) -> bool {
     let n = inner.positions.len();
-    if n == 0 {
-        return false;
-    }
     let stride = n.div_ceil(CONTAINMENT_PROBE_CAP).max(1);
-    let mut probed = 0usize;
-    let mut vi = 0usize;
-    while vi < n {
-        let w = winding_number(inner.positions[vi], &outer.faces, &outer.positions).abs();
-        if w <= WINDING_ENCLOSED {
-            // A vertex not strictly inside `outer` → outside or straddling.
-            return false;
-        }
-        probed += 1;
-        vi += stride;
-    }
-    probed > 0
+    n > 0
+        && inner
+            .positions
+            .iter()
+            .step_by(stride)
+            .all(|&p| outer.encloses(p))
 }
 
 /// Classify the clean (already non-manifold-split) shells by containment
@@ -532,12 +550,17 @@ fn shell_strictly_inside(inner: &Shell, outer: &Shell) -> bool {
 /// intersect) into a nonsense self-intersecting "watertight" mesh — and the two
 /// surfaces do not cross ([`ShellSurface::crosses`]). Ambiguous
 /// (partly-in, partly-out) or open shells are left as their own standalone
-/// Objects — the conservative, honest result. A cheap per-axis bounding-box
-/// pre-filter gates the winding work so disjoint parts never pay for it, and a
-/// shell's parent is the SMALLEST-volume such container (its immediate host).
-fn reconstruct_solids(shells: &[Shell]) -> Vec<Assembly> {
+/// Objects — the conservative, honest result. Only shells whose bounding boxes
+/// hold this one's are asked, found through a [`BoxTree`], so disjoint parts
+/// never pay for it, and a shell's parent is the SMALLEST-volume such
+/// container (its immediate host).
+fn reconstruct_solids(shells: Vec<Shell>) -> Vec<Assembly> {
     let closed: Vec<bool> = shells.iter().map(|s| is_closed_shell(&s.faces)).collect();
-    let bboxes: Vec<(Point3, Point3)> = shells.iter().map(shell_bbox).collect();
+    let bboxes: Vec<Aabb> = shells
+        .iter()
+        .map(|s| Aabb::around(s.positions.iter().copied()))
+        .collect();
+    let by_place = BoxTree::new(bboxes.iter().copied());
     // |6× signed volume| — the tiebreak that picks the SMALLEST containing
     // shell (the immediate parent) among all that contain a given shell.
     let abs_vol6: Vec<f64> = shells
@@ -559,6 +582,14 @@ fn reconstruct_solids(shells: &[Shell]) -> Vec<Assembly> {
         })
     };
 
+    let interiors: Vec<OnceCell<ClosedShell>> = shells.iter().map(|_| OnceCell::new()).collect();
+    let interior = |i: usize| {
+        interiors[i].get_or_init(|| {
+            let s = &shells[i];
+            ClosedShell::new(&s.positions, s.faces.iter().map(Vec::as_slice))
+        })
+    };
+
     // parent[i] = the smallest closed shell strictly containing shell i, else None.
     let parent: Vec<Option<usize>> = (0..shells.len())
         .map(|i| {
@@ -569,17 +600,15 @@ fn reconstruct_solids(shells: &[Shell]) -> Vec<Assembly> {
             if !closed[i] {
                 return None;
             }
-            (0..shells.len())
-                .filter(|&j| {
-                    j != i
-                        && closed[j]
-                        && bbox_contains(bboxes[j], bboxes[i])
-                        && shell_strictly_inside(&shells[i], &shells[j])
-                        && !surface(i).crosses(surface(j))
-                })
-                .min_by(|&a, &b| abs_vol6[a].total_cmp(&abs_vol6[b]))
+            let mut around = by_place.containing(&bboxes[i]);
+            around.retain(|&j| j != i && closed[j]);
+            around.sort_by(|&a, &b| abs_vol6[a].total_cmp(&abs_vol6[b]));
+            around.into_iter().find(|&j| {
+                shell_strictly_inside(&shells[i], interior(j)) && !surface(i).crosses(surface(j))
+            })
         })
         .collect();
+    drop((surfaces, interiors));
 
     // depth[i] = ancestor count in the nesting forest. Even = solid/island,
     // odd = cavity. The forest is acyclic (a strict container is strictly
@@ -600,37 +629,39 @@ fn reconstruct_solids(shells: &[Shell]) -> Vec<Assembly> {
         .collect();
 
     // Pass 1: each even-depth shell roots an assembly with its outward faces.
-    let mut asm_of_shell: Vec<Option<usize>> = vec![None; shells.len()];
+    let count = shells.len();
+    let mut asm_of_shell: Vec<Option<usize>> = vec![None; count];
     let mut assemblies: Vec<Assembly> = Vec::new();
-    for i in 0..shells.len() {
+    let mut cavities: Vec<(usize, Shell)> = Vec::new();
+    for (i, shell) in shells.into_iter().enumerate() {
         if depth[i].is_multiple_of(2) {
             asm_of_shell[i] = Some(assemblies.len());
-            assemblies.push(assembly_from_shell(&shells[i]));
+            assemblies.push(assembly_from_shell(shell));
+        } else {
+            cavities.push((i, shell));
         }
     }
     // Pass 2: each odd-depth (cavity) shell is flipped inward and merged into
     // its containing solid's assembly (its parent is even-depth, so already
     // rooted an assembly in pass 1).
-    for i in 0..shells.len() {
-        if !depth[i].is_multiple_of(2) {
-            match parent[i].and_then(|p| asm_of_shell[p]) {
-                Some(ai) => merge_cavity_into(&mut assemblies[ai], &shells[i]),
-                // Unreachable (an odd-depth shell always has an even-depth
-                // parent), but never drop geometry (rule 4): emit it as its
-                // own solid instead.
-                None => assemblies.push(assembly_from_shell(&shells[i])),
-            }
+    for (i, shell) in cavities {
+        match parent[i].and_then(|p| asm_of_shell[p]) {
+            Some(ai) => merge_cavity_into(&mut assemblies[ai], &shell),
+            // Unreachable (an odd-depth shell always has an even-depth
+            // parent), but never drop geometry (rule 4): emit it as its
+            // own solid instead.
+            None => assemblies.push(assembly_from_shell(shell)),
         }
     }
     assemblies
 }
 
 /// A solid shell's outward faces as a fresh [`Assembly`] root.
-fn assembly_from_shell(shell: &Shell) -> Assembly {
+fn assembly_from_shell(shell: Shell) -> Assembly {
     Assembly {
-        positions: shell.positions.clone(),
-        faces: shell.faces.clone(),
-        face_holes: shell.face_holes.clone(),
+        positions: shell.positions,
+        faces: shell.faces,
+        face_holes: shell.face_holes,
     }
 }
 
@@ -702,53 +733,6 @@ fn recipe_from_arrays(
     }
 }
 
-/// World-space axis-aligned bounding box of a shell's vertices.
-fn shell_bbox(shell: &Shell) -> (Point3, Point3) {
-    let mut min = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
-    let mut max = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for p in &shell.positions {
-        min = Point3::new(min.x.min(p.x), min.y.min(p.y), min.z.min(p.z));
-        max = Point3::new(max.x.max(p.x), max.y.max(p.y), max.z.max(p.z));
-    }
-    (min, max)
-}
-
-/// True if `outer` contains `inner` on every axis (inclusive).
-fn bbox_contains(outer: (Point3, Point3), inner: (Point3, Point3)) -> bool {
-    let (omin, omax) = outer;
-    let (imin, imax) = inner;
-    omin.x <= imin.x
-        && omin.y <= imin.y
-        && omin.z <= imin.z
-        && imax.x <= omax.x
-        && imax.y <= omax.y
-        && imax.z <= omax.z
-}
-
-/// Generalized winding number of point `p` with respect to an oriented face
-/// set (Van Oosterom–Strackee solid angles / 4π): ±1 strictly inside a closed
-/// shell, 0 strictly outside, with no epsilon tie-breaking on rays through
-/// edges/vertices. Same formula `mesh_heal::winding_number` uses (private
-/// there). `faces` index into `positions`.
-fn winding_number(p: Point3, faces: &[Vec<usize>], positions: &[Point3]) -> f64 {
-    let mut total = 0.0_f64;
-    for face in faces {
-        if face.len() < 3 {
-            continue;
-        }
-        let a = positions[face[0]] - p;
-        for i in 1..face.len() - 1 {
-            let b = positions[face[i]] - p;
-            let c = positions[face[i + 1]] - p;
-            let (la, lb, lc) = (a.length(), b.length(), c.length());
-            let det = a.dot(b.cross(c));
-            let denom = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
-            total += 2.0 * trig::atan2(det, denom);
-        }
-    }
-    total / (4.0 * std::f64::consts::PI)
-}
-
 /// True if every directed edge of `faces` has its reverse present too — the
 /// same "fully paired half-edges" test `kernel::topo::Object::watertight`
 /// applies. Used by [`reconstruct_solids`] to gate cavity classification on
@@ -778,21 +762,18 @@ struct Shell {
 }
 
 /// Partition welded faces into connected components by shared vertex id
-/// (union-find), returning one compacted [`Shell`] per component in
+/// (union-find), returning each component's compacted positions and faces in
 /// first-face order (deterministic). Two faces are in the same shell iff
 /// there is a chain of faces between them each sharing at least one welded
 /// vertex with the next — i.e. genuine geometric touching, not merely
 /// "close" — which is exactly what turns a downloaded multi-part plate into
 /// one Object per part.
 fn split_into_shells(
-    positions: &[Point3],
-    faces: &[Vec<usize>],
-    face_materials: &[u32],
-    face_corner_uvs: &[Vec<[f64; 2]>],
-    face_holes: &[Vec<Vec<usize>>],
-) -> Vec<Shell> {
+    positions: Vec<Point3>,
+    mut faces: Vec<Vec<usize>>,
+) -> Vec<(Vec<Point3>, Vec<Vec<usize>>)> {
     let mut uf = UnionFind::new(positions.len());
-    for face in faces {
+    for face in &faces {
         if let [first, rest @ ..] = face.as_slice() {
             for &v in rest {
                 uf.union(*first, v);
@@ -819,23 +800,27 @@ fn split_into_shells(
     comp_face_ids
         .into_iter()
         .map(|face_ids| {
-            let sub_faces: Vec<Vec<usize>> = face_ids.iter().map(|&fi| faces[fi].clone()).collect();
-            let sub_holes: Vec<Vec<Vec<usize>>> =
-                face_ids.iter().map(|&fi| face_holes[fi].clone()).collect();
-            let (local_positions, local_faces, local_holes) =
-                compact_shell(positions, &sub_faces, &sub_holes, &mut local_id);
-            let sub_materials: Vec<u32> = face_ids.iter().map(|&fi| face_materials[fi]).collect();
-            let sub_uvs: Vec<Vec<[f64; 2]>> = face_ids
-                .iter()
-                .map(|&fi| face_corner_uvs[fi].clone())
+            let mut kept = Vec::new();
+            let mut used = Vec::new();
+            let own_faces: Vec<Vec<usize>> = face_ids
+                .into_iter()
+                .map(|f| {
+                    let mut face = std::mem::take(&mut faces[f]);
+                    for v in &mut face {
+                        if local_id[*v] == usize::MAX {
+                            local_id[*v] = kept.len();
+                            kept.push(positions[*v]);
+                            used.push(*v);
+                        }
+                        *v = local_id[*v];
+                    }
+                    face
+                })
                 .collect();
-            Shell {
-                positions: local_positions,
-                faces: local_faces,
-                face_materials: sub_materials,
-                face_corner_uvs: sub_uvs,
-                face_holes: local_holes,
+            for v in used {
+                local_id[v] = usize::MAX;
             }
+            (kept, own_faces)
         })
         .collect()
 }
@@ -881,41 +866,6 @@ impl UnionFind {
     }
 }
 
-/// [`mesh_heal::compact_unused`] for one shell, with `local_id` (all
-/// `usize::MAX` on entry and again on return) as its vertex map.
-#[allow(clippy::type_complexity)]
-fn compact_shell(
-    positions: &[Point3],
-    faces: &[Vec<usize>],
-    face_holes: &[Vec<Vec<usize>>],
-    local_id: &mut [usize],
-) -> (Vec<Point3>, Vec<Vec<usize>>, Vec<Vec<Vec<usize>>>) {
-    let mut kept = Vec::new();
-    let mut used = Vec::new();
-    let mut localize = |ring: &[usize]| -> Vec<usize> {
-        ring.iter()
-            .map(|&v| {
-                if local_id[v] == usize::MAX {
-                    local_id[v] = kept.len();
-                    kept.push(positions[v]);
-                    used.push(v);
-                }
-                local_id[v]
-            })
-            .collect()
-    };
-    let mut out_faces = Vec::with_capacity(faces.len());
-    let mut out_holes = Vec::with_capacity(faces.len());
-    for (face, holes) in faces.iter().zip(face_holes) {
-        out_faces.push(localize(face));
-        out_holes.push(holes.iter().map(|h| localize(h)).collect());
-    }
-    for v in used {
-        local_id[v] = usize::MAX;
-    }
-    (kept, out_faces, out_holes)
-}
-
 #[cfg(test)]
 mod specs {
     use super::*;
@@ -929,12 +879,9 @@ mod specs {
     fn touching_triangles_are_one_shell() {
         let positions = vec![p(0., 0., 0.), p(1., 0., 0.), p(1., 1., 0.), p(0., 1., 0.)];
         let faces = vec![vec![0, 1, 2], vec![0, 2, 3]];
-        let mats = vec![NO_MATERIAL; 2];
-        let uvs: Vec<Vec<[f64; 2]>> = vec![Vec::new(); 2];
-        let holes: Vec<Vec<Vec<usize>>> = vec![Vec::new(); 2];
-        let shells = split_into_shells(&positions, &faces, &mats, &uvs, &holes);
+        let shells = split_into_shells(positions, faces);
         assert_eq!(shells.len(), 1);
-        assert_eq!(shells[0].faces.len(), 2);
+        assert_eq!(shells[0].1.len(), 2);
     }
 
     /// Two triangles with no shared vertex are two separate shells.
@@ -949,14 +896,11 @@ mod specs {
             p(10., 11., 10.),
         ];
         let faces = vec![vec![0, 1, 2], vec![3, 4, 5]];
-        let mats = vec![NO_MATERIAL; 2];
-        let uvs: Vec<Vec<[f64; 2]>> = vec![Vec::new(); 2];
-        let holes: Vec<Vec<Vec<usize>>> = vec![Vec::new(); 2];
-        let shells = split_into_shells(&positions, &faces, &mats, &uvs, &holes);
+        let shells = split_into_shells(positions, faces);
         assert_eq!(shells.len(), 2);
-        for shell in &shells {
-            assert_eq!(shell.faces.len(), 1);
-            assert_eq!(shell.positions.len(), 3);
+        for (positions, faces) in &shells {
+            assert_eq!(faces.len(), 1);
+            assert_eq!(positions.len(), 3);
         }
     }
 

@@ -23,6 +23,7 @@
 //! | model, definition | `imported_sketches` | `[index, …]` into the list's `sketch_planes`: the sketches still imported (a foreign file's drawing the user had not drawn in) |
 //! | model, definition | `shared_sketch_tags` | `[[index, [tag path, …]], …]`, index into the list's `sketch_planes`: the tags of a tagged sketch none of whose edges is its own (every edge shared with another sketch, so no layer is its alone). Written only for such a sketch. A reader takes it only for such a sketch in a list Hew built, and ignores an entry that is malformed, out of range, or names a tag the file does not declare |
 //! | model | `fov_across` | true: a camera that holds an aspect ratio stores its angle across the frame, as SketchUp does (a file an earlier Hew wrote stored the vertical angle there, without this key) |
+//! | model | `placed_flags` | true: every texture side Hew placed is flagged as positioned, which SketchUp needs to obey its placement. An earlier Hew left the flags clear and wrote no such key: a save over its file sets them on the faces it built |
 //! | placement | `kind` | `"object"` or `"group"` |
 //! | placement | `unnamed` | true: the node had no name (the definition's is SketchUp's own) |
 //! | placement | `tags` | `[[segment, …], …]` when the node had more than one tag |
@@ -30,6 +31,8 @@
 //! | face | `surface` | `[axis point xyz, axis xyz, radius]`, meters: the face is a facet of that cylinder |
 //! | edge | `sketch` | index into the list's `sketch_planes`: the sketch the edge was drawn in (written when the list holds more than one sketch) |
 //! | edge | `sketches` | `[index, …]` into the list's `sketch_planes`: every sketch that owns the edge, the first being `sketch` (written only for an edge two or more sketches share; a reader gives the edge to each owner it names that is in range, and falls back to `sketch` when none is) |
+//! | definition | `drawing` | the lines drawn on the solid the definition's faces are, one entry per sketch: `[[origin xyz, normal xyz], [tag path, …], imported, [curve, …], [filled ring, …]]`. A curve is `[]`, or `["circle" or "polygon", center xyz, radius]`; a ring is its corners' coordinates in a row (its face is not written: it would lie on the solid's own) |
+//! | edge | `drawing` | `[sketch, curve, …]`, pairs of indexes into the definition's `drawing` and that sketch's curves (-1: a plain line): the edge is a segment of them. Also on an edge of the solid a drawn line runs along. A reader gives the lines to the solid; an edge that has left its sketch's plane, or a record that does not hold up, is a line of the group |
 //! | text, dimension, radius dimension | `annotation` | the Hew annotation it was written from ([`encode_annotation`]) |
 //! | model | `annotations` | Hew annotations with no SketchUp form here (a radius dimension with no circle of its own in the file) |
 //! | curve | `polygon` | `[center xyz, circumradius]`: the welded curve is a regular polygon's sides |

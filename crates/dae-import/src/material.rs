@@ -8,10 +8,10 @@
 //! when there is no diffuse. Unresolved texture URIs fall back to a neutral
 //! color and append the URI to `textures_missing`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use dae_parser::{Document as DaeDocument, Image, ParseLibrary};
-use kernel::{Material, Rgba8, Texture};
+use kernel::{ImageFormat, Material, Rgba8, Texture};
 
 use crate::ImageMap;
 use crate::meta::decode_meta;
@@ -72,6 +72,34 @@ fn uri_basename(s: &str) -> &str {
     s.rsplit('/').next().unwrap_or(s)
 }
 
+/// The pictures not found, each once, in the order first asked for.
+#[derive(Default)]
+struct MissingTextures {
+    list: Vec<String>,
+    seen: HashSet<String>,
+}
+
+impl MissingTextures {
+    fn add(&mut self, uri: &str) {
+        if !self.seen.contains(uri) {
+            self.seen.insert(uri.to_string());
+            self.list.push(uri.to_string());
+        }
+    }
+}
+
+/// The codec the bytes are in, whatever the file's name says; `labeled` for
+/// bytes that open like neither.
+fn picture_format(bytes: &[u8], labeled: ImageFormat) -> ImageFormat {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        ImageFormat::Png
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
+        ImageFormat::Jpeg
+    } else {
+        labeled
+    }
+}
+
 // ── Public result type ────────────────────────────────────────────────────────
 
 /// Result of resolving all materials in a COLLADA document.
@@ -80,8 +108,15 @@ pub struct MaterialTable {
     pub materials: Vec<Material>,
     /// Map from COLLADA material id (string) → dense index into `materials`.
     pub id_to_dense: HashMap<String, u32>,
+    /// Whether each material, by dense index, takes its color from a
+    /// picture, whether or not the picture was found.
+    pub pictured: Vec<bool>,
     /// Image URIs that could not be resolved from the `ImageMap`.
     pub textures_missing: Vec<String>,
+    /// Names of materials made gray for want of anything readable.
+    pub grey: Vec<String>,
+    /// Names of materials whose see-through picture was not used.
+    pub solid: Vec<String>,
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────
@@ -90,7 +125,10 @@ pub struct MaterialTable {
 pub fn build_material_table(doc: &DaeDocument, images: &ImageMap) -> MaterialTable {
     let mut materials: Vec<Material> = Vec::new();
     let mut id_to_dense: HashMap<String, u32> = HashMap::new();
-    let mut textures_missing: Vec<String> = Vec::new();
+    let mut textures_missing = MissingTextures::default();
+    let mut grey: Vec<String> = Vec::new();
+    let mut pictured: Vec<bool> = Vec::new();
+    let mut solid: Vec<String> = Vec::new();
 
     // Build a map: effect_id → ProfileCommon, by walking library.
     let profile_map = collect_profiles(doc);
@@ -117,7 +155,14 @@ pub fn build_material_table(doc: &DaeDocument, images: &ImageMap) -> MaterialTab
             // Follow material → instance_effect → effect.
             // url_as_str already strips the '#' from Fragment URLs.
             let effect_id = url_as_str(&dae_mat.instance_effect.url);
-            let kernel_mat = if let Some(profile) = profile_map.get(effect_id) {
+            let profile = profile_map.get(effect_id);
+            pictured.push(profile.is_some_and(names_a_picture));
+            let kernel_mat = if let Some(profile) = profile {
+                if unreadable_shader(profile) {
+                    grey.push(mat_name.clone());
+                } else if unused_see_through(profile) {
+                    solid.push(mat_name.clone());
+                }
                 resolve_profile(
                     profile,
                     &image_map,
@@ -126,6 +171,7 @@ pub fn build_material_table(doc: &DaeDocument, images: &ImageMap) -> MaterialTab
                     &mut textures_missing,
                 )
             } else {
+                grey.push(mat_name.clone());
                 Material::solid(&mat_name, Rgba8::rgb(200, 200, 200))
             };
 
@@ -138,7 +184,10 @@ pub fn build_material_table(doc: &DaeDocument, images: &ImageMap) -> MaterialTab
     MaterialTable {
         materials,
         id_to_dense,
-        textures_missing,
+        pictured,
+        textures_missing: textures_missing.list,
+        grey,
+        solid,
     }
 }
 
@@ -182,13 +231,68 @@ fn collect_images(doc: &DaeDocument) -> HashMap<String, Image> {
     map
 }
 
+/// Whether the profile gives nothing to take a color from: no shader, or a
+/// color that is only a parameter's name.
+fn unreadable_shader(profile: &dae_parser::ProfileCommon) -> bool {
+    use dae_parser::Shader;
+    let diffuse = match profile.technique.data.shaders.first() {
+        None => return true,
+        Some(Shader::Phong(p)) => p.diffuse.as_deref(),
+        Some(Shader::Lambert(l)) => l.diffuse.as_deref(),
+        Some(Shader::Blinn(b)) => b.diffuse.as_deref(),
+        Some(Shader::Constant(_)) => None,
+    };
+    matches!(diffuse, Some(dae_parser::ColorParam::Param(_)))
+}
+
+/// Whether the color [`resolve_profile`] takes is a picture: the diffuse
+/// one, or the see-through one where there is no diffuse.
+fn names_a_picture(profile: &dae_parser::ProfileCommon) -> bool {
+    use dae_parser::Shader;
+    let diffuse = match profile.technique.data.shaders.first() {
+        None => return false,
+        Some(Shader::Phong(p)) => p.diffuse.as_deref(),
+        Some(Shader::Lambert(l)) => l.diffuse.as_deref(),
+        Some(Shader::Blinn(b)) => b.diffuse.as_deref(),
+        Some(Shader::Constant(_)) => None,
+    };
+    let color = diffuse.or_else(|| transparency_of(profile).0.map(|t| &**t));
+    matches!(color, Some(dae_parser::ColorParam::Texture(_)))
+}
+
+/// Whether the see-through channel is a picture read by its brightness,
+/// which Hew cannot reproduce.
+fn unused_see_through(profile: &dae_parser::ProfileCommon) -> bool {
+    let (transparent, _) = transparency_of(profile);
+    transparent.is_some_and(|t| {
+        matches!(&**t, dae_parser::ColorParam::Texture(_))
+            && matches!(t.opaque(), Some("RGB_ZERO" | "RGB_ONE"))
+    })
+}
+
+type Transparent<'a> = Option<&'a dae_parser::WithSid<dae_parser::ColorParam>>;
+
+/// The `<transparent>` and `<transparency>` of the profile's shader.
+fn transparency_of(
+    profile: &dae_parser::ProfileCommon,
+) -> (Transparent<'_>, Option<&dae_parser::FloatParam>) {
+    use dae_parser::Shader;
+    match profile.technique.data.shaders.first() {
+        None => (None, None),
+        Some(Shader::Phong(p)) => (p.transparent.as_ref(), p.transparency.as_deref()),
+        Some(Shader::Lambert(l)) => (l.transparent.as_ref(), l.transparency.as_deref()),
+        Some(Shader::Blinn(b)) => (b.transparent.as_ref(), b.transparency.as_deref()),
+        Some(Shader::Constant(c)) => (c.transparent.as_ref(), c.transparency.as_deref()),
+    }
+}
+
 /// Resolve a `ProfileCommon`'s shader to a kernel `Material`.
 fn resolve_profile(
     profile: &dae_parser::ProfileCommon,
     image_map: &HashMap<String, Image>,
     images: &ImageMap,
     name: &str,
-    textures_missing: &mut Vec<String>,
+    textures_missing: &mut MissingTextures,
 ) -> Material {
     // Shaders live in profile.technique.data.shaders.
     let shader = match profile.technique.data.shaders.first() {
@@ -200,34 +304,20 @@ fn resolve_profile(
     // fixed-function shader this is. SketchUp emits `<constant>` (no diffuse) for
     // colored-glass and unlit surfaces, carrying the color in `<transparent>`.
     // WithSid<…> Derefs to its inner ColorParam/FloatParam.
-    let (diffuse, transparent, transparency) = match shader {
-        dae_parser::Shader::Phong(p) => (
-            p.diffuse.as_deref(),
-            p.transparent.as_deref(),
-            p.transparency.as_deref(),
-        ),
-        dae_parser::Shader::Lambert(l) => (
-            l.diffuse.as_deref(),
-            l.transparent.as_deref(),
-            l.transparency.as_deref(),
-        ),
-        dae_parser::Shader::Blinn(b) => (
-            b.diffuse.as_deref(),
-            b.transparent.as_deref(),
-            b.transparency.as_deref(),
-        ),
-        dae_parser::Shader::Constant(c) => {
-            (None, c.transparent.as_deref(), c.transparency.as_deref())
-        }
+    let diffuse = match shader {
+        dae_parser::Shader::Phong(p) => p.diffuse.as_deref(),
+        dae_parser::Shader::Lambert(l) => l.diffuse.as_deref(),
+        dae_parser::Shader::Blinn(b) => b.diffuse.as_deref(),
+        dae_parser::Shader::Constant(_) => None,
     };
+    let (transparent_sid, transparency) = transparency_of(profile);
+    let transparent = transparent_sid.map(|t| &**t);
 
     // Opacity (0..1). COLLADA's transparency channel is authoritative when
-    // present; otherwise the diffuse color's own alpha is used. We assume the
-    // `A_ONE` mode (opacity = transparent.alpha · transparency) — modern
-    // SketchUp's default, and a safe fallback for its legacy `RGB_ZERO` glass
-    // (which uses a gray ramp where alpha ≈ 1 − luminance). The `opaque`
-    // attribute itself isn't surfaced by the parser, so we can't branch on it.
-    let alpha_byte = opacity_alpha(diffuse, transparent, transparency);
+    // present; otherwise the diffuse color's own alpha is used. `opaque` says
+    // how the channel reads; `A_ONE` is the default.
+    let mode = transparent_sid.and_then(|t| t.opaque());
+    let alpha_byte = opacity_alpha(diffuse, transparent, transparency, mode);
 
     match diffuse {
         // No diffuse channel (typically `<constant>`): take the color from the
@@ -284,16 +374,30 @@ fn opacity_alpha(
     diffuse: Option<&dae_parser::ColorParam>,
     transparent: Option<&dae_parser::ColorParam>,
     transparency: Option<&dae_parser::FloatParam>,
+    mode: Option<&str>,
 ) -> u8 {
     let t = transparency
         .and_then(float_param_value)
         .unwrap_or(1.0)
         .clamp(0.0, 1.0);
     let opacity = match transparent {
-        // A_ONE: opacity = transparent.alpha · transparency.
-        Some(dae_parser::ColorParam::Color(rgba)) => rgba[3] * t,
-        // A transparent texture: treat as fully opaque tint scaled by the float.
-        Some(_) => t,
+        Some(dae_parser::ColorParam::Color(rgba)) => {
+            // Brightness of the color, as the COLLADA specification weighs it.
+            let luminance = 0.212_671 * rgba[0] + 0.715_160 * rgba[1] + 0.072_169 * rgba[2];
+            match mode {
+                Some("RGB_ZERO") => 1.0 - luminance * t,
+                Some("RGB_ONE") => luminance * t,
+                Some("A_ZERO") => 1.0 - rgba[3] * t,
+                _ => rgba[3] * t,
+            }
+        }
+        // A transparent texture: treat as fully opaque tint scaled by the
+        // float. One read by brightness is left out, so the color is solid.
+        Some(_) => match mode {
+            Some("RGB_ZERO" | "RGB_ONE") => 1.0,
+            Some("A_ZERO") => 1.0 - t,
+            _ => t,
+        },
         // No transparency channel: use the diffuse color's own alpha.
         None => match diffuse {
             Some(dae_parser::ColorParam::Color(rgba)) => rgba[3],
@@ -322,7 +426,7 @@ fn resolve_texture(
     image_map: &HashMap<String, Image>,
     images: &ImageMap,
     name: &str,
-    textures_missing: &mut Vec<String>,
+    textures_missing: &mut MissingTextures,
 ) -> Material {
     // Step 1: sampler SID → Sampler2D via new_param.
     let sampler = find_sampler(sampler_sid, profile);
@@ -331,7 +435,7 @@ fn resolve_texture(
         // Some exporters name the image itself, with no sampler.
         None if image_map.contains_key(sampler_sid) => sampler_sid.to_string(),
         None => {
-            maybe_missing(sampler_sid, textures_missing);
+            textures_missing.add(sampler_sid);
             return Material::solid(name, Rgba8::rgb(200, 200, 200));
         }
     };
@@ -342,7 +446,7 @@ fn resolve_texture(
         Some(surf) => match &surf.init {
             dae_parser::SurfaceInit::From { image, .. } => image.as_str().to_string(),
             _ => {
-                maybe_missing(&surface_sid, textures_missing);
+                textures_missing.add(&surface_sid);
                 return Material::solid(name, Rgba8::rgb(200, 200, 200));
             }
         },
@@ -357,7 +461,7 @@ fn resolve_texture(
         Some(img) => match &img.source {
             dae_parser::ImageSource::InitFrom(url) => url_as_str(url).to_string(),
             _ => {
-                maybe_missing(&image_name, textures_missing);
+                textures_missing.add(&image_name);
                 return Material::solid(name, Rgba8::rgb(200, 200, 200));
             }
         },
@@ -389,15 +493,13 @@ fn resolve_texture(
     if let Some((bytes, format)) = hit {
         let texture = Texture {
             image: bytes.clone(),
-            format: *format,
+            format: picture_format(bytes, *format),
             world_size: [1.0, 1.0],
         };
         Material::textured(name, Rgba8::rgb(255, 255, 255), texture)
     } else {
         // Report the decoded URI so the user sees a readable path.
-        if !textures_missing.contains(&decoded_uri) {
-            textures_missing.push(decoded_uri);
-        }
+        textures_missing.add(&decoded_uri);
         Material::solid(name, Rgba8::rgb(200, 200, 200))
     }
 }
@@ -441,18 +543,12 @@ fn find_surface<'a>(
     None
 }
 
-fn maybe_missing(uri: &str, textures_missing: &mut Vec<String>) {
-    if !textures_missing.contains(&uri.to_string()) {
-        textures_missing.push(uri.to_string());
-    }
-}
-
 fn float4_to_rgba8(rgba: &[f32; 4]) -> Rgba8 {
     Rgba8::rgba(
-        (rgba[0] * 255.0).clamp(0.0, 255.0) as u8,
-        (rgba[1] * 255.0).clamp(0.0, 255.0) as u8,
-        (rgba[2] * 255.0).clamp(0.0, 255.0) as u8,
-        (rgba[3] * 255.0).clamp(0.0, 255.0) as u8,
+        (rgba[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+        (rgba[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+        (rgba[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+        (rgba[3] * 255.0).round().clamp(0.0, 255.0) as u8,
     )
 }
 

@@ -60,7 +60,6 @@ fn a_jpeg_with_no_picture_data_is_not_placed_as_a_blank_face() {
 }
 
 #[test]
-#[ignore = "audit2-import I7"]
 fn a_jpeg_with_a_stray_byte_between_header_segments_is_read() {
     // Browsers and decoders skip to the next marker.
     let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0x00];

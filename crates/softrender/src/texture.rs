@@ -5,6 +5,7 @@
 //! `v = 0` at the image's BOTTOM edge (the viewport's `TextureLoader` flips
 //! the same way). The material color modulates the texel, as the kernel's
 //! `Material` doc says. Transparent texels are composited over white.
+//! A JPEG is turned as its EXIF orientation says, as browsers show it.
 //! An image that will not decode is left out of the set, so its faces keep
 //! the base color, and its material name is listed in
 //! [`TextureSet::undecodable`].
@@ -117,6 +118,7 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     if u64::from(w) * u64::from(h) > MAX_PIXELS {
         return None;
     }
+    let orientation = exif_block(bytes).map_or(1, exif_orientation);
     let pixels = decoder.decode().ok()?;
     let rgb = match decoder.info()?.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => pixels,
@@ -124,7 +126,100 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         // CMYK and 16-bit gray are rare in textures: keep the base color.
         _ => return None,
     };
-    Some((w, h, rgb))
+    Some(upright(w, h, rgb, orientation))
+}
+
+/// The first EXIF block of a JPEG, after its `Exif\0\0` header: the one a
+/// browser reads. (The decoder keeps the last.)
+fn exif_block(jpeg: &[u8]) -> Option<&[u8]> {
+    let mut at = 2; // past the start-of-image marker
+    loop {
+        let &[0xff, marker] = jpeg.get(at..at + 2)? else {
+            return None;
+        };
+        match marker {
+            // A fill byte before a marker.
+            0xff => at += 1,
+            // Markers with no length.
+            0x01 | 0xd0..=0xd8 => at += 2,
+            // Image data or the end: the header is over.
+            0xd9 | 0xda => return None,
+            _ => {
+                let length: [u8; 2] = jpeg.get(at + 2..at + 4)?.try_into().ok()?;
+                let end = at + 2 + usize::from(u16::from_be_bytes(length));
+                let payload = jpeg.get(at + 4..end)?;
+                if marker == 0xe1
+                    && let Some(tiff) = payload.strip_prefix(b"Exif\0\0")
+                {
+                    return Some(tiff);
+                }
+                at = end;
+            }
+        }
+    }
+}
+
+/// The orientation (1 to 8) an EXIF block records, 1 when it records none.
+/// `tiff` is the block [`exif_block`] returns.
+fn exif_orientation(tiff: &[u8]) -> u16 {
+    let little = match tiff.get(..2) {
+        Some(b"II") => true,
+        Some(b"MM") => false,
+        _ => return 1,
+    };
+    let u16_at = |at: usize| {
+        let b: [u8; 2] = tiff.get(at..at.checked_add(2)?)?.try_into().ok()?;
+        Some(if little {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
+    };
+    let find = || {
+        let b: [u8; 4] = tiff.get(4..8)?.try_into().ok()?;
+        let ifd = usize::try_from(if little {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        })
+        .ok()?;
+        // A count past the block's end stops at the first entry out of it.
+        for i in 0..usize::from(u16_at(ifd)?) {
+            let entry = ifd.checked_add(2 + i * 12)?;
+            if u16_at(entry)? == 0x0112 {
+                return u16_at(entry.checked_add(8)?);
+            }
+        }
+        None
+    };
+    find().filter(|o| (1..=8).contains(o)).unwrap_or(1)
+}
+
+/// The stored pixels as EXIF `orientation` says they are to be seen.
+fn upright(w: u32, h: u32, rgb: Vec<u8>, orientation: u16) -> (u32, u32, Vec<u8>) {
+    if orientation == 1 {
+        return (w, h, rgb);
+    }
+    let (w, h) = (w as usize, h as usize);
+    // 5 to 8 lay the picture on its side.
+    let (ow, oh) = if orientation >= 5 { (h, w) } else { (w, h) };
+    let mut out = Vec::with_capacity(rgb.len());
+    for y in 0..oh {
+        for x in 0..ow {
+            let (sx, sy) = match orientation {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (y, h - 1 - x),
+                7 => (w - 1 - y, h - 1 - x),
+                _ => (w - 1 - y, x),
+            };
+            let at = (sy * w + sx) * 3;
+            out.extend_from_slice(&rgb[at..at + 3]);
+        }
+    }
+    (ow as u32, oh as u32, out)
 }
 
 /// The decoded textures a render samples, by material. Built once per

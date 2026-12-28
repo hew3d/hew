@@ -8768,6 +8768,22 @@ impl Document {
                     _ => None,
                 })
             });
+            // Failing that, the Object whose own drawing it is (lines drawn
+            // on a solid, in a `.skp` Hew wrote): one in the sketch's frame
+            // with a face on its plane, as `set_sketch_object_owner` asks.
+            let object = recipe.group.filter(|_| group.is_none()).and_then(|k| {
+                keys.get(&k)?.iter().find_map(|n| match n {
+                    NodeId::Object(o)
+                        if self.object_owner_component(*o) == owner
+                            && self.objects.get(*o).is_some_and(|r| {
+                                object_has_face_on_plane(&r.object, &recipe.plane)
+                            }) =>
+                    {
+                        Some(*o)
+                    }
+                    _ => None,
+                })
+            });
             match ingest_build_sketch(&recipe) {
                 Ok(mut sketch) => {
                     // The source's bare edges bound no face (edges that do
@@ -8787,6 +8803,9 @@ impl Document {
                     }
                     if let Some(g) = group {
                         self.group_sketches.insert(id, g);
+                    }
+                    if let Some(o) = object {
+                        self.object_sketches.insert(id, o);
                     }
                     // Usable tags ride as given: an import declares the
                     // ones it uses (`ImportScene::tags`).

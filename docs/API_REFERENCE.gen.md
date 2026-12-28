@@ -10530,7 +10530,7 @@ Print the document to a PDF the way Save PDF in File ▸ Print… does: standard
       "type": "integer"
     },
     "warnings": {
-      "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used. pdf_textures_not_drawn: the strings name the materials whose texture image cannot be read, so the shaded pages show their plain color.",
+      "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used. pdf_textures_not_drawn: the strings name the materials whose texture image cannot be read, so the shaded pages show their plain color. pdf_line_art_bitmap: the model is too complex for vector line work, so line art prints as shaded bitmap pages instead, and the strings say whether drawn lines are left out of the bitmap.",
       "items": {
         "properties": {
           "code": {
@@ -10538,7 +10538,8 @@ Print the document to a PDF the way Save PDF in File ▸ Print… does: standard
               "pdf_text_not_drawn",
               "pdf_annotations_not_drawn",
               "pdf_dpi_reduced",
-              "pdf_textures_not_drawn"
+              "pdf_textures_not_drawn",
+              "pdf_line_art_bitmap"
             ],
             "type": "string"
           },
@@ -10546,7 +10547,7 @@ Print the document to a PDF the way Save PDF in File ▸ Print… does: standard
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": "array pdf_line_art_bitmap: the model is too complex for vector line work, so line art prints as shaded bitmap pages instead, and the strings say whether drawn lines are left out of the bitmap."
           }
         },
         "required": [
@@ -10571,7 +10572,6 @@ Print the document to a PDF the way Save PDF in File ▸ Print… does: standard
 
 - `host_capability_missing`
 - `nothing_to_render`
-- `too_complex`
 - `print_too_many_pages`
 - `save_failed`
 - `unknown_scene` — That Scene no longer exists — it may have been deleted.

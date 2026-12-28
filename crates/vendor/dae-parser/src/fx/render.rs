@@ -423,6 +423,8 @@ impl Phong {
 #[derive(Clone, Default, Debug)]
 pub struct WithSid<T> {
     sid: Option<String>,
+    // HEW PATCH: `<transparent opaque="...">` says how the color reads.
+    opaque: Option<String>,
     data: T,
 }
 
@@ -453,7 +455,11 @@ impl<T> From<T> for WithSid<T> {
 impl<T> WithSid<T> {
     /// Construct a new `WithSid` with no sid.
     pub fn new(data: T) -> Self {
-        Self { sid: None, data }
+        Self {
+            sid: None,
+            opaque: None,
+            data,
+        }
     }
 
     /// Construct a new `WithSid` with a sid.
@@ -461,8 +467,16 @@ impl<T> WithSid<T> {
     pub fn with_sid(sid: impl Into<String>, data: T) -> Self {
         Self {
             sid: Some(sid.into()),
+            opaque: None,
             data,
         }
+    }
+}
+
+impl<T> WithSid<T> {
+    /// The `opaque` attribute of the element holding this value.
+    pub fn opaque(&self) -> Option<&str> {
+        self.opaque.as_deref()
     }
 }
 
@@ -473,6 +487,7 @@ impl<T: CanWithSid> WithSid<T> {
         parse_one_many(&mut it, |e| {
             Ok(T::parse(e)?.map(|data| Self {
                 sid: e.attr("sid").map(Into::into),
+                opaque: element.attr("opaque").map(Into::into),
                 data,
             }))
         })
@@ -480,7 +495,9 @@ impl<T: CanWithSid> WithSid<T> {
 
     fn write_opt(this: &Option<Self>, name: &str, w: &mut XWriter<impl Write>) -> Result<()> {
         opt(this, |this| {
-            let elem = ElemBuilder::new(name).start(w)?;
+            let mut elem = ElemBuilder::new(name);
+            elem.opt_attr("opaque", &this.opaque);
+            let elem = elem.start(w)?;
             this.write_to(w)?;
             elem.end(w)
         })

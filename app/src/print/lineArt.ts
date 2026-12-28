@@ -49,6 +49,9 @@ export interface LineArtRequest {
   hiddenAuthoritative?: boolean
   only: { objects: bigint[]; instances: bigint[] } | null
   includeHidden: boolean
+  /** The caller prints a bitmap when there is no drawing, so the kernel gives
+   * a huge model up early. An SVG export has no bitmap and leaves this out. */
+  bitmapFallback?: boolean
 }
 
 export type LineArtResult = { kind: 'ok'; drawing: LineDrawingData } | { kind: 'too-complex'; message: string } | { kind: 'error'; message: string }
@@ -70,6 +73,7 @@ export function requestLineDrawing(req: LineArtRequest): LineArtResult {
     section: req.section === null ? null : { origin: req.section.origin, normal: req.section.normal },
     include_hidden: req.includeHidden,
     include_soft: false,
+    bitmap_fallback: req.bitmapFallback === true,
     only: req.only !== null,
     hidden_authoritative: req.hiddenAuthoritative === true,
   })

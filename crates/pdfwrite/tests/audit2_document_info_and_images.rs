@@ -86,8 +86,7 @@ fn decode_text_string(b: &[u8]) -> String {
         .collect()
 }
 
-// PDF-1 held: the fix changes decision 17 and the pinned bytes.
-#[ignore]
+// PDF-1
 #[test]
 fn a_title_with_typographic_punctuation_reads_back_as_written() {
     for title in [

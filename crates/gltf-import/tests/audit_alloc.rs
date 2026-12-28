@@ -169,7 +169,6 @@ fn shared(positions: &[f32], indices: &[u16], meshes: &str, nodes: &str, roots: 
 const PRIMITIVE: &str = "{\"attributes\":{\"POSITION\":0},\"indices\":1}";
 
 #[test]
-#[ignore = "audit2-import F45"]
 fn a_shared_mesh_that_heals_to_nothing_is_not_healed_for_every_node() {
     // Two thousand collinear triangles.
     let positions = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0];
@@ -193,7 +192,6 @@ fn a_shared_mesh_that_heals_to_nothing_is_not_healed_for_every_node() {
 }
 
 #[test]
-#[ignore = "audit2-import F53"]
 fn primitives_sharing_an_accessor_do_not_each_copy_it() {
     let mut positions = vec![0.0f32; 3 * 20_000];
     positions[3] = 1.0;

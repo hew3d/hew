@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PAPER_SIZES } from './paper'
 import { layoutPrint } from './layout'
-import { arrowheadPath, labelAnchor, lineArtSvgDocument, lineArtSvgForTile, projectAnnotationOverlay, type LineDrawingData } from './lineArt'
+import { arrowheadPath, labelAnchor, lineArtSvgDocument, lineArtSvgForTile, projectAnnotationOverlay, requestLineDrawing, type LineArtRequest, type LineDrawingData } from './lineArt'
 
 /** A 100 mm square (hard) with one hidden diagonal, in view-plane metres. */
 function square(): LineDrawingData {
@@ -14,6 +14,28 @@ function square(): LineDrawingData {
   ])
   return { coords, kinds: new Uint8Array([0, 0, 0, 0, 4]), sids: new BigUint64Array([1n, 1n, 1n, 1n, 1n]), bounds: [-0.05, -0.05, 0.05, 0.05] }
 }
+
+describe('requestLineDrawing', () => {
+  it('gives a huge model up early only for a caller with a bitmap to print', () => {
+    const d = square()
+    const sent: boolean[] = []
+    const line_drawing = (_camera: string, opts: string) => {
+      sent.push((JSON.parse(opts) as { bitmap_fallback: boolean }).bitmap_fallback)
+      return { coords: () => d.coords, kinds: () => d.kinds, sids: () => d.sids, bounds: () => new Float64Array(d.bounds!) }
+    }
+    const req: LineArtRequest = {
+      scene: { line_drawing } as unknown as LineArtRequest['scene'],
+      camera: { kind: 'ortho', center: [0, 0, 0], dir: [0, 0, -1], up: [0, 1, 0], rect: { x: -1, y: -1, w: 2, h: 2 }, depth: { min: -1, max: 1 } },
+      section: null,
+      hidden: { objects: [], instances: [] },
+      only: null,
+      includeHidden: false,
+    }
+    expect(requestLineDrawing(req).kind).toBe('ok')
+    requestLineDrawing({ ...req, bitmapFallback: true })
+    expect(sent).toEqual([false, true])
+  })
+})
 
 describe('lineArtSvgDocument', () => {
   it('is true size at the scale, y flipped, hidden lines only on request', () => {

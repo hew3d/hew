@@ -265,7 +265,7 @@ pub struct Matrix(
     /// A list of 16 floating-point values.
     /// These values are organized into a 4-by-4
     /// column-order matrix suitable for matrix composition.
-    pub Box<[f32; 16]>,
+    pub Box<[f64; 16]>,
 );
 
 impl XNode for Matrix {
@@ -284,7 +284,7 @@ impl XNodeWrite for Matrix {
 
 impl Matrix {
     /// Construct a matrix transform from a column order 4x4 matrix.
-    pub fn new(data: [f32; 16]) -> Self {
+    pub fn new(data: [f64; 16]) -> Self {
         Self(Box::new(data))
     }
 
@@ -320,7 +320,7 @@ pub struct Rotate(
     /// A list of four floating-point values.
     /// These values are organized into a column vector `[X, Y, Z]`
     /// specifying the axis of rotation, followed by an angle in degrees.
-    pub Box<[f32; 4]>,
+    pub Box<[f64; 4]>,
 );
 
 impl XNode for Rotate {
@@ -339,17 +339,17 @@ impl XNodeWrite for Rotate {
 
 impl Rotate {
     /// Construct a new axis-angle transformation.
-    pub fn new(axis: [f32; 3], angle: f32) -> Self {
+    pub fn new(axis: [f64; 3], angle: f64) -> Self {
         Self(Box::new([axis[0], axis[1], axis[2], angle]))
     }
 
     /// The rotation axis of this rotation transform.
-    pub fn axis(&self) -> &[f32; 3] {
+    pub fn axis(&self) -> &[f64; 3] {
         self.0[0..3].try_into().unwrap()
     }
 
     /// The magnitude of this rotation transform in degrees.
-    pub fn angle(&self) -> f32 {
+    pub fn angle(&self) -> f64 {
         self.0[3]
     }
 
@@ -369,7 +369,7 @@ impl Rotate {
 pub struct Scale(
     /// A list of three floating-point values.
     /// These values are organized into a column vector suitable for matrix composition.
-    pub Box<[f32; 3]>,
+    pub Box<[f64; 3]>,
 );
 
 impl XNode for Scale {
@@ -388,12 +388,12 @@ impl XNodeWrite for Scale {
 
 impl Scale {
     /// Construct a new nonuniform scale transformation.
-    pub fn new(val: [f32; 3]) -> Self {
+    pub fn new(val: [f64; 3]) -> Self {
         Self(Box::new(val))
     }
 
     /// Construct a new uniform scale transformation.
-    pub fn uniform(val: f32) -> Self {
+    pub fn uniform(val: f64) -> Self {
         Self::new([val, val, val])
     }
 
@@ -490,7 +490,7 @@ impl Skew {
 pub struct Translate(
     /// A list of three floating-point values.
     /// These values are organized into a column vector suitable for a matrix composition.
-    pub Box<[f32; 3]>,
+    pub Box<[f64; 3]>,
 );
 
 impl XNode for Translate {
@@ -509,7 +509,7 @@ impl XNodeWrite for Translate {
 
 impl Translate {
     /// Construct a new translation from the given parameters.
-    pub fn new(val: [f32; 3]) -> Self {
+    pub fn new(val: [f64; 3]) -> Self {
         Self(Box::new(val))
     }
 

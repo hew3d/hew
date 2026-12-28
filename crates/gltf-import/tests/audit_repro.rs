@@ -237,7 +237,6 @@ fn a_linear_base_color_factor_comes_in_as_its_srgb_color() {
 const TEXTURED: &str = "\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}";
 
 #[test]
-#[ignore = "audit2-import F6"]
 fn a_picture_comes_in_the_right_way_up() {
     let out = import(&quad(TEXTURED, "")).expect("imports");
     // Top-left of the quad (glTF +Y is Hew +Z). Hew's v = 1 is the image top.
@@ -420,7 +419,6 @@ fn an_unsupported_data_uri_picture_is_not_named_by_its_whole_payload() {
 }
 
 #[test]
-#[ignore = "audit2-import F54"]
 fn a_required_material_extension_does_not_stop_the_geometry() {
     let json = quad(
         "\"extensions\":{\"KHR_materials_unlit\":{}}",
@@ -432,7 +430,6 @@ fn a_required_material_extension_does_not_stop_the_geometry() {
 }
 
 #[test]
-#[ignore = "audit2-import F64"]
 fn geometry_in_a_second_scene_is_imported_or_reported() {
     let json = String::from_utf8(gltf(
         &format!("{POSITIONS},{INDICES}"),
@@ -453,7 +450,6 @@ fn geometry_in_a_second_scene_is_imported_or_reported() {
 }
 
 #[test]
-#[ignore = "audit2-import F64"]
 fn a_skinned_mesh_is_posed_by_its_joints_or_reported() {
     // Node 0 is skinned and translated; its one joint (node 1) is at the
     // origin. glTF says the joints place a skinned mesh, not its own node.
@@ -477,7 +473,6 @@ fn a_skinned_mesh_is_posed_by_its_joints_or_reported() {
 }
 
 #[test]
-#[ignore = "audit2-import F67"]
 fn vertex_colors_that_are_dropped_are_reported() {
     let json = String::from_utf8(gltf(
         &format!("{POSITIONS},{INDICES}"),
@@ -496,7 +491,6 @@ fn vertex_colors_that_are_dropped_are_reported() {
 }
 
 #[test]
-#[ignore = "audit2-import F68"]
 fn materials_that_look_alike_keep_their_names() {
     let out = import(&quad("\"name\":\"Walls\"},{\"name\":\"Trim\"", "")).expect("imports");
     let names: Vec<&str> = out
@@ -512,7 +506,6 @@ fn materials_that_look_alike_keep_their_names() {
 }
 
 #[test]
-#[ignore = "audit2-import F69"]
 fn an_opaque_material_ignores_its_alpha() {
     let out = import(&quad(
         "\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0,0,0.3]}",

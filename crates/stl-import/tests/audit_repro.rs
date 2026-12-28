@@ -276,7 +276,6 @@ fn shallow_arch() -> Vec<Tri> {
 }
 
 #[test]
-#[ignore = "audit2-import F34"]
 fn a_finely_cut_shallow_curve_is_not_flattened_into_one_face() {
     let scene = load(&binary(&shallow_arch()), MM);
     let mut worst = 0.0_f64;
@@ -306,7 +305,6 @@ fn a_finely_cut_shallow_curve_is_not_flattened_into_one_face() {
 }
 
 #[test]
-#[ignore = "audit2-import F37"]
 fn two_stacked_cubes_stay_two_solids() {
     let mut tris = cube(0.0, 10.0);
     // The upper cube's bottom shares the lower cube's top corners and diagonal.
@@ -318,6 +316,24 @@ fn two_stacked_cubes_stay_two_solids() {
         (2, 2),
         "(objects, watertight)"
     );
+}
+
+#[test]
+fn stacked_cubes_cut_on_other_diagonals_stay_two_solids() {
+    let mut tris = cube(0.0, 10.0);
+    tris.extend(cuboid([0.0, 0.0, 10.0], [10.0, 10.0, 20.0]));
+    // The upper cube's bottom, on each diagonal in turn: one of the two is
+    // not the one the lower cube's top is cut on.
+    let [a, b, c, d] =
+        [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]].map(|[x, y]| [x, y, 10.0]);
+    for bottom in [[[a, c, b], [a, d, c]], [[a, d, b], [b, d, c]]] {
+        tris[12..14].copy_from_slice(&bottom);
+        assert_eq!(
+            ingest(load(&binary(&tris), MM)),
+            (2, 2),
+            "(objects, watertight)"
+        );
+    }
 }
 
 /// A sphere of about `2 * rows * cols` triangles around the origin.
@@ -364,7 +380,6 @@ fn filled_ball(bodies: usize) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "audit2-import F38"]
 fn many_bodies_inside_a_dense_shell_import_in_bounded_time() {
     let (one, many) = (filled_ball(1), filled_ball(2000));
     let start = Instant::now();

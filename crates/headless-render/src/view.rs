@@ -210,6 +210,8 @@ pub fn hlr_error(e: hlr::HlrError) -> Refusal {
     match e {
         hlr::HlrError::TooComplex { pairs, budget } => Refusal::api("too_complex", &format!("This model is too complex for a vector line drawing ({pairs} candidate/occluder pairs, budget {budget}). Use a shaded print instead."))
             .with_detail(serde_json::json!({ "pairs": pairs, "budget": budget })),
+        hlr::HlrError::TooManyTriangles { triangles, limit } => Refusal::api("too_complex", &format!("This model is too complex for a vector line drawing ({triangles} triangles, limit {limit}). Use a shaded print instead."))
+            .with_detail(serde_json::json!({ "triangles": triangles, "limit": limit })),
         hlr::HlrError::DegenerateCamera => Refusal::api("nothing_to_render", "The camera is degenerate (eye on target)."),
     }
 }

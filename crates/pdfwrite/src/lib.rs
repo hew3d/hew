@@ -354,28 +354,19 @@ fn substitute(c: char) -> Option<&'static str> {
     })
 }
 
-/// Encode a string to WinAnsi bytes with substitutions; unknowns become `?`.
-/// (Used for the document title, where only one font applies.)
-fn encode_text(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    // Default-ignorable characters draw nothing and take no width.
-    for c in text.chars().filter(|&c| !fonts::is_ignorable(c)) {
-        if let Some(b) = winansi(c) {
-            out.push(b);
-        } else if let Some(s) = substitute(c) {
-            out.extend(s.bytes());
-        } else {
-            out.push(b'?');
-        }
-    }
-    out
+/// Whether `c` is its own code in PDFDocEncoding, the encoding a viewer
+/// reads an info string in. WinAnsi agrees with it here and nowhere else: a
+/// dash, a curly quote or the euro sign has another code there, and 0xAD has
+/// none.
+fn is_pdf_doc_byte(c: char) -> bool {
+    matches!(c, ' '..='~' | '\u{A1}'..='\u{FF}') && c != '\u{AD}'
 }
 
-/// Decision 17: an info string as today's WinAnsi bytes when every
-/// character has a WinAnsi code, else UTF-16BE with a byte-order mark.
+/// An info string: one byte per character when every character is its own
+/// PDFDocEncoding code, else UTF-16BE with a byte-order mark.
 fn encode_info(text: &str) -> Vec<u8> {
-    if text.chars().all(|c| winansi(c).is_some()) {
-        return encode_text(text);
+    if text.chars().all(is_pdf_doc_byte) {
+        return text.chars().map(|c| c as u8).collect();
     }
     let mut out = vec![0xFE, 0xFF];
     for u in text.encode_utf16() {
@@ -1303,9 +1294,9 @@ mod tests {
 
     #[test]
     fn text_encodes_winansi_with_substitutions() {
-        assert_eq!(encode_text("½ × é"), vec![0xBD, b' ', 0xD7, b' ', 0xE9]);
-        // Decision 17: an info string with a character WinAnsi lacks is
-        // UTF-16BE with a byte-order mark; an all-WinAnsi one is as before.
+        assert_eq!(encode_info("½ × é"), vec![0xBD, b' ', 0xD7, b' ', 0xE9]);
+        // An info string with a character outside the bytes WinAnsi and
+        // PDFDocEncoding share is UTF-16BE with a byte-order mark.
         assert_eq!(
             encode_info("→ B3"),
             vec![0xFE, 0xFF, 0x21, 0x92, 0, b' ', 0, b'B', 0, b'3']
@@ -1314,7 +1305,6 @@ mod tests {
             encode_info("日本"),
             vec![0xFE, 0xFF, 0x65, 0xE5, 0x67, 0x2C]
         );
-        assert_eq!(encode_info("½ × é"), encode_text("½ × é"));
         // Furniture runs: arrows go to Symbol, scissors to ZapfDingbats,
         // the rest stays Helvetica; adjacent same-font chars merge.
         let runs = encode_runs("→ B3", false);

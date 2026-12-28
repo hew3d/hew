@@ -50,13 +50,18 @@ Objects**.
    - **Weld** — merge vertices within a fixed tolerance and remap faces.
    - **Drop zero-area faces** — collinear sliver triangles from T-junctions.
    - **Two-sided dedup** — collapse the duplicate reversed-winding faces some
-     exporters emit for "double-sided" rendering.
+     exporters emit for "double-sided" rendering, keeping the paint of the
+     painted copy. Where two solids touch face to face, both faces stay and
+     each solid comes in whole.
    - **T-junction splicing** — insert vertices that sit on a neighboring
-     face's edge, so half-edges pair up into a closed shell.
+     face's edge, so half-edges pair up into a closed shell. A mesh with
+     far too many such vertices is joined only in part, and the importer
+     says so.
    - **Orientation** — flip a closed but inside-out shell so normals face
      outward.
    - **Coplanar merge** — rebuild a triangulated flat face back into a single
      n-gon, so it behaves as one drawable face rather than a triangle soup.
+     Faces with different texture placements stay apart.
 
    This is boundary normalization, not silent repair of kernel invariants:
    the healing steps are geometric operations on the *input*, applied before

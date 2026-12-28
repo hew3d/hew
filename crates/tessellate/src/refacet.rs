@@ -212,7 +212,13 @@ fn export(object: &Object, segments_per_turn: u32) -> Result<Exported, Tessellat
                 .collect(),
         };
         let before = soup.len();
-        emit_polygon(fid, face.plane.normal(), &loops, &mut soup)?;
+        emit_polygon(
+            fid,
+            face.plane.normal(),
+            &loops,
+            object.planarity_tol(),
+            &mut soup,
+        )?;
         let added = (soup.len() - before) / 9;
         face_ids.extend(std::iter::repeat_n(fid, added));
     }
@@ -1254,6 +1260,7 @@ fn emit_polygon(
     fid: FaceId,
     normal: Vec3,
     loops: &[Vec<Point3>],
+    graze: f64,
     soup: &mut Vec<f64>,
 ) -> Result<(), TessellateError> {
     let (u, v) = kernel::triangulate::plane_basis(normal);
@@ -1263,10 +1270,11 @@ fn emit_polygon(
     if outer.len() < 3 {
         return Err(TessellateError::DegenerateFace { face: fid });
     }
-    let poly = kernel::triangulate::bridge_holes(&outer, &holes, u, v).map_err(
-        |kernel::triangulate::UnbridgeableHole| TessellateError::UnbridgeableHole { face: fid },
-    )?;
-    for [i, j, k] in kernel::triangulate::ear_clip(&poly) {
+    let (poly, triangles) = kernel::triangulate::triangulate_loops(&outer, &holes, u, v, graze)
+        .map_err(
+            |kernel::triangulate::UnbridgeableHole| TessellateError::UnbridgeableHole { face: fid },
+        )?;
+    for [i, j, k] in triangles {
         soup.extend([
             poly[i][0], poly[i][1], poly[i][2], poly[j][0], poly[j][1], poly[j][2], poly[k][0],
             poly[k][1], poly[k][2],

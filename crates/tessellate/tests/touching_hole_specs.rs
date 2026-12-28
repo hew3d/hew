@@ -521,3 +521,136 @@ fn a_hole_touching_mid_edge_with_a_clear_corner_bridge_triangulates() {
     let id = doc.visible_object_ids()[0];
     assert_tessellates_exactly(doc.object(id).expect("object"));
 }
+
+// ------------------------------------------- faces a drawing cuts in pieces
+
+/// Draws the closed polygon `at` (x, y on the top, z = 1) through one draft.
+fn draw_polygon(doc: &mut Document, id: ObjectId, top: Plane, at: &[(f64, f64)]) {
+    let q: Vec<Point3> = at.iter().map(|&(x, y)| Point3::new(x, y, 1.0)).collect();
+    doc.draft(top, None, &[id], "Polygon", |sk| {
+        for i in 0..q.len() {
+            sk.add_segment(q[i], q[(i + 1) % q.len()])?;
+        }
+        Ok(())
+    })
+    .expect("the polygon draws");
+}
+
+/// The top faces of `id`: how many, and whether one has loops meeting at more
+/// than one point (a face in pieces).
+fn top_faces(doc: &Document, id: ObjectId) -> (usize, bool) {
+    let obj = doc.object(id).expect("live");
+    let tops: Vec<&kernel::topo::Face> = obj
+        .faces()
+        .values()
+        .filter(|f| f.plane.normal().z > 0.5)
+        .collect();
+    let in_pieces = tops.iter().any(|f| {
+        let outer: Vec<Point3> = obj.loop_positions(f.outer_loop).collect();
+        f.inner_loops
+            .iter()
+            .any(|&l| obj.loop_positions(l).filter(|p| outer.contains(p)).count() > 1)
+    });
+    (tops.len(), in_pieces)
+}
+
+/// A shape drawn on a face from one of its sides to another cuts it with
+/// Hew's own tools too, and there each piece is a face of its own from the
+/// start.
+#[test]
+fn a_shape_drawn_across_a_face_leaves_each_piece_a_face() {
+    type Shape = (&'static str, &'static [(f64, f64)], usize);
+    let shapes: [Shape; 4] = [
+        ("slot", &[(1.0, 0.0), (3.0, 0.0), (3.0, 4.0), (1.0, 4.0)], 3),
+        (
+            "diamond on four sides",
+            &[(2.0, 0.0), (4.0, 2.0), (2.0, 4.0), (0.0, 2.0)],
+            5,
+        ),
+        (
+            "diamond on two sides",
+            &[(2.0, 0.0), (3.0, 2.0), (2.0, 4.0), (1.0, 2.0)],
+            3,
+        ),
+        (
+            "corner to corner",
+            &[(0.0, 0.0), (3.0, 1.0), (4.0, 4.0), (1.0, 3.0)],
+            3,
+        ),
+    ];
+    for (name, shape, faces) in shapes {
+        let (mut doc, id, top) = boxed(4.0, 4.0);
+        draw_polygon(&mut doc, id, top, shape);
+        assert_eq!(top_faces(&doc, id), (faces, false), "{name}");
+        assert_tessellates_exactly(doc.object(id).expect("live"));
+    }
+}
+
+fn push(doc: &mut Document, id: ObjectId, face: FaceId, distance: f64, what: &str) {
+    doc.apply_object_op(id, kernel::KernelOp::PushPull { face, distance })
+        .expect(what);
+}
+
+/// The same reached in two steps: a pocket whose side walls are pushed out
+/// to the box's own sides, one after the other.
+#[test]
+fn a_pocket_widened_to_both_sides_leaves_each_piece_a_face() {
+    let (mut doc, id, top) = boxed(4.0, 4.0);
+    draw_polygon(
+        &mut doc,
+        id,
+        top,
+        &[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)],
+    );
+    let mut id = id;
+    let find = |doc: &Document, id: ObjectId, n: Vec3, at: Point3| {
+        doc.object(id)
+            .expect("live")
+            .faces()
+            .iter()
+            .find(|(_, f)| {
+                f.plane.normal().dot(n) > 0.99
+                    && f.plane.signed_distance(at).abs() < 1e-6
+                    && doc
+                        .object(id)
+                        .expect("live")
+                        .loop_positions(f.outer_loop)
+                        .all(|p| p.x > 0.5 && p.x < 3.5)
+            })
+            .map(|(f, _)| f)
+    };
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    let inner = find(&doc, id, up, Point3::new(2.0, 2.0, 1.0)).expect("the square");
+    push(&mut doc, id, inner, -0.5, "the pocket");
+    for (n, at, side) in [
+        (
+            Vec3::new(0.0, 1.0, 0.0),
+            Point3::new(2.0, 1.0, 0.7),
+            "front",
+        ),
+        (
+            Vec3::new(0.0, -1.0, 0.0),
+            Point3::new(2.0, 3.0, 0.7),
+            "back",
+        ),
+    ] {
+        let wall = find(&doc, id, n, at).expect("the wall");
+        let through = doc
+            .object(id)
+            .expect("live")
+            .push_pull_overshoots(wall, -1.0);
+        println!("{side}: through {through}");
+        if through {
+            let (ids, _) = doc.push_pull_through(id, wall, -1.0).expect(side);
+            assert_eq!(ids.len(), 1);
+            id = ids[0];
+        } else {
+            push(&mut doc, id, wall, -1.0, side);
+        }
+        doc.object(id).expect("live").validate().expect("valid");
+        assert_tessellates_exactly(doc.object(id).expect("live"));
+        println!("{side}: {:?}", top_faces(&doc, id));
+    }
+    // The two strips of the top, and the channel's floor.
+    assert_eq!(top_faces(&doc, id), (3, false));
+}

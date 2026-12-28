@@ -98,11 +98,18 @@ pub fn import(bytes: &[u8]) -> Result<GltfScene, GltfError> {
 }
 
 fn import_inner(bytes: &[u8]) -> Result<GltfScene, GltfError> {
-    let gltf = parse(bytes)?;
+    let (gltf, ignored) = parse(bytes)?;
     let (buffers, unloaded) = buffers::resolve(&gltf);
     let mut warnings = unloaded_warnings(&unloaded);
     let (scene, missing, converted) = convert::build_scene(&gltf, &buffers)?;
     warnings.extend(converted);
+    if !ignored.is_empty() {
+        warnings.push(format!(
+            "this file requires glTF features that are not read yet ({}), so it may \
+             look different",
+            ignored.join(", "),
+        ));
+    }
     if places_pictures_differently(&gltf, bytes) {
         warnings.push(
             "some pictures are moved, scaled, turned, or mapped from a second set of \
@@ -117,13 +124,63 @@ fn import_inner(bytes: &[u8]) -> Result<GltfScene, GltfError> {
     })
 }
 
-/// Parse and validate. The validator indexes the accessor array with each
-/// POSITION index before checking it, so that is checked first.
-fn parse(bytes: &[u8]) -> Result<gltf::Gltf, GltfError> {
+/// Required extensions that change only how a model looks (or add lights and
+/// notes), never its shape. A file requiring only these is imported without
+/// them. Anything else required refuses the file, as the validator does.
+const LOOKS_ONLY: [&str; 19] = [
+    "EXT_texture_avif",
+    "EXT_texture_webp",
+    "KHR_lights_punctual",
+    "KHR_materials_anisotropy",
+    "KHR_materials_clearcoat",
+    "KHR_materials_dispersion",
+    "KHR_materials_emissive_strength",
+    "KHR_materials_ior",
+    "KHR_materials_iridescence",
+    "KHR_materials_pbrSpecularGlossiness",
+    "KHR_materials_sheen",
+    "KHR_materials_specular",
+    "KHR_materials_transmission",
+    "KHR_materials_unlit",
+    "KHR_materials_variants",
+    "KHR_materials_volume",
+    "KHR_texture_basisu",
+    "KHR_texture_transform",
+    "MSFT_texture_dds",
+];
+
+/// Extensions under which a texture names its picture, with no plain `source`.
+const PICTURE_SOURCES: [&str; 4] = [
+    "EXT_texture_avif",
+    "EXT_texture_webp",
+    "KHR_texture_basisu",
+    "MSFT_texture_dds",
+];
+
+/// Parse and validate, and name the required extensions that were set aside.
+/// The validator indexes the accessor array with each POSITION index before
+/// checking it, so that is checked first.
+fn parse(bytes: &[u8]) -> Result<(gltf::Gltf, Vec<String>), GltfError> {
     let error = |e: gltf::Error| GltfError::Parse(e.to_string());
     let gltf = gltf::Gltf::from_slice_without_validation(bytes).map_err(error)?;
     let blob = gltf.blob;
-    let json = gltf.document.into_json();
+    let mut json = gltf.document.into_json();
+    let mut ignored = Vec::new();
+    if json
+        .extensions_required
+        .iter()
+        .all(|e| LOOKS_ONLY.contains(&e.as_str()))
+    {
+        ignored = std::mem::take(&mut json.extensions_required);
+        ignored.sort();
+        ignored.dedup();
+    }
+    if ignored
+        .iter()
+        .any(|e| PICTURE_SOURCES.contains(&e.as_str()))
+    {
+        name_picture_sources(&mut json, bytes);
+    }
     let accessors = json.accessors.len();
     let out_of_range = json
         .meshes
@@ -137,7 +194,39 @@ fn parse(bytes: &[u8]) -> Result<gltf::Gltf, GltfError> {
         ));
     }
     let document = gltf::Document::from_json(json).map_err(error)?;
-    Ok(gltf::Gltf { document, blob })
+    Ok((gltf::Gltf { document, blob }, ignored))
+}
+
+/// Give each texture with no `source` the picture its extension names, so it
+/// is reported as a picture that cannot be read rather than refusing the file.
+fn name_picture_sources(json: &mut gltf::json::Root, bytes: &[u8]) {
+    let Some(root) = json_value(bytes) else {
+        return;
+    };
+    let images = json.images.len();
+    for (i, texture) in json.textures.iter_mut().enumerate() {
+        if texture.source.value() < images {
+            continue;
+        }
+        let named = PICTURE_SOURCES.iter().find_map(|extension| {
+            root.pointer(&format!("/textures/{i}/extensions/{extension}/source"))?
+                .as_u64()
+                .filter(|&n| n < images as u64)
+        });
+        if let Some(n) = named {
+            texture.source = gltf::json::Index::new(n as u32);
+        }
+    }
+}
+
+/// The file's JSON as written, extensions and all.
+fn json_value(bytes: &[u8]) -> Option<gltf::json::Value> {
+    let json = if bytes.starts_with(b"glTF") {
+        gltf::binary::Glb::from_slice(bytes).ok()?.json
+    } else {
+        bytes.into()
+    };
+    gltf::json::deserialize::from_slice(&json).ok()
 }
 
 /// The report lines for the buffers not in the bytes given: a few by name,
@@ -190,15 +279,7 @@ fn places_pictures_differently(gltf: &gltf::Gltf, bytes: &[u8]) -> bool {
     {
         return false;
     }
-    let json = if bytes.starts_with(b"glTF") {
-        match gltf::binary::Glb::from_slice(bytes) {
-            Ok(glb) => glb.json,
-            Err(_) => return false,
-        }
-    } else {
-        bytes.into()
-    };
-    let Ok(root) = gltf::json::deserialize::from_slice::<gltf::json::Value>(&json) else {
+    let Some(root) = json_value(bytes) else {
         return false;
     };
     let materials = root.get("materials").and_then(|m| m.as_array());

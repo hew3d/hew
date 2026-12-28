@@ -8781,8 +8781,8 @@ msgstr ""
 
 #: src/App.tsx
 #: src/shop/ShopApp.tsx
-msgid "Nothing to export — the model has no solids."
-msgstr ""
+msgid "Nothing to export — the model has no visible faces."
+msgstr "書き出すものがありません — モデルに表示される面がありません。"
 
 #: src/App.tsx
 msgid "Nothing to export — the model has nothing visible."

@@ -371,12 +371,16 @@ impl Element {
     pub fn from_reader<R: BufRead>(reader: &mut EventReader<R>) -> Result<Element> {
         let mut buf = Vec::new();
 
+        // HEW PATCH: one scope map for the whole document. An element's
+        // declarations are written into it and undone when the element
+        // closes, so nothing is copied per element.
         let mut prefixes = BTreeMap::new();
+        let mut undo = Vec::new();
         let root: Element = loop {
             let e = reader.read_event_into(&mut buf)?;
             match e {
                 Event::Empty(ref e) | Event::Start(ref e) => {
-                    break build_element(reader, e, &mut prefixes)?;
+                    break build_element(reader, e, &mut prefixes, &mut undo)?;
                 }
                 Event::Eof => {
                     return Err(Error::EndOfDocument);
@@ -393,45 +397,39 @@ impl Element {
         };
 
         let mut stack = vec![root];
-        let mut prefix_stack = vec![prefixes];
+        let mut undo_stack = vec![undo];
 
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Empty(ref e) => {
-                    let mut prefixes = prefix_stack.last().unwrap().clone();
-                    let elem = build_element(reader, e, &mut prefixes)?;
+                    let mut undo = Vec::new();
+                    let elem = build_element(reader, e, &mut prefixes, &mut undo)?;
+                    restore_prefixes(&mut prefixes, undo);
                     // Since there is no Event::End after, directly append it to the current node
                     stack.last_mut().unwrap().append_child(elem);
                 }
                 Event::Start(ref e) => {
-                    let mut prefixes = prefix_stack.last().unwrap().clone();
-                    let elem = build_element(reader, e, &mut prefixes)?;
+                    let mut undo = Vec::new();
+                    let elem = build_element(reader, e, &mut prefixes, &mut undo)?;
                     stack.push(elem);
-                    prefix_stack.push(prefixes);
+                    undo_stack.push(undo);
                 }
                 Event::End(ref e) => {
                     if stack.len() <= 1 {
                         break;
                     }
-                    let prefixes = prefix_stack.pop().unwrap();
+                    let undo = undo_stack.pop().unwrap();
                     let elem = stack.pop().unwrap();
                     if let Some(to) = stack.last_mut() {
                         // TODO: check whether this is correct, we are comparing &[u8]s, not &strs
                         let elem_name = e.name();
                         let mut split_iter = elem_name.0.splitn(2, |u| *u == b':');
                         let possible_prefix = split_iter.next().unwrap(); // Can't be empty.
-                        let opening_prefix = {
-                            let mut tmp: Option<Option<String>> = None;
-                            for (prefix, ns) in prefixes {
-                                if ns == elem.namespace {
-                                    tmp = Some(prefix.clone());
-                                    break;
-                                }
-                            }
-                            match tmp {
-                                Some(prefix) => prefix,
-                                None => return Err(Error::InvalidPrefix),
-                            }
+                        // HEW PATCH: the prefix the element was opened with,
+                        // not a search of every declared namespace.
+                        let opening_prefix = match &elem.prefix {
+                            Some(prefix) => prefix.clone(),
+                            None => return Err(Error::InvalidPrefix),
                         };
                         match split_iter.next() {
                             // There is a prefix on the closing tag
@@ -460,6 +458,7 @@ impl Element {
                         }
                         to.append_child(elem);
                     }
+                    restore_prefixes(&mut prefixes, undo);
                 }
                 Event::Text(s) => {
                     // quick-xml 0.41 emits entity/character references as their
@@ -922,6 +921,7 @@ fn build_element<R: BufRead>(
     reader: &EventReader<R>,
     event: &BytesStart,
     prefixes: &mut BTreeMap<Prefix, Namespace>,
+    undo: &mut Vec<(Prefix, Option<Namespace>)>,
 ) -> Result<Element> {
     let (prefix, name) = split_element_name(str::from_utf8(event.name().0)?)?;
     let mut local_prefixes = BTreeMap::new();
@@ -942,12 +942,13 @@ fn build_element<R: BufRead>(
         .filter(|o| match *o {
             Ok((ref key, ref value)) if key == "xmlns" => {
                 local_prefixes.insert(None, value.clone());
-                prefixes.insert(None, value.to_string());
+                undo.push((None, prefixes.insert(None, value.to_string())));
                 false
             }
             Ok((ref key, ref value)) if key.starts_with("xmlns:") => {
                 local_prefixes.insert(Some(key[6..].to_owned()), value.to_owned());
-                prefixes.insert(Some(key[6..].to_owned()), value.to_string());
+                let prefix = Some(key[6..].to_owned());
+                undo.push((prefix.clone(), prefixes.insert(prefix, value.to_string())));
                 false
             }
             _ => true,
@@ -974,6 +975,19 @@ fn build_element<R: BufRead>(
         attributes,
         Vec::new(),
     ))
+}
+
+/// Put back the namespace declarations an element shadowed or added.
+fn restore_prefixes(
+    prefixes: &mut BTreeMap<Prefix, Namespace>,
+    undo: Vec<(Prefix, Option<Namespace>)>,
+) {
+    for (prefix, old) in undo.into_iter().rev() {
+        match old {
+            Some(namespace) => prefixes.insert(prefix, namespace),
+            None => prefixes.remove(&prefix),
+        };
+    }
 }
 
 /// An iterator over references to child elements of an `Element`.

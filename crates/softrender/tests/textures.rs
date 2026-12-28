@@ -281,7 +281,6 @@ fn a_tilted_perspective_view_still_samples_the_image() {
 /// A camera that records EXIF orientation 6 is shown turned a quarter turn
 /// clockwise, as browsers and image viewers show it.
 #[test]
-#[ignore = "audit2-import I4"]
 fn an_exif_turned_jpeg_is_decoded_upright() {
     let plain = quadrant_jpeg();
     let mut jpeg = plain[..2].to_vec();
@@ -303,5 +302,57 @@ fn an_exif_turned_jpeg_is_decoded_upright() {
             (0..3).all(|i| (got[i] - i32::from(want[i])).abs() < 16),
             "at ({u}, {v}): {got:?}, wanted {want:?}"
         );
+    }
+}
+
+/// Each of the eight EXIF orientations, in either byte order, and the size
+/// the upright picture has.
+#[test]
+fn every_exif_orientation_is_applied() {
+    let plain = quadrant_jpeg();
+    let (w, h) = softrender::Image::decode(&plain, ImageFormat::Jpeg)
+        .expect("decodes")
+        .size();
+    // The colors at the upright picture's top left, top right, bottom left
+    // and bottom right, for a stored red, green / blue, yellow.
+    let want = [
+        [RED, GREEN, BLUE, YELLOW],
+        [GREEN, RED, YELLOW, BLUE],
+        [YELLOW, BLUE, GREEN, RED],
+        [BLUE, YELLOW, RED, GREEN],
+        [RED, BLUE, GREEN, YELLOW],
+        [BLUE, RED, YELLOW, GREEN],
+        [YELLOW, GREEN, BLUE, RED],
+        [GREEN, YELLOW, RED, BLUE],
+    ];
+    for (i, want) in want.iter().enumerate() {
+        let orientation = i as u8 + 1;
+        for little in [false, true] {
+            let mut jpeg = plain[..2].to_vec();
+            jpeg.extend_from_slice(&[0xff, 0xe1, 0, 34]);
+            jpeg.extend_from_slice(b"Exif\0\0");
+            if little {
+                jpeg.extend_from_slice(b"II\x2a\0\x08\0\0\0\x01\0");
+                jpeg.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0]);
+            } else {
+                jpeg.extend_from_slice(b"MM\0\x2a\0\0\0\x08\0\x01");
+                jpeg.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0]);
+            }
+            jpeg.extend_from_slice(&[0; 4]);
+            jpeg.extend_from_slice(&plain[2..]);
+            let image = softrender::Image::decode(&jpeg, ImageFormat::Jpeg).expect("decodes");
+            let size = if orientation < 5 { (w, h) } else { (h, w) };
+            assert_eq!(image.size(), size, "orientation {orientation}");
+            for ((u, v), want) in [(0.25, 0.75), (0.75, 0.75), (0.25, 0.25), (0.75, 0.25)]
+                .into_iter()
+                .zip(want)
+            {
+                let got = image.sample(u, v).map(|c| (c * 255.0).round() as i32);
+                assert!(
+                    (0..3).all(|k| (got[k] - i32::from(want[k])).abs() < 16),
+                    "orientation {orientation} at ({u}, {v}): {got:?}, wanted {want:?}"
+                );
+            }
+        }
     }
 }

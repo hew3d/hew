@@ -161,8 +161,8 @@ pub(crate) struct Reuse {
     pub(crate) source_loose_built: bool,
     /// Group definitions rewritten in place whose placement moved to the
     /// identity (the file posed the group elsewhere), by map index: the
-    /// records left in them — dimensions, texts, guides, guide points,
-    /// section planes — were in the old frame, so the document's own are
+    /// records left in them — dimensions, texts, guides, guide points —
+    /// were in the old frame, so the document's own are
     /// written instead.
     pub(crate) reframed_defs: BTreeSet<usize>,
     /// The root list's hidden edges that bound no face, set aside when the
@@ -291,12 +291,13 @@ impl HiddenEdges {
 }
 
 /// Whether an Object read from loose geometry now has state that only a
-/// placement can carry: a lock (OW-1), a name of its own, attributes, or a
-/// scene that hides it.
+/// placement can carry: a lock (OW-1), a name of its own, attributes, a
+/// scene that hides it, or lines drawn on it.
 fn needs_placement(doc: &Document, o: kernel::ObjectId) -> bool {
     let entity = EntityRef::Object(o);
     doc.node_locked(NodeId::Object(o))
         || doc.object_name(o) != Some(skp_import::LOOSE_NAME)
+        || !doc.object_owned_sketches(o).is_empty()
         || doc
             .attr_get(&AttrTarget::Entity(entity.clone()))
             .ok()
@@ -930,9 +931,7 @@ fn save_limited(
                     NodeSource {
                         origin,
                         geometry: match node {
-                            NodeId::Object(o) => {
-                                doc.object(o).map_or(0, |ob| crate::geometry_hash(&doc, ob))
-                            }
+                            NodeId::Object(o) => crate::object_hash(&doc, &gsk, o),
                             _ => 0,
                         },
                         node: crate::node_hash(&doc, &gsk, node),
@@ -1426,6 +1425,34 @@ fn posed13(w: &[f64; 16], t: &[f64; 13]) -> [f64; 13] {
     transform13_of(&mat_mul(w, &mat_of(t)))
 }
 
+/// The section plane `[a, b, c, d]` (`a x + b y + c z + d = 0`, inches) moved
+/// by the row-major pose `w` (meters).
+fn posed_plane(w: &[f64; 16], [a, b, c, d]: [f64; 4]) -> [f64; 4] {
+    // The normal goes by the inverse transpose (the cofactors over the
+    // determinant); a point of the plane as a point. The offset is in
+    // inches, the pose in meters.
+    let row = |r: usize| [w[r * 4], w[r * 4 + 1], w[r * 4 + 2]];
+    let cross = |u: [f64; 3], v: [f64; 3]| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let (r0, r1, r2) = (row(0), row(1), row(2));
+    let n = [a, b, c];
+    let side = dot(r0, cross(r1, r2)).signum();
+    let m = [cross(r1, r2), cross(r2, r0), cross(r0, r1)].map(|r| side * dot(r, n));
+    let (len, old) = (dot(m, m).sqrt(), dot(n, n));
+    if !(len > 0.0 && len.is_finite() && old > 0.0) {
+        return [a, b, c, d];
+    }
+    let m = m.map(|x| x / len);
+    let at = posed_point(w, n.map(|x| -d * x / old / skpwright::INCH));
+    [m[0], m[1], m[2], -dot(m, at) * skpwright::INCH]
+}
+
 /// `p` moved by the row-major pose `w` (meters).
 fn posed_point(w: &[f64; 16], p: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|r| {
@@ -1441,10 +1468,90 @@ const IDENTITY: [f64; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
+/// Flags the texture placements an earlier Hew wrote into `model`, the file
+/// a save goes over. That Hew left both flags of every placement clear, and
+/// SketchUp draws a side whose flag is clear at its default position, so a
+/// face this save carries over would stay misplaced there.
+///
+/// Only Hew's own records are touched: the file must be one Hew wrote with
+/// no `placed_flags` mark, the list one Hew built (`built`, `loose_built`),
+/// and the placement as that Hew wrote them (both flags clear, no pins).
+/// Within one, a side is flagged as a fresh write flags it: painted with a
+/// texture, and not at the default. SketchUp itself flags every side it
+/// moved, so none of its own placements looks like this.
+fn flag_earlier_placements(model: &mut Model) {
+    let says = |owner: Owner, key: &str, want: &Value| {
+        model
+            .dictionaries
+            .iter()
+            .filter(|a| a.owner == owner)
+            .flat_map(|a| a.dictionaries.iter())
+            .filter(|d| d.name == dicts::HEW)
+            .any(|d| d.entries.iter().any(|(k, v)| k == key && v == want))
+    };
+    let yes = Value::Bool(true);
+    if !says(Owner::Model, "version", &Value::Int(1)) || says(Owner::Model, "placed_flags", &yes) {
+        return;
+    }
+    let built_defs: BTreeSet<usize> = model
+        .dictionaries
+        .iter()
+        .filter(|a| {
+            a.dictionaries.iter().any(|d| {
+                d.name == dicts::HEW && d.entries.iter().any(|(k, v)| k == "built" && *v == yes)
+            })
+        })
+        .filter_map(|a| match a.owner {
+            Owner::Definition(i) => Some(i),
+            _ => None,
+        })
+        .collect();
+    // A list names its definition by the archive's number for it.
+    let built_lists: BTreeSet<usize> = model
+        .definition_links
+        .iter()
+        .filter(|(_, i)| built_defs.contains(i))
+        .map(|&(map, _)| map as usize)
+        .collect();
+    let loose_built = says(Owner::Model, "loose_built", &yes);
+    let textured: BTreeSet<u16> = model
+        .material_links
+        .iter()
+        .filter(|&&(_, i)| {
+            matches!(
+                model.materials.get(i),
+                Some(skpwright::Material::Textured { .. })
+            )
+        })
+        .map(|&(slot, _)| slot)
+        .collect();
+    let lists = model.geometry.iter_mut().filter(|r| match r.def_index {
+        None => loose_built,
+        Some(map) => built_lists.contains(&map),
+    });
+    for f in lists.flat_map(|r| r.mesh.faces.iter_mut()) {
+        let shows = |slot: Option<u16>| slot.is_some_and(|s| textured.contains(&s));
+        let (front, back) = (shows(f.front_material), shows(f.back_material));
+        let Some(t) = f.texture.as_mut() else {
+            continue;
+        };
+        if t.flags != [0, 0] || !t.front_pins.is_empty() || !t.back_pins.is_empty() {
+            continue;
+        }
+        if front {
+            t.flags[0] = crate::side_flag(&t.front);
+        }
+        if back {
+            t.flags[1] = crate::side_flag(&t.back);
+        }
+    }
+}
+
 impl<'d> Author<'d> {
     /// An author that writes `doc` into `model`, the source file's own,
     /// reusing what `source` says is unchanged.
     pub(crate) fn on_source(doc: &'d Document, mut model: Model, source: SkpSource) -> Self {
+        flag_earlier_placements(&mut model);
         let root = match model.geometry.iter().position(|r| r.def_index.is_none()) {
             Some(r) => r,
             None => {
@@ -1729,8 +1836,7 @@ impl<'d> Author<'d> {
             .collect();
         let loose_drawing_kept = source.loose_sketches.iter().all(|(&sid, &hash)| {
             sketch_of_sid.get(&sid).is_some_and(|&s| {
-                doc.sketch_owner_group(s).is_none()
-                    && crate::source::sketch_hash(doc, s) == Some(hash)
+                crate::source::is_free(doc, s) && crate::source::sketch_hash(doc, s) == Some(hash)
             })
         });
         // Drawing new at the root is written beside the loose geometry,
@@ -1738,7 +1844,7 @@ impl<'d> Author<'d> {
         // file's loose geometry is kept only while every free root sketch
         // is one of its own.
         let root_drawing_new = doc.sketch_ids().into_iter().any(|s| {
-            doc.sketch_owner_group(s).is_none()
+            crate::source::is_free(doc, s)
                 && !doc
                     .sid_of(&EntityRef::Sketch(s))
                     .is_some_and(|sid| source.loose_sketches.contains_key(&sid))
@@ -2128,10 +2234,8 @@ impl<'d> Author<'d> {
                 true
             }
             (NodeId::Object(o), Origin::GroupGeometry { pid }) => {
-                let unchanged = self
-                    .doc
-                    .object(o)
-                    .is_some_and(|ob| crate::geometry_hash(self.doc, ob) == src.geometry);
+                let unchanged =
+                    crate::object_hash(self.doc, &self.group_sketches, o) == src.geometry;
                 unchanged && self.inherits_as_the_file(node) && self.put_back(run, node, pid)
             }
             (NodeId::Group(_), Origin::Group { pid }) => {
@@ -2477,16 +2581,22 @@ impl<'d> Author<'d> {
         }
     }
 
-    /// The file's definition for an unchanged Hew definition, when there
-    /// is one: its map index (the paint is in `def_paint`).
-    pub(crate) fn reuse_component(&mut self, def: ComponentId) -> Option<u32> {
+    /// The file's definition (its index) that holds an unchanged Hew
+    /// definition, when there is one.
+    pub(crate) fn file_component(&self, def: ComponentId) -> Option<usize> {
         let sid = self.doc.sid_of(&EntityRef::Component(def))?;
         let r = self.reuse.as_ref()?;
         let ds = r.source.defs.get(&sid)?;
         let di = r.file_def(ds)?;
-        if crate::def_hash(self.doc, &self.group_sketches, def) != ds.hash {
-            return None;
-        }
+        (crate::def_hash(self.doc, &self.group_sketches, def) == ds.hash).then_some(di)
+    }
+
+    /// The file's definition for an unchanged Hew definition, when there
+    /// is one: its map index (the paint is in `def_paint`).
+    pub(crate) fn reuse_component(&mut self, def: ComponentId) -> Option<u32> {
+        let sid = self.doc.sid_of(&EntityRef::Component(def))?;
+        let di = self.file_component(def)?;
+        let ds = self.reuse.as_ref()?.source.defs.get(&sid)?;
         let map = self.model.definitions[di].map_index? as u32;
         let (name, slot) = (ds.name.clone(), ds.slot);
         let r = self.reuse.as_mut()?;
@@ -2545,8 +2655,8 @@ impl<'d> Author<'d> {
         Some((map, ri))
     }
 
-    /// A changed Hew group that came from one of the file's group
-    /// placements is rewritten in that group's own definition (keeping its
+    /// A changed Hew group, or an Object standing for a group of one solid,
+    /// that came from one of the file's group placements is rewritten in that group's own definition (keeping its
     /// record: name, GUID, dictionaries the document has no say over)
     /// rather than as a new definition beside it. Returns the map index.
     ///
@@ -2554,14 +2664,16 @@ impl<'d> Author<'d> {
     /// the world, or (`frame`) its component's. A component made in Hew
     /// starts with the world's frame, so a group taken into one keeps its
     /// world pose; one the file has in a component has its pose there.
-    pub(crate) fn group_in_place(&mut self, id: kernel::GroupId, frame: Frame) -> Option<u32> {
-        let Origin::Group { pid } = self.source_of(NodeId::Group(id))?.origin else {
-            return None;
+    pub(crate) fn group_in_place(&mut self, node: NodeId, frame: Frame) -> Option<u32> {
+        let pid = match (node, self.source_of(node)?.origin) {
+            (NodeId::Group(_), Origin::Group { pid })
+            | (NodeId::Object(_), Origin::GroupGeometry { pid }) => pid,
+            _ => return None,
         };
-        let site = self.site_of(NodeId::Group(id))?;
+        let site = self.site_of(node)?;
         let r = self.reuse.as_ref()?;
         let (defref, world) = match (r.placements_at.get(&site), frame) {
-            (Some(p), _) => (p.defref, self.file_world(NodeId::Group(id), pid)),
+            (Some(p), _) => (p.defref, self.file_world(node, pid)),
             // (While its component is rewritten in place too: otherwise the
             // file's component stays, and the group in it.)
             (None, Frame::Definition) => {
@@ -2595,7 +2707,7 @@ impl<'d> Author<'d> {
             .position(|g| g.def_index == Some(map as usize))?;
         let mut carried = carry_unread(&self.model, ri, &r.unread);
         // A placement that was posed elsewhere (or whose pose is not known)
-        // leaves the sections, guide points and annotations kept in its
+        // leaves the guides, guide points and annotations kept in its
         // definition in the old frame, so they are not kept: the document
         // has its own of them.
         let moved = world.is_none_or(|world| {
@@ -2609,7 +2721,8 @@ impl<'d> Author<'d> {
         // stay out rather than land elsewhere.
         let hidden = world.map(|w| HiddenEdges::of(&self.model, ri).posed(&w));
         // So does the rest of what the document never read in: the
-        // placements, polylines and images the definition keeps. (An image
+        // placements, polylines, images and section planes the definition
+        // keeps. (An image
         // it did read is written from the document, `image_into`.) With no
         // pose known they stay as the definition has them, and the notes
         // say so: nothing else holds them.
@@ -2624,12 +2737,16 @@ impl<'d> Author<'d> {
             for im in &mut run.images {
                 im.transform = posed13(&w, &im.transform);
             }
+            for sp in &mut run.sections {
+                sp.plane = posed_plane(&w, sp.plane);
+            }
         }
         let run = &self.model.geometry[ri];
         let holds_unread = !carried.is_empty()
             || !run.polylines.is_empty()
+            || !run.sections.is_empty()
             || run.images.iter().any(|im| !self.image_read_in(im.pid));
-        if holds_unread && (world.is_none() || self.moved_since_read(id)) {
+        if holds_unread && (world.is_none() || self.moved_since_read(node)) {
             self.note(LEFT_BEHIND_NOTE);
         }
         self.names_forget(di);
@@ -2646,7 +2763,12 @@ impl<'d> Author<'d> {
             r.reframed_defs.insert(map as usize);
         }
         self.drop_run_dictionaries(ri, di);
-        if let Some(name) = self.doc.group_name(id).filter(|n| !n.is_empty()) {
+        let name = match node {
+            NodeId::Object(o) => self.doc.object_name(o),
+            NodeId::Group(g) => self.doc.group_name(g),
+            NodeId::Instance(_) => None,
+        };
+        if let Some(name) = name.filter(|n| !n.is_empty()) {
             self.names_forget(di);
             self.model.definitions[di].name = name.to_string();
             self.names_remember(di);
@@ -2664,12 +2786,12 @@ impl<'d> Author<'d> {
         })
     }
 
-    /// Whether group `id` looks moved as a whole since its file was read:
-    /// nothing read in with it is still where the file has it. (Hew keeps no
+    /// Whether `node`, a group or a solid standing for one, looks moved as a
+    /// whole since its file was read: nothing read in with it is still where the file has it. (Hew keeps no
     /// pose for a group, only where its members are now.)
-    fn moved_since_read(&self, id: kernel::GroupId) -> bool {
+    fn moved_since_read(&self, node: NodeId) -> bool {
         let mut moved = false;
-        let mut stack = self.doc.group_members(id).unwrap_or_default();
+        let mut stack = vec![node];
         while let Some(node) = stack.pop() {
             if let NodeId::Group(g) = node {
                 stack.extend(self.doc.group_members(g).unwrap_or_default());
@@ -2680,7 +2802,7 @@ impl<'d> Author<'d> {
             };
             let stays = match node {
                 NodeId::Object(o) => self.doc.object(o).is_none_or(|ob| {
-                    crate::geometry_hash(self.doc, ob) == src.geometry
+                    crate::object_hash(self.doc, &self.group_sketches, o) == src.geometry
                         || self.fills_the_same_box(ob, node, src.origin)
                 }),
                 NodeId::Instance(i) => {
@@ -2740,7 +2862,14 @@ impl<'d> Author<'d> {
                 ]
             })
         };
-        let file = bounds(&mut run.mesh.vertices.iter().map(|&p| posed_point(&w, p)));
+        // (The faces' corners: a line in the list may reach past the solid.)
+        let corners = run
+            .mesh
+            .faces
+            .iter()
+            .flat_map(|f| f.outer.iter())
+            .filter_map(|&v| run.mesh.vertices.get(v as usize));
+        let file = bounds(&mut corners.map(|&p| posed_point(&w, p)));
         let now = bounds(&mut ob.vertices().iter().map(|(_, v)| {
             let p = v.position;
             [p.x, p.y, p.z]
@@ -3760,10 +3889,10 @@ impl<'d> Author<'d> {
             .doc
             .sketch_ids()
             .into_iter()
-            .any(|s| self.doc.sketch_owner_group(s).is_none());
+            .any(|s| crate::source::is_free(self.doc, s));
         if drawing_written {
             for o in objs {
-                if let Some(p) = self.object_group(o) {
+                if let Some(p) = self.object_group(o, Frame::World) {
                     root.placed.push(p);
                 }
             }

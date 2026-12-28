@@ -8794,8 +8794,8 @@ msgstr "Nothing to copy"
 
 #: src/App.tsx
 #: src/shop/ShopApp.tsx
-msgid "Nothing to export — the model has no solids."
-msgstr "Nothing to export — the model has no solids."
+msgid "Nothing to export — the model has no visible faces."
+msgstr "Nothing to export — the model has no visible faces."
 
 #: src/App.tsx
 msgid "Nothing to export — the model has nothing visible."

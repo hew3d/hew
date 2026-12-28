@@ -94,6 +94,16 @@ pub fn print_pdf(
     params: &PrintPdfParams,
     document_name: &str,
 ) -> Result<PrintPdfResult, Refusal> {
+    print_pdf_within(doc, params, document_name, hlr::DEFAULT_BUDGET)
+}
+
+/// [`print_pdf`] with the hidden-line pass's pair budget given.
+fn print_pdf_within(
+    doc: &Document,
+    params: &PrintPdfParams,
+    document_name: &str,
+    budget: u64,
+) -> Result<PrintPdfResult, Refusal> {
     // Geometry and member visibility come from the Scene (applied to a
     // clone only when it hides members); camera and section read `doc`.
     let eval = eval_scene(doc, params.scene)?;
@@ -104,13 +114,25 @@ pub fn print_pdf(
     if !params.line_art {
         softrender::attach_textures(sdoc, &mut items);
     }
-    if items.is_empty() {
+    // Line art shows drawn lines too: solids hide them like any edge. The
+    // shaded renderer draws surfaces only.
+    let lines = if params.line_art {
+        let mut lines = hlr::drawn::world_lines(sdoc);
+        lines.extend(hlr::drawn::instance_lines(sdoc, &hidden.instances));
+        let solids: Vec<hlr::Item> = items.iter().map(hlr_item).collect();
+        hlr::drawn::without_drawn_edges(lines, &solids)
+    } else {
+        Vec::new()
+    };
+    if items.is_empty() && lines.is_empty() {
         return Err(Refusal::api(
             "nothing_to_render",
             "This document has no visible solids to print. Check that something is unhidden and un-tagged-away.",
         ));
     }
-    let bbox = softrender::document_bbox_hiding(sdoc, &hidden);
+    let solids = (!items.is_empty()).then(|| softrender::document_bbox_hiding(sdoc, &hidden));
+    let bbox = hlr::drawn::grow_bbox(solids, &lines)
+        .unwrap_or_else(|| softrender::document_bbox_hiding(sdoc, &hidden));
     let view = resolve_view(doc, &params.camera, params.view, scene.as_ref(), bbox)?;
     let (right, upv) = basis(view.dir, view.up);
     let bbox_center = Point3::new(
@@ -191,18 +213,6 @@ pub fn print_pdf(
         scale_bar: params.scale_bar,
     };
 
-    let hlr_items: Vec<hlr::Item> = items
-        .iter()
-        .map(|it| hlr::Item {
-            mesh: &it.mesh,
-            pose: it.pose,
-            sid: it.sid,
-        })
-        .collect();
-    let render_items: Vec<softrender::RenderItem> = items
-        .iter()
-        .map(softrender::DocumentItem::as_render_item)
-        .collect();
     let section = hlr_section(doc, scene.as_ref());
     let range = (depth.1 - depth.0).max(1e-3);
     let pad = (range * 0.1).max(0.05);
@@ -223,8 +233,16 @@ pub fn print_pdf(
         _ => None,
     };
 
-    // One drawing for every tile (Scaled), or the single Standard page.
+    // One drawing for every tile (Scaled), or the single Standard page. A
+    // model too complex for vector line work prints as a bitmap, with a
+    // warning, as the app's Print dialog does.
+    let mut fallback: Option<PrintPdfWarning> = None;
     let drawing = if params.line_art {
+        let hlr_items: Vec<hlr::Item> = items
+            .iter()
+            .map(hlr_item)
+            .chain(lines.iter().map(hlr::drawn::DrawnLines::as_item))
+            .collect();
         let camera = if params.scaled {
             hlr::Camera {
                 eye,
@@ -248,18 +266,32 @@ pub fn print_pdf(
             section,
             include_hidden: params.include_hidden,
             include_soft: false,
-            budget: hlr::DEFAULT_BUDGET,
+            budget,
+            bitmap_fallback: true,
         };
-        Some(
-            match lens_window {
-                Some(w) => hlr::line_drawing_in_window(&hlr_items, &camera, &opts, w),
-                None => hlr::line_drawing(&hlr_items, &camera, &opts),
+        match match lens_window {
+            Some(w) => hlr::line_drawing_in_window(&hlr_items, &camera, &opts, w),
+            None => hlr::line_drawing(&hlr_items, &camera, &opts),
+        } {
+            Ok(d) => Some(d),
+            Err(hlr::HlrError::TooComplex { .. } | hlr::HlrError::TooManyTriangles { .. }) => {
+                fallback = Some(line_art_as_bitmap(!lines.is_empty()));
+                None
             }
-            .map_err(hlr_error)?,
-        )
+            Err(e) => return Err(hlr_error(e)),
+        }
     } else {
         None
     };
+    // Only a shaded page samples textures; a print that asked for one has
+    // them already.
+    if fallback.is_some() {
+        softrender::attach_textures(sdoc, &mut items);
+    }
+    let render_items: Vec<softrender::RenderItem> = items
+        .iter()
+        .map(softrender::DocumentItem::as_render_item)
+        .collect();
 
     let mut blobs: Vec<Vec<u8>> = Vec::new();
     let mut pages: Vec<pdfwrite::PageSpec> = Vec::with_capacity(layout.tiles.len());
@@ -362,7 +394,7 @@ pub fn print_pdf(
     }
     let (fonts, mut warnings) = plan_fonts(&title, &pages, &mut blobs);
     // Line art is vector, so only a shaded page is coarser for a lower dpi.
-    if !params.line_art && layout.dpi < PRINT_DPI {
+    if drawing.is_none() && layout.dpi < PRINT_DPI {
         warnings.push(PrintPdfWarning {
             code: "pdf_dpi_reduced".to_string(),
             strings: vec![format!("{} dpi", layout.dpi)],
@@ -377,6 +409,7 @@ pub fn print_pdf(
             strings: item.textures.undecodable.clone(),
         });
     }
+    warnings.extend(fallback);
     warnings.extend(annotations_not_drawn(sdoc));
     let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
     let pdf = pdfwrite::build(
@@ -395,6 +428,28 @@ pub fn print_pdf(
         rows: layout.rows,
         warnings,
     })
+}
+
+fn hlr_item(it: &softrender::DocumentItem) -> hlr::Item<'_> {
+    hlr::Item {
+        mesh: &it.mesh,
+        pose: it.pose,
+        sid: it.sid,
+    }
+}
+
+/// The warning on a line-art print whose pages are a bitmap instead. The
+/// bitmap shows surfaces only, so `lines` says whether drawn lines are
+/// missing from it.
+fn line_art_as_bitmap(lines: bool) -> PrintPdfWarning {
+    let mut strings = vec!["the model is too complex for vector line work".to_string()];
+    if lines {
+        strings.push("the bitmap leaves out the drawn lines".to_string());
+    }
+    PrintPdfWarning {
+        code: "pdf_line_art_bitmap".to_string(),
+        strings,
+    }
 }
 
 /// Dimensions and leader texts are not drawn here (the app's Save PDF draws
@@ -586,6 +641,73 @@ fn push_vector(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box and a drawn line beside it.
+    fn box_and_line() -> Document {
+        let ground = kernel::Plane::from_polygon(&[
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ])
+        .unwrap();
+        let mut doc = Document::new();
+        let s = doc.add_sketch(ground);
+        let c =
+            [[0.0, 0.0], [0.5, 0.0], [0.5, 0.3], [0.0, 0.3]].map(|[x, y]| Point3::new(x, y, 0.0));
+        for k in 0..4 {
+            doc.sketch_mut(s)
+                .unwrap()
+                .add_segment(c[k], c[(k + 1) % 4])
+                .unwrap();
+        }
+        let region = doc.extrudable_regions(s).unwrap()[0];
+        doc.extrude_region(s, region, 0.2).unwrap();
+        let line = doc.add_sketch(ground);
+        doc.sketch_mut(line)
+            .unwrap()
+            .add_segment(Point3::new(0.8, 0.1, 0.0), Point3::new(0.9, 0.4, 0.0))
+            .unwrap();
+        doc
+    }
+
+    /// Line art over the hidden-line budget prints as a bitmap with a
+    /// warning, scaled or not, and within it stays vector with none.
+    #[test]
+    fn line_art_too_complex_for_vectors_prints_as_a_bitmap_and_says_so() {
+        let doc = box_and_line();
+        for scaled in [false, true] {
+            let params = PrintPdfParams {
+                paper_w_mm: 210.0,
+                paper_h_mm: 297.0,
+                landscape: Some(false),
+                margin_mm: 10.0,
+                scaled,
+                ratio: 0.1,
+                scale_label: "1:10".to_string(),
+                camera: None,
+                view: None,
+                scene: None,
+                line_art: true,
+                include_hidden: false,
+                title_block: false,
+                scale_bar: false,
+                marks: false,
+                overlap_mm: 0.0,
+                metric: true,
+                title: None,
+                path: None,
+            };
+            let images = |r: &PrintPdfResult| {
+                let key = b"/Subtype /Image";
+                r.pdf.windows(key.len()).filter(|w| w == key).count()
+            };
+            let vector = print_pdf_within(&doc, &params, "t", hlr::DEFAULT_BUDGET).unwrap();
+            assert_eq!((images(&vector), vector.warnings), (0, Vec::new()));
+            let bitmap = print_pdf_within(&doc, &params, "t", 1).unwrap();
+            assert_eq!(images(&bitmap), bitmap.pages, "scaled {scaled}");
+            assert_eq!(bitmap.warnings, vec![line_art_as_bitmap(true)]);
+        }
+    }
 
     /// A shaded tile is held as its Flate stream, not as raw pixels: a
     /// mostly white A4 tile at 300 dpi compresses to a few KB, and the

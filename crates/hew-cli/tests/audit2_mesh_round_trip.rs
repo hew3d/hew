@@ -59,9 +59,7 @@ fn round_trip(doc: &Document) -> ImportScene {
 }
 
 // MSH-12
-// Changes how other viewers show unpainted faces; needs a ruling.
 #[test]
-#[ignore = "changes how other viewers show unpainted faces; needs a ruling"]
 fn unpainted_faces_stay_unpainted_through_glb() {
     let scene = round_trip(&box_doc(Vec::new(), NONE));
     let mut back = Document::new();

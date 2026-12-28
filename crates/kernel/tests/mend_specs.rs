@@ -1868,3 +1868,94 @@ fn a_part_mend_splits_off_keeps_the_objects_attributes() {
     assert_eq!(doc.live_object_ids(), vec![id]);
     assert_eq!(doc.state_hash(), before);
 }
+
+// ───────────────────────────── holes built on points of their own
+
+/// The 4 x 4 x 2 box with a channel cut clean across its top, the top drawn
+/// as the whole square with the channel's mouth as a hole on points of its
+/// own, as an import before faces were cut into pieces built it. With `gap`,
+/// the bottom is missing a triangle.
+fn parted_channel(gap: bool) -> Object {
+    let mut positions = vec![
+        // The top's outline, the channel's ends on it.
+        p(0.0, 0.0, 2.0),
+        p(1.0, 0.0, 2.0),
+        p(3.0, 0.0, 2.0),
+        p(4.0, 0.0, 2.0),
+        p(4.0, 4.0, 2.0),
+        p(3.0, 4.0, 2.0),
+        p(1.0, 4.0, 2.0),
+        p(0.0, 4.0, 2.0),
+        // The channel's floor.
+        p(1.0, 0.0, 1.0),
+        p(3.0, 0.0, 1.0),
+        p(3.0, 4.0, 1.0),
+        p(1.0, 4.0, 1.0),
+        // The bottom.
+        p(0.0, 0.0, 0.0),
+        p(4.0, 0.0, 0.0),
+        p(4.0, 4.0, 0.0),
+        p(0.0, 4.0, 0.0),
+        // The hole's own copies of the outline's 1 and 5.
+        p(1.0, 0.0, 2.0),
+        p(3.0, 4.0, 2.0),
+    ];
+    let mut faces = vec![
+        vec![0, 1, 2, 3, 4, 5, 6, 7],
+        vec![8, 9, 10, 11],
+        vec![12, 13, 3, 2, 9, 8, 1, 0],
+        vec![13, 14, 4, 3],
+        vec![14, 15, 7, 6, 11, 10, 5, 4],
+        vec![15, 12, 0, 7],
+        vec![1, 8, 11, 6],
+        vec![9, 2, 5, 10],
+    ];
+    if gap {
+        positions.extend([p(1.5, 1.5, 0.0), p(2.5, 1.5, 0.0), p(2.0, 2.5, 0.0)]);
+        faces.extend([
+            vec![13, 12, 18, 19],
+            vec![14, 13, 19, 20],
+            vec![15, 14, 20],
+            vec![12, 15, 20, 18],
+        ]);
+    } else {
+        faces.push(vec![15, 14, 13, 12]);
+    }
+    let mut holes = vec![Vec::new(); faces.len()];
+    holes[0] = vec![vec![2, 16, 6, 17]];
+    Object::from_polygons_with_holes_import_for_test(&positions, &faces, &holes)
+        .expect("the fixture builds")
+}
+
+/// A Mend answers in every build: where merging or closing the points a hole
+/// has of its own would run its face along one edge twice, it is refused or
+/// that gap is left open, never a panic.
+#[test]
+fn a_mend_beside_a_hole_on_points_of_its_own_never_panics() {
+    for gap in [false, true] {
+        let before = parted_channel(gap);
+        let near = Some(kernel::repair::default_weld_distance(&before));
+        let rims: Vec<usize> = (0..diagnose(&before).rims.len()).collect();
+        for weld in [near, None] {
+            for (split, folds) in [(true, true), (true, false), (false, true), (false, false)] {
+                for fill in [
+                    None,
+                    Some(FillScope::Holes),
+                    Some(FillScope::Rims(rims.clone())),
+                ] {
+                    let plan = MendPlan {
+                        weld,
+                        folds,
+                        split,
+                        fill,
+                        require_solid: false,
+                    };
+                    let mut o = before.clone();
+                    let done = o.mend(&plan);
+                    println!("gap {gap}, {plan:?}: {done:?}");
+                    assert_eq!(o.validate(), Ok(()), "{plan:?}");
+                }
+            }
+        }
+    }
+}

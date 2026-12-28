@@ -55,6 +55,13 @@ All changes are the mechanical consequence of the quick-xml 0.41 API. See
   `reader_rejects_unknown_entity` covering the rewritten reference path (upstream
   had read-side entity coverage only via `test_real_data`).
 
+## Local patches (Hew) — performance
+
+- `src/element.rs` — `Element::from_reader` keeps one namespace map and undoes
+  an element's declarations when it closes, instead of copying the map for
+  every element (quadratic in the number of declarations). A closing tag is
+  checked against the prefix its element was opened with.
+
 ## Upstream PR
 
 Prepared but **not yet opened** (Kurt will submit it manually):

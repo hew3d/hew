@@ -31,6 +31,7 @@ pub use mesh_heal as heal;
 /// UV-frame fitting also moved to `mesh-heal`; re-exported so
 /// `dae_import::uv::…` / `crate::uv::…` paths keep working unchanged.
 pub use mesh_heal::uv;
+pub mod limits;
 pub mod material;
 pub mod meta;
 pub mod parse;
@@ -99,6 +100,17 @@ pub const MAX_DAE_BYTES: usize = 512 * 1024 * 1024;
 ///
 /// A totally unparseable file returns `Err(DaeError)`.
 pub fn import(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeError> {
+    import_with_limits(dae_bytes, images, limits::Limits::default())
+}
+
+/// [`import`] under another budget, so tests can meet its edges with small
+/// files.
+#[doc(hidden)]
+pub fn import_with_limits(
+    dae_bytes: &[u8],
+    images: &ImageMap,
+    limits: limits::Limits,
+) -> Result<DaeScene, DaeError> {
     if dae_bytes.len() > MAX_DAE_BYTES {
         return Err(DaeError::Unsupported(format!(
             "COLLADA file is {} bytes, over the {} byte import limit",
@@ -106,5 +118,5 @@ pub fn import(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeError>
             MAX_DAE_BYTES
         )));
     }
-    parse::parse_dae(dae_bytes, images)
+    parse::parse_dae(dae_bytes, images, limits)
 }

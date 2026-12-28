@@ -45,9 +45,8 @@ fn rgb(r: &Rendered, x: i64, y: i64) -> [u8; 3] {
     [r.rgba[i], r.rgba[i + 1], r.rgba[i + 2]]
 }
 
-// RND-3: waits, the fix changes golden pictures.
+// RND-3.
 #[test]
-#[ignore]
 fn the_back_edge_of_a_thin_plate_does_not_show_through_it() {
     // A 12 mm plate seen from 10 m, 30 degrees off its face.
     let thickness = 0.012;
@@ -141,4 +140,88 @@ fn a_see_through_pane_shows_the_red_box_behind_it() {
         "the red box must show through the pane, got {:?}",
         [red_channel, green, blue]
     );
+}
+
+// RND-4: the named "iso" view is the app's, seen from +X, -Y, above.
+#[test]
+fn the_iso_view_looks_from_the_apps_corner() {
+    let bbox = (Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 2.0, 3.0));
+    let camera = Camera::standard_view(softrender::StandardView::Iso, bbox);
+    let toward_eye = (camera.eye - camera.target).normalized().unwrap();
+    let want = Vec3::new(1.0, -1.0, 1.0).normalized().unwrap();
+    assert!((toward_eye - want).length() < 1e-12, "{toward_eye:?}");
+}
+
+/// Where the pixel of a world point lies in a perspective render.
+fn pixel(camera: &Camera, size: u32, p: Point3) -> (i64, i64) {
+    let Projection::Perspective { fov_y_deg } = camera.projection else {
+        panic!("perspective only");
+    };
+    let forward = (camera.target - camera.eye).normalized().unwrap();
+    let right = forward.cross(camera.up).normalized().unwrap();
+    let up = right.cross(forward);
+    let half = f64::from(size) * 0.5;
+    let focal = half / (fov_y_deg.to_radians() * 0.5).tan();
+    let d = p - camera.eye;
+    let z = d.dot(forward);
+    (
+        (half + d.dot(right) * focal / z).floor() as i64,
+        (half - d.dot(up) * focal / z).floor() as i64,
+    )
+}
+
+/// How many of 19 points inside the segment `a`-`b` show edge color within
+/// one pixel.
+fn samples_drawn(r: &Rendered, camera: &Camera, a: [f64; 3], b: [f64; 3]) -> usize {
+    (1..20)
+        .filter(|k| {
+            let t = f64::from(*k) / 20.0;
+            let at = |i: usize| a[i] + (b[i] - a[i]) * t;
+            let (px, py) = pixel(camera, r.width, Point3::new(at(0), at(1), at(2)));
+            (-1..=1).any(|dx| (-1..=1).any(|dy| rgb(r, px + dx, py + dy) == [40, 44, 52]))
+        })
+        .count()
+}
+
+/// Every edge a view can see is drawn whole: at the rim of a solid, between
+/// two seen faces, in a concave corner, and on faces seen nearly edge-on.
+#[test]
+fn edges_on_seen_faces_are_drawn_whole() {
+    // A step: a low slab with a block on its far half.
+    let mut doc = Document::new();
+    add_box(&mut doc, [0.0, 0.0, 0.0], [2.0, 2.0, 0.5]);
+    add_box(&mut doc, [0.0, 1.0, 0.5], [2.0, 1.0, 1.0]);
+    for eye in [
+        [6.0, -5.0, 4.0],
+        // Nearly level with the slab's top.
+        [5.0, -7.0, 0.62],
+        // Nearly in the plane of the slab's +X end.
+        [2.15, -8.0, 3.0],
+    ] {
+        let camera = Camera {
+            eye: Point3::new(eye[0], eye[1], eye[2]),
+            target: Point3::new(1.0, 1.0, 0.6),
+            up: Vec3::new(0.0, 0.0, 1.0),
+            projection: Projection::Perspective { fov_y_deg: 30.0 },
+        };
+        let r = shoot(&doc, &camera, 800);
+        for (a, b) in [
+            // Front face of the slab.
+            ([0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+            ([0.0, 0.0, 0.5], [2.0, 0.0, 0.5]),
+            ([2.0, 0.0, 0.0], [2.0, 0.0, 0.5]),
+            // The concave corner where the block stands on the slab.
+            ([0.0, 1.0, 0.5], [2.0, 1.0, 0.5]),
+            // The block's rim.
+            ([0.0, 1.0, 1.5], [2.0, 1.0, 1.5]),
+            ([2.0, 1.0, 0.5], [2.0, 1.0, 1.5]),
+            ([2.0, 2.0, 1.5], [2.0, 1.0, 1.5]),
+        ] {
+            assert_eq!(
+                samples_drawn(&r, &camera, a, b),
+                19,
+                "edge {a:?}-{b:?} from {eye:?}"
+            );
+        }
+    }
 }

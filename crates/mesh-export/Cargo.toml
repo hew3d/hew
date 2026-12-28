@@ -9,3 +9,6 @@ kernel.workspace = true
 tessellate.workspace = true
 zip.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+gltf-import.workspace = true

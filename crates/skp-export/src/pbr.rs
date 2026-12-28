@@ -64,7 +64,8 @@ impl Slot {
 pub(crate) fn apply(rec: &mut PbrMaterial, doc: Option<&Pbr>, fresh: bool) {
     let doc = doc.cloned().unwrap_or(Pbr::PLAIN);
     let cur = skp_import::pbr_of(rec).unwrap_or(Pbr::PLAIN);
-    if fresh || cur.metallic != doc.metallic {
+    let metallic_set = fresh || cur.metallic != doc.metallic;
+    if metallic_set {
         rec.metallic_factor = doc.metallic;
     }
     if fresh || cur.roughness != doc.roughness {
@@ -114,5 +115,13 @@ pub(crate) fn apply(rec: &mut PbrMaterial, doc: Option<&Pbr>, fresh: bool) {
         if next > 1 {
             rec.workflow = 1;
         }
+    }
+    // A factor of 1 is what every plain material holds too. SketchUp tells a
+    // full metal from one by its metalness being on, which makes the
+    // material metallic-roughness.
+    let says_metal = rec.workflow == 1 || rec.enable_metalness;
+    if (doc.metallic - 1.0).abs() <= f32::EPSILON && (metallic_set || !says_metal) {
+        rec.enable_metalness = true;
+        rec.workflow = 1;
     }
 }

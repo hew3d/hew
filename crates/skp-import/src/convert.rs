@@ -107,7 +107,7 @@ use kernel::{
     SurfaceRef, Transform, UvFrame, Vec3,
 };
 use mesh_heal::uv::{UV_AFFINE_RESIDUAL_TOL, fit_uv_frame_approx};
-use mesh_heal::{VertexMap, heal_mesh_as_written_mapped, heal_mesh_keeping_faces_mapped};
+use mesh_heal::{HealOptions, VertexMap, heal_mesh_as_written_mapped, heal_mesh_noted};
 use skpwright::{Owner, Value};
 
 use crate::extras::{self, Dicts, HewModel, Mapped};
@@ -450,6 +450,7 @@ impl ConvertJob {
             def_sketch_frames: Vec::new(),
             hidden_lines_left: BTreeSet::new(),
             unplaceable_lines: 0,
+            far_lines: BTreeSet::new(),
             unplaceable_placements: BTreeSet::new(),
             face_losses: BTreeMap::new(),
             image_warned: BTreeSet::new(),
@@ -548,7 +549,9 @@ impl ConvertJob {
             // A file Hew wrote says when its loose geometry is drawn sketches.
             if self.cv.hew.loose_sketches {
                 let planes = self.cv.sketch_planes(Owner::Model);
-                let (sketches, whole) = self.cv.run_sketches(ri, &planes, None);
+                let (sketches, whole) =
+                    self.cv
+                        .run_sketches(ri, &planes, None, &Transform::IDENTITY);
                 if run.def_index.is_none() {
                     self.cv.root_drawing_left |= !whole;
                     let from = self.cv.sketches.len();
@@ -566,7 +569,9 @@ impl ConvertJob {
             self.cv.provenance.nodes.push((key, Origin::Loose));
             // Loose edges that bound no face are drafting lines; a save back
             // keeps them as the file's while they are unchanged.
-            let lines = self.cv.free_edge_sketches(ri, &Transform::IDENTITY, None);
+            let lines =
+                self.cv
+                    .free_edge_sketches(ri, &Transform::IDENTITY, None, &BTreeSet::new());
             let from = self.cv.sketches.len();
             self.cv.sketches.extend(lines);
             self.cv
@@ -668,6 +673,14 @@ impl ConvertJob {
                 } else {
                     "were"
                 }
+            ));
+        }
+        let far = cv.far_lines.len();
+        if far > 0 {
+            cv.warnings.push(format!(
+                "{far} line{} more than 10,000 km from the origin {} left out",
+                if far == 1 { "" } else { "s" },
+                if far == 1 { "was" } else { "were" },
             ));
         }
         let placements = cv.unplaceable_placements.len();
@@ -1171,6 +1184,10 @@ struct Converter {
     /// Edges left out because a coordinate of theirs is not a number (a
     /// run the reader misread), counted for the open report.
     unplaceable_lines: usize,
+    /// Edges left out because an end is farther from the origin than
+    /// [`FARTHEST_LINE`], by list and edge: each counted once however many
+    /// times its list is built.
+    far_lines: BTreeSet<(usize, usize)>,
     /// Placements left out for a pose that is not a number, by the run
     /// placed and the placement's persistent id.
     unplaceable_placements: BTreeSet<(Option<usize>, u32)>,
@@ -1650,7 +1667,13 @@ impl Converter {
         // free drawing).
         let pid = pl.pid;
         let own_id = self.key(pl);
-        let mut sketches = self.run_drawing(run_idx, &bake, own_id);
+        // (Lines Hew wrote as the solid's own drawing go to the solid, not
+        // to the group.)
+        let (mut drawn, taken) = match own_id {
+            Some(_) => self.object_drawing(run_idx, &bake),
+            None => Default::default(),
+        };
+        let mut sketches = self.run_drawing(run_idx, &bake, own_id, &taken);
         // The key this group goes by: its placement id, except for a copy
         // of a group of drawing already built. The groups of a definition
         // placed more than once share their placement ids, so by that id
@@ -1673,9 +1696,25 @@ impl Converter {
         }
         // Alone, the group's geometry stands for the group and takes its
         // key; beside children it is geometry of its own.
-        let own_key = if children.is_empty() {
-            self.origin(pl, |pid| Origin::GroupGeometry { pid });
-            own_id
+        // (A later copy of a solid with drawing takes a key of its own, for
+        // the reason a group of drawing does above. So does a solid beside
+        // lines of its group: the placement's key is the group's then.)
+        let own_key = if children.is_empty() && (drawn.is_empty() || sketches.is_empty()) {
+            match own_id {
+                Some(p) if !drawn.is_empty() && !self.drawing_group_pids.insert(p) => {
+                    let k = self.synthetic_key();
+                    self.drawing_group_aliases.entry(p).or_default().push(k);
+                    self.provenance
+                        .nodes
+                        .push((k, Origin::GroupGeometry { pid }));
+                    self.site_of_key(k, pl);
+                    Some(k)
+                }
+                _ => {
+                    self.origin(pl, |pid| Origin::GroupGeometry { pid });
+                    own_id
+                }
+            }
         } else {
             let k = self.synthetic_key();
             self.provenance
@@ -1714,6 +1753,10 @@ impl Converter {
             mesh.tags = tags;
             mesh.extra.hidden = hidden;
             mesh.extra.locked = locked;
+            for s in &mut drawn {
+                s.group = mesh.extra.key;
+            }
+            self.offer_sketches(drawn);
             return Some(ImportNode::Mesh(mesh));
         }
         // Several meshes (a non-manifold split) under one group: the group
@@ -1729,6 +1772,10 @@ impl Converter {
             }
         }
 
+        for s in &mut drawn {
+            s.group = own_meshes.first().and_then(|m| m.extra.key);
+        }
+        self.offer_sketches(drawn);
         let mut all_children: Vec<ImportNode> =
             own_meshes.into_iter().map(ImportNode::Mesh).collect();
         all_children.extend(children);
@@ -1764,6 +1811,7 @@ impl Converter {
         run_idx: usize,
         bake: &Transform,
         group: Option<u64>,
+        taken: &BTreeSet<usize>,
     ) -> Vec<ImportSketch> {
         let planes = if self.hew.written_by_hew {
             self.def_owner(run_idx)
@@ -1775,14 +1823,14 @@ impl Converter {
         // (A list Hew carried as the file's own records no planes, and is
         // read like any SketchUp list.)
         let mut out = if planes.is_empty() {
-            self.free_edge_sketches(run_idx, bake, None)
+            self.free_edge_sketches(run_idx, bake, None, taken)
         } else {
-            let (mut sketches, _) = self.run_sketches(run_idx, &planes, None);
+            let (mut sketches, _) = self.run_sketches(run_idx, &planes, None, bake);
             if sketches.iter_mut().all(|s| bake_sketch(s, bake)) {
                 sketches
             } else {
                 // (A placement with no inverse: fitted from the edges.)
-                self.free_edge_sketches(run_idx, bake, None)
+                self.free_edge_sketches(run_idx, bake, None, taken)
             }
         };
         for s in &mut out {
@@ -1811,12 +1859,14 @@ impl Converter {
     /// sketch's tag, so edges on different layers go to different sketches
     /// of the same plane (a welded curve takes its first edge's layer).
     /// Hidden edges are left out and counted (`hidden_lines_left`).
-    /// Coordinates carried through `bake`.
+    /// The edges in `taken` (a solid's own drawing, [`Self::object_drawing`])
+    /// are not read here. Coordinates carried through `bake`.
     fn free_edge_sketches(
         &mut self,
         run_idx: usize,
         bake: &Transform,
         group: Option<u64>,
+        taken: &BTreeSet<usize>,
     ) -> Vec<ImportSketch> {
         let run = &self.model.geometry[run_idx];
         let mesh = &run.mesh;
@@ -1829,7 +1879,7 @@ impl Converter {
         let mut free: Vec<([Point3; 2], Option<u32>, u16)> = Vec::new();
         let mut hidden: Vec<(usize, usize)> = Vec::new();
         for (ei, e) in mesh.edges.iter().enumerate() {
-            if on_face.contains(&(e.v0.min(e.v1), e.v0.max(e.v1))) {
+            if on_face.contains(&(e.v0.min(e.v1), e.v0.max(e.v1))) || taken.contains(&ei) {
                 continue;
             }
             if e.hidden {
@@ -1845,6 +1895,12 @@ impl Converter {
                 .all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite())
             {
                 self.unplaceable_lines += 1;
+                continue;
+            }
+            // Nothing real is that far off: such a point is damage, and
+            // arranging lines that reach it can take the kernel minutes.
+            if too_far(p) || too_far(q) {
+                self.far_lines.insert((run_idx, ei));
                 continue;
             }
             if p.approx_eq(q, 1e-9) {
@@ -2323,7 +2379,13 @@ impl Converter {
         // definition's drawing comes back through its recorded planes
         // below instead).
         if !sketches_here {
-            let own = self.free_edge_sketches(run_idx, &Transform::IDENTITY, None);
+            // (A solid Hew wrote with its drawing, made a component since.)
+            let (mut drawn, taken) = self.object_drawing(run_idx, &Transform::IDENTITY);
+            for s in &mut drawn {
+                s.group = Some(key);
+            }
+            self.offer_sketches(drawn);
+            let own = self.free_edge_sketches(run_idx, &Transform::IDENTITY, None, &taken);
             self.offer_sketches(own);
         }
         // Child placements rebase to the definition's local frame:
@@ -2396,7 +2458,8 @@ impl Converter {
                 self.provenance.defs.push((di, name, nth, bake_slot));
             }
             if !planes.is_empty() {
-                let (sketches, _) = self.run_sketches(run_idx, &planes, Some(di));
+                let (sketches, _) =
+                    self.run_sketches(run_idx, &planes, Some(di), &Transform::IDENTITY);
                 self.sketches.extend(sketches);
             }
             for s in &mut drawing {
@@ -2589,10 +2652,30 @@ impl Converter {
         {
             heal_mesh_as_written_mapped(&positions, &faces, &labels, &no_uvs, &holes, bake)
         } else {
-            let (healed, twice, map) =
-                heal_mesh_keeping_faces_mapped(&positions, &faces, &labels, &no_uvs, &holes, bake);
-            self.note_rings_drawn_twice(&name, &twice);
-            (healed, map)
+            // Of a sheet drawn as two faces back to back one is kept: the
+            // painted one, on either of its sides.
+            let source = &self.model.geometry[run_idx].mesh.faces;
+            let painted = |label: u32| {
+                let f = &source[label as usize];
+                [f.front_material, f.back_material]
+                    .iter()
+                    .any(|m| m.is_some_and(|slot| slot != 0))
+            };
+            let healed = heal_mesh_noted(
+                &positions,
+                &faces,
+                &labels,
+                &no_uvs,
+                &holes,
+                bake,
+                &HealOptions {
+                    painted: Some(&painted),
+                    ..HealOptions::default()
+                },
+            );
+            self.note_rings_drawn_twice(&name, &healed.notes.rings_drawn_twice);
+            self.note_not_joined(&name, healed.notes.faces_not_joined);
+            (healed.mesh, healed.vertex_map)
         };
         if faces.is_empty() {
             // Some faces went in and none came out: said out loud (rule 4).
@@ -2828,6 +2911,30 @@ impl Converter {
         }
     }
 
+    /// Report the `n` faces the heal left apart from points along their
+    /// edges, the mesh having too many such points to join them all.
+    fn note_not_joined(&mut self, name: &str, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let mesh = if name.is_empty() {
+            "unnamed mesh"
+        } else {
+            name
+        };
+        self.warnings.push(if n == 1 {
+            format!(
+                "'{mesh}' had 1 face that was not joined to every point along its edges \
+                 because there are too many of them, so the shape may have gaps there"
+            )
+        } else {
+            format!(
+                "'{mesh}' had {n} faces that were not joined to every point along their \
+                 edges because there are too many of them, so the shape may have gaps there"
+            )
+        });
+    }
+
     /// Settle the healed faces whose hole loops overlap
     /// ([`mesh_heal::holes::resolve_overlapping_holes`]), which the kernel
     /// would refuse the whole mesh for: a hole drawn twice keeps one copy,
@@ -2975,7 +3082,15 @@ impl Converter {
             // no frame, and draws by Hew's own default under each paint.
             let inherited_here = inherited_run && front.is_none();
             let size_of = |slot| self.mats.applied_size_in(slot).unwrap_or((1.0, 1.0));
-            let shown = if self.mats.is_textured(tex_slot) {
+            // Beside a textured back, an unmoved front in such a run is one
+            // that had no frame: the record is there for the back.
+            let bare = inherited_here
+                && back.is_some_and(|b| self.mats.is_textured(b))
+                && f.texture.as_deref().is_some_and(|t| match side {
+                    Side::Front => t.flags[0] == 0 && is_identity_placement(&t.front),
+                    Side::Back => t.flags[1] == 0 && is_identity_placement(&t.back),
+                });
+            let shown = if self.mats.is_textured(tex_slot) && !bare {
                 let size = if inherited_here {
                     crate::NOMINAL_TILE_IN
                 } else {
@@ -2999,6 +3114,12 @@ impl Converter {
                     None => Vec::new(),
                 },
                 _ => Vec::new(),
+            };
+            // A back where Hew draws it with no frame needs none, and a
+            // frame would move whatever paint shows in front.
+            let uvs = match back.filter(|_| bare) {
+                Some(b) if at_default_position(&healed, &uvs, size_of(b)) => Vec::new(),
+                _ => uvs,
             };
             out.uvs.push(uvs);
         }
@@ -3449,11 +3570,16 @@ impl Converter {
     /// read in part. Not checked: the layer, hidden and shadow flags and
     /// attribute dictionaries of faces and edges, which a save back writes
     /// afresh.
+    ///
+    /// The sketches are in the list's own frame; `bake` is where the caller
+    /// takes them, and only says which edges land too far off to keep
+    /// ([`FARTHEST_LINE`]).
     fn run_sketches(
         &mut self,
         run_idx: usize,
         planes: &[Plane],
         def: Option<usize>,
+        bake: &Transform,
     ) -> (Vec<ImportSketch>, bool) {
         let run = &self.model.geometry[run_idx];
         let mesh = &run.mesh;
@@ -3526,6 +3652,18 @@ impl Converter {
                 continue;
             }
             let (p, q) = (at(e.v0), at(e.v1));
+            // As `free_edge_sketches`: an end that is not a number has no
+            // place to be.
+            if ![p, q].iter().all(|&v| point_is_finite(bake.apply_point(v))) {
+                self.unplaceable_lines += 1;
+                whole = false;
+                continue;
+            }
+            if too_far(bake.apply_point(p)) || too_far(bake.apply_point(q)) {
+                self.far_lines.insert((run_idx, ei));
+                whole = false;
+                continue;
+            }
             if e.material.is_some_and(|m| m != 0) || e.soft || e.smooth {
                 whole = false;
             }
@@ -3843,6 +3981,127 @@ impl Converter {
         (out, whole && off == 0)
     }
 
+    /// The lines drawn on a solid Hew wrote, from the list holding the
+    /// solid's faces: the sketches its definition's `drawing` entry records,
+    /// each with the edges that name it (`skp-export`'s `object_drawing_into`
+    /// writes both), carried through `bake`. Also the edges read, which are
+    /// then no drawing of the list's own. An edge naming a sketch whose
+    /// plane it has left (an end moved in SketchUp) is not read: it is a
+    /// line of the list like any other.
+    fn object_drawing(
+        &mut self,
+        run_idx: usize,
+        bake: &Transform,
+    ) -> (Vec<ImportSketch>, BTreeSet<usize>) {
+        let none = (Vec::new(), BTreeSet::new());
+        if !self.hew.written_by_hew {
+            return none;
+        }
+        let Some(Value::Array(items)) = self
+            .def_owner(run_idx)
+            .and_then(|o| self.dicts.hew_entry(o, "drawing"))
+        else {
+            return none;
+        };
+        let Some(drawn) = items
+            .iter()
+            .map(extras::drawn_sketch_of)
+            .collect::<Option<Vec<_>>>()
+        else {
+            return none;
+        };
+        let mesh = &self.model.geometry[run_idx].mesh;
+        let on_face = face_edges(mesh);
+        let mut out: Vec<ImportSketch> = drawn
+            .iter()
+            .map(|d| ImportSketch {
+                plane: d.plane,
+                def: None,
+                group: None,
+                segments: Vec::new(),
+                curves: d.curves.iter().map(|&c| (Vec::new(), c)).collect(),
+                filled: d.filled.clone(),
+                tags: d.tags.clone(),
+                imported: d.imported,
+            })
+            .collect();
+        // The layers of each sketch's edges that are no edge of the solid
+        // and no other sketch's.
+        let mut layers: Vec<BTreeSet<u16>> = vec![BTreeSet::new(); out.len()];
+        let mut taken = BTreeSet::new();
+        for (ei, e) in mesh.edges.iter().enumerate() {
+            let Some(Value::Array(marks)) =
+                self.dicts.hew_entry(Owner::Edge(run_idx, ei), "drawing")
+            else {
+                continue;
+            };
+            let solid = on_face.contains(&(e.v0.min(e.v1), e.v0.max(e.v1)));
+            // (Hidden in SketchUp since: left out like any hidden line.)
+            if e.hidden && !solid {
+                continue;
+            }
+            let at = |i: u32| {
+                let v = mesh.vertices[i as usize];
+                Point3::new(v[0], v[1], v[2])
+            };
+            let (p, q) = (at(e.v0), at(e.v1));
+            // One that is not a number, or too far off, is counted with the
+            // list's own lines.
+            if ![p, q].iter().all(|&v| {
+                let v = bake.apply_point(v);
+                point_is_finite(v) && !too_far(v)
+            }) {
+                continue;
+            }
+            let owners: Vec<(usize, i32)> = marks
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .filter_map(|m| match m {
+                    [Value::Int(si), Value::Int(c)] => {
+                        let si = usize::try_from(*si).ok().filter(|&si| si < out.len())?;
+                        let plane = &out[si].plane;
+                        (on_plane(plane, p) && on_plane(plane, q)).then_some((si, *c))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for &(si, c) in &owners {
+                let seg = out[si].segments.len();
+                out[si].segments.push([p, q]);
+                if let Some(curve) = usize::try_from(c)
+                    .ok()
+                    .and_then(|c| out[si].curves.get_mut(c))
+                {
+                    curve.0.push(seg);
+                }
+                taken.insert(ei);
+            }
+            if let [(si, _)] = owners.as_slice()
+                && !solid
+            {
+                layers[*si].insert(e.layer);
+            }
+        }
+        // An edge keeps one layer, the first tag's. Edges since put on
+        // another one in SketchUp take the drawing with them.
+        for (s, layers) in out.iter_mut().zip(&layers) {
+            if let (1, Some(&layer)) = (layers.len(), layers.first()) {
+                let now = self.layer_tags(layer);
+                if now.first() != s.tags.first() {
+                    s.tags = now;
+                }
+            }
+            s.curves.retain(|(members, _)| !members.is_empty());
+        }
+        out.retain(|s| !s.segments.is_empty());
+        if !out.iter_mut().all(|s| bake_sketch(s, bake)) {
+            // (A placement with no inverse: read as the list's own lines.)
+            return none;
+        }
+        (out, taken)
+    }
+
     /// Build the claims of run `run_idx` under `bake` ([`RunClaims`]),
     /// unless the run last read was this one under this bake: a loose run
     /// is read piece by piece, each taking its own claims from the one
@@ -3964,8 +4223,13 @@ impl Converter {
                         .get(ri)
                         .and_then(|r| r.placed.get(pi))
                         .and_then(|p| self.sites.key(p.pid, Some((ri, pi))));
+                    // (Every copy of it, those given a key of their own too.)
+                    let copies = key.and_then(|k| self.drawing_group_aliases.get(&k));
                     (
-                        key.map(ImportAttrTarget::Node).into_iter().collect(),
+                        key.iter()
+                            .chain(copies.into_iter().flatten())
+                            .map(|&k| ImportAttrTarget::Node(k))
+                            .collect(),
                         Owner::Instance(ri, pi),
                     )
                 }
@@ -4261,6 +4525,14 @@ impl SketchPlaneIndex {
 /// Whether `p` lies on `plane` as drafting goes ([`DRAWING_ON_PLANE`]).
 fn on_plane(plane: &Plane, p: Point3) -> bool {
     plane.signed_distance(p).abs() <= DRAWING_ON_PLANE
+}
+
+/// The farthest from the origin an end of a drawn line may be, meters:
+/// 10,000 km, past any map coordinate.
+const FARTHEST_LINE: f64 = 1e7;
+
+fn too_far(p: Point3) -> bool {
+    (p - Point3::ORIGIN).length() > FARTHEST_LINE
 }
 
 /// Carries a sketch read in a list's frame through `t`: its ends and
@@ -4752,6 +5024,29 @@ fn loose_pieces(mesh: &skpwright::Mesh) -> Option<BTreeMap<(Option<u16>, bool), 
     }
     let whole = out.len() == 1 && out.keys().next().is_some_and(|&(_, hidden)| !hidden);
     (!whole).then_some(out)
+}
+
+/// Whether a placement matrix is the identity: a side nobody positioned.
+fn is_identity_placement(k: &[f64; 9]) -> bool {
+    const ID: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    k.iter().zip(ID).all(|(a, b)| (a - b).abs() <= 1e-9)
+}
+
+/// Whether `uvs` are where Hew draws a texture of tile size `size_in`
+/// (inches) on the face `ring` when the face has no frame: by the texture
+/// axes a solid just read from a file has, the model's own.
+fn at_default_position(ring: &[Point3], uvs: &[[f64; 2]], size_in: (f64, f64)) -> bool {
+    let n = newell(ring);
+    let len = n.length();
+    if uvs.is_empty() || uvs.len() != ring.len() || len == 0.0 {
+        return false;
+    }
+    let own = kernel::TextureAxes::default().projection(n * (1.0 / len));
+    let size = [size_in.0 * 0.0254, size_in.1 * 0.0254];
+    ring.iter().zip(uvs).all(|(&p, uv)| {
+        let want = own.uv(p, size);
+        (uv[0] - want[0]).abs() < 1e-6 && (uv[1] - want[1]).abs() < 1e-6
+    })
 }
 
 /// Healed (or split-piece) parallel arrays -> a `MeshRecipe`, fitting the

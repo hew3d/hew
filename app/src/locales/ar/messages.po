@@ -8709,8 +8709,8 @@ msgstr "لا شيء لنسخه"
 
 #: src/App.tsx
 #: src/shop/ShopApp.tsx
-msgid "Nothing to export — the model has no solids."
-msgstr "لا شيء لتصديره — لا يحتوي النموذج على مجسّمات مصمتة."
+msgid "Nothing to export — the model has no visible faces."
+msgstr "لا شيء لتصديره — لا يحتوي النموذج على أوجه مرئية."
 
 #: src/App.tsx
 msgid "Nothing to export — the model has nothing visible."

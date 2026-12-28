@@ -678,7 +678,7 @@ fn read_input_file(path: impl AsRef<Path>, cap: u64, limit: &str) -> Result<Vec<
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
-        .and_then(|f| f.take(cap + 1).read_to_end(&mut bytes))
+        .and_then(|f| f.take(cap.saturating_add(1)).read_to_end(&mut bytes))
         .map_err(|e| failed(&e))?;
     if bytes.len() as u64 > cap {
         return Err(too_big(bytes.len() as u64));
@@ -1040,14 +1040,19 @@ fn import_by_extension(
     path: &str,
     options: &api::ImportOptions,
 ) -> Result<serde_json::Value, Refusal> {
-    let (bytes, images) = match &options.bytes {
-        Some(bytes) => (bytes.clone(), options.images.clone()),
-        None => read_import_inputs(path)?,
-    };
     let ext = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
+    let (bytes, images) = match &options.bytes {
+        Some(bytes) => (bytes.clone(), options.images.clone()),
+        // A picture has no socket to cross, and the app places one of any
+        // size, so the headless host reads it uncapped as well.
+        None if matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg")) => {
+            (read_input_file(path, u64::MAX, "")?, Default::default())
+        }
+        None => read_import_inputs(path)?,
+    };
 
     if let Some("png" | "jpg" | "jpeg") = ext.as_deref() {
         // A picture: placed the way the app's Place Image places one

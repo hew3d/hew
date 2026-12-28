@@ -172,8 +172,10 @@ pub fn drop_holes_leaving_faces(
 }
 
 /// A line for each thing the import build does to `scene`'s holes that run
-/// along another ring of their face ([`kernel::MeshRecipe::hole_repairs`]), for the importer's warnings
-/// (DEVELOPMENT.md rule 4).
+/// along another ring of their face, or cut it into pieces
+/// ([`kernel::MeshRecipe::hole_repairs`]), for the importer's warnings
+/// (DEVELOPMENT.md rule 4). The holes of a face cut into pieces are told by
+/// its own line alone.
 pub fn hole_repair_notes(scene: &kernel::ImportScene) -> Vec<String> {
     let mut total = kernel::HoleRepairs::default();
     let mut stack: Vec<&kernel::ImportNode> = scene
@@ -186,6 +188,8 @@ pub fn hole_repair_notes(scene: &kernel::ImportScene) -> Vec<String> {
             kernel::ImportNode::Mesh(mesh) => {
                 let did = mesh.hole_repairs();
                 total.joined += did.joined;
+                total.joined_in_cut_faces += did.joined_in_cut_faces;
+                total.faces_cut += did.faces_cut;
                 total.parted += did.parted;
                 total.faces_left_out += did.faces_left_out;
             }
@@ -194,12 +198,22 @@ pub fn hole_repair_notes(scene: &kernel::ImportScene) -> Vec<String> {
         }
     }
     let mut notes = Vec::new();
-    let n = total.joined;
+    let n = total.joined - total.joined_in_cut_faces;
     if n > 0 {
         notes.push(format!(
             "{n} hole{} along another edge of the same face {} joined to it; the face covers the \
              same area, without the line between them",
             if n == 1 { "" } else { "s" },
+            if n == 1 { "was" } else { "were" },
+        ));
+    }
+    let n = total.faces_cut;
+    if n > 0 {
+        notes.push(format!(
+            "{n} face{} cut into pieces by {} own holes {} made into separate faces; together \
+             they cover the same area",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "its" } else { "their" },
             if n == 1 { "was" } else { "were" },
         ));
     }
@@ -537,6 +551,78 @@ mod tests {
 
     fn square(x0: f64, y0: f64, s: f64) -> Vec<(f64, f64)> {
         vec![(x0, y0), (x0, y0 + s), (x0 + s, y0 + s), (x0 + s, y0)]
+    }
+
+    /// The points a 20 x 20 face has from index 4 up, and its holes.
+    type Holed = (&'static [(f64, f64)], &'static [&'static [usize]]);
+
+    /// The notes for a scene of these meshes.
+    fn notes(meshes: &[Holed]) -> Vec<String> {
+        let mesh = |&(extra, holes): &Holed| {
+            let (mut positions, faces, _) = face(&[]);
+            positions.extend(extra.iter().map(|&(x, y)| Point3::new(x, y, 0.0)));
+            kernel::ImportNode::Mesh(kernel::MeshRecipe {
+                positions,
+                faces,
+                face_holes: vec![holes.iter().map(|h| h.to_vec()).collect()],
+                ..Default::default()
+            })
+        };
+        hole_repair_notes(&kernel::ImportScene {
+            materials: Vec::new(),
+            defs: Vec::new(),
+            roots: meshes.iter().map(mesh).collect(),
+            guides: Vec::new(),
+            tags: Vec::new(),
+            camera: None,
+            scenes: Vec::new(),
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        })
+    }
+
+    const BAND: Holed = (&[(5.0, 10.0), (15.0, 10.0)], &[&[1, 0, 4, 3, 2, 5]]);
+    const TOOTH: Holed = (&[(10.0, 5.0)], &[&[1, 0, 4]]);
+
+    #[test]
+    fn a_face_its_hole_cuts_is_told_once_and_not_as_joined() {
+        let one = "1 face cut into pieces by its own holes was made into separate faces; \
+                   together they cover the same area";
+        assert_eq!(notes(&[BAND]), [one]);
+        // Touching the outline at two points and along no edge.
+        let corners: Holed = (&[(10.0, 5.0), (5.0, 10.0)], &[&[0, 5, 2, 4]]);
+        assert_eq!(notes(&[corners]), [one]);
+        assert_eq!(
+            notes(&[BAND, corners]),
+            [
+                "2 faces cut into pieces by their own holes were made into separate faces; \
+              together they cover the same area"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_joined_hole_beside_a_cut_face_is_counted_alone() {
+        let joined = "1 hole along another edge of the same face was joined to it; the face \
+                      covers the same area, without the line between them";
+        assert_eq!(notes(&[TOOTH]), [joined]);
+        assert_eq!(
+            notes(&[BAND, TOOTH]),
+            [
+                joined,
+                "1 face cut into pieces by its own holes was made into separate faces; \
+                 together they cover the same area"
+            ]
+        );
+        assert_eq!(
+            notes(&[TOOTH, TOOTH]),
+            [
+                "2 holes along another edge of the same face were joined to it; the face \
+              covers the same area, without the line between them"
+            ]
+        );
     }
 
     #[test]

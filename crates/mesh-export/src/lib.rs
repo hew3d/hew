@@ -87,6 +87,8 @@
 //! does — a live export must see what a live save sees (docs/agents/HEW_API.md:
 //! "the same command produces the same file headless or live").
 
+mod exif;
+
 use kernel::{
     Document, FaceId, MaterialId, MaterialPalette, Object, Point3, RenderRoot, Rgba8, Transform,
     Vec3,
@@ -103,7 +105,7 @@ use std::io::Cursor;
 #[derive(Debug)]
 pub enum ExportError {
     /// No object survived the traversal (an empty document, or every
-    /// object excluded by solids_only).
+    /// object hidden or excluded by solids_only).
     NothingToExport,
     /// Re-faceting a solid failed outright.
     Failed(tessellate::TessellateError),
@@ -136,7 +138,7 @@ impl ExportError {
     pub fn message(&self) -> String {
         match self {
             ExportError::NothingToExport => {
-                "This document has no watertight solids to export. Check the Object Info panel for open (non-watertight) objects.".to_string()
+                "This document has no faces to export. Hidden objects and open (non-watertight) objects are left out. Check the Object Info panel for open objects.".to_string()
             }
             ExportError::Failed(e) => format!("re-faceting object failed: {e}"),
             ExportError::StlIntegrity(reason) => format!(
@@ -296,15 +298,25 @@ fn export_roots(
     }
 }
 
-/// Every world root of `doc` in the whole-document traversal's order: each
-/// live world object (grouped ones included, flat), then each world
-/// instance.
+/// Every shown world root of `doc` in the whole-document traversal's order:
+/// each live world object (grouped ones included, flat), then each world
+/// instance. What the person has hidden is left out, by the rule the
+/// viewport and renders draw by (`Document::hidden_leaves`): user-hidden
+/// nodes, everything under a hidden group, and everything under a hidden tag.
 fn world_roots(doc: &Document) -> Vec<RenderRoot> {
+    let (hidden_objects, hidden_instances) = doc.hidden_leaves();
+    let hidden_objects: BTreeSet<_> = hidden_objects.into_iter().collect();
+    let hidden_instances: BTreeSet<_> = hidden_instances.into_iter().collect();
     let objects = doc
         .visible_object_ids()
         .into_iter()
+        .filter(|id| !hidden_objects.contains(id))
         .map(kernel::NodeId::Object);
-    let instances = doc.instance_ids().into_iter().map(kernel::NodeId::Instance);
+    let instances = doc
+        .instance_ids()
+        .into_iter()
+        .filter(|id| !hidden_instances.contains(id))
+        .map(kernel::NodeId::Instance);
     objects
         .chain(instances)
         .filter_map(|n| doc.occurrence_at(&[], n))
@@ -351,8 +363,8 @@ type LeafKey = (
 /// an occurrence and a leaf placement already exported under an earlier
 /// root is skipped; without it (the whole document, whose roots never
 /// overlap), a world object exports as stored and an instance takes the
-/// render walk's own expansion, exactly as the whole-document export
-/// always has. A selected group names each instance's parts after that
+/// render walk's own expansion, less the members hidden inside its
+/// definition. A selection keeps hidden geometry: it names what to export. A selected group names each instance's parts after that
 /// instance, as the whole-document export does by taking grouped instances
 /// as roots of their own.
 fn root_leaves(
@@ -441,7 +453,9 @@ fn root_leaves(
                     .expanded_def_placements(def)
                     .into_iter()
                     .zip(doc.instance_expanded_inherited(i))
-                    .map(|((o, local), m)| (o, Some(local.then(&pose)), m))
+                    .zip(doc.expanded_def_placements_shown(def))
+                    .filter(|&(_, shown)| shown)
+                    .map(|(((o, local), m), _)| (o, Some(local.then(&pose)), m))
                     .collect(),
                 _ => Vec::new(),
             },
@@ -1445,14 +1459,15 @@ fn write_3mf(solids: &[ExportSolid]) -> Option<Vec<u8>> {
 /// textured material's authored image bytes are embedded in the BIN chunk
 /// and referenced as `baseColorTexture` alongside the same tint factor —
 /// exactly the modulation `kernel::Material` itself defines. An unpainted
-/// face shares one `"Default"` material (the same neutral gray the
-/// viewport falls back to). A reflective material writes its own metallic
-/// and roughness factors, a plain one `0.0` and `0.8`, and any material
-/// that is not fully opaque writes `alphaMode: "BLEND"`. Every vertex carries
-/// the NORMAL the render mesh draws there. Vertices are welded per primitive
-/// on bit-identical position, normal and, for a textured primitive, UV. A
-/// node from a component carries `extras.hew_component`, and an unnamed
-/// instance's node takes its definition's name.
+/// face takes an unnamed matte gray material ([`UNPAINTED_EXTRA`]), so it
+/// looks in other tools as it does in Hew and comes back unpainted. A
+/// reflective material writes its own metallic and roughness factors, a
+/// plain one `0.0` and `0.8`, and any material that is not fully opaque
+/// writes `alphaMode: "BLEND"`. Every vertex carries the NORMAL the render
+/// mesh draws there. Vertices are welded per primitive on bit-identical
+/// position, normal and, for a textured primitive, UV. A node from a
+/// component carries `extras.hew_component`, and an unnamed instance's node
+/// takes its definition's name.
 ///
 /// Hew's world frame is +Z up (docs/agents/HEW_API.md §4.3); glTF's convention —
 /// and `crates/gltf-import`'s own assumption on the way back in
@@ -1508,12 +1523,14 @@ fn reflective_factors(
 
 /// One glTF material: a resolved tint plus an optional embedded texture
 /// (the palette's own, with the id that says which materials share it).
-/// Index 0 is always the shared `"Default"` material for unpainted faces of
-/// solids. In glTF the material says whether back faces are drawn, so a
-/// palette material used on both a solid and an open surface is written
-/// twice, one of them `double_sided`.
+/// In glTF the material says whether back faces are drawn, so a palette
+/// material used on both a solid and an open surface is written twice, one
+/// of them `double_sided`. Unpainted faces have a material too
+/// ([`UNPAINTED_EXTRA`]): glTF's default for a primitive with none is white
+/// metal.
 struct GlbMaterialDef<'a> {
-    name: String,
+    /// `None` for unpainted faces.
+    name: Option<String>,
     color: Rgba8,
     texture: Option<(MaterialId, &'a kernel::Texture)>,
     double_sided: bool,
@@ -1529,6 +1546,11 @@ const TEXTURE_SIZE_EXTRA: &str = "hewTextureSize";
 /// The node `extras` key naming the component definition a node's geometry
 /// comes from.
 const COMPONENT_EXTRA: &str = "hew_component";
+
+/// The material `extras` key marking the material of unpainted faces: unnamed,
+/// [`tessellate::DEFAULT_MATERIAL_RGBA`], not metallic, roughness `0.8`.
+/// `crates/gltf-import` reads exactly that back as no paint.
+const UNPAINTED_EXTRA: &str = "hewUnpainted";
 
 /// Follows the version in every GLB's `asset.generator`. Earlier releases
 /// wrote `Hew <version>` alone and measured texture `v` up from the image's
@@ -1607,17 +1629,9 @@ fn build_glb_meshes<'a>(
     solids: &[ExportSolid],
     palette: &'a MaterialPalette,
 ) -> (Vec<GlbMesh>, Vec<GlbMaterialDef<'a>>) {
-    let default_material = |double_sided| GlbMaterialDef {
-        name: "Default".to_string(),
-        color: tessellate::DEFAULT_MATERIAL_RGBA,
-        texture: None,
-        double_sided,
-        factors: None,
-    };
-    let mut materials = vec![default_material(false)];
+    let mut materials: Vec<GlbMaterialDef<'a>> = Vec::new();
     // Keyed by palette material (`None` for unpainted) and double-sidedness.
-    let mut material_index: BTreeMap<(Option<MaterialId>, bool), usize> =
-        BTreeMap::from([((None, false), 0)]);
+    let mut material_index: BTreeMap<(Option<MaterialId>, bool), usize> = BTreeMap::new();
     let mut meshes = Vec::new();
 
     for solid in solids {
@@ -1633,26 +1647,21 @@ fn build_glb_meshes<'a>(
         let mut bucket_tris: Vec<Vec<usize>> = Vec::new();
         for t in 0..tri_count {
             let double_sided = !solid.watertight;
-            let material_idx = *material_index
-                .entry((solid.materials[t], double_sided))
-                .or_insert_with(|| {
-                    materials.push(match solid.materials[t] {
-                        None => default_material(double_sided),
-                        Some(id) => {
-                            let mat = palette.get(id);
-                            GlbMaterialDef {
-                                name: mat
-                                    .map(|m| m.name.clone())
-                                    .unwrap_or_else(|| "Material".to_string()),
-                                color: solid.colors[t],
-                                texture: mat.and_then(|m| m.texture.as_ref()).map(|tex| (id, tex)),
-                                double_sided,
-                                factors: reflective_factors(Some(id), palette),
-                            }
-                        }
-                    });
-                    materials.len() - 1
+            let id = solid.materials[t];
+            let material_idx = *material_index.entry((id, double_sided)).or_insert_with(|| {
+                let mat = id.and_then(|id| palette.get(id));
+                materials.push(GlbMaterialDef {
+                    name: id.map(|_| {
+                        mat.map(|m| m.name.clone())
+                            .unwrap_or_else(|| "Material".to_string())
+                    }),
+                    color: solid.colors[t],
+                    texture: id.zip(mat.and_then(|m| m.texture.as_ref())),
+                    double_sided,
+                    factors: reflective_factors(id, palette),
                 });
+                materials.len() - 1
+            });
             let bi = *bucket_of_material.entry(material_idx).or_insert_with(|| {
                 bucket_order.push(material_idx);
                 bucket_tris.push(Vec::new());
@@ -1663,7 +1672,9 @@ fn build_glb_meshes<'a>(
 
         let mut primitives = Vec::new();
         for (bi, &material_idx) in bucket_order.iter().enumerate() {
-            let has_texture = materials[material_idx].texture.is_some();
+            let texture = materials[material_idx].texture;
+            let has_texture = texture.is_some();
+            let turn = texture.and_then(|(_, t)| exif::Turn::of(t));
             let mut vertex_index: BTreeMap<[u32; 8], u32> = BTreeMap::new();
             let mut normals: Vec<f32> = Vec::new();
             let mut positions: Vec<f32> = Vec::new();
@@ -1687,7 +1698,8 @@ fn build_glb_meshes<'a>(
                 // on position alone, unchanged from before materials.
                 // glTF's v runs down from the image's top edge.
                 let (wu, wv) = if has_texture {
-                    (uu, 1.0 - vv)
+                    let (u, v) = (uu, 1.0 - vv);
+                    turn.as_ref().map_or((u, v), |turn| turn.stored(u, v))
                 } else {
                     (0.0, 0.0)
                 };
@@ -1924,7 +1936,10 @@ fn write_glb(solids: &[ExportSolid], palette: &MaterialPalette) -> Option<Vec<u8
         if let Some((id, texture)) = mat.texture {
             let texture_idx = *texture_of.entry(id).or_insert_with(|| {
                 let img_offset = bin.len();
-                bin.extend_from_slice(&texture.image);
+                match exif::Turn::of(texture) {
+                    Some(turn) => bin.extend_from_slice(&turn.untagged(&texture.image)),
+                    None => bin.extend_from_slice(&texture.image),
+                }
                 let img_len = bin.len() - img_offset;
                 while !bin.len().is_multiple_of(4) {
                     bin.push(0);
@@ -1949,10 +1964,11 @@ fn write_glb(solids: &[ExportSolid], palette: &MaterialPalette) -> Option<Vec<u8
             pbr["metallicFactor"] = serde_json::json!(metallic);
             pbr["roughnessFactor"] = serde_json::json!(roughness);
         }
-        let mut material = serde_json::json!({
-            "name": mat.name,
-            "pbrMetallicRoughness": pbr,
-        });
+        let mut material = serde_json::json!({ "pbrMetallicRoughness": pbr });
+        match &mat.name {
+            Some(name) => material["name"] = serde_json::json!(name),
+            None => material["extras"] = serde_json::json!({ UNPAINTED_EXTRA: true }),
+        }
         // glTF ignores `baseColorFactor`'s alpha under the default
         // `alphaMode`, so a translucent material has to ask for blending.
         if mat.color.a != 255 {
@@ -1962,7 +1978,8 @@ fn write_glb(solids: &[ExportSolid], palette: &MaterialPalette) -> Option<Vec<u8
             material["doubleSided"] = serde_json::json!(true);
         }
         if let Some((_, texture)) = mat.texture {
-            material["extras"] = serde_json::json!({ TEXTURE_SIZE_EXTRA: texture.world_size });
+            material["extras"] = serde_json::json!({ TEXTURE_SIZE_EXTRA: exif::Turn::of(texture)
+                .map_or(texture.world_size, |turn| turn.tile(texture.world_size)) });
         }
         gltf_materials.push(material);
     }
@@ -1973,11 +1990,14 @@ fn write_glb(solids: &[ExportSolid], palette: &MaterialPalette) -> Option<Vec<u8
         "scenes": [{ "nodes": (0..nodes.len()).collect::<Vec<_>>() }],
         "nodes": nodes,
         "meshes": gltf_meshes,
-        "materials": gltf_materials,
         "accessors": accessors,
         "bufferViews": buffer_views,
         "buffers": [{ "byteLength": bin.len() }],
     });
+    // glTF does not allow an empty list.
+    if !gltf_materials.is_empty() {
+        document["materials"] = serde_json::json!(gltf_materials);
+    }
     if any_textured {
         document["images"] = serde_json::json!(images);
         document["textures"] = serde_json::json!(textures);
@@ -2224,6 +2244,8 @@ fn build_usdz_parts(
     let mut parts = Vec::new();
     let mut palette = UsdPalette::default();
     let mut namer = UniqueNamer::default();
+    // The materials' own scope sits beside the parts.
+    namer.unique("Materials");
 
     for solid in solids {
         let tri_count = solid.triangles.len() / 9;
@@ -2299,7 +2321,8 @@ fn build_usdz_parts(
 
 /// Renders the `usda` text layer: stage metadata, one `Xform`/`Mesh` pair
 /// per part under `def Xform "Root"`, then one `Material`/`Shader` pair per
-/// palette entry under `def Scope "Materials"`. `UsdPreviewSurface`'s color
+/// palette entry under `def Scope "Materials"` inside it, so whatever
+/// references the default prim gets the materials too. `UsdPreviewSurface`'s color
 /// inputs are linear (OpenUSD's default working color space is Linear
 /// Rec.709), so `diffuseColor` gamma-decodes the resolved sRGB byte color
 /// the same way [`base_color_factor`] does for GLB's `baseColorFactor` —
@@ -2386,7 +2409,7 @@ fn render_usda(parts: &[UsdPart], palette: &UsdPalette, version: &str) -> String
         if distinct.len() <= 1 {
             let mname = &palette.order[part.face_materials[0] as usize].name;
             lines.push(format!(
-                "            rel material:binding = </Materials/{mname}>"
+                "            rel material:binding = </Root/Materials/{mname}>"
             ));
         } else {
             lines.push(
@@ -2417,7 +2440,7 @@ fn render_usda(parts: &[UsdPart], palette: &UsdPalette, version: &str) -> String
                     face_indices.join(", ")
                 ));
                 lines.push(format!(
-                    "                rel material:binding = </Materials/{mname}>"
+                    "                rel material:binding = </Root/Materials/{mname}>"
                 ));
                 lines.push("            }".to_string());
             }
@@ -2426,48 +2449,48 @@ fn render_usda(parts: &[UsdPart], palette: &UsdPalette, version: &str) -> String
         lines.push("        }".to_string());
         lines.push("    }".to_string());
     }
-    lines.push("}".to_string());
     lines.push(String::new());
 
-    lines.push("def Scope \"Materials\"".to_string());
-    lines.push("{".to_string());
+    lines.push("    def Scope \"Materials\"".to_string());
+    lines.push("    {".to_string());
     for material in &palette.order {
         let color = material.color;
         let mname = &material.name;
-        lines.push(format!("    def Material \"{mname}\""));
-        lines.push("    {".to_string());
+        lines.push(format!("        def Material \"{mname}\""));
+        lines.push("        {".to_string());
         lines.push(format!(
-            "        token outputs:surface.connect = </Materials/{mname}/PreviewSurface.outputs:surface>"
+            "            token outputs:surface.connect = </Root/Materials/{mname}/PreviewSurface.outputs:surface>"
         ));
         lines.push(String::new());
-        lines.push("        def Shader \"PreviewSurface\"".to_string());
-        lines.push("        {".to_string());
-        lines.push("            uniform token info:id = \"UsdPreviewSurface\"".to_string());
+        lines.push("            def Shader \"PreviewSurface\"".to_string());
+        lines.push("            {".to_string());
+        lines.push("                uniform token info:id = \"UsdPreviewSurface\"".to_string());
         lines.push(format!(
-            "            color3f inputs:diffuseColor = ({}, {}, {})",
+            "                color3f inputs:diffuseColor = ({}, {}, {})",
             format_usd_float(srgb_channel_to_linear(color.r)),
             format_usd_float(srgb_channel_to_linear(color.g)),
             format_usd_float(srgb_channel_to_linear(color.b)),
         ));
         let (metallic, roughness) = material.factors.unwrap_or((0.0, 0.8));
         lines.push(format!(
-            "            float inputs:metallic = {}",
+            "                float inputs:metallic = {}",
             format_usd_float(metallic)
         ));
         lines.push(format!(
-            "            float inputs:roughness = {}",
+            "                float inputs:roughness = {}",
             format_usd_float(roughness)
         ));
         if color.a != 255 {
             lines.push(format!(
-                "            float inputs:opacity = {}",
+                "                float inputs:opacity = {}",
                 format_usd_float(f32::from(color.a) / 255.0)
             ));
         }
-        lines.push("            token outputs:surface".to_string());
+        lines.push("                token outputs:surface".to_string());
+        lines.push("            }".to_string());
         lines.push("        }".to_string());
-        lines.push("    }".to_string());
     }
+    lines.push("    }".to_string());
     lines.push("}".to_string());
 
     lines.join("\n") + "\n"
@@ -3410,7 +3433,9 @@ mod tests {
         assert_eq!(json["asset"]["version"], "2.0");
         assert_eq!(json["nodes"].as_array().unwrap().len(), 1);
         assert_eq!(json["meshes"].as_array().unwrap().len(), 1);
-        assert_eq!(json["materials"].as_array().unwrap().len(), 1);
+        let materials = json["materials"].as_array().unwrap();
+        assert_eq!(materials.len(), 1, "unpainted: {json}");
+        assert_eq!(materials[0]["extras"]["hewUnpainted"], true);
 
         let accessors = json["accessors"].as_array().unwrap();
         assert_eq!(accessors.len(), 3, "POSITION, NORMAL and indices accessors");
@@ -3484,8 +3509,9 @@ mod tests {
 
     /// The defect this whole effort fixes, GLB side: a painted document
     /// gets one PBR material per distinct color it uses (module doc,
-    /// "Materials") — here Default (unpainted faces 2–5), Red (face 0),
-    /// Blue (face 1) — one mesh split into 3 primitives, one per material,
+    /// "Materials") — here Red (face 0) and Blue (face 1), with the
+    /// unpainted faces 2–5 sharing one unnamed
+    /// material — one mesh split into 3 primitives,
     /// 12 triangles total across them.
     #[test]
     fn export_glb_encodes_face_colors_as_distinct_materials() {
@@ -3494,12 +3520,11 @@ mod tests {
         let (json, _bin) = glb_chunks(&bytes);
 
         let materials = json["materials"].as_array().unwrap();
-        assert_eq!(materials.len(), 3, "Default + Red + Blue: {json}");
-        assert_eq!(materials[0]["name"], "Default");
+        assert_eq!(materials.len(), 3, "Red + Blue + unpainted: {json}");
 
         let names: Vec<&str> = materials
             .iter()
-            .map(|m| m["name"].as_str().unwrap())
+            .filter_map(|m| m["name"].as_str())
             .collect();
         assert!(names.contains(&"Red"));
         assert!(names.contains(&"Blue"));
@@ -3575,7 +3600,7 @@ mod tests {
         );
 
         // The textured primitive carries UVs; a same-mesh untextured
-        // primitive (the box's other 5 faces, sharing the Default material)
+        // primitive (the box's other 5 faces, unpainted)
         // does not need them.
         let primitives = json["meshes"][0]["primitives"].as_array().unwrap();
         let any_has_uv = primitives
@@ -4150,19 +4175,19 @@ mod reflective_usdz_tests {
     /// The `def Material "<name>"` block: from its header to the closing brace
     /// at the same indent.
     fn material_block<'a>(usda: &'a str, name: &str) -> &'a str {
-        let header = format!("    def Material \"{name}\"");
+        let header = format!("        def Material \"{name}\"");
         let start = usda
             .find(&header)
             .unwrap_or_else(|| panic!("no Material {name}: {usda}"));
         let rest = &usda[start..];
-        let end = rest.find("\n    }\n").expect("the block closes") + "\n    }\n".len();
+        let end = rest.find("\n        }\n").expect("the block closes") + "\n        }\n".len();
         &rest[..end]
     }
 
     /// Every `Material` prim name the layer defines, in order.
     fn material_names(usda: &str) -> Vec<String> {
         usda.lines()
-            .filter_map(|l| l.strip_prefix("    def Material \""))
+            .filter_map(|l| l.strip_prefix("        def Material \""))
             .map(|rest| rest.split('"').next().unwrap_or_default().to_string())
             .collect()
     }
@@ -4224,7 +4249,7 @@ mod reflective_usdz_tests {
             "reflective roughness is written: {block}"
         );
 
-        let binding = format!("rel material:binding = </Materials/{}>", names[0]);
+        let binding = format!("rel material:binding = </Root/Materials/{}>", names[0]);
         assert!(
             usda.contains(&binding),
             "the part binds the prim it defines: {usda}"

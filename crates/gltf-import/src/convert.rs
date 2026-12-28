@@ -14,19 +14,20 @@
 //! mirroring `dae-import`'s `world_tf` handling.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use gltf::mesh::{Mode, Semantic};
 use gltf::{Gltf, Mesh, Node};
 use kernel::{
     DefRecipe, ImportNode, ImportScene, MeshRecipe, NO_MATERIAL, Point3, Transform, UvFrame,
 };
-use mesh_heal::heal_mesh_with_tol;
 use mesh_heal::placement::LostPlacements;
 use mesh_heal::uv::fit_uv_frame;
+use mesh_heal::{F32_PRECISION, HealOptions, heal_mesh_noted};
 
 use crate::GltfError;
 use crate::access::{self, Access, Kind, Unbacked};
-use crate::material;
+use crate::material::{self, MaterialTable};
 
 /// Raw geometry for one glTF mesh, with all primitives merged into a single
 /// position/face list so the heal pass can weld + reassemble across them.
@@ -55,14 +56,72 @@ struct RawMesh {
     line_primitives: usize,
     /// Triangles with a corner that is not a finite number.
     non_finite_tris: usize,
+    /// A surface with faces carries colors on its points.
+    vertex_colors: bool,
+}
+
+impl RawMesh {
+    /// Whether every triangle's corners lie exactly on one line. No scale,
+    /// turn or shift gives such a mesh a face.
+    fn is_all_degenerate(&self) -> bool {
+        self.faces.iter().all(|f| {
+            let [a, b, c] = [
+                self.positions[f[0]],
+                self.positions[f[1]],
+                self.positions[f[2]],
+            ];
+            let (u, v) = (
+                [b.x - a.x, b.y - a.y, b.z - a.z],
+                [c.x - a.x, c.y - a.y, c.z - a.z],
+            );
+            u[1] * v[2] == u[2] * v[1] && u[2] * v[0] == u[0] * v[2] && u[0] * v[1] == u[1] * v[0]
+        })
+    }
+}
+
+/// The meshes already found to build nothing, so that the heal pass is not
+/// run again for every node using one.
+#[derive(Default)]
+struct BuiltNothing {
+    /// Under any placement.
+    always: HashSet<usize>,
+    /// Under this turn and scale, wherever it is placed.
+    at_scale: HashSet<(usize, [u64; 9])>,
+}
+
+/// A shift farther than this can round a mesh's corners together, so what
+/// builds under it says nothing about other places.
+const ORDINARY_SHIFT: f64 = 1e6;
+
+impl BuiltNothing {
+    /// The turn and scale of `bake`, if its shift is an ordinary one.
+    fn scale_key(bake: &Transform) -> Option<[u64; 9]> {
+        let m = bake.to_affine();
+        [3, 7, 11]
+            .iter()
+            .all(|&i| m[i].abs() < ORDINARY_SHIFT)
+            .then(|| [0, 1, 2, 4, 5, 6, 8, 9, 10].map(|i| m[i].to_bits()))
+    }
+
+    fn holds(&self, mesh: usize, bake: &Transform) -> bool {
+        self.always.contains(&mesh)
+            || Self::scale_key(bake).is_some_and(|k| self.at_scale.contains(&(mesh, k)))
+    }
+
+    fn note(&mut self, mesh: usize, bake: &Transform, raw: &RawMesh) {
+        if raw.is_all_degenerate() {
+            self.always.insert(mesh);
+        } else if let Some(key) = Self::scale_key(bake) {
+            self.at_scale.insert((mesh, key));
+        }
+    }
 }
 
 /// Shared context for the node walk.
 struct Ctx<'a> {
     buffers: &'a [Option<Vec<u8>>],
     unbacked: &'a Unbacked,
-    /// glTF material index → dense (deduped) kernel material index.
-    mat_remap: &'a [u32],
+    materials: &'a MaterialTable,
     v_origin: VOrigin,
     mesh_to_def: &'a HashMap<usize, usize>,
     /// glTF mesh index → how many node references the scene holds to it.
@@ -91,6 +150,9 @@ pub fn build_scene(
     for node in scene_roots(gltf) {
         count_meshes(&node, &mut refcount, &mut counted);
     }
+    for node in other_scene_roots(gltf) {
+        count_meshes(&node, &mut refcount, &mut counted);
+    }
 
     // Pass 2: shared meshes (refcount ≥ 2) become component definitions.
     let mut defs: Vec<DefRecipe> = Vec::new();
@@ -99,7 +161,7 @@ pub fn build_scene(
         if refcount.get(&mesh.index()).copied().unwrap_or(0) < 2 {
             continue;
         }
-        let raw = extract_raw_mesh(&mesh, buffers, &unbacked, &mat_table.remap, v_origin);
+        let raw = extract_raw_mesh(&mesh, buffers, &unbacked, &mat_table, v_origin);
         warnings.note_raw_losses(mesh.index(), &mesh_name(&mesh), &raw);
         // Definition geometry stays mesh-local (IDENTITY bake); the per-instance
         // pose carries the node world transform + Y-up→Z-up. A non-manifold
@@ -122,7 +184,7 @@ pub fn build_scene(
     let ctx = Ctx {
         buffers,
         unbacked: &unbacked,
-        mat_remap: &mat_table.remap,
+        materials: &mat_table,
         v_origin,
         mesh_to_def: &mesh_to_def,
         refcount: &refcount,
@@ -136,6 +198,19 @@ pub fn build_scene(
             roots.push(n);
         }
     }
+    // The other scenes' parts follow. A root may belong to several scenes,
+    // which is not the file listing a part twice.
+    let mut other_scenes = false;
+    for node in other_scene_roots(gltf) {
+        if visited.contains(&node.index()) {
+            continue;
+        }
+        if let Some(n) = ctx.convert_node(&node, &Transform::IDENTITY, &mut warnings, &mut visited)
+        {
+            roots.push(n);
+            other_scenes = true;
+        }
+    }
 
     let SplitWarnings {
         messages,
@@ -146,6 +221,8 @@ pub fn build_scene(
         mut loss_messages,
         loss_counts,
         repeated_node,
+        vertex_colors,
+        unposed,
         ..
     } = warnings;
     loss_messages.extend(loss_counts.into_iter().filter_map(|(loss, count)| {
@@ -170,6 +247,28 @@ pub fn build_scene(
                 .to_string(),
         );
     }
+    if vertex_colors {
+        warnings.push(
+            "some parts have colors stored on their points; those are not read yet, \
+             so they may look different"
+                .to_string(),
+        );
+    }
+    if other_scenes {
+        warnings.push(
+            "this file holds more than one scene; the parts of all of them were \
+             imported together"
+                .to_string(),
+        );
+    }
+    if unposed {
+        warnings.push(
+            "some parts are posed by a skeleton, which is not read yet; they were \
+             imported without their pose"
+                .to_string(),
+        );
+    }
+    warnings.extend(mat_table.names_notice);
     Ok((
         ImportScene {
             materials: mat_table.materials,
@@ -290,7 +389,7 @@ impl Ctx<'_> {
         node_world: &Transform,
         warnings: &mut SplitWarnings,
     ) -> Option<ImportNode> {
-        node.mesh().and_then(|mesh| {
+        let own = node.mesh().and_then(|mesh| {
             if let Some(&def) = self.mesh_to_def.get(&mesh.index()) {
                 let pose = node_world.then(&self.world_tf);
                 if !warnings.lost_placements.keeps(&pose) {
@@ -306,22 +405,23 @@ impl Ctx<'_> {
                     material: None,
                 })
             } else {
+                let bake = node_world.then(&self.world_tf);
+                if warnings.built_nothing.holds(mesh.index(), &bake) {
+                    return None;
+                }
                 let raw = extract_raw_mesh(
                     &mesh,
                     self.buffers,
                     self.unbacked,
-                    self.mat_remap,
+                    self.materials,
                     self.v_origin,
                 );
                 warnings.note_raw_losses(mesh.index(), &mesh_name(&mesh), &raw);
                 let name = node_name(node).unwrap_or_else(|| mesh_name(&mesh));
-                let mut recipes = build_recipes(
-                    &raw,
-                    &node_world.then(&self.world_tf),
-                    name,
-                    mesh.index(),
-                    warnings,
-                );
+                let mut recipes = build_recipes(&raw, &bake, name, mesh.index(), warnings);
+                if recipes.is_empty() {
+                    warnings.built_nothing.note(mesh.index(), &bake, &raw);
+                }
                 if recipes.is_empty() && !raw.faces.is_empty() {
                     // Said here and not in the definition pass: a shared
                     // mesh that built nothing there heals again under each
@@ -349,7 +449,11 @@ impl Ctx<'_> {
                     }),
                 }
             }
-        })
+        });
+        if own.is_some() && node.skin().is_some() {
+            warnings.unposed = true;
+        }
+        own
     }
 }
 
@@ -370,6 +474,7 @@ enum Loss {
     Lines,
     NonFinite,
     Collapsed,
+    NotJoined,
 }
 
 impl Loss {
@@ -383,6 +488,7 @@ impl Loss {
             Loss::Lines => "had lines and points left out",
             Loss::NonFinite => "had faces left out for a corner that is not a number",
             Loss::Collapsed => "had faces too small to build left out",
+            Loss::NotJoined => "had faces not joined to every point along their edges",
         }
     }
 }
@@ -429,8 +535,15 @@ struct SplitWarnings {
     loss_counts: BTreeMap<Loss, usize>,
     /// glTF mesh indices already reported for welded-away triangles.
     warned_collapsed: HashSet<usize>,
+    /// glTF mesh indices already reported for faces not joined.
+    warned_not_joined: HashSet<usize>,
     /// A node was reached a second time.
     repeated_node: bool,
+    /// Some mesh has colors on its points, which are not read.
+    vertex_colors: bool,
+    /// Some skinned mesh was placed without its pose.
+    unposed: bool,
+    built_nothing: BuiltNothing,
     /// Placements of shared meshes left out for a pose nothing can use.
     lost_placements: LostPlacements,
 }
@@ -467,6 +580,7 @@ impl SplitWarnings {
     /// glTF mesh.
     fn note_raw_losses(&mut self, mesh_index: usize, name: &str, raw: &RawMesh) {
         self.note_skipped_indices(mesh_index, name, raw.skipped_bad_index_tris);
+        self.vertex_colors |= raw.vertex_colors;
         if !self.warned_losses.insert(mesh_index) {
             return;
         }
@@ -559,6 +673,29 @@ impl SplitWarnings {
                     name
                 },
                 if collapsed == 1 { " was" } else { "s were" },
+            ),
+        );
+    }
+
+    /// Report the `n` faces the heal left apart from points along their
+    /// edges, the mesh having too many such points to join them all, once per
+    /// glTF mesh.
+    fn note_not_joined(&mut self, mesh_index: usize, name: &str, n: usize) {
+        if n == 0 || !self.warned_not_joined.insert(mesh_index) {
+            return;
+        }
+        self.note_loss(
+            Loss::NotJoined,
+            format!(
+                "'{}' had {n} face{} not joined to every point along {} edges because \
+                 there are too many of them, so the shape may have gaps there",
+                if name.is_empty() {
+                    "unnamed mesh"
+                } else {
+                    name
+                },
+                if n == 1 { " that was" } else { "s that were" },
+                if n == 1 { "its" } else { "their" },
             ),
         );
     }
@@ -662,21 +799,30 @@ fn build_recipes(
     if collapsed < raw.faces.len() {
         warnings.note_collapsed(mesh_index, &name, collapsed);
     }
-    let (positions, faces, face_materials, healed_uvs, face_holes, dropped_degenerate) =
-        heal_mesh_with_tol(
-            &baked,
-            raw_faces,
-            &raw.face_materials,
-            raw_uvs,
-            &no_holes,
-            &Transform::IDENTITY,
+    // Merge triangles only where they are flat to what float32 positions can
+    // say, so a finely cut shallow curve keeps its shape, while flat walls,
+    // which sit a little off their plane, still come in whole.
+    let flatness = mesh_heal::flatness_tol(
+        gltf_magnitude(&raw.positions, &raw.faces, bake),
+        F32_PRECISION,
+    )
+    .max(weld_tol);
+    let healed = heal_mesh_noted(
+        &baked,
+        raw_faces,
+        &raw.face_materials,
+        raw_uvs,
+        &no_holes,
+        &Transform::IDENTITY,
+        &HealOptions {
             weld_tol,
-            // Merge coplanar triangles at the kernel's import planarity (1 mm), not
-            // the 1 nm native tolerance — f32 flat surfaces sit microns off-plane,
-            // so the strict gate would leave every wall/floor as triangle soup
-            // (huge face count + memory; D-fix for the OOM crash).
-            kernel::tol::IMPORT_PLANE_DIST,
-        );
+            merge_plane_tol: Some(flatness),
+            ..Default::default()
+        },
+    );
+    let (positions, faces, face_materials, healed_uvs, face_holes) = healed.mesh;
+    warnings.note_not_joined(mesh_index, &name, healed.notes.faces_not_joined);
+    let dropped_degenerate = healed.notes.dropped_degenerate;
     // Report BEFORE the emptiness bail so a mesh made entirely of degenerate
     // slivers still says why it vanished instead of disappearing silently.
     warnings.note_degenerate_drops(mesh_index, &name, dropped_degenerate);
@@ -804,6 +950,30 @@ fn recipe_from_arrays(
 ///   back near the origin, because the magnitude after the bake then sets a
 ///   tolerance below the rounding gap of those coordinates.
 fn gltf_weld_tol(positions: &[Point3], faces: &[Vec<usize>], bake: &Transform) -> f64 {
+    let Some(Measures { local, world, span }) = measures(positions, faces, bake) else {
+        return 1e-7;
+    };
+    (local.min(world) * 1e-6).min(span * 1e-3).max(1e-7)
+}
+
+/// The largest coordinate that float32 rounding can have touched, in the
+/// mesh's own frame or after the bake, for [`mesh_heal::flatness_tol`].
+fn gltf_magnitude(positions: &[Point3], faces: &[Vec<usize>], bake: &Transform) -> f64 {
+    measures(positions, faces, bake).map_or(0.0, |m| m.local.max(m.world))
+}
+
+/// The sizes of the positions the faces use.
+struct Measures {
+    /// Largest mesh-frame coordinate, through the bake's linear part.
+    local: f64,
+    /// Largest coordinate after the whole bake.
+    world: f64,
+    /// Widest extent, through the bake's linear part.
+    span: f64,
+}
+
+/// `None` if no face uses a finite position.
+fn measures(positions: &[Point3], faces: &[Vec<usize>], bake: &Transform) -> Option<Measures> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     let mut world_magnitude = 0.0_f64;
@@ -820,7 +990,7 @@ fn gltf_weld_tol(positions: &[Point3], faces: &[Vec<usize>], bake: &Transform) -
     }
     // No face uses a finite position: the bounds were never narrowed.
     if lo[0] > hi[0] {
-        return 1e-7;
+        return None;
     }
     let local_magnitude = [0, 1, 2].map(|i| lo[i].abs().max(hi[i].abs()));
     let local_span = [0, 1, 2].map(|i| hi[i] - lo[i]);
@@ -833,15 +1003,16 @@ fn gltf_weld_tol(positions: &[Point3], faces: &[Vec<usize>], bake: &Transform) -
             })
             .fold(0.0_f64, f64::max)
     };
-    let magnitude = largest_row(local_magnitude).min(world_magnitude);
-    (magnitude * 1e-6)
-        .min(largest_row(local_span) * 1e-3)
-        .max(1e-7)
+    Some(Measures {
+        local: largest_row(local_magnitude),
+        world: world_magnitude,
+        span: largest_row(local_span),
+    })
 }
 
 /// Which edge of the image a file's texture `v` is measured from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VOrigin {
+pub(crate) enum VOrigin {
     /// Down from the top edge, as glTF 2.0 §3.8.3 has it.
     Top,
     /// Up from the bottom edge, which is Hew's own convention.
@@ -855,7 +1026,7 @@ impl VOrigin {
     /// the version (`GLB_UV_NOTE` in `crates/mesh-export`). The mark is in the
     /// generator, not in `extras`, so a tool that drops extras cannot make a
     /// current file look like an old one.
-    fn of(gltf: &Gltf) -> Self {
+    pub(crate) fn of(gltf: &Gltf) -> Self {
         let generator = gltf.document.as_json().asset.generator.as_deref();
         match generator.and_then(|g| g.strip_prefix("Hew ")) {
             Some(version)
@@ -883,10 +1054,14 @@ fn extract_raw_mesh(
     mesh: &Mesh,
     buffers: &[Option<Vec<u8>>],
     unbacked: &Unbacked,
-    mat_remap: &[u32],
+    materials: &MaterialTable,
     v_origin: VOrigin,
 ) -> RawMesh {
     let mut rm = RawMesh::default();
+    // Primitives naming one accessor share what was read from it. Positions
+    // map to where they start in `rm.positions` and how many there are.
+    let mut read_positions: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut read_uvs: HashMap<usize, Rc<Vec<[f64; 2]>>> = HashMap::new();
     for prim in mesh.primitives() {
         let mode = prim.mode();
         if !matches!(
@@ -898,7 +1073,12 @@ fn extract_raw_mesh(
         }
         let check =
             |a: Option<gltf::Accessor>, kind| a.map(|a| access::check(&a, kind, buffers, unbacked));
-        let mut data = check(prim.get(&Semantic::Positions), Kind::Positions);
+        let position_accessor = prim.get(&Semantic::Positions).map(|a| a.index());
+        let shared = position_accessor.and_then(|i| read_positions.get(&i).copied());
+        let mut data = match shared {
+            Some(_) => None,
+            None => check(prim.get(&Semantic::Positions), Kind::Positions),
+        };
         if !matches!(data, Some(Access::Unreadable | Access::TooLarge)) {
             data = check(prim.indices(), Kind::Indices);
         }
@@ -914,12 +1094,16 @@ fn extract_raw_mesh(
             _ => {}
         }
         let reader = prim.reader(|b| buffers.get(b.index()).and_then(|o| o.as_deref()));
-        let Some(positions) = reader.read_positions() else {
-            if prim.get(&Semantic::Positions).is_some() {
+        let positions = match shared {
+            Some(_) => None,
+            None => reader.read_positions(),
+        };
+        if shared.is_none() && positions.is_none() {
+            if position_accessor.is_some() {
                 rm.missing_primitives += 1;
             }
             continue;
-        };
+        }
         // Only a primitive that names no indices draws its vertices in order.
         // One whose named indices cannot be had has no known triangles.
         let indices: Option<Vec<u32>> = reader.read_indices().map(|ri| ri.into_u32().collect());
@@ -927,39 +1111,66 @@ fn extract_raw_mesh(
             rm.missing_primitives += 1;
             continue;
         }
-        let base = rm.positions.len();
-        let prim_positions: Vec<Point3> = positions
-            .map(|[x, y, z]| Point3::new(x as f64, y as f64, z as f64))
-            .collect();
-        let count = prim_positions.len();
-        rm.positions.extend(prim_positions);
+        let (base, count) = shared.unwrap_or_else(|| {
+            let base = rm.positions.len();
+            rm.positions.extend(
+                positions
+                    .into_iter()
+                    .flatten()
+                    .map(|[x, y, z]| Point3::new(x as f64, y as f64, z as f64)),
+            );
+            let span = (base, rm.positions.len() - base);
+            if let Some(i) = position_accessor {
+                read_positions.insert(i, span);
+            }
+            span
+        });
 
-        let uvs: Option<Vec<[f64; 2]>> =
-            match check(prim.get(&Semantic::TexCoords(0)), Kind::TexCoords) {
-                Some(Access::Unreadable) => {
-                    rm.unreadable_uvs += 1;
-                    None
+        let uv_accessor = prim.get(&Semantic::TexCoords(0)).map(|a| a.index());
+        let uvs: Option<Rc<Vec<[f64; 2]>>> =
+            if let Some(read) = uv_accessor.and_then(|i| read_uvs.get(&i)) {
+                Some(Rc::clone(read))
+            } else {
+                let read = match check(prim.get(&Semantic::TexCoords(0)), Kind::TexCoords) {
+                    Some(Access::Unreadable) => {
+                        rm.unreadable_uvs += 1;
+                        None
+                    }
+                    Some(Access::TooLarge) => {
+                        rm.oversized_uvs += 1;
+                        None
+                    }
+                    _ => reader.read_tex_coords(0).map(|tc| {
+                        Rc::new(
+                            tc.into_f32()
+                                .map(|[u, v]| [u as f64, v_origin.to_hew(v as f64)])
+                                .collect::<Vec<_>>(),
+                        )
+                    }),
+                };
+                if let (Some(i), Some(read)) = (uv_accessor, &read) {
+                    read_uvs.insert(i, Rc::clone(read));
                 }
-                Some(Access::TooLarge) => {
-                    rm.oversized_uvs += 1;
-                    None
-                }
-                _ => reader.read_tex_coords(0).map(|tc| {
-                    tc.into_f32()
-                        .map(|[u, v]| [u as f64, v_origin.to_hew(v as f64)])
-                        .collect::<Vec<_>>()
-                }),
+                read
             };
 
         let mat = prim
             .material()
             .index()
-            .and_then(|i| mat_remap.get(i).copied())
+            .and_then(|i| materials.remap.get(i).copied())
             .unwrap_or(NO_MATERIAL);
+        // Texture coordinates place a picture; with none to place, they must
+        // not keep the triangles of a flat side apart.
+        let textured = materials
+            .materials
+            .get(mat as usize)
+            .is_some_and(|m| m.texture.is_some());
 
         let indices = indices.unwrap_or_else(|| (0..count as u32).collect());
 
-        for tri in triangles(mode, &indices) {
+        let drawn = triangles(mode, &indices);
+        rm.vertex_colors |= !drawn.is_empty() && prim.get(&Semantic::Colors(0)).is_some();
+        for tri in drawn {
             let [a, b, c] = tri.map(|i| i as usize);
             // An index buffer can carry values past the primitive's POSITION
             // count (corrupt or crafted input — the gltf crate validates JSON
@@ -980,7 +1191,9 @@ fn extract_raw_mesh(
             rm.faces.push(vec![base + a, base + b, base + c]);
             rm.face_materials.push(mat);
             rm.face_corner_uvs.push(match &uvs {
-                Some(u) if a < u.len() && b < u.len() && c < u.len() => vec![u[a], u[b], u[c]],
+                Some(u) if textured && a < u.len() && b < u.len() && c < u.len() => {
+                    vec![u[a], u[b], u[c]]
+                }
                 _ => Vec::new(),
             });
         }
@@ -1013,16 +1226,27 @@ fn triangles(mode: Mode, v: &[u32]) -> Vec<[u32; 3]> {
         .collect()
 }
 
-/// Root nodes of the default scene (or the first scene if none is marked).
-fn scene_roots(gltf: &Gltf) -> Vec<Node<'_>> {
-    let scene = gltf
-        .document
+/// The default scene (or the first scene if none is marked).
+fn main_scene(gltf: &Gltf) -> Option<gltf::Scene<'_>> {
+    gltf.document
         .default_scene()
-        .or_else(|| gltf.document.scenes().next());
-    match scene {
-        Some(s) => s.nodes().collect(),
-        None => Vec::new(),
-    }
+        .or_else(|| gltf.document.scenes().next())
+}
+
+/// Root nodes of the default scene.
+fn scene_roots(gltf: &Gltf) -> Vec<Node<'_>> {
+    main_scene(gltf)
+        .map(|s| s.nodes().collect())
+        .unwrap_or_default()
+}
+
+/// Root nodes of every other scene, in file order.
+fn other_scene_roots(gltf: &Gltf) -> impl Iterator<Item = Node<'_>> {
+    let main = main_scene(gltf).map(|s| s.index());
+    gltf.document
+        .scenes()
+        .filter(move |s| Some(s.index()) != main)
+        .flat_map(|s| s.nodes())
 }
 
 fn count_meshes(node: &Node, map: &mut HashMap<usize, usize>, visited: &mut HashSet<usize>) {

@@ -216,7 +216,7 @@ mk_arrays! {
     /// Stores a homogenous array of Boolean values.
     Bool(BoolArray[bool]) = "bool_array",
     /// Stores a homogenous array of floating-point values.
-    Float(FloatArray[f32]) = "float_array",
+    Float(FloatArray[f64]) = "float_array",
     /// Stores a homogenous array of integer values.
     Int(IntArray[u32]) = "int_array",
 }

@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use kernel::triangulate::{UnbridgeableHole, bridge_holes, ear_clip};
+use kernel::triangulate::{UnbridgeableHole, triangulate_loops};
 use kernel::{Document, FaceId, HalfEdgeId, MaterialId, MaterialPalette, Object, ObjectId, Rgba8};
 
 mod refacet;
@@ -341,12 +341,13 @@ fn tessellate_filtered(
             return Err(TessellateError::DegenerateFace { face: face_id });
         }
 
-        // Build the (possibly bridged) simple polygon for ear clipping.
-        // Each entry is [x3d, y3d, z3d, u2d, v2d].
-        let poly = bridge_holes(&outer_3d, &holes_3d, u_ax, v_ax)
-            .map_err(|UnbridgeableHole| TessellateError::UnbridgeableHole { face: face_id })?;
+        // Build the (possibly bridged) simple polygon and ear-clip it; a
+        // face its holes cut into pieces is one polygon per piece, one
+        // after another. Each entry is [x3d, y3d, z3d, u2d, v2d].
+        let (poly, triangles) =
+            triangulate_loops(&outer_3d, &holes_3d, u_ax, v_ax, object.planarity_tol())
+                .map_err(|UnbridgeableHole| TessellateError::UnbridgeableHole { face: face_id })?;
 
-        // Ear-clip the polygon and emit triangles.
         let base = (mesh.positions.len() / 3) as u32;
 
         // Append polygon vertices (positions, normals, colors, UVs).
@@ -368,10 +369,9 @@ fn tessellate_filtered(
         }
         mesh.face_ranges.push((face_id, base, poly.len() as u32));
 
-        // Run ear clipping (local indices into poly), keeping only the
-        // triangles the f32 buffers can hold with their winding (see
-        // `tri_winds_forward_in_f32`).
-        let triangles: Vec<[usize; 3]> = ear_clip(&poly)
+        // Keep only the triangles (local indices into poly) the f32 buffers
+        // can hold with their winding (see `tri_winds_forward_in_f32`).
+        let triangles: Vec<[usize; 3]> = triangles
             .into_iter()
             .filter(|&tri| tri_winds_forward_in_f32(&poly, normal, tri))
             .collect();
@@ -993,6 +993,7 @@ pub fn tessellate_smoothed_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kernel::triangulate::{bridge_holes, ear_clip};
     use kernel::{MaterialPalette, Object, Point3, Profile};
 
     /// f32 round-off allowance for unit-length checks in tests only; kernel

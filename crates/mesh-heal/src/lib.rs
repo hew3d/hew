@@ -20,7 +20,9 @@
 //! 3. **Drop zero-area faces** — collinear sliver triangles from SketchUp
 //!    T-junctions are foreign artefacts; drop them (not patched).
 //! 4. **Two-sided dedup** — SketchUp "Export Two-Sided Faces" emits each face
-//!    twice with opposite winding. Drop the back face (keep front).
+//!    twice with opposite winding. Keep one, facing as the first copy does
+//!    and painted as the painted one is. Two copies where solids touch face
+//!    to face are both kept: each closes its own solid.
 //!
 //!    4b. **One outline drawn twice** — a face whose outer ring and only
 //!    hole trace one outline covers nothing: remove it and splice its two
@@ -28,7 +30,9 @@
 //!    (`holes::join_rings_drawn_twice`, reported by the caller).
 //! 5. **T-junction healing** — splice a vertex sitting on another face's edge
 //!    into that edge so half-edges pair up manifold (`split_t_junctions`),
-//!    turning an otherwise-open shell into a watertight solid.
+//!    turning an otherwise-open shell into a watertight solid. A mesh that
+//!    would grow out of all proportion is joined only in part, and the
+//!    faces left as they were are counted for the caller to report.
 //! 6. **Orientation** — flip a closed, inside-out shell to outward normals
 //!    (`orient_outward`); some SketchUp source faces are reversed (invisible in
 //!    SketchUp's double-sided view, but transparent + non-pushable here).
@@ -38,8 +42,9 @@
 //! meshes that `from_polygons` would reject are still emitted — the kernel
 //! reports them as skipped (DEVELOPMENT.md rule 4).
 
-use kernel::trig;
-use kernel::{Plane, Point3, Transform, Vec3, tol};
+use kernel::{NO_MATERIAL, Plane, Point3, Transform, Vec3, tol};
+
+use nesting::{Aabb, BoxTree, ClosedShell};
 
 /// Faces whose hole loops overlap: a hole drawn twice loses its extra copy,
 /// any other overlap leaves the face out (always reported by the caller).
@@ -70,7 +75,7 @@ pub type VertexMap = Vec<Option<usize>>;
 
 /// A healed mesh: (positions, faces, face_materials, face_corner_uvs,
 /// face_holes).
-type HealedMesh = (
+pub type HealedMesh = (
     Vec<Point3>,
     Vec<Vec<usize>>,
     Vec<u32>,
@@ -94,6 +99,7 @@ type HealedMeshWithStats = (
     usize,
 );
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 // ── Up-axis rotation ──────────────────────────────────────────────────────────
@@ -151,16 +157,6 @@ fn weld_bucket(v: f64, weld_tol: f64) -> i64 {
 #[inline]
 fn bucket(v: f64, weld_tol: f64) -> i64 {
     (v / weld_tol).floor() as i64
-}
-
-/// Bucket key for a point (3 i64s packed into a tuple).
-#[inline]
-fn bucket_key(p: Point3, weld_tol: f64) -> (i64, i64, i64) {
-    (
-        bucket(p.x, weld_tol),
-        bucket(p.y, weld_tol),
-        bucket(p.z, weld_tol),
-    )
 }
 
 /// Weld near-coincident positions together at the kernel's native `POINT_MERGE`
@@ -524,61 +520,198 @@ pub fn compact_unused_mapped(
 /// Detect and remove the "back" duplicate from SketchUp's two-sided export.
 ///
 /// A face pair is two-sided if their vertex-id sets are equal (as sorted
-/// tuples) but their cyclic order is the reverse of each other.  We keep the
-/// first occurrence (the "front" face) and drop the second.
+/// tuples) but their cyclic order is the reverse of each other. One face is
+/// kept for the two, in the place of the first and turned the way it is. It
+/// takes its material and corner UVs from the first painted copy
+/// (a material other than [`NO_MATERIAL`]), and its holes from the first copy
+/// that has any.
+///
+/// Two solids that touch face to face hold such pairs as well, one face to
+/// each solid. A patch of pairs (joined by shared edges) is taken for one of
+/// those, and kept whole, when single faces close it off all round: two or
+/// more meet every edge of its rim. A doubled sheet, a doubled shell, and a
+/// doubled fin on a single-sided solid all have an edge where none do.
 ///
 /// Identical windings are NOT deduplicated — only opposite-winding duplicates.
-/// Deduplication is keyed on the OUTER loop only; a back-face's holes are
-/// dropped with it. The algorithm is idempotent.
+/// Deduplication is keyed on the OUTER loop only. The algorithm is idempotent.
 pub fn dedup_two_sided(
     faces: &[Vec<usize>],
     face_materials: &[u32],
     face_corner_uvs: &[Vec<[f64; 2]>],
     face_holes: &[Vec<Vec<usize>>],
 ) -> FilteredFaces {
-    // Canonical key: sorted vertex ids as a Vec<usize>.
-    // Value: the first face's canonical direction (for opposite-winding check).
-    let mut seen: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+    dedup_two_sided_by(
+        faces,
+        face_materials,
+        face_corner_uvs,
+        face_holes,
+        &|material| material != NO_MATERIAL,
+    )
+}
+
+/// The faces drawn over one outer loop's vertices, in order.
+struct Copies {
+    faces: Vec<usize>,
+    /// Whether each winds against the first.
+    opposed: Vec<bool>,
+}
+
+/// [`dedup_two_sided`], with `painted` saying which materials are paint.
+fn dedup_two_sided_by(
+    faces: &[Vec<usize>],
+    face_materials: &[u32],
+    face_corner_uvs: &[Vec<[f64; 2]>],
+    face_holes: &[Vec<Vec<usize>>],
+    painted: &dyn Fn(u32) -> bool,
+) -> FilteredFaces {
+    let holes_of = |f: usize| face_holes.get(f).map(Vec::as_slice).unwrap_or(&[]);
+
+    let mut by_outline: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+    for (f, face) in faces.iter().enumerate() {
+        let mut key = face.clone();
+        key.sort_unstable();
+        by_outline.entry(key).or_default().push(f);
+    }
+    let mut pairs: Vec<Copies> = by_outline
+        .into_values()
+        .filter(|copies| copies.len() > 1)
+        .filter_map(|copies| {
+            let reversed: Vec<usize> = faces[copies[0]].iter().rev().copied().collect();
+            let opposed: Vec<bool> = copies
+                .iter()
+                .enumerate()
+                .map(|(k, &f)| k > 0 && is_cyclic_equal(&reversed, &faces[f]))
+                .collect();
+            opposed.contains(&true).then_some(Copies {
+                faces: copies,
+                opposed,
+            })
+        })
+        .collect();
+    let touching = touching_pairs(faces, face_holes, &pairs);
+    let mut is_touching = touching.iter();
+    pairs.retain(|_| !is_touching.next().copied().unwrap_or(false));
+
+    let mut dropped = vec![false; faces.len()];
+    // First copy → the pair it stands for.
+    let mut pair_of: BTreeMap<usize, usize> = BTreeMap::new();
+    for (i, pair) in pairs.iter().enumerate() {
+        pair_of.insert(pair.faces[0], i);
+        for (&f, &opposed) in pair.faces.iter().zip(&pair.opposed) {
+            dropped[f] = opposed;
+        }
+    }
+
     let mut out_faces: Vec<Vec<usize>> = Vec::new();
     let mut out_mats: Vec<u32> = Vec::new();
     let mut out_uvs: Vec<Vec<[f64; 2]>> = Vec::new();
     let mut out_holes: FaceHoles = Vec::new();
-
-    let empty_holes: Vec<Vec<usize>> = Vec::new();
-    for (((face, &mat), corner_uvs), holes) in faces
-        .iter()
-        .zip(face_materials.iter())
-        .zip(face_corner_uvs.iter())
-        .zip(
-            face_holes
-                .iter()
-                .map(Some)
-                .chain(std::iter::repeat(None))
-                .map(|h| h.unwrap_or(&empty_holes)),
-        )
-    {
-        let mut key = face.clone();
-        key.sort_unstable();
-
-        if let Some(first) = seen.get(&key) {
-            // Check opposite winding: the reverse of `first` should be
-            // a cyclic rotation of `face`.
-            let reversed: Vec<usize> = first.iter().rev().cloned().collect();
-            if is_cyclic_equal(&reversed, face) {
-                // Back-face duplicate → drop (holes dropped with it).
-                continue;
-            }
-            // Same winding or different positions → keep (don't over-dedup).
-        } else {
-            seen.insert(key, face.clone());
+    for f in (0..faces.len()).filter(|&f| !dropped[f]) {
+        let (mut paint, mut holed) = (f, f);
+        if let Some(&i) = pair_of.get(&f) {
+            let pair = &pairs[i];
+            // The face itself, then the copies it stands for.
+            let copies = || {
+                pair.faces
+                    .iter()
+                    .zip(&pair.opposed)
+                    .filter(|&(&c, &opposed)| opposed || c == f)
+                    .map(|(&c, _)| c)
+            };
+            paint = copies().find(|&c| painted(face_materials[c])).unwrap_or(f);
+            holed = copies().find(|&c| !holes_of(c).is_empty()).unwrap_or(f);
         }
-        out_faces.push(face.clone());
-        out_mats.push(mat);
-        out_uvs.push(corner_uvs.clone());
-        out_holes.push(holes.clone());
+        let uvs = &face_corner_uvs[paint];
+        out_uvs.push(if paint == f {
+            uvs.clone()
+        } else {
+            // The same corners, listed from another start and the other way.
+            let n = faces[paint].len();
+            let start = faces[paint].iter().position(|&v| v == faces[f][0]);
+            (0..n)
+                .filter_map(|k| uvs.get((start? + n - k) % n).copied())
+                .collect()
+        });
+        let holes = holes_of(holed).iter();
+        out_holes.push(if holed == f {
+            holes.cloned().collect()
+        } else {
+            holes.map(|h| h.iter().rev().copied().collect()).collect()
+        });
+        out_faces.push(faces[f].clone());
+        out_mats.push(face_materials[paint]);
     }
 
     (out_faces, out_mats, out_uvs, out_holes)
+}
+
+/// Which of `pairs` are where solids touch face to face
+/// ([`dedup_two_sided`]).
+fn touching_pairs(
+    faces: &[Vec<usize>],
+    face_holes: &[Vec<Vec<usize>>],
+    pairs: &[Copies],
+) -> Vec<bool> {
+    /// What meets one edge of a pair.
+    #[derive(Default)]
+    struct Meeting {
+        pairs: Vec<usize>,
+        single_faces: usize,
+    }
+    if pairs.is_empty() {
+        return Vec::new();
+    }
+    let edges_of = |f: usize| {
+        let holes = face_holes.get(f).map(Vec::as_slice).unwrap_or(&[]);
+        std::iter::once(&faces[f]).chain(holes).flat_map(|ring| {
+            (0..ring.len()).map(move |k| {
+                let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                (a.min(b), a.max(b))
+            })
+        })
+    };
+    let mut single = vec![true; faces.len()];
+    let mut edges: BTreeMap<(usize, usize), Meeting> = BTreeMap::new();
+    for (i, pair) in pairs.iter().enumerate() {
+        for &f in &pair.faces {
+            single[f] = false;
+            for edge in edges_of(f) {
+                let meeting = edges.entry(edge).or_default();
+                if meeting.pairs.last() != Some(&i) {
+                    meeting.pairs.push(i);
+                }
+            }
+        }
+    }
+    for f in (0..faces.len()).filter(|&f| single[f]) {
+        for edge in edges_of(f) {
+            if let Some(meeting) = edges.get_mut(&edge) {
+                meeting.single_faces += 1;
+            }
+        }
+    }
+
+    let mut patches = UnionFind::new(pairs.len());
+    for meeting in edges.values() {
+        for two in meeting.pairs.windows(2) {
+            patches.union(two[0], two[1]);
+        }
+    }
+    let mut has_rim = vec![false; pairs.len()];
+    let mut closed_off = vec![true; pairs.len()];
+    for meeting in edges.values() {
+        if let [only] = meeting.pairs[..] {
+            let patch = patches.find(only);
+            has_rim[patch] = true;
+            closed_off[patch] &= meeting.single_faces >= 2;
+        }
+    }
+    (0..pairs.len())
+        .map(|i| {
+            let patch = patches.find(i);
+            has_rim[patch] && closed_off[patch]
+        })
+        .collect()
 }
 
 /// True if `a` and `b` have the same length and `a` is a cyclic rotation of `b`.
@@ -630,205 +763,10 @@ fn lerp_uv(ua: [f64; 2], ub: [f64; 2], t: f64) -> [f64; 2] {
     [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])]
 }
 
-/// Uniform spatial grid over the T-junction candidate vertices, using the
-/// same quantized bucketing as welding ([`bucket_key`]). Built once per
-/// [`split_t_junctions`] call so each edge queries only the vertices near its
-/// own segment instead of linearly scanning every candidate in the mesh —
-/// the full scan is O(edges × vertices), quadratic in mesh size, and
-/// dominates large SketchUp imports.
-///
-/// The grid is pruning-only: [`CandidateGrid::gather`] returns a superset of
-/// every candidate that can lie within `on_tol` (the caller's on-segment
-/// tolerance) of the queried segment, and the exact
-/// [`point_on_open_segment`] predicate then decides membership — so per-edge
-/// results are identical to the full scan.
-struct CandidateGrid {
-    /// Cell edge length (meters): the mesh's mean outer-loop edge length, so
-    /// a typical edge overlaps O(1) cells and a typical cell holds O(1)
-    /// vertices. The cell size itself is query granularity, not a geometric
-    /// tolerance; it is floored at `2·on_tol` so the sample-spacing budget
-    /// `cell − on_tol` in [`CandidateGrid::gather`] stays positive (with at
-    /// least half the cell as budget).
-    cell: f64,
-    /// The on-segment tolerance [`point_on_open_segment`] is queried with —
-    /// the pruning radius the gather walk must cover.
-    on_tol: f64,
-    /// `bucket_key(position, cell)` → candidate vertex ids, ascending.
-    cells: BTreeMap<(i64, i64, i64), Vec<usize>>,
-    /// Lazily memoized 3×3×3-neighbourhood unions (sorted vertex ids), keyed
-    /// by the centre cell. The cell size tracks the mean edge length, so a
-    /// typical edge samples only one or two distinct cells — memoizing the
-    /// union lets the O(edges) queries share it instead of re-probing 27
-    /// cells each. Bounded: each occupied cell stores at most its 27
-    /// neighbours' ids, and only cells some edge actually samples are built.
-    neighborhoods: BTreeMap<(i64, i64, i64), Vec<usize>>,
-}
-
-impl CandidateGrid {
-    /// Bucket `candidates` (ascending vertex ids) by quantized position.
-    /// `on_tol` is the on-segment tolerance the grid's queries must cover.
-    fn build(
-        candidates: &[usize],
-        positions: &[Point3],
-        faces: &[Vec<usize>],
-        on_tol: f64,
-    ) -> Self {
-        // Mean outer-loop edge length (the same edges gather() is queried
-        // with). A non-finite mean (garbage coordinates) falls to the floor;
-        // gather() then serves such edges via its full-scan fallback.
-        let mut total = 0.0_f64;
-        let mut count = 0usize;
-        for face in faces {
-            let n = face.len();
-            for k in 0..n {
-                let ab = positions[face[(k + 1) % n]] - positions[face[k]];
-                total += ab.length();
-                count += 1;
-            }
-        }
-        let mean = if count > 0 { total / count as f64 } else { 0.0 };
-        // Floor: cell must exceed on_tol for gather()'s sample-spacing
-        // budget `cell − on_tol` to stay positive; 2·on_tol keeps at least
-        // half the cell as budget.
-        let min_cell = 2.0 * on_tol;
-        let cell = if mean.is_finite() {
-            mean.max(min_cell)
-        } else {
-            min_cell
-        };
-
-        let mut cells: BTreeMap<(i64, i64, i64), Vec<usize>> = BTreeMap::new();
-        for &v in candidates {
-            cells
-                .entry(bucket_key(positions[v], cell))
-                .or_default()
-                .push(v);
-        }
-        Self {
-            cell,
-            on_tol,
-            cells,
-            neighborhoods: BTreeMap::new(),
-        }
-    }
-
-    /// The sorted union of the candidate ids in the 3×3×3 cells around
-    /// `base`, memoized. Ids are unique without a dedup: every candidate
-    /// lives in exactly one cell. (Associated fn over disjoint field borrows
-    /// so the memo can be grown while `cells` is read.)
-    fn neighborhood<'a>(
-        cells: &BTreeMap<(i64, i64, i64), Vec<usize>>,
-        memo: &'a mut BTreeMap<(i64, i64, i64), Vec<usize>>,
-        base: (i64, i64, i64),
-    ) -> &'a [usize] {
-        memo.entry(base).or_insert_with(|| {
-            let mut ids: Vec<usize> = Vec::new();
-            for dx in -1i64..=1 {
-                for dy in -1i64..=1 {
-                    for dz in -1i64..=1 {
-                        // Saturating for the same reason as weld_with_tol's probe.
-                        let key = (
-                            base.0.saturating_add(dx),
-                            base.1.saturating_add(dy),
-                            base.2.saturating_add(dz),
-                        );
-                        if let Some(cell_ids) = cells.get(&key) {
-                            ids.extend_from_slice(cell_ids);
-                        }
-                    }
-                }
-            }
-            ids.sort_unstable();
-            ids
-        })
-    }
-
-    /// Collect into `out` a superset of every candidate vertex that can lie
-    /// within `on_tol` of segment `(pa, pb)`, in ascending vertex-id order
-    /// (so downstream stable sorting ties out exactly like the full scan,
-    /// which also visits candidates in ascending order).
-    ///
-    /// Coverage argument — why no on-segment vertex is ever missed: sample
-    /// points are placed along the segment at Euclidean spacing
-    /// ≤ `cell − on_tol`. A hit vertex `p` lies within `on_tol` of
-    /// some segment point `q`, and `q` lies within one sample spacing of its
-    /// nearest sample `s`, so per axis `|p − s| ≤ (cell − on_tol) +
-    /// on_tol = cell` — and two coordinates at most one cell apart
-    /// quantize (monotonic floor, [`bucket`]) to indices at most 1 apart.
-    /// Every possible hit therefore lives in the 3×3×3 cell neighbourhood of
-    /// some sample's cell, all of which are gathered. The one-cell inflation
-    /// also covers a vertex sitting exactly on a cell boundary: floor
-    /// assigns it to one side deterministically, and both sides are visited.
-    ///
-    /// Degenerate segments (`pa == pb` within tolerance) gather their local
-    /// neighbourhood; the predicate then rejects every vertex, exactly as
-    /// the full scan does. A segment so long (or non-finite) that walking it
-    /// would visit more cells than the grid has falls back to gathering
-    /// every occupied cell — never worse than the full scan, and the same
-    /// superset guarantee holds trivially.
-    ///
-    /// Only candidates `keep` accepts are collected (a pure filter: the
-    /// caller's cheap box test), so a large neighbourhood is scanned in
-    /// place rather than copied, sorted and deduplicated whole.
-    fn gather(
-        &mut self,
-        pa: Point3,
-        pb: Point3,
-        keep: impl Fn(usize) -> bool,
-        out: &mut Vec<usize>,
-    ) {
-        out.clear();
-
-        let ab = pb - pa;
-        let len = ab.length();
-        let max_step = self.cell - self.on_tol; // > 0: cell ≥ 2·on_tol
-        let steps = (len / max_step).ceil();
-        if !steps.is_finite() || steps > self.cells.len() as f64 {
-            // Full-scan fallback (cost cap + non-finite guard). Cells are in
-            // key order with ascending ids inside; a global sort restores
-            // ascending vertex-id order across cells.
-            for ids in self.cells.values() {
-                out.extend(ids.iter().copied().filter(|&v| keep(v)));
-            }
-            out.sort_unstable();
-            return;
-        }
-
-        let n = (steps as usize).max(1);
-        // Each coordinate of `pa + ab·t` is weakly monotone in `t` (even under
-        // rounding), so sample cell keys repeat only consecutively — skipping
-        // a repeated key never skips a cell seen earlier in the walk. Distinct
-        // samples' 3×3×3 neighbourhoods can still overlap, so ids are deduped
-        // after the sort (a stray duplicate is harmless there, so per-axis
-        // monotonicity is a perf observation, not a correctness requirement).
-        let mut prev_base: Option<(i64, i64, i64)> = None;
-        let mut sampled_cells = 0usize;
-        for i in 0..=n {
-            let t = i as f64 / n as f64;
-            let s = pa + ab * t;
-            let base = bucket_key(s, self.cell);
-            if prev_base == Some(base) {
-                continue;
-            }
-            prev_base = Some(base);
-            sampled_cells += 1;
-            out.extend(
-                Self::neighborhood(&self.cells, &mut self.neighborhoods, base)
-                    .iter()
-                    .copied()
-                    .filter(|&v| keep(v)),
-            );
-        }
-        // A single sampled cell yields its memoized union verbatim — already
-        // sorted and unique. Multiple cells' unions can overlap: sort to
-        // restore the ascending vertex-id order the full scan iterates in,
-        // then dedup the overlap.
-        if sampled_cells > 1 {
-            out.sort_unstable();
-            out.dedup();
-        }
-    }
-}
+/// How many points T-junction healing may add to the faces of a mesh, for
+/// each corner the mesh has. Sound meshes add far fewer than one; past this
+/// the output would grow with the square of the input.
+const SPLICES_PER_CORNER: usize = 8;
 
 /// Heal T-junctions: where a vertex lies on the interior of another face's edge
 /// (a "T"), splice it into that edge so the half-edges pair up manifold.
@@ -858,11 +796,15 @@ impl CandidateGrid {
 /// spliced). Face order and count are preserved so the parallel `face_holes`
 /// array stays aligned.
 ///
-/// Candidate lookup goes through a [`CandidateGrid`] (one build per call), so
-/// the cost is near-linear in mesh size instead of the full scan's
+/// Candidate lookup goes through a [`BoxTree`] of the vertices (one build per
+/// call), so the cost is near-linear in mesh size, however unevenly its
+/// vertices and edge lengths are spread, instead of the full scan's
 /// O(edges × vertices) — with per-edge results identical to that scan (the
-/// grid only prunes vertices provably beyond the on-segment tolerance;
+/// tree only prunes vertices provably beyond the on-segment tolerance;
 /// see `split_t_junctions_reference` and the property test pinning identity).
+///
+/// At most [`SPLICES_PER_CORNER`] points are added per corner of the mesh.
+/// The first face past that, and every one after it, stays as it was.
 pub fn split_t_junctions(
     faces: &[Vec<usize>],
     face_materials: &[u32],
@@ -880,11 +822,12 @@ pub fn split_t_junctions(
         on_tol,
         true,
     )
+    .0
 }
 
-/// Reference implementation of [`split_t_junctions`] with the candidate grid
+/// Reference implementation of [`split_t_junctions`] with the vertex tree
 /// bypassed — an honest linear scan of every candidate vertex per edge, kept
-/// so the executable specs and property tests can assert the grid path
+/// so the executable specs and property tests can assert the tree path
 /// returns byte-for-byte identical results (DEVELOPMENT.md rule 3),
 /// mirroring `ear_clip_reference` in crates/tessellate. Not part of the
 /// supported API.
@@ -906,14 +849,17 @@ fn split_t_junctions_reference(
         on_tol,
         false,
     )
+    .0
 }
 
 /// Shared body of `split_t_junctions`/`split_t_junctions_reference`: with
-/// `use_grid` set, each edge tests only the candidates a [`CandidateGrid`]
-/// gathers near its segment; without it, every candidate is tested. Both
-/// paths visit candidates in ascending vertex-id order and share
-/// [`point_on_open_segment`] and the stable sort by parameter `t`, so they
-/// emit identical output on any input.
+/// `use_tree` set, each edge tests only the candidates near its segment;
+/// without it, every candidate is tested. Both paths take candidates in
+/// ascending vertex-id order and share [`point_on_open_segment`] and the
+/// stable sort by parameter `t`, so they emit identical output on any input.
+///
+/// Also returns how many faces have a vertex on an edge that was not spliced
+/// in, the mesh being past its limit.
 fn split_t_junctions_impl(
     faces: &[Vec<usize>],
     face_materials: &[u32],
@@ -921,11 +867,10 @@ fn split_t_junctions_impl(
     face_holes: &[Vec<Vec<usize>>],
     positions: &[Point3],
     on_tol: f64,
-    use_grid: bool,
-) -> FilteredFaces {
+    use_tree: bool,
+) -> (FilteredFaces, usize) {
     // The tightest meaningful on-segment gate is the native point-merge
-    // tolerance; floor a degenerate caller tolerance there so the grid's
-    // sample-spacing budget stays positive.
+    // tolerance.
     let on_tol = on_tol.max(tol::POINT_MERGE);
 
     // Candidate vertices: those used as a corner by some face (outer loops only).
@@ -938,21 +883,42 @@ fn split_t_junctions_impl(
         }
     }
     let candidates: Vec<usize> = (0..positions.len()).filter(|&i| used[i]).collect();
+    let tree =
+        use_tree.then(|| BoxTree::new(candidates.iter().map(|&v| Aabb::around([positions[v]]))));
 
-    let mut grid = use_grid.then(|| CandidateGrid::build(&candidates, positions, faces, on_tol));
-    // Per-edge scratch, reused across the loop to avoid reallocation.
-    let mut near: Vec<usize> = Vec::new();
+    // Calls `found` with each vertex on the open edge (a, b) and its
+    // parameter, until it answers true.
+    let on_edge = |a: usize, b: usize, found: &mut dyn FnMut(f64, usize) -> bool| -> bool {
+        let (pa, pb) = (positions[a], positions[b]);
+        let mut test = |v: usize| {
+            point_on_open_segment(positions[v], pa, pb, on_tol).is_some_and(|t| found(t, v))
+        };
+        match &tree {
+            Some(tree) => {
+                // Twice the gate, and room for the rounding in it.
+                let size = [pa.x, pa.y, pa.z, pb.x, pb.y, pb.z]
+                    .into_iter()
+                    .fold(0.0_f64, |m, v| m.max(v.abs()));
+                let pad = 2.0 * on_tol + 8.0 * f64::EPSILON * size;
+                tree.any(|b| b.meets_segment(pa, pb, pad), |i| test(candidates[i]))
+            }
+            None => candidates.iter().any(|&v| test(v)),
+        }
+    };
+
+    let limit = SPLICES_PER_CORNER * faces.iter().map(Vec::len).sum::<usize>();
+    let mut spliced = 0usize;
+    let mut full = false;
+    let mut left_as_is = 0usize;
 
     let mut out_faces: Vec<Vec<usize>> = Vec::with_capacity(faces.len());
     let mut out_uvs: Vec<Vec<[f64; 2]>> = Vec::with_capacity(faces.len());
+    let mut hits: Vec<(f64, usize)> = Vec::new();
 
-    let empty_holes: Vec<Vec<usize>> = Vec::new();
     for (face, corner_uvs) in faces.iter().zip(face_corner_uvs.iter()) {
         let n = face.len();
         // UVs are usable only when there is one per corner.
         let has_uv = corner_uvs.len() == n && n > 0;
-        let mut new_face: Vec<usize> = Vec::with_capacity(n);
-        let mut new_uv: Vec<[f64; 2]> = Vec::with_capacity(n);
 
         // Vertices already on this face's boundary: its own corners, plus
         // any vertex spliced into one of its earlier edges. A face's own
@@ -960,8 +926,14 @@ fn split_t_junctions_impl(
         // index would make `from_polygons` reject the (otherwise valid)
         // face as `DegenerateFace`.
         let mut boundary: std::collections::BTreeSet<usize> = face.iter().copied().collect();
+        let mut new_face: Vec<usize> = Vec::with_capacity(n);
+        let mut new_uv: Vec<[f64; 2]> = Vec::with_capacity(if has_uv { n } else { 0 });
+        let room = limit - spliced;
 
         for k in 0..n {
+            if full {
+                break;
+            }
             let a = face[k];
             let b = face[(k + 1) % n];
             new_face.push(a);
@@ -969,57 +941,18 @@ fn split_t_junctions_impl(
                 new_uv.push(corner_uvs[k]);
             }
 
-            // Collect interior vertices on edge (a, b), sorted by parameter.
-            // With the grid, only candidates near the segment are tested — a
-            // superset of every possible hit (see CandidateGrid::gather), in
-            // the same ascending vertex-id order as the full scan, so the
-            // stable sort below breaks equal-t ties identically.
-            let pa = positions[a];
-            let pb = positions[b];
-            // A point within `on_tol` of the open segment lies inside the
-            // segment's box grown by `on_tol`; the box test (with a margin
-            // over that bound) only skips the exact predicate where it
-            // cannot pass, so the hits are unchanged.
-            let pad = 2.0 * on_tol;
-            let (lo, hi) = (
-                [
-                    pa.x.min(pb.x) - pad,
-                    pa.y.min(pb.y) - pad,
-                    pa.z.min(pb.z) - pad,
-                ],
-                [
-                    pa.x.max(pb.x) + pad,
-                    pa.y.max(pb.y) + pad,
-                    pa.z.max(pb.z) + pad,
-                ],
-            );
-            let in_box = |v: usize| {
-                let q = positions[v];
-                q.x >= lo[0]
-                    && q.x <= hi[0]
-                    && q.y >= lo[1]
-                    && q.y <= hi[1]
-                    && q.z >= lo[2]
-                    && q.z <= hi[2]
-            };
-            let edge_candidates: &[usize] = match grid.as_mut() {
-                Some(g) => {
-                    g.gather(pa, pb, in_box, &mut near);
-                    &near
+            // Interior vertices on edge (a, b), in vertex order so equal
+            // parameters sort the same however they were found.
+            hits.clear();
+            full = on_edge(a, b, &mut |t, v| {
+                if !boundary.contains(&v) {
+                    hits.push((t, v));
                 }
-                None => &candidates,
-            };
-            let mut hits: Vec<(f64, usize)> = edge_candidates
-                .iter()
-                .filter(|&&v| in_box(v))
-                .filter(|&&v| !boundary.contains(&v))
-                .filter_map(|&v| {
-                    point_on_open_segment(positions[v], pa, pb, on_tol).map(|t| (t, v))
-                })
-                .collect();
-            hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+                new_face.len() - (k + 1) + hits.len() > room
+            });
+            hits.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
 
-            for (t, v) in hits {
+            for &(t, v) in &hits {
                 boundary.insert(v);
                 new_face.push(v);
                 if has_uv {
@@ -1028,23 +961,34 @@ fn split_t_junctions_impl(
             }
         }
 
+        if full {
+            let misses_one =
+                (0..n).any(|k| on_edge(face[k], face[(k + 1) % n], &mut |_, v| !face.contains(&v)));
+            left_as_is += usize::from(misses_one);
+            out_faces.push(face.clone());
+            out_uvs.push(if has_uv {
+                corner_uvs.clone()
+            } else {
+                Vec::new()
+            });
+            continue;
+        }
+        spliced += new_face.len() - n;
         out_faces.push(new_face);
-        out_uvs.push(if has_uv { new_uv } else { Vec::new() });
+        out_uvs.push(new_uv);
     }
 
     // Holes pass through unchanged (conservative — no T-junction healing on
     // hole edges). face_holes may be shorter than faces when all entries are
-    // empty; fill with empty_holes for any missing entries.
+    // empty.
     let out_holes: FaceHoles = (0..faces.len())
-        .map(|i| {
-            face_holes
-                .get(i)
-                .cloned()
-                .unwrap_or_else(|| empty_holes.clone())
-        })
+        .map(|i| face_holes.get(i).cloned().unwrap_or_default())
         .collect();
 
-    (out_faces, face_materials.to_vec(), out_uvs, out_holes)
+    (
+        (out_faces, face_materials.to_vec(), out_uvs, out_holes),
+        left_as_is,
+    )
 }
 
 /// Signed volume × 6 of an oriented face set (fan-triangulated). Positive when
@@ -1075,36 +1019,70 @@ fn signed_volume6(faces: &[Vec<usize>], positions: &[Point3]) -> f64 {
     v6
 }
 
-/// Winding-number magnitude above which a point counts as enclosed by a
-/// closed shell. The generalized winding number is ±1 for a point strictly
-/// inside a closed oriented shell and 0 strictly outside; the half-integer
-/// midpoint discriminates the two robustly (this is a topological threshold,
-/// not a length tolerance).
-const WINDING_ENCLOSED: f64 = 0.5;
+/// A shell as the inside-out test reads it: its vertices, its rings, and six
+/// times the volume they bound, `None` for one that is not closed.
+type ShellSides<'a> = (&'a [Point3], &'a [Vec<usize>], Option<f64>);
 
-/// Generalized winding number of point `p` with respect to an oriented face
-/// set: the sum of the signed solid angles its fan triangles subtend at `p`
-/// (Van Oosterom–Strackee), divided by 4π. For a closed shell this is ±1
-/// when `p` is strictly inside (sign per orientation) and 0 strictly
-/// outside, and it needs no epsilon tie-breaking on rays through edges or
-/// vertices — unlike ray-parity counting.
-fn winding_number(p: Point3, faces: &[Vec<usize>], positions: &[Point3]) -> f64 {
-    let mut total = 0.0_f64;
-    for face in faces {
-        if face.len() < 3 {
-            continue;
-        }
-        let a = positions[face[0]] - p;
-        for i in 1..face.len() - 1 {
-            let b = positions[face[i]] - p;
-            let c = positions[face[i + 1]] - p;
-            let (la, lb, lc) = (a.length(), b.length(), c.length());
-            let det = a.dot(b.cross(c));
-            let denom = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
-            total += 2.0 * trig::atan2(det, denom);
-        }
-    }
-    total / (4.0 * std::f64::consts::PI)
+/// Which of `shells` are closed, inside-out and free-standing: not within a
+/// closed outward one, whose cavity such a shell would be. A cavity lies
+/// inside with every vertex; a shell that only reaches into a solid is none.
+fn free_standing_inside_out(shells: &[ShellSides]) -> Vec<bool> {
+    /// How many of a shell's vertices are asked about, evenly spread.
+    const PROBES: usize = 64;
+    /// How far toward the shell's middle each is moved first, as a share of
+    /// the way: a cavity may touch the wall around it.
+    const INWARD: f64 = 1e-5;
+
+    let outward: Vec<ShellSides> = shells
+        .iter()
+        .copied()
+        .filter(|(_, _, volume6)| volume6.is_some_and(|v| v > 0.0))
+        .collect();
+    let corners = |rings: &[Vec<usize>]| -> Vec<usize> {
+        let mut ids: Vec<usize> = rings.iter().flatten().copied().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    let tree =
+        BoxTree::new(outward.iter().map(|(positions, rings, _)| {
+            Aabb::around(rings.iter().flatten().map(|&v| positions[v]))
+        }));
+    let indexed: Vec<OnceCell<ClosedShell>> = outward.iter().map(|_| OnceCell::new()).collect();
+    shells
+        .iter()
+        .map(|&(positions, rings, volume6)| {
+            if volume6.is_none_or(|v| v >= 0.0) {
+                return false;
+            }
+            let ids = corners(rings);
+            let Some(&first) = ids.first() else {
+                return false;
+            };
+            let first = positions[first];
+            let sum = ids.iter().fold(Vec3::new(0.0, 0.0, 0.0), |sum, &v| {
+                sum + (positions[v] - first)
+            });
+            let middle = first + sum * (1.0 / ids.len() as f64);
+            let points: Vec<Point3> = ids
+                .iter()
+                .map(|&v| positions[v] + (middle - positions[v]) * INWARD)
+                .collect();
+            let bounds = Aabb::around(points.iter().copied());
+            let stride = points.len().div_ceil(PROBES);
+            let enclosed = tree.any(
+                |around| around.contains(&bounds),
+                |k| {
+                    let shell = indexed[k].get_or_init(|| {
+                        let (positions, rings, _) = outward[k];
+                        ClosedShell::new(positions, rings.iter().map(Vec::as_slice))
+                    });
+                    points.iter().step_by(stride).all(|&p| shell.encloses(p))
+                },
+            );
+            !enclosed
+        })
+        .collect()
 }
 
 /// Every ring of a face set — the outer loops, then each face's hole loops —
@@ -1243,27 +1221,15 @@ pub fn orient_outward(
     // a hollow-solid cavity whose inward winding is the kernel's own
     // convention (boolean subtraction emits cavity walls facing into the
     // removed volume) — "correcting" it would turn a hollow solid inside
-    // out. Enclosure is tested by the winding number of one of the negative
-    // shell's vertices with respect to each positive closed shell.
+    // out.
+    let shells: Vec<ShellSides> = comps
+        .iter()
+        .map(|c| (positions, c.rings.as_slice(), c.closed.then_some(c.volume6)))
+        .collect();
     let mut flip = vec![false; n];
-    for (i, comp) in comps.iter().enumerate() {
-        if !comp.closed || comp.volume6 >= 0.0 {
-            continue;
-        }
-        let Some(probe) = comp.rings.iter().find(|f| !f.is_empty()).map(|f| f[0]) else {
-            continue;
-        };
-        let p = positions[probe];
-        let enclosed = comps.iter().enumerate().any(|(j, other)| {
-            j != i
-                && other.closed
-                && other.volume6 > 0.0
-                && winding_number(p, &other.rings, positions).abs() > WINDING_ENCLOSED
-        });
-        if !enclosed {
-            for &f in &comp.face_ids {
-                flip[f] = true;
-            }
+    for (comp, turn) in comps.iter().zip(free_standing_inside_out(&shells)) {
+        for &f in &comp.face_ids {
+            flip[f] = turn;
         }
     }
 
@@ -1475,6 +1441,11 @@ fn face_normal(face: &[usize], positions: &[Point3]) -> Option<Vec3> {
     nrm.normalized().ok()
 }
 
+/// Every face's [`face_normal`].
+fn face_normals(faces: &[Vec<usize>], positions: &[Point3]) -> Vec<Option<Vec3>> {
+    faces.iter().map(|f| face_normal(f, positions)).collect()
+}
+
 /// Reverse each hole loop that winds the SAME direction as its face's outer loop
 /// so every hole ends up wound OPPOSITE the outer — Hew's native convention
 /// ("outer CCW, inner CW seen from the face normal", `from_faces_with_holes`).
@@ -1569,6 +1540,131 @@ impl UnionFind {
 /// and slightly-curved surfaces stay just under this and are left un-merged.
 const COPLANAR_DOT: f64 = 1.0 - 1e-6;
 
+/// The edges of face `f`, its holes' included, each low vertex first and with
+/// whether the face runs it that way.
+fn edges_of<'a>(
+    faces: &'a [Vec<usize>],
+    face_holes: &'a [Vec<Vec<usize>>],
+    f: usize,
+) -> impl Iterator<Item = ((usize, usize), bool)> + 'a {
+    let holes = face_holes.get(f).map(Vec::as_slice).unwrap_or(&[]);
+    std::iter::once(&faces[f]).chain(holes).flat_map(|ring| {
+        (0..ring.len()).map(move |k| {
+            let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+            ((a.min(b), a.max(b)), a <= b)
+        })
+    })
+}
+
+/// Faces that use one edge, each with whether it runs from low vertex to high.
+type EdgeUses = Vec<(usize, bool)>;
+
+/// The edges where solids touch face to face, each with the faces that
+/// connect across it, two of the same solid at a time
+/// ([`split::contact_connections`]).
+///
+/// The two sides of a contact are found by where they lie, not by their
+/// outlines: each solid's side may be cut into triangles its own way. As in
+/// [`touching_pairs`], the faces that lie on each other form patches, and a
+/// patch is a contact only when two or more other faces meet every edge of
+/// its rim. A sheet drawn from both sides has an edge where none do.
+fn contact_edges(
+    faces: &[Vec<usize>],
+    face_holes: &[Vec<Vec<usize>>],
+    positions: &[Point3],
+    normals: &[Option<Vec3>],
+    edge_faces: &BTreeMap<(usize, usize), Vec<usize>>,
+) -> BTreeMap<(usize, usize), Vec<(usize, usize)>> {
+    // At the rim of a contact four faces share the edge.
+    let mut uses: BTreeMap<(usize, usize), Vec<(usize, bool)>> = edge_faces
+        .iter()
+        .filter(|(_, sharing)| sharing.len() > 2)
+        .map(|(&edge, _)| (edge, Vec::new()))
+        .collect();
+    if uses.is_empty() {
+        return BTreeMap::new();
+    }
+    for f in 0..faces.len() {
+        for (edge, forward) in edges_of(faces, face_holes, f) {
+            if let Some(uses) = uses.get_mut(&edge) {
+                uses.push((f, forward));
+            }
+        }
+    }
+
+    let mut patches = UnionFind::new(faces.len());
+    // Of each edge where faces lie on each other, those groups of them.
+    let mut met: BTreeMap<(usize, usize), Vec<EdgeUses>> = BTreeMap::new();
+    // Faces of the patches that are not closed off.
+    let mut bare = Vec::new();
+    for (&edge, uses) in &uses {
+        let mut groups = split::faces_around(positions, normals, edge, uses).unwrap_or_default();
+        groups.retain(|g| split::is_contact(g));
+        if groups.is_empty() {
+            continue;
+        }
+        for group in &groups {
+            for two in group.windows(2) {
+                patches.union(two[0].0, two[1].0);
+            }
+        }
+        // Two or more other faces make the edge a rim that is closed off,
+        // for each group by itself: a sheet may stand on the rim of a
+        // contact. With fewer, the groups go on into each other, and one
+        // alone ends here, open.
+        if uses.len() - groups.iter().map(Vec::len).sum::<usize>() < 2 {
+            for two in groups.windows(2) {
+                patches.union(two[0][0].0, two[1][0].0);
+            }
+            if let [only] = &groups[..] {
+                bare.push(only[0].0);
+            }
+        }
+        met.insert(edge, groups);
+    }
+    if met.is_empty() {
+        return BTreeMap::new();
+    }
+
+    // The triangles of one flat side belong to one patch. A side with a piece
+    // missing is not closed off, nor is a sheet at an edge where only its own
+    // two sides meet.
+    for (edge, sharing) in edge_faces {
+        match sharing[..] {
+            _ if met.contains_key(edge) => {}
+            [f] => bare.push(f),
+            [fa, fb] => match normals[fa].zip(normals[fb]).map(|(a, b)| a.dot(b)) {
+                Some(dot) if dot >= COPLANAR_DOT => patches.union(fa, fb),
+                Some(dot) if dot <= -COPLANAR_DOT => bare.extend([fa, fb]),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let mut open = vec![false; faces.len()];
+    for f in bare {
+        open[patches.find(f)] = true;
+    }
+    met.into_iter()
+        .filter_map(|(edge, groups)| {
+            let sheets: std::collections::BTreeSet<(usize, bool)> = groups
+                .iter()
+                .filter(|g| open[patches.find(g[0].0)])
+                .flatten()
+                .copied()
+                .collect();
+            if groups.iter().flatten().all(|used| sheets.contains(used)) {
+                return None;
+            }
+            // A sheet standing here belongs to neither solid.
+            let mut solid = uses[&edge].clone();
+            solid.retain(|used| !sheets.contains(used));
+            let connected = split::contact_connections(positions, normals, edge, &solid);
+            Some((edge, connected))
+        })
+        .collect()
+}
+
 /// Merge coplanar, edge-adjacent, same-material faces back into single polygons.
 ///
 /// COLLADA always triangulates, so a flat face the user drew in SketchUp arrives
@@ -1582,6 +1678,12 @@ const COPLANAR_DOT: f64 = 1.0 - 1e-6;
 /// triangles — never producing a polygon `from_polygons` would reject. Adjacency
 /// requires a shared edge + (near-)identical normal + same material, so the
 /// merged polygon is planar and keeps the constituent triangles' outward winding.
+///
+/// **Texture placement is kept:** faces with corner UVs are merged only when
+/// one placement fits them all, and never with a face that has none.
+///
+/// **Touching solids stay two:** around the rim of a contact between solids
+/// (`contact_edges`), only faces of the same solid are merged.
 ///
 /// **Holed faces are never unioned:** a face with any holes is forced to stay a
 /// singleton (passed through via `keep_original` with its holes intact). Merged
@@ -1601,7 +1703,7 @@ pub fn merge_coplanar(
     }
 
     // Per-face normals; faces with a degenerate normal never merge.
-    let normals: Vec<Option<Vec3>> = faces.iter().map(|f| face_normal(f, positions)).collect();
+    let normals = face_normals(faces, positions);
 
     // True when face fi has at least one hole (prevents it from being unioned).
     let has_holes: Vec<bool> = (0..nf)
@@ -1610,37 +1712,81 @@ pub fn merge_coplanar(
 
     // Map each undirected edge → the faces touching it (for adjacency).
     let mut edge_faces: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
-    for (fi, face) in faces.iter().enumerate() {
-        let n = face.len();
-        for k in 0..n {
-            let (a, b) = (face[k], face[(k + 1) % n]);
-            let key = if a < b { (a, b) } else { (b, a) };
+    for fi in 0..nf {
+        for (key, _) in edges_of(faces, face_holes, fi) {
             edge_faces.entry(key).or_default().push(fi);
         }
     }
 
+    let contacts = contact_edges(faces, face_holes, positions, &normals, &edge_faces);
+
     // Union faces that share an edge, same material, (near-)identical normal,
-    // AND neither face has holes (holed faces stay singletons).
+    // one texture placement, AND neither face has holes (holed faces stay
+    // singletons).
     let mut uf = UnionFind::new(nf);
-    // Many copies of one face stay linear: a face with exactly the material
-    // and normal of an earlier one on the edge matches whatever that one
-    // does, so it joins that one and is compared with nothing else.
-    for sharing in edge_faces.values() {
+    let mapped = |f: usize| !faces[f].is_empty() && face_corner_uvs[f].len() == faces[f].len();
+    let one_placement = |fa: usize, fb: usize, normal: Vec3| match (mapped(fa), mapped(fb)) {
+        (false, false) => true,
+        (true, true) => {
+            let corners: Vec<Point3> = [fa, fb]
+                .iter()
+                .flat_map(|&f| faces[f].iter().map(|&v| positions[v]))
+                .collect();
+            let uvs = [face_corner_uvs[fa].as_slice(), &face_corner_uvs[fb]].concat();
+            uv::one_frame_fits(&corners, &uvs, normal)
+        }
+        _ => false,
+    };
+    /// How many differently mapped faces on one edge are compared with each
+    /// other; any more stay as they are.
+    const MAPPED_ON_EDGE: usize = 32;
+    // Many copies of one face stay linear: a face with exactly the material,
+    // normal and mapping of an earlier one on the edge matches whatever that
+    // one does, so it joins that one and is compared with nothing else.
+    for (edge, sharing) in &edge_faces {
+        if let Some(connected) = contacts.get(edge) {
+            for &(fa, fb) in connected {
+                if !has_holes[fa]
+                    && !has_holes[fb]
+                    && face_materials[fa] == face_materials[fb]
+                    && let (Some(na), Some(nb)) = (normals[fa], normals[fb])
+                    && na.dot(nb) >= COPLANAR_DOT
+                    && one_placement(fa, fb, na)
+                {
+                    uf.union(fa, fb);
+                }
+            }
+            continue;
+        }
         let mut distinct: Vec<(usize, Vec3)> = Vec::new();
+        let mut mapped_here = 0usize;
         for &fb in sharing {
             // Never union a face that has holes.
             if has_holes[fb] {
                 continue;
             }
             let Some(nb) = normals[fb] else { continue };
-            let same =
-                |&&(fa, na): &&(usize, Vec3)| face_materials[fa] == face_materials[fb] && na == nb;
+            let same = |&&(fa, na): &&(usize, Vec3)| {
+                face_materials[fa] == face_materials[fb]
+                    && na == nb
+                    && (!mapped(fa) && !mapped(fb)
+                        || faces[fa] == faces[fb] && face_corner_uvs[fa] == face_corner_uvs[fb])
+            };
             if let Some(&(fa, _)) = distinct.iter().find(same) {
                 uf.union(fa, fb);
                 continue;
             }
+            if mapped(fb) {
+                mapped_here += 1;
+                if mapped_here > MAPPED_ON_EDGE {
+                    continue;
+                }
+            }
             for &(fa, na) in &distinct {
-                if face_materials[fa] == face_materials[fb] && na.dot(nb) >= COPLANAR_DOT {
+                if face_materials[fa] == face_materials[fb]
+                    && na.dot(nb) >= COPLANAR_DOT
+                    && one_placement(fa, fb, na)
+                {
                     uf.union(fa, fb);
                 }
             }
@@ -1770,10 +1916,18 @@ pub fn merge_coplanar(
             continue;
         }
 
+        // Each two neighbors share a placement; the whole must as well.
+        let mapped = !loop_uvs.is_empty();
+        let corners = || -> Vec<Point3> { loop_verts.iter().map(|&v| positions[v]).collect() };
+        if mapped && (any_uv_missing || uv::fit_uv_frame(&corners(), &loop_uvs).is_none()) {
+            keep_original(&mut out_faces, &mut out_mats, &mut out_uvs, &mut out_holes);
+            continue;
+        }
+
         // Accept the merged polygon (no holes — merged triangles never have holes).
         out_faces.push(loop_verts);
         out_mats.push(face_materials[group[0]]);
-        out_uvs.push(if any_uv_missing { Vec::new() } else { loop_uvs });
+        out_uvs.push(loop_uvs);
         out_holes.push(Vec::new()); // merged clusters have no holes
     }
 
@@ -1793,12 +1947,8 @@ pub fn merge_coplanar(
 /// healed_face_corner_uvs, healed_face_holes)`.  `healed_face_corner_uvs` and
 /// `healed_face_holes` are parallel to `healed_faces`.
 ///
-/// NOTE: this wrapper discards [`heal_mesh_with_tol`]'s dropped-degenerate
-/// face count. No production code calls it; its only callers are this
-/// crate's unit tests (dae-import calls [`heal_mesh_reported`]). That
-/// reported variant discards the same count, so the dropped-degenerate
-/// count is not surfaced in import warnings through either wrapper. Wiring
-/// it through is a known follow-up for `heal_mesh_reported`'s callers.
+/// NOTE: this wrapper discards what the heal did ([`HealNotes`]). No
+/// production code calls it.
 pub fn heal_mesh(
     raw_positions: &[Point3],
     raw_faces: &[Vec<usize>],
@@ -1832,7 +1982,7 @@ pub fn heal_mesh(
 /// rule 4). The same heal as `heal_mesh`.
 ///
 /// The last value is the number of faces removed as kernel-degenerate (too
-/// small to build), for the caller to report.
+/// small to build), for the caller to report. [`heal_mesh_noted`] says more.
 #[allow(clippy::type_complexity)]
 pub fn heal_mesh_reported(
     raw_positions: &[Point3],
@@ -1850,25 +2000,28 @@ pub fn heal_mesh_reported(
     holes::RingsDrawnTwice,
     usize,
 ) {
-    let ((positions, faces, mats, uvs, holes, dropped_degenerate), rings, _) = heal(
+    let healed = heal_mesh_noted(
         raw_positions,
         raw_faces,
         raw_face_materials,
         raw_face_corner_uvs,
         raw_face_holes,
         bake_tf,
-        tol::POINT_MERGE,
-        Some(tol::PLANE_DIST),
-        true,
+        &HealOptions {
+            merge_plane_tol: Some(tol::PLANE_DIST),
+            ..Default::default()
+        },
     );
+    let (positions, faces, mats, uvs, holes) = healed.mesh;
+    let notes = healed.notes;
     (
         positions,
         faces,
         mats,
         uvs,
         holes,
-        rings,
-        dropped_degenerate,
+        notes.rings_drawn_twice,
+        notes.dropped_degenerate,
     )
 }
 
@@ -1880,8 +2033,8 @@ pub fn heal_mesh_reported(
 ///   (a "leaky" shell).
 /// - `merge_plane_tol`: a merged coplanar polygon must be planar to this. The
 ///   native 1 nm `PLANE_DIST` rejects every f32 flat surface, so coplanar
-///   triangles never coalesce — exploding face count and memory. Pass the
-///   kernel's import planarity (`IMPORT_PLANE_DIST`, 1 mm).
+///   triangles never coalesce — exploding face count and memory. Pass what
+///   the source's own precision allows ([`flatness_tol`]).
 ///
 /// The final `usize` is the number of faces step 7a removed as
 /// kernel-degenerate ([`drop_kernel_degenerate_faces`]) — callers surface it
@@ -1897,18 +2050,28 @@ pub fn heal_mesh_with_tol(
     weld_tol: f64,
     merge_plane_tol: f64,
 ) -> HealedMeshWithStats {
-    heal(
+    let healed = heal_mesh_noted(
         raw_positions,
         raw_faces,
         raw_face_materials,
         raw_face_corner_uvs,
         raw_face_holes,
         bake_tf,
-        weld_tol,
-        Some(merge_plane_tol),
-        true,
+        &HealOptions {
+            weld_tol,
+            merge_plane_tol: Some(merge_plane_tol),
+            ..Default::default()
+        },
+    );
+    let (positions, faces, mats, uvs, holes) = healed.mesh;
+    (
+        positions,
+        faces,
+        mats,
+        uvs,
+        holes,
+        healed.notes.dropped_degenerate,
     )
-    .0
 }
 
 /// [`heal_mesh`] for a source whose faces are already the polygons the
@@ -1986,18 +2149,20 @@ pub fn heal_mesh_keeping_faces_mapped(
     raw_face_holes: &[Vec<Vec<usize>>],
     bake_tf: &Transform,
 ) -> (HealedMesh, holes::RingsDrawnTwice, VertexMap) {
-    let ((positions, faces, mats, uvs, holes, _dropped_degenerate), rings, map) = heal(
+    let healed = heal_mesh_noted(
         raw_positions,
         raw_faces,
         raw_face_materials,
         raw_face_corner_uvs,
         raw_face_holes,
         bake_tf,
-        tol::POINT_MERGE,
-        None,
-        true,
+        &HealOptions::default(),
     );
-    ((positions, faces, mats, uvs, holes), rings, map)
+    (
+        healed.mesh,
+        healed.notes.rings_drawn_twice,
+        healed.vertex_map,
+    )
 }
 
 /// [`heal_mesh_keeping_faces`] for a mesh Hew itself wrote: welded, with
@@ -2041,37 +2206,99 @@ pub fn heal_mesh_as_written_mapped(
     raw_face_holes: &[Vec<Vec<usize>>],
     bake_tf: &Transform,
 ) -> (HealedMesh, VertexMap) {
-    let ((positions, faces, mats, uvs, holes, _dropped_degenerate), _, map) = heal(
+    let healed = heal_mesh_noted(
         raw_positions,
         raw_faces,
         raw_face_materials,
         raw_face_corner_uvs,
         raw_face_holes,
         bake_tf,
-        tol::POINT_MERGE,
-        None,
-        false,
+        &HealOptions {
+            repair: false,
+            ..Default::default()
+        },
     );
-    ((positions, faces, mats, uvs, holes), map)
+    (healed.mesh, healed.vertex_map)
 }
 
-/// The pipeline; `merge_plane_tol` `None` skips step 7.
-#[allow(clippy::too_many_arguments)]
-fn heal(
+/// How [`heal_mesh_noted`] treats a mesh. The default is [`heal_mesh_keeping_faces`]'s.
+pub struct HealOptions<'a> {
+    /// Vertices within this distance merge.
+    pub weld_tol: f64,
+    /// How far off its plane a merged face's corner may lie, or `None` to
+    /// merge no faces.
+    pub merge_plane_tol: Option<f64>,
+    /// Off for a mesh Hew itself wrote ([`heal_mesh_as_written`]).
+    pub repair: bool,
+    /// Which of the caller's face materials are paint, for choosing between
+    /// the two copies of a double-sided face. `None`: all but
+    /// [`NO_MATERIAL`].
+    pub painted: Option<&'a dyn Fn(u32) -> bool>,
+}
+
+impl Default for HealOptions<'_> {
+    fn default() -> Self {
+        HealOptions {
+            weld_tol: tol::POINT_MERGE,
+            merge_plane_tol: None,
+            repair: true,
+            painted: None,
+        }
+    }
+}
+
+/// What a heal did that the import notice has to say (DEVELOPMENT.md rule 4).
+#[derive(Debug, Clone, Default)]
+pub struct HealNotes {
+    /// Faces removed as too small to build.
+    pub dropped_degenerate: usize,
+    /// Faces removed as one outline drawn twice, named by their material.
+    pub rings_drawn_twice: holes::RingsDrawnTwice,
+    /// Faces with points along an edge that were not joined to them, the
+    /// mesh having too many such points ([`split_t_junctions`]).
+    pub faces_not_joined: usize,
+}
+
+/// A healed mesh, what the heal did, and where each raw vertex went.
+pub struct Healed {
+    /// (positions, faces, face_materials, face_corner_uvs, face_holes)
+    pub mesh: HealedMesh,
+    pub notes: HealNotes,
+    pub vertex_map: VertexMap,
+}
+
+/// How far off a plane the corners of a flat face can lie when the source
+/// gives coordinates to a relative precision of `precision` and none is
+/// larger than `magnitude`: the `merge_plane_tol` for that source. Never
+/// more than the kernel's import planarity (`IMPORT_PLANE_DIST`, 1 mm).
+///
+/// For single-precision sources pass [`F32_PRECISION`].
+pub fn flatness_tol(magnitude: f64, precision: f64) -> f64 {
+    (magnitude * precision).clamp(tol::PLANE_DIST, tol::IMPORT_PLANE_DIST)
+}
+
+/// Relative precision of coordinates worked out and stored as `f32`: some
+/// hundred float steps, for a writer that has carried them through a few
+/// single-precision transforms.
+pub const F32_PRECISION: f64 = 1e-5;
+
+/// The heal pipeline, with every choice and every note it makes.
+pub fn heal_mesh_noted(
     raw_positions: &[Point3],
     raw_faces: &[Vec<usize>],
     raw_face_materials: &[u32],
     raw_face_corner_uvs: &[Vec<[f64; 2]>],
     raw_face_holes: &[Vec<Vec<usize>>],
     bake_tf: &Transform,
-    weld_tol: f64,
-    merge_plane_tol: Option<f64>,
-    repair: bool,
-) -> (HealedMeshWithStats, holes::RingsDrawnTwice, VertexMap) {
+    options: &HealOptions,
+) -> Healed {
+    let weld_tol = options.weld_tol;
+    let mut notes = HealNotes::default();
     // 0. Validate face/hole vertex indices against the position array:
     //    untrusted import data (crafted glTF index buffers, corrupt sources)
     //    must be dropped here, never panic a later unchecked index.
-    let (valid_faces, valid_mats, valid_uvs, valid_holes) = drop_out_of_range_faces(
+    // Each step frees the mesh it was given.
+    let mut mesh = drop_out_of_range_faces(
         raw_faces,
         raw_face_materials,
         raw_face_corner_uvs,
@@ -2087,28 +2314,22 @@ fn heal(
 
     // 2. Weld.
     let (unique_positions, old_to_new) = weld_with_tol(&transformed, weld_tol);
-    let (remapped_faces, remapped_mats, remapped_uvs, remapped_holes) = remap_faces(
-        &valid_faces,
-        &valid_mats,
-        &valid_uvs,
-        &valid_holes,
-        &old_to_new,
-    );
+    drop(transformed);
+    mesh = remap_faces(&mesh.0, &mesh.1, &mesh.2, &mesh.3, &old_to_new);
 
     // 3. Drop zero-area faces (collinear T-junction slivers from SketchUp).
     //    The sliver gate is on effective height at `weld_tol` — the source's
     //    own precision — never on raw size.
     //    This is boundary normalization at the import seam: these are foreign
     //    input artefacts, not kernel invariant violations (DEVELOPMENT.md rule 4).
-    let (nondegenerate_faces, nondegenerate_mats, nondegenerate_uvs, nondegenerate_holes) =
-        drop_zero_area_faces(
-            &remapped_faces,
-            &remapped_mats,
-            &remapped_uvs,
-            &remapped_holes,
-            &unique_positions,
-            weld_tol,
-        );
+    mesh = drop_zero_area_faces(
+        &mesh.0,
+        &mesh.1,
+        &mesh.2,
+        &mesh.3,
+        &unique_positions,
+        weld_tol,
+    );
 
     // Steps 4–6 repair a foreign mesh; one Hew wrote (`repair` off) is
     // already what Hew built and keeps every face turned the way the file
@@ -2116,36 +2337,25 @@ fn heal(
     // a closed inward shell alone in its run is a hollow solid's cavity
     // whose enclosing shell sits in another run, out of the enclosure
     // test's sight.
-    let mut rings_drawn_twice = holes::RingsDrawnTwice::default();
-    let (oriented_faces, oriented_mats, oriented_uvs, oriented_holes) = if !repair {
-        (
-            nondegenerate_faces,
-            nondegenerate_mats,
-            nondegenerate_uvs,
-            nondegenerate_holes,
-        )
-    } else {
+    if options.repair {
         // 4. Two-sided dedup.
-        let (dedup_faces, dedup_mats, dedup_uvs, dedup_holes) = dedup_two_sided(
-            &nondegenerate_faces,
-            &nondegenerate_mats,
-            &nondegenerate_uvs,
-            &nondegenerate_holes,
+        let is_paint = |material: u32| material != NO_MATERIAL;
+        mesh = dedup_two_sided_by(
+            &mesh.0,
+            &mesh.1,
+            &mesh.2,
+            &mesh.3,
+            options.painted.unwrap_or(&is_paint),
         );
 
         // 4b. A face whose outer ring and only hole are one outline drawn
         //    twice covers nothing: it is removed and its two rings are
         //    spliced into the faces around them, no vertex moved (see
         //    `holes::join_rings_drawn_twice`). Reported by the caller.
-        let (dedup_faces, dedup_mats, dedup_uvs, dedup_holes, rings_report) =
-            holes::join_rings_drawn_twice(
-                &unique_positions,
-                dedup_faces,
-                dedup_mats,
-                dedup_uvs,
-                dedup_holes,
-            );
-        rings_drawn_twice = rings_report;
+        let (faces, mats, uvs, holes, rings_report) =
+            holes::join_rings_drawn_twice(&unique_positions, mesh.0, mesh.1, mesh.2, mesh.3);
+        mesh = (faces, mats, uvs, holes);
+        notes.rings_drawn_twice = rings_report;
 
         // 5. T-junction healing: splice mid-edge vertices into the faces whose edges
         //    they sit on, so half-edges pair up manifold (SketchUp triangulation
@@ -2154,13 +2364,14 @@ fn heal(
         //    T-vertices sit off the exact edge line by weld-scale noise, which the
         //    native 1 nm gate would reject wholesale.
         //    Hole loops are threaded through unchanged (conservative).
-        let (split_faces, split_mats, split_uvs, split_holes) = split_t_junctions(
-            &dedup_faces,
-            &dedup_mats,
-            &dedup_uvs,
-            &dedup_holes,
+        (mesh, notes.faces_not_joined) = split_t_junctions_impl(
+            &mesh.0,
+            &mesh.1,
+            &mesh.2,
+            &mesh.3,
             &unique_positions,
             weld_tol,
+            true,
         );
 
         // 5b. Consistent orientation: flood-fill so adjacent faces agree across every
@@ -2170,21 +2381,14 @@ fn heal(
         //    skipped. Non-manifold meshes are left inconsistent (still skipped).
         //    Hole loops are first wound against their outer loops, so a face and
         //    the wall through its hole agree on the shared edge's direction.
-        let split_holes = normalize_hole_winding(&split_faces, &split_holes, &unique_positions);
-        let (consistent_faces, consistent_mats, consistent_uvs, consistent_holes) =
-            orient_consistent(&split_faces, &split_mats, &split_uvs, &split_holes);
+        mesh.3 = normalize_hole_winding(&mesh.0, &mesh.3, &unique_positions);
+        mesh = orient_consistent(&mesh.0, &mesh.1, &mesh.2, &mesh.3);
 
         // 6. Orientation: flip a closed, inside-out shell to outward normals (some
         //    SketchUp source faces are reversed — invisible there, transparent +
         //    non-pushable here). Hole loops are reversed together with the outer.
-        orient_outward(
-            &consistent_faces,
-            &consistent_mats,
-            &consistent_uvs,
-            &consistent_holes,
-            &unique_positions,
-        )
-    };
+        mesh = orient_outward(&mesh.0, &mesh.1, &mesh.2, &mesh.3, &unique_positions);
+    }
 
     // 7. Coplanar merge: COLLADA always triangulates, so a flat SketchUp face
     //    arrives as a fan of triangles. Merge coplanar, edge-connected,
@@ -2192,17 +2396,9 @@ fn heal(
     //    selection treat them as the single face the user drew. Non-regressive:
     //    a group that wouldn't form a clean simple-loop polygon is left as-is.
     //    Faces with holes are never merged — they stay as singletons.
-    let (merged_faces, merged_mats, merged_uvs, merged_holes) = match merge_plane_tol {
-        Some(tol) => merge_coplanar(
-            &oriented_faces,
-            &oriented_mats,
-            &oriented_uvs,
-            &oriented_holes,
-            &unique_positions,
-            tol,
-        ),
-        None => (oriented_faces, oriented_mats, oriented_uvs, oriented_holes),
-    };
+    if let Some(tol) = options.merge_plane_tol {
+        mesh = merge_coplanar(&mesh.0, &mesh.1, &mesh.2, &mesh.3, &unique_positions, tol);
+    }
 
     // 7a. Drop any face the KERNEL would reject as degenerate. `drop_zero_area_faces`
     //    (step 3) gates on effective HEIGHT relative to `weld_tol` — the source's
@@ -2228,42 +2424,31 @@ fn heal(
     //    same Newell criterion — to succeed on both sides), so filtering before or
     //    after step 7 yields the same result; after keeps the pipeline's
     //    drop-passes-last shape.
-    let (final_faces, final_mats, final_uvs, final_holes) = drop_kernel_degenerate_faces(
-        &merged_faces,
-        &merged_mats,
-        &merged_uvs,
-        &merged_holes,
-        &unique_positions,
-    );
-    let dropped_degenerate = merged_faces.len() - final_faces.len();
+    let before = mesh.0.len();
+    mesh = drop_kernel_degenerate_faces(&mesh.0, &mesh.1, &mesh.2, &mesh.3, &unique_positions);
+    notes.dropped_degenerate = before - mesh.0.len();
 
     // 7b. Normalize hole winding so every inner loop winds OPPOSITE its outer
     //    loop (Hew's native convention; see `Object::from_faces_with_holes`).
     //    COLLADA does not guarantee `<h>` winding, and the ear-clipping
     //    tessellator's hole bridging fills/garbles a hole wound with the outer.
-    let final_holes = normalize_hole_winding(&final_faces, &final_holes, &unique_positions);
+    mesh.3 = normalize_hole_winding(&mesh.0, &mesh.3, &unique_positions);
 
     // 8. Compact: drop positions referenced by no surviving face (the shared
     //    <vertices> source includes edge-only / hole-only vertices that
     //    `from_polygons` would reject). Runs last so the final face set defines
     //    what's referenced. Hole vertices are counted as referenced.
-    let (compact_positions, compact_faces, compact_holes, compacted) =
-        compact_unused_mapped(&unique_positions, &final_faces, &final_holes);
+    let (faces, mats, uvs, holes) = mesh;
+    let (positions, faces, holes, compacted) =
+        compact_unused_mapped(&unique_positions, &faces, &holes);
     // No pass between the weld and the compaction adds or moves a vertex.
-    let map = old_to_new.iter().map(|&w| compacted[w]).collect();
+    let vertex_map = old_to_new.iter().map(|&w| compacted[w]).collect();
 
-    (
-        (
-            compact_positions,
-            compact_faces,
-            final_mats,
-            final_uvs,
-            compact_holes,
-            dropped_degenerate,
-        ),
-        rings_drawn_twice,
-        map,
-    )
+    Healed {
+        mesh: (positions, faces, mats, uvs, holes),
+        notes,
+        vertex_map,
+    }
 }
 
 /// Drop degenerate sliver faces: those whose effective height (relative to

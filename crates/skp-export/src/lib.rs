@@ -52,7 +52,7 @@ pub use merge::{
 
 pub use source::{
     DefSource, GroupSketches, MaterialSource, NodeSource, Origin, SkpSource, def_hash,
-    geometry_hash, node_hash,
+    geometry_hash, node_hash, object_hash,
 };
 
 use dicts::HewDict;
@@ -616,14 +616,15 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
         a.loose_on_source(&mut root);
         a.images_on_source();
     }
-    // Free drawing (a group's goes with its group). The file's loose
+    // Free drawing (a group's goes with its group, a solid's with the
+    // solid). The file's loose
     // edges standing for a sketch unchanged since the open stay as they
     // are when the loose geometry is kept.
     let loose_kept = a.reuse.as_ref().is_some_and(|r| r.keep_loose);
     let sketches: Vec<SketchId> = doc
         .sketch_ids()
         .into_iter()
-        .filter(|&s| doc.sketch_owner_group(s).is_none())
+        .filter(|&s| source::is_free(doc, s))
         .filter(|&s| {
             !(loose_kept
                 && a.reuse.as_ref().is_some_and(|r| {
@@ -643,6 +644,7 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
     a.sketch_carry_on_source(&mut root);
     a.hidden_edges_on_source(&mut root);
     a.note_unsaved_attributes();
+    a.note_unplaced_components();
     a.loose_kept = loose_kept;
     let sections = if reuse {
         a.guides_on_source(&mut root);
@@ -1170,15 +1172,15 @@ impl<'d> Author<'d> {
                 let carried = self.carried_into(at);
                 self.model.geometry[at].placed.extend(carried);
                 // (A group definition reframed to the identity keeps none
-                // of its old sections or guide points: they were in the
-                // old frame.)
+                // of its old guide points: they were in the old frame. Its
+                // sections were carried into the new one, `group_in_place`.)
                 let reframed = self.reuse.as_ref().is_some_and(|r| {
                     def.is_some_and(|map| r.reframed_defs.contains(&(map as usize)))
                 });
                 let old = &mut self.model.geometry[at];
                 old.curve_members.clear();
                 old.relationships.clear();
-                if !keep_own || reframed || !new.sections.is_empty() {
+                if !keep_own || !new.sections.is_empty() {
                     old.sections = new.sections;
                 }
                 if !keep_own || reframed || !new.guide_points.is_empty() {
@@ -1243,7 +1245,22 @@ impl<'d> Author<'d> {
         if let Some(r) = self.reuse.as_ref() {
             for (&map, theirs) in &r.rewritten_def_dicts {
                 let ours = by_def.remove(&map).unwrap_or_default();
-                let kept = merge::keep_unread(theirs, ours);
+                let mut kept = merge::keep_unread(theirs, ours);
+                // A group's definition is nothing the document holds, so
+                // none of what its dictionaries say was read: they stay.
+                if self
+                    .model
+                    .definitions
+                    .iter()
+                    .any(|d| d.map_index == Some(map as usize) && d.kind == DefinitionKind::Group)
+                {
+                    for d in theirs.iter().filter(|d| d.name != dicts::HEW) {
+                        match kept.iter_mut().find(|k| k.name == d.name) {
+                            Some(k) => *k = d.clone(),
+                            None => kept.push(d.clone()),
+                        }
+                    }
+                }
                 if !kept.is_empty() {
                     by_def.insert(map, kept);
                 }
@@ -1272,6 +1289,10 @@ impl<'d> Author<'d> {
         // a ratio (`frame_fov_deg`); an earlier Hew stored the vertical
         // angle there, and its files carry no such mark.
         self.model_hew.set("fov_across", Value::Bool(true));
+        // Every texture side this writer placed is flagged (`side_flag`);
+        // an earlier Hew's file carries no such mark, and the save over it
+        // flags the faces it keeps (`flag_earlier_placements`).
+        self.model_hew.set("placed_flags", Value::Bool(true));
         // This writer records which solids and sketches are still a foreign
         // file's (`imported`, `imported_sketches`): a reader marks exactly
         // those, and what this writer carried as the file's own records.
@@ -1314,6 +1335,21 @@ impl<'d> Author<'d> {
         }
         if drawing {
             self.note("attributes on a drawing are not kept in a SketchUp file");
+        }
+    }
+
+    /// A component with no copies left is in no list of the file, so it is
+    /// not written (SketchUp purges such definitions itself): the notes say
+    /// so. One the file being saved over already has, unchanged, stays in
+    /// it.
+    fn note_unplaced_components(&mut self) {
+        let doc = self.doc;
+        let left_out = doc.component_ids().into_iter().any(|c| {
+            !self.def_of.contains_key(&c)
+                && !(self.reuse.is_some() && self.file_component(c).is_some())
+        });
+        if left_out {
+            self.note("components with no copies in the model are not kept in a SketchUp file");
         }
     }
 
@@ -1546,7 +1582,7 @@ impl<'d> Author<'d> {
             return;
         }
         match node {
-            NodeId::Object(id) => self.place_object(run, id),
+            NodeId::Object(id) => self.place_object(run, id, frame),
             NodeId::Group(id) => {
                 if let Some(p) = self.merge_group(id, frame) {
                     run.placed.push(p);
@@ -1560,8 +1596,8 @@ impl<'d> Author<'d> {
     // recurses once per group level: their placements would each take a
     // slot in every level's frame.
     #[inline(never)]
-    fn place_object(&mut self, run: &mut RunBuf, id: ObjectId) {
-        if let Some(p) = self.object_group(id) {
+    fn place_object(&mut self, run: &mut RunBuf, id: ObjectId, frame: Frame) {
+        if let Some(p) = self.object_group(id, frame) {
             run.placed.push(p);
         }
     }
@@ -1729,22 +1765,35 @@ impl<'d> Author<'d> {
     }
 
     /// One Object as a group of its own (identity placement), its faces
-    /// and edges the group definition's geometry.
+    /// and edges the group definition's geometry, with the lines drawn on
+    /// it. One read from a group of the file is rewritten in that group's
+    /// own definition, which keeps what else it holds.
     #[inline(never)]
-    fn object_group(&mut self, id: ObjectId) -> Option<PlacedInstance> {
+    fn object_group(&mut self, id: ObjectId, frame: Frame) -> Option<PlacedInstance> {
         let obj = self.doc.object(id)?;
         if obj.faces().is_empty() {
             return None;
         }
         let name = self.doc.object_name(id).map(str::to_string);
-        let def_name = self.group_def_name(name.as_deref());
-        let map = self.definition(def_name, DefinitionKind::Group);
+        let map = match self
+            .reuse
+            .is_some()
+            .then(|| self.group_in_place(NodeId::Object(id), frame))
+            .flatten()
+        {
+            Some(map) => map,
+            None => {
+                let def_name = self.group_def_name(name.as_deref());
+                self.definition(def_name, DefinitionKind::Group)
+            }
+        };
         let mut run = RunBuf {
             imported: self.doc.object_is_imported(id),
             ..RunBuf::default()
         };
         self.object_into(&mut run, obj);
         self.loose_state_into_group(&mut run, id);
+        self.object_drawing_into(&mut run, id, map);
         self.push_run(run, Some(map));
         let material = self.mat(obj.default_material()).unwrap_or(0);
         Some(self.placement(
@@ -1784,7 +1833,7 @@ impl<'d> Author<'d> {
         match self
             .reuse
             .is_some()
-            .then(|| self.group_in_place(id, frame))
+            .then(|| self.group_in_place(NodeId::Group(id), frame))
             .flatten()
         {
             Some(map) => map,
@@ -1868,13 +1917,14 @@ impl<'d> Author<'d> {
         }
         let members = self.doc.def_member_nodes(def)?;
         // The definition's own drawing: a sketch one of its groups holds
-        // is written with that group (`merge_group`), not here too.
+        // is written with that group (`merge_group`) and one a solid of it
+        // owns with the solid (`object_group`), not here too.
         let sketches: Vec<SketchId> = self
             .doc
             .def_member_sketches(def)
             .unwrap_or_default()
             .into_iter()
-            .filter(|&s| self.doc.sketch_owner_group(s).is_none())
+            .filter(|&s| source::is_free(self.doc, s))
             .collect();
         let name = self
             .doc
@@ -1926,7 +1976,8 @@ impl<'d> Author<'d> {
         // as SketchUp draws a component — when nothing of the solid's own
         // would be lost there: no name of its own (a reader names the
         // definition's geometry after the definition), no tag, not hidden,
-        // not locked (the geometry has no placement to carry a lock).
+        // not locked (the geometry has no placement to carry a lock), no
+        // lines drawn on it.
         let lone_object = match members.as_slice() {
             [NodeId::Object(o)]
                 if sketches.is_empty()
@@ -1937,6 +1988,7 @@ impl<'d> Author<'d> {
                     && self.doc.node_tags(NodeId::Object(*o)).is_empty()
                     && !self.doc.node_user_hidden(NodeId::Object(*o))
                     && !self.doc.node_locked(NodeId::Object(*o))
+                    && self.group_sketches.of_object(*o).is_empty()
                     && self
                         .attrs(AttrTarget::Entity(EntityRef::Object(*o)))
                         .is_empty() =>
@@ -2274,21 +2326,20 @@ impl<'d> Author<'d> {
                         }
                         // A plain front has no position. One with no paint
                         // of its own holds the face's frame as such a face
-                        // does (`inherited`); with no frame it gets none
-                        // here, which a reader would take for the front's.
+                        // does (`inherited`); with no frame it holds the
+                        // identity, unflagged, which a reader takes for no
+                        // position at all beside a textured back.
                         (None, Some(p)) => {
                             let front = match face.front_material {
-                                Some(_) => Some(p.back),
-                                None => nominal.map(|t| t.front),
+                                Some(_) => p.back,
+                                None => nominal.map_or(p.back, |t| t.front),
                             };
-                            face.texture = front.map(|front| {
-                                Box::new(skpwright::FaceTexture {
-                                    front,
-                                    back: p.front,
-                                    flags: [0, side_flag(&p.front)],
-                                    ..p
-                                })
-                            });
+                            face.texture = Some(Box::new(skpwright::FaceTexture {
+                                front,
+                                back: p.front,
+                                flags: [0, side_flag(&p.front)],
+                                ..p
+                            }));
                         }
                         (_, None) => {}
                     }
@@ -2445,6 +2496,121 @@ impl<'d> Author<'d> {
                 run.sketch_faces.push((before, sketch_index));
             }
         }
+    }
+
+    /// The lines drawn on an Object, into the list holding its faces, which
+    /// is where SketchUp keeps a line drawn on a face of a group. What tells
+    /// them from the solid is Hew's own record: each edge says which
+    /// sketches (and which curve of each) it is a segment of, and the
+    /// definition `map` holds the rest of each sketch (`drawing`, see
+    /// [`dicts`]). Everything of the solid stays as it was written: an edge
+    /// the two share keeps the solid's layer and curve, and a region with a
+    /// face is recorded, not written over the solid's own face.
+    fn object_drawing_into(&mut self, run: &mut RunBuf, id: ObjectId, map: u32) {
+        let sketches = self.group_sketches.of_object(id).to_vec();
+        if sketches.is_empty() {
+            return;
+        }
+        let solid = run.mesh.edges.len();
+        let xyz = |p: Point3| [p.x, p.y, p.z].map(Value::Double);
+        let mut drawing: Vec<Value> = Vec::new();
+        // Edge -> `[sketch, curve, ...]`, the curve -1 for a plain line.
+        let mut marks: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+        for (si, sid) in sketches.into_iter().enumerate() {
+            let Some(sk) = self.doc.sketch(sid) else {
+                drawing.push(Value::Nil);
+                continue;
+            };
+            let tags = self.doc.sketch_tags(sid);
+            if tags.len() > 1 {
+                self.note("drawing with more than one tag shows only its first in SketchUp");
+            }
+            let layer = tags.first().and_then(|p| self.tag_slot(p)).unwrap_or(0);
+            let mut curve_at: BTreeMap<kernel::SketchCurveId, usize> = BTreeMap::new();
+            let mut chained: Vec<(Option<kernel::CurveAnalytic>, Vec<curves::Member>)> = Vec::new();
+            for (_, e) in sk.edges().iter() {
+                let (pa, pb) = (sk.vertices()[e.from].position, sk.vertices()[e.to].position);
+                let (a, b) = (run.vertex(pa), run.vertex(pb));
+                let Some(edge) = run.edge(a, b, false) else {
+                    continue;
+                };
+                let curve = e.curve.map(|c| {
+                    *curve_at.entry(c).or_insert_with(|| {
+                        chained.push((sk.curve_analytic(c), Vec::new()));
+                        chained.len() - 1
+                    })
+                });
+                if edge >= solid {
+                    if run.mesh.edges[edge].layer == 0 {
+                        run.mesh.edges[edge].layer = layer;
+                    }
+                    if let Some(c) = curve {
+                        chained[c].1.push(curves::Member { edge, a, b, pa, pb });
+                    }
+                }
+                marks.entry(edge).or_default().extend([
+                    Value::Int(si as i32),
+                    Value::Int(curve.map_or(-1, |c| c as i32)),
+                ]);
+            }
+            let n = sk.plane().normal();
+            let plane: Vec<Value> = xyz(sk.plane().point())
+                .into_iter()
+                .chain([n.x, n.y, n.z].map(Value::Double))
+                .collect();
+            let filled: Vec<Value> = sk
+                .regions()
+                .values()
+                .filter(|r| !r.faceless)
+                .map(|r| {
+                    Value::Array(
+                        r.outer
+                            .iter()
+                            .flat_map(|&v| xyz(sk.vertices()[v].position))
+                            .collect(),
+                    )
+                })
+                .collect();
+            let mut claims: Vec<Value> = Vec::new();
+            for (analytic, members) in chained {
+                let mut record = Vec::new();
+                let mut claim = curves::Claim::Plain;
+                if let Some(kernel::CurveAnalytic { geom, kind }) = analytic {
+                    let name = match kind {
+                        kernel::SketchCurveKind::Circle => {
+                            claim = curves::Claim::Circle {
+                                center: geom.center,
+                                radius: geom.radius,
+                            };
+                            "circle"
+                        }
+                        kernel::SketchCurveKind::Polygon => "polygon",
+                    };
+                    record.push(Value::Text(name.into()));
+                    record.extend(xyz(geom.center));
+                    record.push(Value::Double(geom.radius));
+                }
+                claims.push(Value::Array(record));
+                run.weld(curves::chains(&members, claim));
+            }
+            drawing.push(Value::Array(vec![
+                Value::Array(plane),
+                Value::Array(tags.iter().map(|p| dicts::path_value(p)).collect()),
+                Value::Bool(self.doc.sketch_is_imported(sid)),
+                Value::Array(claims),
+                Value::Array(filled),
+            ]));
+        }
+        for (edge, mark) in marks {
+            let mut h = HewDict::default();
+            h.set("drawing", Value::Array(mark));
+            run.edge_dicts
+                .push((edge, h.into_dictionary().into_iter().collect()));
+        }
+        let mut h = HewDict::default();
+        h.set("drawing", Value::Array(drawing));
+        self.def_dicts
+            .extend(h.into_dictionary().map(|d| (map, vec![d])));
     }
 
     // ── Helpers, view state ────────────────────────────────────────────────

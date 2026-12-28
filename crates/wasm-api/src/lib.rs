@@ -1815,17 +1815,21 @@ pub fn read_item_asset(bytes: &[u8], path: &str) -> Result<Vec<u8>, JsError> {
 #[wasm_bindgen]
 impl Scene {
     /// Hidden-line drawing of the visible document from a camera
-    /// (docs/design/printing.md §7b). `camera_json` =
+    /// (docs/design/printing.md §7b): its solids and its drawn lines.
+    /// `camera_json` =
     /// `{eye:[x,y,z], target:[x,y,z], up:[x,y,z], projection:"parallel"|"perspective"}`;
     /// `opts_json` = `{section?: {origin:[..], normal:[..]}, include_hidden?,
-    /// include_soft?, only?: bool}` — with `only` true, `only_objects` /
+    /// include_soft?, bitmap_fallback?, only?: bool}` — `bitmap_fallback`
+    /// says the caller prints a bitmap when there is no drawing, so a huge
+    /// model is given up early (`hlr::Options::bitmap_fallback`); with `only`
+    /// true, `only_objects` /
     /// `only_instances` are the ONLY leaves drawn (a Selection extent);
     /// otherwise `hidden_objects` / `hidden_instances` (renderer-level leaf
     /// handles, the app's own hidden union) are skipped on top of the
     /// document's hidden state — or INSTEAD of it with `hidden_authoritative`
     /// (a Scene's resolved sets). Throws on a malformed camera, a degenerate
     /// camera, or a drawing over the complexity budget (message starts with
-    /// `TooComplex` — the app falls back to raster).
+    /// `TooComplex` — print falls back to raster, SVG export says so).
     #[allow(clippy::too_many_arguments)]
     pub fn line_drawing(
         &self,
@@ -1872,6 +1876,7 @@ impl Scene {
             include_hidden: opts_v["include_hidden"].as_bool().unwrap_or(false),
             include_soft: opts_v["include_soft"].as_bool().unwrap_or(false),
             budget: hlr::DEFAULT_BUDGET,
+            bitmap_fallback: opts_v["bitmap_fallback"].as_bool().unwrap_or(false),
         };
         let only = opts_v["only"].as_bool().unwrap_or(false);
         // `hidden_authoritative`: the given hidden leaves REPLACE the
@@ -1912,7 +1917,7 @@ impl Scene {
             .instances
             .extend(hidden_instances.iter().map(|&h| instance_id(h)));
         let doc_items = softrender::document_geometry_hiding(&self.doc, &hidden);
-        let items: Vec<hlr::Item> = doc_items
+        let mut items: Vec<hlr::Item> = doc_items
             .iter()
             .map(|it| hlr::Item {
                 mesh: &it.mesh,
@@ -1920,6 +1925,14 @@ impl Scene {
                 sid: it.sid,
             })
             .collect();
+        // Drawn lines, as the bitmap print shows them: a Selection extent
+        // has only the drawing inside its instances.
+        let mut lines = hlr::drawn::instance_lines(&self.doc, &hidden.instances);
+        if !only {
+            lines.extend(hlr::drawn::world_lines(&self.doc));
+        }
+        let lines = hlr::drawn::without_drawn_edges(lines, &items);
+        items.extend(lines.iter().map(hlr::drawn::DrawnLines::as_item));
         // A perspective camera is framed by its lens (`fov_deg`, default
         // 35, and `aspect`, default `hlr::UNKNOWN_ASPECT` (4), in the camera
         // JSON); parallel cameras draw unframed.
@@ -1934,6 +1947,9 @@ impl Scene {
         let d = drawn.map_err(|e| match e {
             hlr::HlrError::TooComplex { pairs, budget } => JsError::new(&format!(
                 "TooComplex: {pairs} candidate/occluder pairs (budget {budget})"
+            )),
+            hlr::HlrError::TooManyTriangles { triangles, limit } => JsError::new(&format!(
+                "TooComplex: {triangles} triangles (limit {limit})"
             )),
             hlr::HlrError::DegenerateCamera => JsError::new("BadCamera: degenerate camera"),
         })?;

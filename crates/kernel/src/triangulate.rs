@@ -3374,6 +3374,112 @@ fn clip_ring(
     }
 }
 
+/// Relative part of the error [`triangulate_loops`] allows between the area
+/// its triangles cover and the area its loops leave: rounding only, far below
+/// a triangle lost or drawn over a hole.
+const COVER_AREA_REL: f64 = 1e-9;
+
+/// [`bridge_holes`] and [`ear_clip`] of one face, checked: the polygon and
+/// its triangles, whose areas sum to the outer ring's less the holes'. When
+/// they do not, or a hole cannot be bridged, a loop touches or crosses
+/// another (or itself) and leaves the face in pieces one polygon cannot
+/// bound, such as a slot clean across it. The face is then cut along what
+/// touches ([`crate::face_pieces`]) and each piece is bridged and clipped on
+/// its own, the polygons one after another. Points up to `graze` apart are
+/// taken to touch, the closest reading that covers the area first; pass the
+/// object's planarity tolerance ([`crate::Object::planarity_tol`]), within
+/// which its loops may cross. Every point returned is a point of a loop, and
+/// a face the first way covers comes out exactly as from the two calls.
+///
+/// # Errors
+///
+/// [`UnbridgeableHole`] if a hole cannot be bridged and no cut covers the
+/// face.
+pub fn triangulate_loops(
+    outer_3d: &[[f64; 3]],
+    holes_3d: &[Vec<[f64; 3]>],
+    u: Vec3,
+    v: Vec3,
+    graze: f64,
+) -> Result<(Vec<Pt5>, Vec<[usize; 3]>), UnbridgeableHole> {
+    let direct = bridge_holes(outer_3d, holes_3d, u, v).map(|poly| {
+        let tris = ear_clip(&poly);
+        (poly, tris)
+    });
+
+    let project = |ring: &[[f64; 3]]| -> Vec<Pt5> {
+        ring.iter()
+            .map(|&p| {
+                let [pu, pv] = proj2d(p, u, v);
+                [p[0], p[1], p[2], pu, pv]
+            })
+            .collect()
+    };
+    let rings: Vec<Vec<Pt5>> = std::iter::once(outer_3d)
+        .chain(holes_3d.iter().map(Vec::as_slice))
+        .map(project)
+        .collect();
+    let mut length = 0.0;
+    let mut sizes = rings.iter().map(|ring| {
+        length += (0..ring.len())
+            .map(|k| (ring[k], ring[(k + 1) % ring.len()]))
+            .map(|(a, b)| trig::hypot(b[3] - a[3], b[4] - a[4]))
+            .sum::<f64>();
+        ring_area_2d(ring, &(0..ring.len()).collect::<Vec<_>>())
+    });
+    let whole = sizes.next().unwrap_or(0.0);
+    let want = sizes.fold(whole, |left, hole| left - hole.abs());
+    let error = |(poly, tris): &(Vec<Pt5>, Vec<[usize; 3]>)| {
+        let at = |i: usize| [poly[i][3], poly[i][4]];
+        let covered: f64 = tris
+            .iter()
+            .map(|t| signed_area_2d(at(t[0]), at(t[1]), at(t[2])))
+            .sum();
+        (covered - want).abs()
+    };
+    let rounding = COVER_AREA_REL * whole.abs() + length * crate::tol::POINT_MERGE;
+    let missed = direct.as_ref().map_or(f64::INFINITY, error);
+    // A NaN coordinate is left to the caller as it always was.
+    if missed.is_nan() || missed <= rounding {
+        return direct;
+    }
+
+    let mut near = crate::tol::POINT_MERGE;
+    loop {
+        if let Some(cut) = crate::face_pieces::cut_near_rings(&rings, near)
+            .and_then(|pieces| triangulate_pieces(&pieces, u, v))
+        {
+            let missed_cut = error(&cut);
+            if missed_cut <= rounding + length * near && missed_cut < missed / 2.0 {
+                return Ok(cut);
+            }
+        }
+        if near >= graze {
+            return direct;
+        }
+        near = (near * 10.0).min(graze);
+    }
+}
+
+/// Each piece bridged and clipped, the polygons one after another.
+fn triangulate_pieces(
+    pieces: &[crate::face_pieces::NearPiece],
+    u: Vec3,
+    v: Vec3,
+) -> Option<(Vec<Pt5>, Vec<[usize; 3]>)> {
+    let at =
+        |ring: &Vec<Pt5>| -> Vec<[f64; 3]> { ring.iter().map(|p| [p[0], p[1], p[2]]).collect() };
+    let (mut polys, mut tris) = (Vec::new(), Vec::new());
+    for (outer, holes) in pieces {
+        let holes: Vec<Vec<[f64; 3]>> = holes.iter().map(at).collect();
+        let poly = bridge_holes(&at(outer), &holes, u, v).ok()?;
+        let base = polys.len();
+        tris.extend(ear_clip(&poly).into_iter().map(|t| t.map(|i| base + i)));
+        polys.extend(poly);
+    }
+    Some((polys, tris))
+}
+
 /// Convenience for kernel callers: triangulates a planar face given as 3D
 /// outer ring + holes and its plane normal. Returns triangles as indices
 /// into the concatenation `[outer..., hole0..., hole1..., ...]`; every input

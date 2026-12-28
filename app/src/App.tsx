@@ -6140,7 +6140,7 @@ export default function App() {
       return
     }
     if (bytes === null) {
-      handleToast(t`Nothing to export — the model has no solids.`)
+      handleToast(t`Nothing to export — the model has no visible faces.`)
       return
     }
     // Suggest a name derived from the current document, dropping its file extension.
@@ -6180,7 +6180,7 @@ export default function App() {
       return
     }
     if (bytes === null) {
-      handleToast(t`Nothing to export — the model has no solids.`)
+      handleToast(t`Nothing to export — the model has no visible faces.`)
       return
     }
     // Suggest a name derived from the current document, dropping its file extension.
@@ -6230,7 +6230,7 @@ export default function App() {
       return
     }
     if (bytes === null) {
-      handleToast(t`Nothing to export — the model has no solids.`)
+      handleToast(t`Nothing to export — the model has no visible faces.`)
       return
     }
     // Suggest a name derived from the current document, dropping its file extension.
@@ -6266,7 +6266,7 @@ export default function App() {
       return
     }
     if (bytes === null) {
-      handleToast(t`Nothing to export — the model has no solids.`)
+      handleToast(t`Nothing to export — the model has no visible faces.`)
       return
     }
     // Suggest a name derived from the current document, dropping its file extension.

@@ -1563,6 +1563,16 @@ fn repairs(joined: usize, parted: usize, faces_left_out: usize) -> kernel::HoleR
         joined,
         parted,
         faces_left_out,
+        ..kernel::HoleRepairs::default()
+    }
+}
+
+/// One face cut into pieces by its one hole.
+fn one_face_cut() -> kernel::HoleRepairs {
+    kernel::HoleRepairs {
+        joined_in_cut_faces: 1,
+        faces_cut: 1,
+        ..repairs(1, 0, 0)
     }
 }
 
@@ -1650,13 +1660,116 @@ fn a_solid_notched_along_a_whole_edge_imports_watertight() {
 }
 
 #[test]
-fn a_hole_sharing_two_separate_edges_is_built_on_points_of_its_own() {
+fn a_hole_sharing_two_separate_edges_cuts_its_face_in_two() {
     // A band from the bottom side to the top one: what is left of the face
     // is two pieces, which no one loop can bound.
     let recipe = holed_square(&[(1.0, 2.0), (3.0, 2.0)], vec![vec![1, 0, 4, 3, 2, 5]]);
     let (doc, did) = reopened(recipe);
-    assert_eq!(loops_and_vertices(&doc), (2, 8));
-    assert_eq!(did, repairs(0, 1, 0));
+    assert_eq!(loops_and_vertices(&doc), (2, 6));
+    assert_eq!(only_object(&doc).faces().len(), 2);
+    assert_eq!(did, one_face_cut());
+}
+
+#[test]
+fn a_hole_touching_its_faces_outline_at_two_points_cuts_it_in_two() {
+    let (doc, did) = reopened(holed_square(
+        &[(2.0, 1.0), (1.0, 2.0)],
+        vec![vec![0, 5, 2, 4]],
+    ));
+    assert_eq!(only_object(&doc).faces().len(), 2);
+    assert_eq!(loops_and_vertices(&doc), (2, 6));
+    assert_eq!(did, one_face_cut());
+}
+
+#[test]
+fn a_hole_touching_its_faces_outline_at_one_point_stays_a_hole() {
+    let (doc, did) = reopened(holed_square(&[(2.0, 1.0), (1.0, 2.0)], vec![vec![0, 5, 4]]));
+    assert_eq!(loops_and_vertices(&doc), (2, 6));
+    assert_eq!(did, repairs(0, 0, 0));
+}
+
+/// A 4 x 4 x 2 box with a channel cut clean across its top, the top drawn as
+/// the whole square with the channel's mouth as its hole.
+fn channeled_box() -> MeshRecipe {
+    let positions = [
+        (0.0, 0.0, 2.0),
+        (1.0, 0.0, 2.0),
+        (3.0, 0.0, 2.0),
+        (4.0, 0.0, 2.0),
+        (4.0, 4.0, 2.0),
+        (3.0, 4.0, 2.0),
+        (1.0, 4.0, 2.0),
+        (0.0, 4.0, 2.0),
+        // The channel's floor.
+        (1.0, 0.0, 1.0),
+        (3.0, 0.0, 1.0),
+        (3.0, 4.0, 1.0),
+        (1.0, 4.0, 1.0),
+        // The bottom.
+        (0.0, 0.0, 0.0),
+        (4.0, 0.0, 0.0),
+        (4.0, 4.0, 0.0),
+        (0.0, 4.0, 0.0),
+    ];
+    let faces = vec![
+        vec![0, 1, 2, 3, 4, 5, 6, 7],
+        vec![8, 9, 10, 11],
+        vec![12, 13, 3, 2, 9, 8, 1, 0],
+        vec![13, 14, 4, 3],
+        vec![14, 15, 7, 6, 11, 10, 5, 4],
+        vec![15, 12, 0, 7],
+        vec![1, 8, 11, 6],
+        vec![9, 2, 5, 10],
+        vec![15, 14, 13, 12],
+    ];
+    let n = faces.len();
+    let mut face_holes = vec![Vec::new(); n];
+    face_holes[0] = vec![vec![2, 1, 6, 5]];
+    MeshRecipe {
+        name: "channeled".to_string(),
+        positions: positions.map(|(x, y, z)| Point3::new(x, y, z)).to_vec(),
+        faces,
+        face_materials: vec![kernel::NO_MATERIAL; n],
+        face_uv_frames: vec![None; n],
+        face_holes,
+        base_material: kernel::NO_MATERIAL,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_solid_with_a_channel_clean_across_a_face_imports_watertight() {
+    let mut recipe = channeled_box();
+    recipe.face_materials[0] = 0;
+    recipe.extra.face_back_materials = vec![kernel::NO_MATERIAL; recipe.faces.len()];
+    recipe.extra.face_back_materials[0] = 0;
+    let mut scene = empty_scene(vec![ImportNode::Mesh(recipe)]);
+    scene.materials = vec![kernel::Material::solid(
+        "red",
+        kernel::Rgba8::rgb(255, 0, 0),
+    )];
+    let mut doc = Document::new();
+    let (report, _) = doc.ingest(scene, Vec::new()).expect("ingests");
+    assert!(report.skipped.is_empty());
+    let mut doc = Document::load(&doc.save()).expect("the saved document reopens");
+    let obj = only_object(&doc);
+    assert_eq!(obj.watertight(), kernel::WatertightState::Watertight);
+    assert_eq!((obj.faces().len(), obj.vertices().len()), (10, 16));
+    // Both pieces of the top keep its paint, front and back, and only they.
+    let painted = |f: &&kernel::topo::Face| f.material.is_some() && f.back_material.is_some();
+    assert_eq!(obj.faces().values().filter(painted).count(), 2);
+    assert_eq!(
+        obj.faces()
+            .values()
+            .filter(|f| f.material.is_some())
+            .count(),
+        2
+    );
+    let id = doc.visible_object_ids()[0];
+    assert!(
+        doc.mend(id, &kernel::repair::MendPlan::all(1e-5)).is_err(),
+        "a sound solid has nothing to mend"
+    );
 }
 
 #[test]
@@ -1803,7 +1916,50 @@ proptest::proptest! {
 fn very_many_holes_along_one_outline_import_in_bounded_time() {
     // Teeth along the bottom side, each touching only the outline: every join
     // walks the whole outline.
-    let (n, points) = (300, 10_000);
+    let n = 300;
+    let recipe = toothed_outline(n);
+    let points = recipe.positions.len();
+    // What the limit left unjoined is joined in one pass: every hole is, and
+    // no point is dropped or copied.
+    let (doc, did) = reopened(recipe);
+    assert_eq!(did, repairs(n, 0, 0));
+    assert_eq!(only_object(&doc).faces().len(), 1);
+    assert_eq!(loops_and_vertices(&doc), (1, points));
+}
+
+#[test]
+fn holes_the_join_limit_leaves_over_are_each_built_on_points_of_their_own() {
+    // The same teeth, and a hole clear of them all. Finding the piece round
+    // that hole walks the outline once more, which the limit has no room for,
+    // so the one pass is given up and the teeth left over stay unjoined.
+    let n = 300;
+    let mut recipe = toothed_outline(n);
+    let first = recipe.positions.len();
+    for (x, y) in [(5000.0, 4.0), (5000.0, 5.0), (5001.0, 4.0)] {
+        recipe.positions.push(Point3::new(x, y, 0.0));
+    }
+    recipe.face_holes[0].push(vec![first, first + 1, first + 2]);
+    let points = recipe.positions.len();
+    // The outline has 10,003 corners and gains one with each tooth of three:
+    // joining the first k walks 10,006 k + k (k - 1) / 2 corners, which passes
+    // two million at the 198th.
+    let (joined, parted) = (197, 103);
+    assert_eq!(joined + parted, n);
+    let start = std::time::Instant::now();
+    let (doc, did) = reopened(recipe);
+    let took = start.elapsed();
+    assert_eq!(did, repairs(joined, parted, 0));
+    assert_eq!(only_object(&doc).faces().len(), 1);
+    // The outline, the clear hole and each tooth left over, which has a copy
+    // of one end of the edge it shares.
+    assert_eq!(loops_and_vertices(&doc), (2 + parted, points + parted));
+    assert!(took < std::time::Duration::from_secs(60), "took {took:?}");
+}
+
+/// A long face whose bottom side has 10,000 edges, with `n` triangular holes
+/// each along one of them and touching nothing else.
+fn toothed_outline(n: usize) -> MeshRecipe {
+    let points = 10_000;
     let mut positions: Vec<Point3> = (0..=points)
         .map(|i| Point3::new(i as f64, 0.0, 0.0))
         .collect();
@@ -1815,15 +1971,10 @@ fn very_many_holes_along_one_outline_import_in_bounded_time() {
         holes.push(vec![2 * i + 1, 2 * i, positions.len()]);
         positions.push(Point3::new(2.0 * i as f64 + 0.5, 1.0, 0.0));
     }
-    let recipe = MeshRecipe {
+    MeshRecipe {
         positions,
         faces: vec![outer],
         face_holes: vec![holes],
         ..Default::default()
-    };
-    // What the limit left unjoined is built on points of its own: every hole
-    // is accounted for.
-    let (_, did) = reopened(recipe);
-    assert!(did.joined > 0 && did.parted > 0, "{did:?}");
-    assert_eq!(did.joined + did.parted, n);
+    }
 }

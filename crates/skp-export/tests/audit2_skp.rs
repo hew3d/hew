@@ -155,29 +155,40 @@ fn a_diameter_dimension_on_an_unextruded_circle_is_written() {
     }
 }
 
-// SKP-9: only placed definitions are written.
-// Held: finding SKP-9 is not fixed yet.
-#[ignore]
+// SKP-9: only placed definitions are written, and the notes say so.
 #[test]
-fn a_component_with_no_placements_survives_the_round_trip() {
+fn a_component_with_no_placements_is_reported_as_left_out() {
+    const NOTE: &str = "components with no copies in the model are not kept in a SketchUp file";
     let mut doc = Document::new();
     let o = add_box(&mut doc, 0.0);
     let (_, inst, _) = doc.make_component(&[NodeId::Object(o)]).unwrap();
+    let placed = export(&doc, Target::ByContent, env()).unwrap();
+    assert!(!placed.simplified.iter().any(|n| n == NOTE));
+    let (mut opened, src) = open(&placed.bytes);
+
     doc.delete_node(NodeId::Instance(inst)).unwrap();
     assert_eq!(doc.component_ids().len(), 1);
     let out = export(&doc, Target::ByContent, env()).unwrap();
-    let back = reopen(&out.bytes);
-    assert_eq!(
-        back.component_ids().len(),
-        1,
-        "components after reopen; notes {:?}",
+    assert!(
+        out.simplified.iter().any(|n| n == NOTE),
+        "{:?}",
         out.simplified
+    );
+
+    // Saved back over a file that has the component, it stays in the file.
+    let inst = opened.instance_ids()[0];
+    opened.delete_node(NodeId::Instance(inst)).unwrap();
+    let out = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
+    assert!(!out.export.simplified.iter().any(|n| n == NOTE));
+    let kept = Model::parse(&out.export.bytes).unwrap();
+    assert!(
+        kept.definitions
+            .iter()
+            .any(|d| d.kind == skpwright::DefinitionKind::Component)
     );
 }
 
-// SKP-10: an Object's own drawing is written loose in the model.
-// Held: finding SKP-10 is not fixed yet.
-#[ignore]
+// SKP-10: an Object's own drawing was written loose in the model.
 #[test]
 fn a_line_drawn_on_a_grouped_solid_still_belongs_to_it_after_reopen() {
     let mut doc = Document::new();

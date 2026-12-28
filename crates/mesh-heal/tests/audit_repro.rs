@@ -157,7 +157,6 @@ fn a_solid_overlapping_an_inside_out_one_stays_outward() {
 }
 
 #[test]
-#[ignore = "audit2-import F4"]
 fn merging_tiled_coplanar_faces_keeps_their_texture_mapping() {
     let pos = [
         p(0.0, 0.0, 0.0),
@@ -188,7 +187,6 @@ fn merging_tiled_coplanar_faces_keeps_their_texture_mapping() {
 }
 
 #[test]
-#[ignore = "audit2-import F9"]
 fn healing_many_t_junctions_on_one_line_keeps_the_output_linear() {
     let n = 1000;
     let mut pos = vec![p(0.0, 0.0, 0.0), p(0.0, 1.0, 0.0)];
@@ -256,7 +254,6 @@ fn outlines_drawn_twice_around_one_corner_join_in_bounded_time() {
 }
 
 #[test]
-#[ignore = "audit2-import F32"]
 fn a_painted_back_face_twin_keeps_its_paint() {
     let pos = [p(0.0, 0.0, 0.0), p(1.0, 0.0, 0.0), p(0.0, 1.0, 0.0)];
     let faces = [vec![0, 1, 2], vec![2, 1, 0]];
@@ -291,7 +288,6 @@ fn many_faces_drawn_as_one_outline_twice_heal_in_bounded_time() {
 }
 
 #[test]
-#[ignore = "audit2-import F51"]
 fn orienting_many_inside_out_shells_beside_many_solids_takes_bounded_time() {
     let n = 8_000;
     let mut pos = Vec::new();
@@ -344,7 +340,6 @@ fn scattered_triangles(n: usize, huge: bool) -> (Vec<Point3>, Faces) {
 }
 
 #[test]
-#[ignore = "audit2-import F63"]
 fn one_enormous_face_does_not_make_healing_quadratic() {
     // The same mesh without the bad triangle is well inside the limit.
     for huge in [false, true] {
@@ -356,7 +351,6 @@ fn one_enormous_face_does_not_make_healing_quadratic() {
 }
 
 #[test]
-#[ignore = "audit2-import F66"]
 fn a_small_tile_far_from_the_origin_still_gets_a_texture_frame() {
     // A wall 1 km out with a 1 cm tile, UVs stored as f32.
     let pts = [
@@ -376,7 +370,6 @@ fn a_small_tile_far_from_the_origin_still_gets_a_texture_frame() {
 }
 
 #[test]
-#[ignore = "audit2-import F81"]
 fn a_dense_cluster_beside_long_edges_heals_in_bounded_time() {
     within(Duration::from_secs(5), || {
         let n = 20_000;
@@ -399,7 +392,6 @@ fn a_dense_cluster_beside_long_edges_heals_in_bounded_time() {
 }
 
 #[test]
-#[ignore = "audit2-import F83"]
 fn an_inside_out_box_overlapping_a_solid_is_turned_outward() {
     // Not a cavity: the inverted box only reaches into the other with one end.
     let (mut pos, mut faces) = (Vec::new(), Vec::new());

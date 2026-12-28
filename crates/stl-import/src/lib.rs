@@ -92,11 +92,11 @@ pub fn import(
     unit_scale: f64,
     name_hint: Option<&str>,
 ) -> Result<StlScene, StlError> {
-    let (raw, mut warnings) = parse::parse(stl_bytes)?;
-    if raw.faces.is_empty() {
+    let (raw, mut warnings) = parse::parse_soup(stl_bytes)?;
+    if raw.is_empty() {
         return Err(StlError::Empty);
     }
-    let (scene, build_warnings) = build::build_scene(raw, unit_scale, name_hint);
+    let (scene, build_warnings) = build::build_soup(raw, unit_scale, name_hint);
     if scene.roots.is_empty() {
         // Every parsed triangle healed away to nothing (fully degenerate
         // input) — as empty, in effect, as a zero-triangle file.

@@ -16,6 +16,7 @@
 mod blend;
 mod boolean;
 mod build;
+mod face_pieces;
 mod geom2d;
 mod offset3d;
 mod rederive;

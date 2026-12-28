@@ -8,7 +8,6 @@ use kernel::Document;
 /// The app places a picture of any file size; the headless host, which has
 /// no socket to send it over, does too.
 #[test]
-#[ignore = "audit2-import I8"]
 fn a_picture_over_128_mib_is_placed_headless() {
     let dir = std::env::temp_dir().join(format!("hew-audit-big-picture-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir creates");

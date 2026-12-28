@@ -285,6 +285,9 @@ pub struct PrintPdfResult {
 /// the string is the dpi the shaded pages are drawn at.
 /// `pdf_textures_not_drawn`: the strings name the materials whose texture
 /// image cannot be read, so the shaded pages show their plain color.
+/// `pdf_line_art_bitmap`: a line-art print was too complex for vector line
+/// work, so its pages are shaded bitmaps; the strings say whether drawn
+/// lines are left out of the bitmap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrintPdfWarning {
     pub code: String,

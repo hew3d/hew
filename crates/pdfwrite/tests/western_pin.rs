@@ -1,6 +1,6 @@
 //! Work package F0 of docs/design/pdf-fonts.md: pins today's output.
 //!
-//! A plain Western document (WinAnsi title, Helvetica text, the Symbol and
+//! A plain Western document (a title with a dash, Helvetica text, the Symbol and
 //! ZapfDingbats stand-ins, paths, rectangles, an RGB image) must keep
 //! producing exactly the bytes the writer produced on main before embedded
 //! fonts. Decision 10: with no fonts, the output is byte for byte what it
@@ -132,8 +132,9 @@ fn sample_bytes() -> Vec<u8> {
     build(&spec, &refs).expect("build")
 }
 
-/// SHA-256 of the sample on main before embedded fonts (`ed26d8b7`).
-const PINNED: &str = "3d089cff5d950cdc149cdc06d85368fd933eb6074524b35045d8ede9119433d2";
+/// SHA-256 of the sample. Only its `/Title` (and the offsets after it) differs
+/// from the writer before embedded fonts: it is UTF-16BE, not WinAnsi.
+const PINNED: &str = "c6ff0a2d989373b51acff374fc1cdf17da46e97ff6b4290f07b60dc27bcbf010";
 
 #[test]
 fn western_sample_bytes_are_pinned() {
@@ -147,14 +148,24 @@ fn western_sample_bytes_are_pinned() {
 }
 
 #[test]
-fn western_sample_has_a_winansi_title_and_only_builtin_fonts() {
+fn western_sample_has_a_utf16_title_and_only_builtin_fonts() {
     let bytes = sample_bytes();
-    // "Tabelle – Übersicht €" in WinAnsi, written with octal escapes for the
-    // high bytes: en dash 0x96, U-umlaut 0xDC, euro 0x80.
-    let want: &[u8] = b"/Title (Tabelle \\226 \\334bersicht \\200)";
+    // "Tabelle – Übersicht €" as UTF-16BE after its byte-order mark: the dash
+    // and the euro sign have other codes in the encoding a viewer reads a
+    // one-byte title in. Bytes that are not printable ASCII are octal escapes.
+    let mut want = b"/Title (\\376\\377".to_vec();
+    for u in "Tabelle – Übersicht €".encode_utf16() {
+        for b in u.to_be_bytes() {
+            match b {
+                b' '..=b'~' => want.push(b),
+                _ => want.extend(format!("\\{b:03o}").bytes()),
+            }
+        }
+    }
+    want.push(b')');
     assert!(
         bytes.windows(want.len()).any(|w| w == want),
-        "title is not WinAnsi bytes"
+        "title is not UTF-16BE bytes"
     );
     let pdf = Pdf::parse(&bytes).expect("parse");
     assert!(

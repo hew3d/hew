@@ -10,13 +10,14 @@
 //! No I/O; all external data passes in through `dae_bytes` and `images`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use dae_parser::{Document as DaeDoc, Geometry, Node, ParseLibrary, Source, VisualScene};
 use kernel::{ImportNode, ImportScene, MeshRecipe, Point3, Transform, UvFrame, Vec3};
 
-use crate::heal::holes::RingsDrawnTwice;
 use crate::heal::placement::LostPlacements;
-use crate::heal::{heal_mesh_reported, world_transform};
+use crate::heal::{HealOptions, Healed, heal_mesh_noted, world_transform};
+use crate::limits::{Bounds, FarPieces, Limits, MAX_WALK_STEPS, Missing, too_far};
 use crate::material::build_material_table;
 use crate::meta::decode_meta;
 use crate::uv::fit_uv_frame;
@@ -35,7 +36,11 @@ fn url_as_str(url: &dae_parser::Url) -> &str {
 
 // ── Public entry ──────────────────────────────────────────────────────────────
 
-pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeError> {
+pub fn parse_dae(
+    dae_bytes: &[u8],
+    images: &ImageMap,
+    limits: Limits,
+) -> Result<DaeScene, DaeError> {
     let doc = DaeDoc::try_from(dae_bytes).map_err(|e| DaeError::Parse(format!("{e:?}")))?;
 
     // User-visible conversion warnings (non-manifold splits — rule 4:
@@ -60,74 +65,97 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
     let mat_table = build_material_table(&doc, images);
     let textures_missing = mat_table.textures_missing;
     let id_to_dense = &mat_table.id_to_dense;
+    let textured = mat_table.pictured;
+    warnings.grey = mat_table.grey;
+    warnings.solid = mat_table.solid;
 
     // ── Geometry map: geometry-id → parsed positions+faces ────────────────
     // (raw, before heal; heal is applied per-node placement)
-    let geom_map = build_geometry_map(&doc);
+    let geom_map = build_geometry_map(&doc, &mut warnings);
 
     // ── Library nodes map (for instance_node references) ──────────────────
     // node-id → Node (cloned for shared access), plus the ids in document
     // order (HashMap iteration order is randomized per process).
-    let (lib_node_order, lib_nodes) = build_lib_node_map(&doc);
+    let (lib_node_order, lib_nodes) = build_lib_node_map(&doc, &mut warnings);
     warnings.library_ids = lib_nodes.keys().cloned().collect();
     warnings.scene_ids = scene_node_ids(&doc);
+    note_duplicate_ids(&doc, &mut warnings);
 
-    // ── Build DefRecipes from library_nodes ────────────────────────────────
-    // A library node becomes a ComponentDef; any instance_node in the visual
-    // scene that references it becomes an ImportNode::Instance.
-    let mut defs: Vec<kernel::DefRecipe> = Vec::new();
-    let mut lib_node_to_def_idx: HashMap<String, usize> = HashMap::new();
-
-    // Guarantee: defs — and the split warnings they emit — are built in the
-    // order the library nodes appear in the file, so output is deterministic.
-    for node_id in &lib_node_order {
-        let node = lib_nodes[node_id];
-        let def_idx = defs.len();
-        let mut meshes: Vec<MeshRecipe> = Vec::new();
-        // Def geometry is kept raw (COLLADA units). world_tf is NOT applied here;
-        // it is carried in Instance.pose = acc.then(&world_tf) at the placement site.
-        // `acc` seeds with this node's own local transform (mirrors the root
-        // seeding in `walk_visual_scene`), then accumulates through nested
-        // children and nested <instance_node> placements inside the def.
-        let acc = compose_node_local(node);
-        collect_meshes_from_node(
-            node,
-            &acc,
-            &geom_map,
-            id_to_dense,
-            &lib_nodes,
-            &mut meshes,
-            &mut warnings,
-            &mut HashSet::new(),
+    // ── Walk the visual scene ──────────────────────────────────────────────
+    // A library node becomes a ComponentDef, built when the scene first
+    // places it, so the budget goes to what is placed in the order the file
+    // places it; any instance_node in the visual scene that references it
+    // becomes an ImportNode::Instance.
+    let mut builder = Builder {
+        geom_map: &geom_map,
+        id_to_dense,
+        textured: &textured,
+        lib_nodes: &lib_nodes,
+        lib_pos: lib_node_order
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.as_str(), i))
+            .collect(),
+        lib_order: &lib_node_order,
+        defs: lib_node_order.iter().map(|_| None).collect(),
+        costs: HashMap::new(),
+        walked_empty: HashSet::new(),
+        walked: HashSet::new(),
+        used_geometry: HashSet::new(),
+        steps_left: MAX_WALK_STEPS,
+        triangles_left: limits.triangles,
+        placements_left: limits.placements,
+        missing: Missing::default(),
+        uncounted: false,
+        far: FarPieces::default(),
+        unit_meter: f64::from(unit_meter),
+        world_tf,
+        warnings,
+    };
+    let (visual_scene, named) = scene_of(&doc);
+    if !named {
+        builder.warnings.messages_unit.push(
+            if visual_scene.is_some() {
+                "the file does not say which scene to show; the first one in it was used"
+            } else {
+                "the file has no scene, so nothing was brought in from it"
+            }
+            .to_string(),
         );
-        if !meshes.is_empty() {
-            // The library node's `name` attribute carries the friendly component
-            // name (e.g. "Counter_Base"); fall back to its id.
-            // Decode HEWMETA/HEWTAG payload if present to get the real display name.
-            let name = node
-                .name
-                .as_deref()
-                .map(decode_meta)
-                .and_then(|m| m.name)
-                .or_else(|| node.id.clone());
-            defs.push(kernel::DefRecipe::from_meshes(name, meshes));
-            lib_node_to_def_idx.insert(node_id.clone(), def_idx);
+    }
+    let mut roots = match visual_scene {
+        Some(vs) => walk_visual_scene(vs, &mut builder),
+        None => Vec::new(),
+    };
+
+    // ── Library nodes the scene does not place ────────────────────────────
+    let nested = nested_node_ids(&doc);
+    for (pos, id) in lib_node_order.iter().enumerate() {
+        if builder.defs[pos].is_none() {
+            let def = builder.build_def(pos);
+            // A part another library part holds is already counted there.
+            if !nested.contains(id.as_str()) {
+                builder.missing.add(def.missing);
+            }
+            builder.defs[pos] = Some(def);
         }
     }
 
-    // ── Walk the visual scene ──────────────────────────────────────────────
-    let roots = if let Some(vs) = doc.get_visual_scene() {
-        walk_visual_scene(
-            vs,
-            &geom_map,
-            id_to_dense,
-            &world_tf,
-            &lib_node_to_def_idx,
-            &mut warnings,
-        )
-    } else {
-        Vec::new()
-    };
+    // Definitions come out in the order the library nodes appear in the
+    // file; placements were made against that position.
+    let mut defs: Vec<kernel::DefRecipe> = Vec::new();
+    let mut def_index: Vec<usize> = Vec::with_capacity(lib_node_order.len());
+    for def in builder.defs {
+        def_index.push(defs.len());
+        if let Some(recipe) = def.and_then(|d| d.recipe) {
+            defs.push(recipe);
+        }
+    }
+    renumber_instances(&mut roots, &def_index);
+    let warnings = builder.warnings;
+    let missing = builder.missing;
+    let far = builder.far;
+    let uncounted = builder.uncounted;
 
     let scene = ImportScene {
         materials: mat_table.materials,
@@ -144,6 +172,7 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
         geo: None,
     };
 
+    let mut warnings = warnings;
     let left_out = warnings.left_out_messages();
     let SplitWarnings {
         messages_unit,
@@ -154,6 +183,7 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
         lost_placements,
         ..
     } = warnings;
+
     let mut warnings = messages;
     cap_split_warnings(&mut warnings);
     // Left-out meshes ride after the (capped) split notices, never absorbed
@@ -164,6 +194,13 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
     warnings.extend(stray_hole_messages);
     warnings.extend(lost_placements.warnings());
     warnings.extend(left_out);
+    warnings.extend(missing.warning());
+    warnings.extend(uncounted.then(|| {
+        "Left out some parts that could not be counted. \
+         This file holds more than Hew can build."
+            .to_string()
+    }));
+    warnings.extend(far.warning());
     warnings.extend(messages_unit);
     warnings.extend(mesh_heal::holes::hole_repair_notes(&scene));
     Ok(DaeScene {
@@ -177,6 +214,7 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
 
 /// Raw geometry: positions + polygon lists + per-face data.
 struct RawMesh {
+    /// Only the points the faces use.
     positions: Vec<Point3>,
     faces: Vec<Vec<usize>>,
     face_material_symbols: Vec<String>, // parallel to faces
@@ -190,12 +228,26 @@ struct RawMesh {
     face_holes: Vec<Vec<Vec<usize>>>, // parallel to faces
 }
 
+/// The faces one primitive group holds, naming points of its mesh.
+#[derive(Default)]
+struct RawFaces {
+    faces: Vec<Vec<usize>>,
+    face_material_symbols: Vec<String>,
+    face_corner_uvs: Vec<Vec<[f64; 2]>>,
+    face_holes: Vec<Vec<Vec<usize>>>,
+}
+
+/// Each TEXCOORD source of a mesh, read once.
+type UvSources = HashMap<String, Rc<Vec<[f64; 2]>>>;
+
 /// One `<geometry>`: its mesh, and what of it could not be read.
 #[derive(Default)]
 struct RawGeometry {
     meshes: Vec<RawMesh>,
     name: String,
     lost: Lost,
+    /// Triangles of one copy, as the file's faces stand.
+    triangles: u64,
 }
 
 /// What a geometry holds that does not come in.
@@ -206,11 +258,13 @@ struct Lost {
     holes: usize,
     /// Line segments and line strips.
     lines: usize,
+    /// Face corners naming a texture coordinate the mesh does not have.
+    picture_corners: usize,
     /// The geometry is a spline or a convex hull, not a mesh.
     not_a_mesh: bool,
 }
 
-fn build_geometry_map(doc: &DaeDoc) -> HashMap<String, RawGeometry> {
+fn build_geometry_map(doc: &DaeDoc, warnings: &mut SplitWarnings) -> HashMap<String, RawGeometry> {
     let mut map: HashMap<String, RawGeometry> = HashMap::new();
 
     for lib_elem in &doc.library {
@@ -227,7 +281,10 @@ fn build_geometry_map(doc: &DaeDoc) -> HashMap<String, RawGeometry> {
                 Some(mesh) => raw.meshes = extract_raw_meshes(mesh, &mut raw.lost),
                 None => raw.lost.not_a_mesh = true,
             }
-            map.insert(geom_id.clone(), raw);
+            raw.triangles = raw.meshes.iter().map(triangle_count).sum();
+            if map.insert(geom_id.clone(), raw).is_some() {
+                warnings.duplicate_ids.insert(geom_id.clone());
+            }
         }
     }
 
@@ -247,33 +304,47 @@ fn extract_raw_meshes(mesh: &dae_parser::Mesh, lost: &mut Lost) -> Vec<RawMesh> 
     // Strategy: collect all polygon primitive groups into one merged RawMesh,
     // carrying a parallel per-face material-symbol list. <lines> groups are
     // counted and reported (unsupported for solid import).
-    let mut merged_faces: Vec<Vec<usize>> = Vec::new();
-    let mut merged_face_mat_syms: Vec<String> = Vec::new();
-    let mut merged_face_corner_uvs: Vec<Vec<[f64; 2]>> = Vec::new();
-    let mut merged_face_holes: Vec<Vec<Vec<usize>>> = Vec::new();
+    let mut merged = RawFaces::default();
+    let mut uv_sources = UvSources::new();
 
     for prim in &mesh.elements {
-        let raw = extract_primitive(prim, &positions, mesh, lost);
+        let raw = extract_primitive(prim, &positions, mesh, &mut uv_sources, lost);
         if let Some(r) = raw {
-            merged_faces.extend(r.faces);
-            merged_face_mat_syms.extend(r.face_material_symbols);
-            merged_face_corner_uvs.extend(r.face_corner_uvs);
-            merged_face_holes.extend(r.face_holes);
+            merged.faces.extend(r.faces);
+            merged.face_material_symbols.extend(r.face_material_symbols);
+            merged.face_corner_uvs.extend(r.face_corner_uvs);
+            merged.face_holes.extend(r.face_holes);
         }
     }
 
-    if merged_faces.is_empty() {
+    if merged.faces.is_empty() {
         return Vec::new();
     }
 
-    // Single merged RawMesh for the whole <mesh> element.
+    // Single merged RawMesh for the whole <mesh> element. Points no face
+    // uses are dropped here, so placing a copy costs what it shows.
+    let (positions, faces, face_holes) =
+        mesh_heal::compact_unused(&positions, &merged.faces, &merged.face_holes);
     vec![RawMesh {
         positions,
-        faces: merged_faces,
-        face_material_symbols: merged_face_mat_syms,
-        face_corner_uvs: merged_face_corner_uvs,
-        face_holes: merged_face_holes,
+        faces,
+        face_material_symbols: merged.face_material_symbols,
+        face_corner_uvs: merged.face_corner_uvs,
+        face_holes,
     }]
+}
+
+/// How many triangles `raw`'s faces make, holes included.
+fn triangle_count(raw: &RawMesh) -> u64 {
+    raw.faces
+        .iter()
+        .enumerate()
+        .map(|(i, face)| {
+            let holes = raw.face_holes.get(i).map_or(&[][..], Vec::as_slice);
+            let corners = face.len() + holes.iter().map(Vec::len).sum::<usize>();
+            (corners + 2 * holes.len()).saturating_sub(2) as u64
+        })
+        .sum()
 }
 
 fn extract_positions(mesh: &dae_parser::Mesh) -> Vec<Point3> {
@@ -323,9 +394,9 @@ fn extract_xyz_from_source(source: &Source) -> Vec<Point3> {
         let base = i.saturating_mul(stride).saturating_add(offset);
         if base.saturating_add(2) < floats.len() {
             positions.push(Point3::new(
-                floats[base] as f64,
-                floats[base + 1] as f64,
-                floats[base + 2] as f64,
+                floats[base],
+                floats[base + 1],
+                floats[base + 2],
             ));
         } else {
             break;
@@ -341,8 +412,9 @@ fn extract_primitive(
     prim: &dae_parser::Primitive,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    uv_sources: &mut UvSources,
     lost: &mut Lost,
-) -> Option<RawMesh> {
+) -> Option<RawFaces> {
     match prim {
         dae_parser::Primitive::Triangles(tris) => extract_triangles(
             tris.data.prim.as_deref()?,
@@ -351,10 +423,15 @@ fn extract_primitive(
             tris.material.as_deref(),
             positions,
             mesh,
+            uv_sources,
             lost,
         ),
-        dae_parser::Primitive::PolyList(pl) => extract_polylist(pl, positions, mesh, lost),
-        dae_parser::Primitive::Polygons(polys) => extract_polygons(polys, positions, mesh, lost),
+        dae_parser::Primitive::PolyList(pl) => {
+            extract_polylist(pl, positions, mesh, uv_sources, lost)
+        }
+        dae_parser::Primitive::Polygons(polys) => {
+            extract_polygons(polys, positions, mesh, uv_sources, lost)
+        }
         dae_parser::Primitive::TriStrips(strips) => extract_runs(
             &strips.data.prim,
             // Every other triangle of a strip is wound the other way.
@@ -369,6 +446,7 @@ fn extract_primitive(
             strips.material.as_deref(),
             positions,
             mesh,
+            uv_sources,
             lost,
         ),
         dae_parser::Primitive::TriFans(fans) => extract_runs(
@@ -378,6 +456,7 @@ fn extract_primitive(
             fans.material.as_deref(),
             positions,
             mesh,
+            uv_sources,
             lost,
         ),
         dae_parser::Primitive::Lines(lines) => {
@@ -395,6 +474,7 @@ fn extract_primitive(
 /// Strips and fans, written out as the triangles they stand for. `corners`
 /// gives triangle `i`'s three corners within one run. A triangle naming a
 /// vertex twice only joins two stretches of a run and is no face.
+#[allow(clippy::too_many_arguments)]
 fn extract_runs(
     runs: &[Box<[u32]>],
     corners: impl Fn(usize) -> [usize; 3],
@@ -402,8 +482,9 @@ fn extract_runs(
     material: Option<&str>,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    uv_sources: &mut UvSources,
     lost: &mut Lost,
-) -> Option<RawMesh> {
+) -> Option<RawFaces> {
     let vertex_offset = find_vertex_offset(inputs)?;
     let stride = inputs.stride;
     if stride == 0 || vertex_offset >= stride {
@@ -423,7 +504,9 @@ fn extract_runs(
         }
     }
     let count = prim.len() / stride / 3;
-    extract_triangles(&prim, count, inputs, material, positions, mesh, lost)
+    extract_triangles(
+        &prim, count, inputs, material, positions, mesh, uv_sources, lost,
+    )
 }
 
 fn find_vertex_offset(inputs: &dae_parser::InputList) -> Option<usize> {
@@ -440,18 +523,26 @@ fn find_vertex_offset(inputs: &dae_parser::InputList) -> Option<usize> {
 fn find_texcoord_source(
     inputs: &dae_parser::InputList,
     mesh: &dae_parser::Mesh,
-) -> Option<(usize, Vec<[f64; 2]>)> {
+    uv_sources: &mut UvSources,
+) -> Option<(usize, Rc<Vec<[f64; 2]>>)> {
     let tc_input = inputs
         .inputs
         .iter()
         .find(|i| i.semantic == dae_parser::Semantic::TexCoord)?;
     let tc_offset = tc_input.offset as usize;
     let src_id = url_as_str(&tc_input.source);
-    let source = mesh
-        .sources
-        .iter()
-        .find(|s| s.id.as_deref() == Some(src_id))?;
-    let uvs = extract_uv2_from_source(source);
+    let uvs = match uv_sources.get(src_id) {
+        Some(uvs) => uvs.clone(),
+        None => {
+            let source = mesh
+                .sources
+                .iter()
+                .find(|s| s.id.as_deref() == Some(src_id))?;
+            let uvs = Rc::new(extract_uv2_from_source(source));
+            uv_sources.insert(src_id.to_string(), uvs.clone());
+            uvs
+        }
+    };
     if uvs.is_empty() {
         None
     } else {
@@ -479,7 +570,7 @@ fn extract_uv2_from_source(source: &dae_parser::Source) -> Vec<[f64; 2]> {
     for i in 0..count {
         let base = i.saturating_mul(stride).saturating_add(offset);
         if base.saturating_add(1) < floats.len() {
-            uvs.push([floats[base] as f64, floats[base + 1] as f64]);
+            uvs.push([floats[base], floats[base + 1]]);
         } else {
             break;
         }
@@ -487,6 +578,7 @@ fn extract_uv2_from_source(source: &dae_parser::Source) -> Vec<[f64; 2]> {
     uvs
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_triangles(
     prim_data: &[u32],
     declared: usize,
@@ -494,14 +586,15 @@ fn extract_triangles(
     material: Option<&str>,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    uv_sources: &mut UvSources,
     lost: &mut Lost,
-) -> Option<RawMesh> {
+) -> Option<RawFaces> {
     let vertex_offset = find_vertex_offset(inputs)?;
     let stride = inputs.stride;
     let mat_symbol = material.unwrap_or_default().to_string();
 
     // Optional TEXCOORD source.
-    let tc_info = find_texcoord_source(inputs, mesh);
+    let tc_info = find_texcoord_source(inputs, mesh, uv_sources);
 
     let mut faces = Vec::new();
     let mut face_mat_syms = Vec::new();
@@ -535,10 +628,10 @@ fn extract_triangles(
                             if tci < tc_data.len() {
                                 corner_uvs.push(tc_data[tci]);
                             } else {
-                                corner_uvs.push([0.0, 0.0]);
+                                lost.picture_corners += 1;
                             }
                         } else {
-                            corner_uvs.push([0.0, 0.0]);
+                            lost.picture_corners += 1;
                         }
                     }
                 } else {
@@ -565,8 +658,7 @@ fn extract_triangles(
         }
     }
 
-    Some(RawMesh {
-        positions: positions.to_vec(),
+    Some(RawFaces {
         faces,
         face_material_symbols: face_mat_syms,
         face_corner_uvs,
@@ -578,8 +670,9 @@ fn extract_polylist(
     pl: &dae_parser::PolyList,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    uv_sources: &mut UvSources,
     lost: &mut Lost,
-) -> Option<RawMesh> {
+) -> Option<RawFaces> {
     let vertex_offset = find_vertex_offset(&pl.inputs)?;
     let stride = pl.inputs.stride;
     let mat_symbol = pl.material.clone().unwrap_or_default();
@@ -587,7 +680,7 @@ fn extract_polylist(
     let vcount = &pl.data.vcount;
 
     // Optional TEXCOORD source.
-    let tc_info = find_texcoord_source(&pl.inputs, mesh);
+    let tc_info = find_texcoord_source(&pl.inputs, mesh, uv_sources);
 
     let mut faces = Vec::new();
     let mut face_mat_syms = Vec::new();
@@ -622,10 +715,10 @@ fn extract_polylist(
                             if tci < tc_data.len() {
                                 corner_uvs.push(tc_data[tci]);
                             } else {
-                                corner_uvs.push([0.0, 0.0]);
+                                lost.picture_corners += 1;
                             }
                         } else {
-                            corner_uvs.push([0.0, 0.0]);
+                            lost.picture_corners += 1;
                         }
                     }
                 } else {
@@ -652,8 +745,7 @@ fn extract_polylist(
         }
     }
 
-    Some(RawMesh {
-        positions: positions.to_vec(),
+    Some(RawFaces {
         faces,
         face_material_symbols: face_mat_syms,
         face_corner_uvs,
@@ -665,14 +757,15 @@ fn extract_polygons(
     polys: &dae_parser::Polygons,
     positions: &[Point3],
     mesh: &dae_parser::Mesh,
+    uv_sources: &mut UvSources,
     lost: &mut Lost,
-) -> Option<RawMesh> {
+) -> Option<RawFaces> {
     let vertex_offset = find_vertex_offset(&polys.inputs)?;
     let stride = polys.inputs.stride;
     let mat_symbol = polys.material.clone().unwrap_or_default();
 
     // Optional TEXCOORD source.
-    let tc_info = find_texcoord_source(&polys.inputs, mesh);
+    let tc_info = find_texcoord_source(&polys.inputs, mesh, uv_sources);
 
     let mut faces = Vec::new();
     let mut face_mat_syms = Vec::new();
@@ -704,10 +797,10 @@ fn extract_polygons(
                             if tci < tc_data.len() {
                                 corner_uvs.push(tc_data[tci]);
                             } else {
-                                corner_uvs.push([0.0, 0.0]);
+                                lost.picture_corners += 1;
                             }
                         } else {
-                            corner_uvs.push([0.0, 0.0]);
+                            lost.picture_corners += 1;
                         }
                     }
                 } else {
@@ -763,8 +856,7 @@ fn extract_polygons(
         }
     }
 
-    Some(RawMesh {
-        positions: positions.to_vec(),
+    Some(RawFaces {
         faces,
         face_material_symbols: face_mat_syms,
         face_corner_uvs,
@@ -781,7 +873,10 @@ fn extract_polygons(
 ///
 /// A node nested inside a library node can be placed by name too; it gets a
 /// definition only when an `<instance_node>` asks for it.
-fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, &Node>) {
+fn build_lib_node_map<'d>(
+    doc: &'d DaeDoc,
+    warnings: &mut SplitWarnings,
+) -> (Vec<String>, HashMap<String, &'d Node>) {
     let mut order = Vec::new();
     let mut map = HashMap::new();
     for lib_elem in &doc.library {
@@ -789,10 +884,12 @@ fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, &Node>) {
             continue;
         };
         for node in &lib.items {
-            if let Some(id) = &node.id
-                && map.insert(id.clone(), node).is_none()
-            {
-                order.push(id.clone());
+            if let Some(id) = &node.id {
+                if map.insert(id.clone(), node).is_none() {
+                    order.push(id.clone());
+                } else {
+                    warnings.duplicate_ids.insert(id.clone());
+                }
             }
         }
     }
@@ -817,10 +914,81 @@ fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, &Node>) {
     (order, map)
 }
 
+/// The visual scene to bring in, and whether the file named it. A file with
+/// no `<scene>` element still has its first visual scene brought in.
+fn scene_of(doc: &DaeDoc) -> (Option<&VisualScene>, bool) {
+    if let Some(vs) = doc.get_visual_scene() {
+        return (Some(vs), true);
+    }
+    let first = doc
+        .library
+        .iter()
+        .filter_map(VisualScene::extract_element)
+        .flat_map(|lib| &lib.items)
+        .next();
+    (first, false)
+}
+
+/// Ids that two materials, effects or images share.
+fn note_duplicate_ids(doc: &DaeDoc, warnings: &mut SplitWarnings) {
+    let (mut materials, mut effects, mut images) = (HashSet::new(), HashSet::new(), HashSet::new());
+    for elem in &doc.library {
+        if let Some(lib) = dae_parser::Material::extract_element(elem) {
+            for id in lib.items.iter().filter_map(|m| m.id.as_ref()) {
+                if !materials.insert(id.as_str()) {
+                    warnings.duplicate_ids.insert(id.clone());
+                }
+            }
+        }
+        if let Some(lib) = dae_parser::Effect::extract_element(elem) {
+            for item in &lib.items {
+                if !effects.insert(item.id.as_str()) {
+                    warnings.duplicate_ids.insert(item.id.clone());
+                }
+            }
+        }
+        if let Some(lib) = dae_parser::Image::extract_element(elem) {
+            for id in lib.items.iter().filter_map(|m| m.id.as_ref()) {
+                if !images.insert(id.as_str()) {
+                    warnings.duplicate_ids.insert(id.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Every node id an `<instance_node>` inside the library names.
+fn nested_node_ids(doc: &DaeDoc) -> HashSet<&str> {
+    let mut open: Vec<&Node> = Vec::new();
+    for lib_elem in &doc.library {
+        if let Some(lib) = dae_parser::Node::extract_element(lib_elem) {
+            open.extend(lib.items.iter());
+        }
+    }
+    let mut placed = HashSet::new();
+    while let Some(node) = open.pop() {
+        placed.extend(node.instance_node.iter().map(|i| url_as_str(&i.url)));
+        open.extend(node.children.iter());
+    }
+    placed
+}
+
+/// Turn each placement's library position into its definition's index.
+fn renumber_instances(roots: &mut [ImportNode], def_index: &[usize]) {
+    let mut open: Vec<&mut ImportNode> = roots.iter_mut().collect();
+    while let Some(node) = open.pop() {
+        match node {
+            ImportNode::Instance { def, .. } => *def = def_index[*def],
+            ImportNode::Group { children, .. } => open.extend(children.iter_mut()),
+            ImportNode::Mesh(_) => {}
+        }
+    }
+}
+
 /// The id of every node in the visual scene.
 fn scene_node_ids(doc: &DaeDoc) -> HashSet<String> {
-    let mut open: Vec<&Node> = doc
-        .get_visual_scene()
+    let mut open: Vec<&Node> = scene_of(doc)
+        .0
         .map(|vs| vs.nodes.iter().collect())
         .unwrap_or_default();
     let mut ids = HashSet::new();
@@ -839,7 +1007,7 @@ fn placed_node_ids(doc: &DaeDoc) -> HashSet<&str> {
             open.extend(lib.items.iter());
         }
     }
-    if let Some(vs) = doc.get_visual_scene() {
+    if let Some(vs) = scene_of(doc).0 {
         open.extend(vs.nodes.iter());
     }
     let mut placed = HashSet::new();
@@ -902,10 +1070,25 @@ struct SplitWarnings {
     scene_ids: HashSet<String>,
     /// Scene nodes an `<instance_node>` asked to have placed again.
     unrepeated: BTreeSet<String>,
+    /// Nodes with a `<lookat>` or `<skew>`, which are not applied.
+    unapplied: BTreeSet<String>,
+    /// Library parts that place themselves.
+    self_placing: BTreeSet<String>,
+    /// Ids two elements of one kind share.
+    duplicate_ids: BTreeSet<String>,
+    /// Materials made gray for want of anything readable.
+    grey: Vec<String>,
+    /// Materials whose see-through picture was not used.
+    solid: Vec<String>,
+    /// Geometry ids already reported for a picture that could not be placed.
+    warned_pictures: HashSet<String>,
     /// Geometry ids already looked at for what they lose.
     seen_geoms: HashSet<String>,
     /// Faces too small to build, per geometry id already reported.
     warned_tiny: HashSet<String>,
+    /// Geometry ids already reported for faces left apart from points on
+    /// their edges.
+    warned_not_joined: HashSet<String>,
     /// Per geometry: what it holds that did not come in.
     lost_messages: Vec<String>,
     lines: usize,
@@ -926,6 +1109,7 @@ impl SplitWarnings {
             faces,
             holes,
             lines,
+            picture_corners,
             not_a_mesh,
         } = geom.lost;
         let name = &geom.name;
@@ -948,6 +1132,27 @@ impl SplitWarnings {
                 if holes == 1 { "it was" } else { "they were" },
             ));
         }
+        if picture_corners > 0 {
+            self.lost_messages.push(format!(
+                "'{name}' had {picture_corners} corner{} naming picture positions the file does \
+                 not hold; the picture is placed by default on the face{} concerned",
+                if picture_corners == 1 { "" } else { "s" },
+                if picture_corners == 1 { "" } else { "s" },
+            ));
+        }
+    }
+
+    /// Report faces whose picture placement cannot be reproduced, once per
+    /// geometry id.
+    fn note_unmapped_pictures(&mut self, geom_id: &str, name: &str, faces: usize) {
+        if faces == 0 || !self.warned_pictures.insert(geom_id.to_string()) {
+            return;
+        }
+        self.lost_messages.push(format!(
+            "'{name}' had {faces} face{} with a stretched or warped picture Hew cannot reproduce; \
+             the picture is placed by default there",
+            if faces == 1 { "" } else { "s" },
+        ));
     }
 
     /// Report the faces the heal pass dropped for having no area to speak of,
@@ -961,6 +1166,30 @@ impl SplitWarnings {
             if dropped == 1 { "" } else { "s" },
             if dropped == 1 { "it was" } else { "they were" },
         ));
+    }
+
+    /// Report the `n` faces the heal left apart from points along their
+    /// edges, the mesh having too many such points to join them all.
+    fn note_not_joined(&mut self, geom_id: &str, name: &str, n: usize) {
+        if n == 0 || !self.warned_not_joined.insert(geom_id.to_string()) {
+            return;
+        }
+        let mesh = if name.is_empty() {
+            "unnamed mesh"
+        } else {
+            name
+        };
+        self.lost_messages.push(if n == 1 {
+            format!(
+                "'{mesh}' had 1 face that was not joined to every point along its edges \
+                 because there are too many of them, so the shape may have gaps there"
+            )
+        } else {
+            format!(
+                "'{mesh}' had {n} faces that were not joined to every point along their \
+                 edges because there are too many of them, so the shape may have gaps there"
+            )
+        });
     }
 
     /// Settle faces whose holes overlap, which would otherwise cost the whole
@@ -1077,6 +1306,41 @@ impl SplitWarnings {
                 some(&self.controllers)
             ));
         }
+        if !self.unapplied.is_empty() {
+            out.push(format!(
+                "skew and look-at transforms were not applied: {}",
+                some(&self.unapplied)
+            ));
+        }
+        if !self.self_placing.is_empty() {
+            out.push(format!(
+                "parts that place themselves were placed once: {}",
+                some(&self.self_placing)
+            ));
+        }
+        if !self.duplicate_ids.is_empty() {
+            out.push(format!(
+                "the file gives one id to more than one thing: {}; only one of each was used",
+                some(&self.duplicate_ids)
+            ));
+        }
+        let listed = |names: &[String]| {
+            let set: BTreeSet<String> = names.iter().cloned().collect();
+            some(&set)
+        };
+        if !self.grey.is_empty() {
+            out.push(format!(
+                "materials that could not be read were made gray: {}",
+                listed(&self.grey)
+            ));
+        }
+        if !self.solid.is_empty() {
+            out.push(format!(
+                "see-through pictures Hew cannot use were left out, so these materials are \
+                 solid: {}",
+                listed(&self.solid)
+            ));
+        }
         out
     }
 
@@ -1089,7 +1353,23 @@ impl SplitWarnings {
         }
     }
 
-    fn note_controllers(&mut self, node: &Node) {
+    /// Report what a node asks for that Hew does not do.
+    fn note_node(&mut self, node: &Node) {
+        let unapplied = node.transforms.iter().any(|t| {
+            matches!(
+                t,
+                dae_parser::Transform::LookAt(_) | dae_parser::Transform::Skew(_)
+            )
+        });
+        if unapplied {
+            let name = node
+                .name
+                .as_deref()
+                .and_then(|n| decode_meta(n).name)
+                .or_else(|| node.id.clone())
+                .unwrap_or_else(|| "unnamed part".to_string());
+            self.unapplied.insert(name);
+        }
         for c in &node.instance_controller {
             self.controllers.insert(url_as_str(&c.url).to_string());
         }
@@ -1216,6 +1496,7 @@ fn cap_stray_hole_warnings(warnings: &mut Vec<String>) {
 
 /// Healed (or split-piece) parallel arrays -> a `MeshRecipe`, fitting the
 /// per-face affine UV frames from the corner UVs.
+#[allow(clippy::too_many_arguments)]
 fn recipe_from_arrays(
     name: String,
     positions: Vec<Point3>,
@@ -1224,6 +1505,7 @@ fn recipe_from_arrays(
     corner_uvs: Vec<Vec<[f64; 2]>>,
     face_holes: Vec<Vec<Vec<usize>>>,
     tags: Vec<Vec<String>>,
+    unmapped: &mut usize,
 ) -> MeshRecipe {
     let face_uv_frames: Vec<Option<UvFrame>> = faces
         .iter()
@@ -1231,7 +1513,12 @@ fn recipe_from_arrays(
         .map(|(face, uvs)| {
             if uvs.len() == face.len() && uvs.len() >= 3 {
                 let corner_pos: Vec<Point3> = face.iter().map(|&vi| positions[vi]).collect();
-                fit_uv_frame(&corner_pos, uvs)
+                let frame = fit_uv_frame(&corner_pos, uvs);
+                // One position for every corner is no placement at all.
+                if frame.is_none() && uvs.iter().any(|uv| *uv != uvs[0]) {
+                    *unmapped += 1;
+                }
+                frame
             } else {
                 None
             }
@@ -1250,30 +1537,63 @@ fn recipe_from_arrays(
     }
 }
 
+/// How many faces of `raw` with no material have corner UVs that no
+/// placement fits.
+fn unbound_unmappable(raw: &RawMesh, face_mats: &[u32]) -> usize {
+    raw.faces
+        .iter()
+        .zip(&raw.face_corner_uvs)
+        .zip(face_mats)
+        .filter(|((face, uvs), m)| {
+            **m == kernel::NO_MATERIAL
+                && uvs.len() == face.len()
+                && uvs.len() >= 3
+                && uvs.iter().any(|uv| *uv != uvs[0])
+                && {
+                    let corners: Vec<Point3> = face.iter().map(|&v| raw.positions[v]).collect();
+                    fit_uv_frame(&corners, uvs).is_none()
+                }
+        })
+        .count()
+}
+
 /// Heal one mesh under the transform baked into it. A mirroring transform
 /// leaves every loop winding about its face's back, so the faces are turned
 /// over first and their fronts stay fronts.
-#[allow(clippy::type_complexity)]
-fn heal_placed(
-    raw: &RawMesh,
-    face_mats: &[u32],
-    bake: &Transform,
-) -> (
-    Vec<Point3>,
-    Vec<Vec<usize>>,
-    Vec<u32>,
-    Vec<Vec<[f64; 2]>>,
-    Vec<Vec<Vec<usize>>>,
-    RingsDrawnTwice,
-    usize,
-) {
+///
+/// A face whose material names no picture hands over no corner UVs: they
+/// place nothing, and would keep coplanar faces from merging.
+fn heal_placed(raw: &RawMesh, face_mats: &[u32], textured: &[bool], bake: &Transform) -> Healed {
+    let uvs: Vec<Vec<[f64; 2]>> = raw
+        .face_corner_uvs
+        .iter()
+        .zip(face_mats)
+        .map(|(uvs, &m)| {
+            if textured.get(m as usize) == Some(&true) {
+                uvs.clone()
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
     let turned = (bake.determinant() < 0.0)
-        .then(|| mesh_heal::reverse_winding(&raw.faces, &raw.face_corner_uvs, &raw.face_holes));
+        .then(|| mesh_heal::reverse_winding(&raw.faces, &uvs, &raw.face_holes));
     let (faces, uvs, holes) = match &turned {
         Some((faces, uvs, holes)) => (faces, uvs, holes),
-        None => (&raw.faces, &raw.face_corner_uvs, &raw.face_holes),
+        None => (&raw.faces, &uvs, &raw.face_holes),
     };
-    heal_mesh_reported(&raw.positions, faces, face_mats, uvs, holes, bake)
+    heal_mesh_noted(
+        &raw.positions,
+        faces,
+        face_mats,
+        uvs,
+        holes,
+        bake,
+        &HealOptions {
+            merge_plane_tol: Some(kernel::tol::PLANE_DIST),
+            ..Default::default()
+        },
+    )
 }
 
 /// Healed arrays -> one or more `MeshRecipe`s. Usually one. A NON-MANIFOLD
@@ -1344,7 +1664,8 @@ fn recipes_from_healed(
         }
         // A piece that closes on its own faces outward, as a whole mesh that
         // closes does: the heal could not see it closed before the cut.
-        return mesh_heal::split::orient_pieces_outward(pieces)
+        let mut unmapped = 0;
+        let recipes = mesh_heal::split::orient_pieces_outward(pieces)
             .into_iter()
             .map(|piece| {
                 recipe_from_arrays(
@@ -1355,45 +1676,90 @@ fn recipes_from_healed(
                     piece.face_corner_uvs,
                     piece.face_holes,
                     tags.clone(),
+                    &mut unmapped,
                 )
             })
             .collect();
+        warnings.note_unmapped_pictures(geom_id, &name, unmapped);
+        return recipes;
     }
 
-    vec![recipe_from_arrays(
-        name,
+    let mut unmapped = 0;
+    let recipe = recipe_from_arrays(
+        name.clone(),
         positions,
         faces,
         face_materials,
         corner_uvs,
         face_holes,
         tags,
-    )]
+        &mut unmapped,
+    );
+    warnings.note_unmapped_pictures(geom_id, &name, unmapped);
+    vec![recipe]
 }
 
 // ── Visual scene walker ───────────────────────────────────────────────────────
 
-fn walk_visual_scene(
-    vs: &VisualScene,
-    geom_map: &HashMap<String, RawGeometry>,
-    id_to_dense: &HashMap<String, u32>,
-    world_tf: &Transform,
-    lib_node_to_def_idx: &HashMap<String, usize>,
-    warnings: &mut SplitWarnings,
-) -> Vec<ImportNode> {
+/// Everything the walk builds with, and what is left of the budget.
+struct Builder<'a> {
+    geom_map: &'a HashMap<String, RawGeometry>,
+    id_to_dense: &'a HashMap<String, u32>,
+    /// Whether each material, by dense index, names a picture, found or not.
+    textured: &'a [bool],
+    lib_nodes: &'a HashMap<String, &'a Node>,
+    lib_order: &'a [String],
+    lib_pos: HashMap<&'a str, usize>,
+    /// Definitions by library position; `None` is not built yet.
+    defs: Vec<Option<Def>>,
+    /// What one copy of a library node holds, counted as asked for.
+    costs: HashMap<&'a str, Cost>,
+    /// Library nodes holding no geometry that have been walked once.
+    walked_empty: HashSet<&'a str>,
+    /// Library nodes walked to the end once: every geometry under them has
+    /// been used.
+    walked: HashSet<&'a str>,
+    /// Geometries built at least once.
+    used_geometry: HashSet<String>,
+    steps_left: usize,
+    triangles_left: u64,
+    placements_left: usize,
+    /// Copies the model is short of.
+    missing: Missing,
+    /// The walk budget ran out on a part whose copies were never counted.
+    uncounted: bool,
+    far: FarPieces,
+    unit_meter: f64,
+    world_tf: Transform,
+    warnings: SplitWarnings,
+}
+
+/// One built library node.
+struct Def {
+    /// `None` when nothing of it was built.
+    recipe: Option<kernel::DefRecipe>,
+    /// Meshes one placement shows.
+    leaves: usize,
+    triangles: u64,
+    /// What did not fit; every placement is short of it.
+    missing: Missing,
+    bounds: Option<Bounds>,
+}
+
+/// What one copy of a library node holds, everything it places included.
+#[derive(Clone, Copy)]
+struct Cost {
+    total: Missing,
+    /// Triangles of the smallest single copy in it.
+    smallest: u64,
+}
+
+fn walk_visual_scene(vs: &VisualScene, builder: &mut Builder<'_>) -> Vec<ImportNode> {
     let mut roots = Vec::new();
     for node in &vs.nodes {
         // Root node accumulation: pure COLLADA-unit transform (no world_tf yet).
         let acc = compose_node_local(node);
-        if let Some(import_node) = convert_node(
-            node,
-            &acc,
-            world_tf,
-            geom_map,
-            id_to_dense,
-            lib_node_to_def_idx,
-            warnings,
-        ) {
+        if let Some(import_node) = convert_node(node, &acc, builder) {
             roots.push(import_node);
         }
     }
@@ -1412,33 +1778,22 @@ fn dae_to_kernel_transform(t: &dae_parser::Transform) -> Transform {
             // the first 12 elements straight through.
             let c = &m.0;
             Transform::from_affine(&[
-                c[0] as f64,
-                c[1] as f64,
-                c[2] as f64,
-                c[3] as f64,
-                c[4] as f64,
-                c[5] as f64,
-                c[6] as f64,
-                c[7] as f64,
-                c[8] as f64,
-                c[9] as f64,
-                c[10] as f64,
-                c[11] as f64,
+                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11],
             ])
         }
         dae_parser::Transform::Translate(tr) => {
             let t = &tr.0;
-            Transform::translation(Vec3::new(t[0] as f64, t[1] as f64, t[2] as f64))
+            Transform::translation(Vec3::new(t[0], t[1], t[2]))
         }
         dae_parser::Transform::Scale(s) => {
             let v = &s.0;
-            Transform::scale(Vec3::new(v[0] as f64, v[1] as f64, v[2] as f64))
+            Transform::scale(Vec3::new(v[0], v[1], v[2]))
         }
         dae_parser::Transform::Rotate(r) => {
             let v = &r.0;
             // [axis_x, axis_y, axis_z, angle_degrees]
-            let axis = Vec3::new(v[0] as f64, v[1] as f64, v[2] as f64);
-            let angle_deg = v[3] as f64;
+            let axis = Vec3::new(v[0], v[1], v[2]);
+            let angle_deg = v[3];
             let angle_rad = angle_deg.to_radians();
             Transform::rotation(axis, angle_rad).unwrap_or(Transform::IDENTITY)
         }
@@ -1466,26 +1821,10 @@ fn dae_to_kernel_transform(t: &dae_parser::Transform) -> Transform {
 fn convert_node(
     node: &Node,
     acc: &Transform, // accumulated COLLADA-unit transform (no world_tf)
-    world_tf: &Transform,
-    geom_map: &HashMap<String, RawGeometry>,
-    id_to_dense: &HashMap<String, u32>,
-    lib_node_to_def_idx: &HashMap<String, usize>,
-    warnings: &mut SplitWarnings,
+    builder: &mut Builder<'_>,
 ) -> Option<ImportNode> {
-    let open = |node: &'_ Node, acc: Transform, warnings: &mut SplitWarnings| {
-        let own = own_nodes(
-            node,
-            &acc,
-            world_tf,
-            geom_map,
-            id_to_dense,
-            lib_node_to_def_idx,
-            warnings,
-        );
-        (own, acc)
-    };
-    let (own, own_acc) = open(node, *acc, warnings);
-    let mut stack = vec![OpenNode::new(node, own_acc, own)];
+    let own = builder.own_nodes(node, acc);
+    let mut stack = vec![OpenNode::new(node, *acc, own)];
     loop {
         let top = stack.last_mut().expect("a node is open");
         if let Some(child) = top.rest.next() {
@@ -1493,7 +1832,7 @@ fn convert_node(
             // parent acc is outermost (applied second).
             // child_acc(p) = acc(child_local(p)) = child_local.then(&acc)(p).
             let child_acc = compose_node_local(child).then(&top.acc);
-            let (own, child_acc) = open(child, child_acc, warnings);
+            let own = builder.own_nodes(child, &child_acc);
             stack.push(OpenNode::new(child, child_acc, own));
             continue;
         }
@@ -1550,109 +1889,107 @@ impl<'n> OpenNode<'n> {
     }
 }
 
-/// A node's own geometry and placed components: its world meshes, then its
-/// `<instance_node>` instances.
-fn own_nodes(
-    node: &Node,
-    acc: &Transform,
-    world_tf: &Transform,
-    geom_map: &HashMap<String, RawGeometry>,
-    id_to_dense: &HashMap<String, u32>,
-    lib_node_to_def_idx: &HashMap<String, usize>,
-    warnings: &mut SplitWarnings,
-) -> Vec<ImportNode> {
-    // Case 1: instance_geometry → world mesh(es)
-    // Case 2: instance_node → Instance referencing a DefRecipe
-    // Case 3: child nodes → Group
+impl<'a> Builder<'a> {
+    /// A node's own geometry and placed components: its world meshes, then
+    /// its `<instance_node>` instances.
+    fn own_nodes(&mut self, node: &Node, acc: &Transform) -> Vec<ImportNode> {
+        // World transform = COLLADA-unit placement composed with unit/up-axis
+        // correction.
+        let world_bake = acc.then(&self.world_tf);
 
-    // World transform = COLLADA-unit placement composed with unit/up-axis correction.
-    let world_bake = acc.then(world_tf);
+        // Collect geometry instances into direct mesh nodes.
+        let mut mesh_nodes: Vec<ImportNode> = Vec::new();
 
-    // Collect geometry instances into direct mesh nodes.
-    let mut mesh_nodes: Vec<ImportNode> = Vec::new();
-
-    warnings.note_controllers(node);
-    for ig in &node.instance_geometry {
-        let geom_id = url_as_str(&ig.url).to_string();
-        if !geom_map.contains_key(&geom_id) {
-            warnings.missing.insert(geom_id.clone());
-        }
-        if let Some(geom) = geom_map.get(&geom_id) {
-            warnings.note_geometry(&geom_id, geom);
-            // Build material symbol → dense index map from this instance's bind_material.
-            let sym_to_dense = build_sym_to_dense(ig, id_to_dense);
-
-            for raw in &geom.meshes {
-                // World meshes: bake `acc.then(&world_tf)` into positions so they
-                // land in meters, Z-up world space.
-                let face_mats: Vec<u32> = raw
-                    .face_material_symbols
-                    .iter()
-                    .map(|sym| {
-                        sym_to_dense
-                            .get(sym)
-                            .copied()
-                            .unwrap_or(kernel::NO_MATERIAL)
-                    })
-                    .collect();
-
-                let (positions, faces, healed_mats, healed_uvs, healed_holes, twice, tiny) =
-                    heal_placed(raw, &face_mats, &world_bake);
-
-                // Decode HEWMETA/HEWTAG payload to recover real name + tags.
-                let node_meta = node.name.as_deref().map(decode_meta);
-                let name = node_meta
-                    .as_ref()
-                    .and_then(|m| m.name.clone())
-                    .or_else(|| node.id.clone())
-                    .unwrap_or_else(|| geom_id.clone());
-                warnings.note_rings_drawn_twice(&geom_id, &name, &twice);
-                warnings.note_tiny_faces(&geom_id, &name, tiny);
-
-                if faces.is_empty() {
-                    warnings.note_vanished(&geom_id, node);
+        self.warnings.note_node(node);
+        for ig in &node.instance_geometry {
+            let geom_id = url_as_str(&ig.url);
+            let geom_map = self.geom_map;
+            let Some(geom) = geom_map.get(geom_id) else {
+                self.warnings.missing.insert(geom_id.to_string());
+                continue;
+            };
+            self.warnings.note_geometry(geom_id, geom);
+            if geom.meshes.is_empty() {
+                continue;
+            }
+            let unspent = self.triangles_left;
+            if self.placements_left == 0 || !self.take_triangles(geom_id, geom.triangles) {
+                self.missing.add(Missing {
+                    copies: 1,
+                    triangles: geom.triangles,
+                });
+                continue;
+            }
+            // World meshes: bake `acc.then(&world_tf)` into positions so they
+            // land in meters, Z-up world space.
+            let mut near = Vec::new();
+            for recipe in self.place_geometry(node, ig, geom_id, geom, &world_bake) {
+                if recipe.positions.iter().any(|&p| too_far(p, 1.0)) {
+                    self.far.note(&recipe.name);
                 } else {
-                    let tags = node_meta.map(|m| m.tags).unwrap_or_default();
-                    // Usually one recipe; a non-manifold mesh splits into
-                    // several open-shell recipes, recorded in `warnings`.
-                    for recipe in recipes_from_healed(
-                        name,
-                        &geom_id,
-                        positions,
-                        faces,
-                        healed_mats,
-                        healed_uvs,
-                        healed_holes,
-                        tags,
-                        warnings,
-                    ) {
-                        mesh_nodes.push(ImportNode::Mesh(recipe));
-                    }
+                    near.push(recipe);
                 }
             }
+            // A copy can split into several pieces: it comes in whole or not.
+            if near.len() > self.placements_left {
+                self.triangles_left = unspent;
+                self.missing.add(Missing {
+                    copies: 1,
+                    triangles: geom.triangles,
+                });
+                continue;
+            }
+            self.placements_left -= near.len();
+            mesh_nodes.extend(near.into_iter().map(ImportNode::Mesh));
         }
-    }
 
-    // Collect instance_node references → ImportNode::Instance.
-    // Decode the placing node's name to get instance-level tags (the Ruby script
-    // encodes the component instance's name + tags onto the node that contains the
-    // <instance_node> reference).
-    let inst_meta = node.name.as_deref().map(decode_meta);
-    let inst_name = inst_meta.as_ref().and_then(|m| m.name.clone());
-    let inst_tags = inst_meta.map(|m| m.tags).unwrap_or_default();
-    let mut instance_nodes: Vec<ImportNode> = Vec::new();
-    for inst_node in &node.instance_node {
-        let node_ref_id = url_as_str(&inst_node.url);
-        if !warnings.library_ids.contains(node_ref_id) {
-            warnings.note_unplaceable(node_ref_id);
-        }
-        if let Some(&def_idx) = lib_node_to_def_idx.get(node_ref_id)
-            && warnings.lost_placements.keeps(&world_bake)
-        {
+        // Collect instance_node references → ImportNode::Instance.
+        // Decode the placing node's name to get instance-level tags (the Ruby
+        // script encodes the component instance's name + tags onto the node
+        // that contains the <instance_node> reference).
+        let inst_meta = node.name.as_deref().map(decode_meta);
+        let inst_name = inst_meta.as_ref().and_then(|m| m.name.clone());
+        let inst_tags = inst_meta.map(|m| m.tags).unwrap_or_default();
+        let mut instance_nodes: Vec<ImportNode> = Vec::new();
+        for inst_node in &node.instance_node {
+            let node_ref_id = url_as_str(&inst_node.url);
+            if !self.warnings.library_ids.contains(node_ref_id) {
+                self.warnings.note_unplaceable(node_ref_id);
+            }
+            let Some(&pos) = self.lib_pos.get(node_ref_id) else {
+                continue;
+            };
+            if self.defs[pos].is_none() {
+                let def = self.build_def(pos);
+                self.defs[pos] = Some(def);
+            }
+            let def = self.defs[pos].as_ref().expect("just built");
+            let Some(recipe) = &def.recipe else {
+                self.missing.add(def.missing);
+                continue;
+            };
+            if !self.warnings.lost_placements.keeps(&world_bake) {
+                continue;
+            }
+            if def.leaves > self.placements_left {
+                self.missing.add(Missing {
+                    copies: def.leaves as u64,
+                    triangles: def.triangles,
+                });
+                self.missing.add(def.missing);
+                continue;
+            }
+            if def.bounds.is_some_and(|b| b.placed_too_far(&world_bake)) {
+                let name = inst_name.as_ref().or(recipe.name.as_ref());
+                self.far.note(name.map_or(node_ref_id, String::as_str));
+                continue;
+            }
+            self.placements_left -= def.leaves;
+            self.missing.add(def.missing);
             // Pose = acc.then(&world_tf): def-local (raw COLLADA inches) → world meters.
             // The def geometry is built raw (IDENTITY), so the pose carries everything.
             instance_nodes.push(ImportNode::Instance {
-                def: def_idx,
+                def: pos,
                 pose: world_bake,
                 // The placing node's decoded HEWMETA name is the instance's own
                 // name (the Ruby exporter writes it there); None -> def name.
@@ -1663,9 +2000,353 @@ fn own_nodes(
                 material: None,
             });
         }
+
+        mesh_nodes.into_iter().chain(instance_nodes).collect()
     }
 
-    mesh_nodes.into_iter().chain(instance_nodes).collect()
+    /// Spend the triangles of one more copy of a geometry. The first copy is
+    /// always built; a further one only if it fits in what is left.
+    fn take_triangles(&mut self, geom_id: &str, triangles: u64) -> bool {
+        if self.used_geometry.contains(geom_id) {
+            if triangles > self.triangles_left {
+                return false;
+            }
+        } else {
+            self.used_geometry.insert(geom_id.to_string());
+        }
+        self.triangles_left = self.triangles_left.saturating_sub(triangles);
+        true
+    }
+
+    /// One copy of a geometry under `bake`, healed, as recipes. `node` names it.
+    fn place_geometry(
+        &mut self,
+        node: &Node,
+        ig: &dae_parser::Instance<Geometry>,
+        geom_id: &str,
+        geom: &RawGeometry,
+        bake: &Transform,
+    ) -> Vec<MeshRecipe> {
+        // Build material symbol → dense index map from this instance's bind_material.
+        let sym_to_dense = build_sym_to_dense(ig, self.id_to_dense);
+        let mut out = Vec::new();
+        for raw in &geom.meshes {
+            let face_mats: Vec<u32> = raw
+                .face_material_symbols
+                .iter()
+                .map(|sym| {
+                    sym_to_dense
+                        .get(sym)
+                        .copied()
+                        .unwrap_or(kernel::NO_MATERIAL)
+                })
+                .collect();
+
+            let healed = heal_placed(raw, &face_mats, self.textured, bake);
+            let (positions, faces, healed_mats, healed_uvs, healed_holes) = healed.mesh;
+            let notes = healed.notes;
+
+            // Decode HEWMETA/HEWTAG payload to recover real name + tags.
+            let node_meta = node.name.as_deref().map(decode_meta);
+            let name = node_meta
+                .as_ref()
+                .and_then(|m| m.name.clone())
+                .or_else(|| node.id.clone())
+                .unwrap_or_else(|| geom_id.to_string());
+            self.warnings
+                .note_rings_drawn_twice(geom_id, &name, &notes.rings_drawn_twice);
+            self.warnings
+                .note_tiny_faces(geom_id, &name, notes.dropped_degenerate);
+            self.warnings
+                .note_not_joined(geom_id, &name, notes.faces_not_joined);
+            // A face with no material at all hands the heal no corner UVs
+            // either; one whose UVs no placement fits is still reported.
+            self.warnings.note_unmapped_pictures(
+                geom_id,
+                &name,
+                unbound_unmappable(raw, &face_mats),
+            );
+
+            if faces.is_empty() {
+                self.warnings.note_vanished(geom_id, node);
+            } else {
+                let tags = node_meta.map(|m| m.tags).unwrap_or_default();
+                // Usually one recipe; a non-manifold mesh splits into several
+                // open-shell recipes, recorded in `warnings`.
+                out.extend(recipes_from_healed(
+                    name,
+                    geom_id,
+                    positions,
+                    faces,
+                    healed_mats,
+                    healed_uvs,
+                    healed_holes,
+                    tags,
+                    &mut self.warnings,
+                ));
+            }
+        }
+        out
+    }
+
+    /// What one copy of library node `id` holds, counted without building
+    /// it. A part that places itself, directly or in a ring, is counted once.
+    fn cost(&mut self, id: &'a str) -> Cost {
+        enum Step<'n> {
+            Enter(&'n str),
+            Exit(&'n str, Cost, Vec<&'n str>),
+        }
+        const NOTHING: Cost = Cost {
+            total: Missing {
+                copies: 0,
+                triangles: 0,
+            },
+            smallest: u64::MAX,
+        };
+        let mut open: HashSet<&str> = HashSet::new();
+        let mut steps = vec![Step::Enter(id)];
+        while let Some(step) = steps.pop() {
+            match step {
+                Step::Enter(id) => {
+                    if self.costs.contains_key(id) || !open.insert(id) {
+                        continue;
+                    }
+                    let mut own = NOTHING;
+                    let mut places = Vec::new();
+                    let lib_nodes = self.lib_nodes;
+                    let mut nodes: Vec<&Node> = lib_nodes.get(id).copied().into_iter().collect();
+                    while let Some(node) = nodes.pop() {
+                        self.steps_left = self.steps_left.saturating_sub(1);
+                        if self.steps_left == 0 {
+                            break;
+                        }
+                        for ig in &node.instance_geometry {
+                            if let Some(geom) = self.geom_map.get(url_as_str(&ig.url))
+                                && !geom.meshes.is_empty()
+                            {
+                                own.total.add(Missing {
+                                    copies: 1,
+                                    triangles: geom.triangles,
+                                });
+                                own.smallest = own.smallest.min(geom.triangles);
+                            }
+                        }
+                        places.extend(node.instance_node.iter().map(|i| url_as_str(&i.url)));
+                        nodes.extend(node.children.iter());
+                    }
+                    let targets: Vec<&'a str> = places
+                        .iter()
+                        .filter_map(|&p| lib_nodes.get_key_value(p))
+                        .map(|(k, _)| k.as_str())
+                        .collect();
+                    steps.push(Step::Exit(id, own, targets.clone()));
+                    steps.extend(targets.into_iter().map(Step::Enter));
+                }
+                Step::Exit(id, mut cost, places) => {
+                    for place in places {
+                        // Absent only for a part still open: a ring.
+                        if let Some(c) = self.costs.get(place) {
+                            cost.total.add(c.total);
+                            cost.smallest = cost.smallest.min(c.smallest);
+                        }
+                    }
+                    open.remove(id);
+                    // A count the walk budget cut short is not kept.
+                    if self.steps_left > 0 {
+                        self.costs.insert(id, cost);
+                    }
+                }
+            }
+        }
+        self.costs.get(id).copied().unwrap_or(NOTHING)
+    }
+
+    /// Build the definition of the library node at `pos` (def-local space).
+    ///
+    /// Def geometry is kept in raw COLLADA units (e.g. inches) because the
+    /// Instance.pose = `acc.then(&world_tf)` already carries the full
+    /// unit-scale + up-axis correction. Baking `world_tf` here would
+    /// double-apply it.
+    ///
+    /// `acc` is the accumulated def-local (no `world_tf`) transform from the
+    /// def's root down to `node` — mirrors `convert_node`'s `acc` for the
+    /// visual-scene tree. It captures nested `<node>` placements (child
+    /// transforms) and nested `<instance_node>` placements (components nested
+    /// inside a component, e.g. a door handle inside a door) so their geometry
+    /// lands correctly relative to the rest of the def. `DefRecipe` has no
+    /// nested-`Instance` concept here, so a nested `<instance_node>` is
+    /// flattened rather than represented as its own `ImportNode::Instance`.
+    fn build_def(&mut self, pos: usize) -> Def {
+        // The walk keeps its own stack of work rather than recursing, so a
+        // definition nested (or chained through `<instance_node>`) thousands
+        // of levels deep collects in memory alone. Work pops in the order a
+        // recursive walk would visit it: a node's own geometry, then each
+        // placed component, then each child.
+        enum Work<'n> {
+            /// Collect a node's geometry, then queue its placements and children.
+            Visit(&'n Node, Transform),
+            /// Place the component an `<instance_node>` names, under `acc`.
+            Place(&'n str, Transform),
+            /// Leave a component: it is no longer an ancestor of what follows.
+            Leave(&'n str),
+        }
+        let lib_nodes = self.lib_nodes;
+        let lib_order = self.lib_order;
+        let own_id: &'a str = &lib_order[pos];
+        let node: &'a Node = lib_nodes[own_id];
+        let mut meshes: Vec<MeshRecipe> = Vec::new();
+        let mut triangles = 0u64;
+        let mut missing = Missing::default();
+        // <instance_node> ids currently on the path from the root. A hostile or
+        // broken .dae can make library nodes reference each other cyclically
+        // (A → B → A); without this guard the walk never terminates. Legitimate
+        // diamond reuse (two branches placing the same def) still works — an id
+        // is only blocked while it is an ancestor of itself. Mirrors the skp
+        // importer's own cycle guard.
+        let mut visiting: HashSet<&str> = HashSet::new();
+        // The library node being expanded, innermost last: a node naming
+        // itself adds nothing but a second copy on top of the first.
+        let mut path: Vec<&str> = vec![own_id];
+        let mut work = vec![Work::Visit(node, compose_node_local(node))];
+        while let Some(item) = work.pop() {
+            let (node, acc) = match item {
+                Work::Visit(node, acc) => (node, acc),
+                Work::Place(id, acc) => {
+                    let Some((id, &target)) = lib_nodes.get_key_value(id) else {
+                        self.warnings.note_unplaceable(id);
+                        continue;
+                    };
+                    let id: &'a str = id;
+                    if visiting.contains(id) || path.last() == Some(&id) {
+                        self.warnings.self_placing.insert(id.to_string());
+                        continue;
+                    }
+                    let cost = self.cost(id);
+                    // A part not walked yet may hold a geometry not used
+                    // yet, which comes in whatever is left.
+                    let none_fits = cost.total.copies > 0
+                        && (meshes.len() >= self.placements_left
+                            || (self.walked.contains(id) && cost.smallest > self.triangles_left));
+                    if none_fits || self.steps_left == 0 {
+                        // Cut short by the walk budget, what it holds is
+                        // not known, so no count can name it.
+                        if self.steps_left == 0 && !self.costs.contains_key(id) {
+                            self.uncounted = true;
+                        }
+                        missing.add(cost.total);
+                        continue;
+                    }
+                    // A part with no geometry says what it has to say once.
+                    if cost.total.copies == 0 && !self.walked_empty.insert(id) {
+                        continue;
+                    }
+                    visiting.insert(id);
+                    path.push(id);
+                    let target_acc = compose_node_local(target).then(&acc);
+                    work.push(Work::Leave(id));
+                    work.push(Work::Visit(target, target_acc));
+                    continue;
+                }
+                Work::Leave(id) => {
+                    visiting.remove(id);
+                    self.walked.insert(id);
+                    path.pop();
+                    continue;
+                }
+            };
+            self.steps_left = self.steps_left.saturating_sub(1);
+            let acc = &acc;
+            self.warnings.note_node(node);
+            for ig in &node.instance_geometry {
+                let geom_id = url_as_str(&ig.url);
+                let geom_map = self.geom_map;
+                let Some(geom) = geom_map.get(geom_id) else {
+                    self.warnings.missing.insert(geom_id.to_string());
+                    continue;
+                };
+                self.warnings.note_geometry(geom_id, geom);
+                if geom.meshes.is_empty() {
+                    continue;
+                }
+                let unspent = self.triangles_left;
+                if meshes.len() >= self.placements_left
+                    || !self.take_triangles(geom_id, geom.triangles)
+                {
+                    missing.add(Missing {
+                        copies: 1,
+                        triangles: geom.triangles,
+                    });
+                    continue;
+                }
+                // Def positions stay in COLLADA units (raw); `acc` carries
+                // only this node's def-local placement, never `world_tf`.
+                let mut near = Vec::new();
+                for recipe in self.place_geometry(node, ig, geom_id, geom, acc) {
+                    if recipe
+                        .positions
+                        .iter()
+                        .any(|&p| too_far(p, self.unit_meter))
+                    {
+                        self.far.note(&recipe.name);
+                    } else {
+                        near.push(recipe);
+                    }
+                }
+                // As in `own_nodes`: a copy comes in whole or not.
+                if meshes.len() + near.len() > self.placements_left {
+                    self.triangles_left = unspent;
+                    missing.add(Missing {
+                        copies: 1,
+                        triangles: geom.triangles,
+                    });
+                    continue;
+                }
+                triangles = triangles.saturating_add(geom.triangles);
+                // A non-manifold mesh splits into several open-shell recipes
+                // under this ONE definition, so every placement keeps all its
+                // pieces.
+                meshes.append(&mut near);
+            }
+
+            // Children of the library node compose their own local transform
+            // the same way `convert_node` does for the visual-scene tree
+            // (child-local innermost, `acc` outermost). Pushed first so the
+            // placements pop before them.
+            for child in node.children.iter().rev() {
+                work.push(Work::Visit(child, compose_node_local(child).then(acc)));
+            }
+            // Nested components: a def can place another def via
+            // <instance_node> (e.g. a door handle nested inside a door).
+            // Flatten the referenced def's meshes into this one, baking the
+            // placement transform — the same element `convert_node` turns into
+            // `ImportNode::Instance` in the visual-scene tree.
+            for inst_node in node.instance_node.iter().rev() {
+                work.push(Work::Place(url_as_str(&inst_node.url), *acc));
+            }
+        }
+
+        let bounds = Bounds::of(meshes.iter().flat_map(|m| &m.positions));
+        let leaves = meshes.len();
+        // The library node's `name` attribute carries the friendly component
+        // name (e.g. "Counter_Base"); fall back to its id.
+        // Decode HEWMETA/HEWTAG payload if present to get the real display name.
+        let recipe = (!meshes.is_empty()).then(|| {
+            let name = node
+                .name
+                .as_deref()
+                .map(decode_meta)
+                .and_then(|m| m.name)
+                .or_else(|| node.id.clone());
+            kernel::DefRecipe::from_meshes(name, meshes)
+        });
+        Def {
+            recipe,
+            leaves,
+            triangles,
+            missing,
+            bounds,
+        }
+    }
 }
 
 /// Compose just the local transforms of a node (without world_tf).
@@ -1701,151 +2382,4 @@ fn build_sym_to_dense(
         }
     }
     sym_map
-}
-
-/// Collect meshes from a library node (def-local space).
-///
-/// Def geometry is kept in raw COLLADA units (e.g. inches) because the
-/// Instance.pose = `acc.then(&world_tf)` already carries the full unit-scale +
-/// up-axis correction. Baking `world_tf` here would double-apply it.
-///
-/// `acc` is the accumulated def-local (no `world_tf`) transform from the def's
-/// root down to `node` — mirrors `convert_node`'s `acc` for the visual-scene
-/// tree. It captures nested `<node>` placements (child transforms) and nested
-/// `<instance_node>` placements (components nested inside a component, e.g. a
-/// door handle inside a door) so their geometry lands correctly relative to
-/// the rest of the def. `DefRecipe` has no nested-`Instance` concept, so a
-/// nested `<instance_node>` is flattened here rather than represented as its
-/// own `ImportNode::Instance`.
-#[allow(clippy::too_many_arguments)] // internal collector; a params struct would obscure it
-fn collect_meshes_from_node(
-    node: &Node,
-    acc: &Transform,
-    geom_map: &HashMap<String, RawGeometry>,
-    id_to_dense: &HashMap<String, u32>,
-    lib_nodes: &HashMap<String, &Node>,
-    meshes: &mut Vec<MeshRecipe>,
-    warnings: &mut SplitWarnings,
-    // <instance_node> ids currently on the path from the root. A hostile or
-    // broken .dae can make library nodes reference each other cyclically
-    // (A → B → A); without this guard the walk never terminates. Legitimate
-    // diamond reuse (two branches placing the same def) still works — an id
-    // is only blocked while it is an ancestor of itself. Mirrors the skp
-    // importer's own cycle guard.
-    visiting: &mut HashSet<String>,
-) {
-    // The walk keeps its own stack of work rather than recursing, so a
-    // definition nested (or chained through `<instance_node>`) thousands of
-    // levels deep collects in memory alone. Work pops in the order a
-    // recursive walk would visit it: a node's own geometry, then each
-    // placed component, then each child.
-    enum Work<'n> {
-        /// Collect a node's geometry, then queue its placements and children.
-        Visit(&'n Node, Transform),
-        /// Place the component an `<instance_node>` names, under `acc`.
-        Place(&'n str, Transform),
-        /// Leave a component: it is no longer an ancestor of what follows.
-        Leave(String),
-    }
-    let mut work = vec![Work::Visit(node, *acc)];
-    while let Some(item) = work.pop() {
-        let (node, acc) = match item {
-            Work::Visit(node, acc) => (node, acc),
-            Work::Place(id, acc) => {
-                if !lib_nodes.contains_key(id) {
-                    warnings.note_unplaceable(id);
-                }
-                if let Some(&target) = lib_nodes.get(id) {
-                    // Skip a reference that is already an ancestor of itself.
-                    if visiting.insert(id.to_string()) {
-                        let target_acc = compose_node_local(target).then(&acc);
-                        work.push(Work::Leave(id.to_string()));
-                        work.push(Work::Visit(target, target_acc));
-                    }
-                }
-                continue;
-            }
-            Work::Leave(id) => {
-                visiting.remove(&id);
-                continue;
-            }
-        };
-        let acc = &acc;
-        warnings.note_controllers(node);
-        for ig in &node.instance_geometry {
-            let geom_id = url_as_str(&ig.url).to_string();
-            if !geom_map.contains_key(&geom_id) {
-                warnings.missing.insert(geom_id.clone());
-            }
-            if let Some(geom) = geom_map.get(&geom_id) {
-                warnings.note_geometry(&geom_id, geom);
-                let sym_to_dense = build_sym_to_dense(ig, id_to_dense);
-
-                for raw in &geom.meshes {
-                    let face_mats: Vec<u32> = raw
-                        .face_material_symbols
-                        .iter()
-                        .map(|sym| {
-                            sym_to_dense
-                                .get(sym)
-                                .copied()
-                                .unwrap_or(kernel::NO_MATERIAL)
-                        })
-                        .collect();
-
-                    // Def positions stay in COLLADA units (raw); `acc` carries only
-                    // this node's def-local placement, never `world_tf`.
-                    let (positions, faces, healed_mats, healed_uvs, healed_holes, twice, tiny) =
-                        heal_placed(raw, &face_mats, acc);
-
-                    // Decode HEWMETA/HEWTAG payload to recover real name + tags.
-                    let def_meta = node.name.as_deref().map(decode_meta);
-                    let name = def_meta
-                        .as_ref()
-                        .and_then(|m| m.name.clone())
-                        .or_else(|| node.id.clone())
-                        .unwrap_or_else(|| geom_id.clone());
-                    warnings.note_rings_drawn_twice(&geom_id, &name, &twice);
-                    warnings.note_tiny_faces(&geom_id, &name, tiny);
-
-                    if faces.is_empty() {
-                        warnings.note_vanished(&geom_id, node);
-                    } else {
-                        let tags = def_meta.map(|m| m.tags).unwrap_or_default();
-                        // A non-manifold mesh splits into several open-shell
-                        // recipes under this ONE definition, so every placement
-                        // keeps all its pieces (recorded in `warnings`).
-                        meshes.extend(recipes_from_healed(
-                            name,
-                            &geom_id,
-                            positions,
-                            faces,
-                            healed_mats,
-                            healed_uvs,
-                            healed_holes,
-                            tags,
-                            warnings,
-                        ));
-                    }
-                }
-            }
-        }
-
-        // Children of the library node compose their own local transform the
-        // same way `convert_node` does for the visual-scene tree (child-local
-        // innermost, `acc` outermost). Pushed first so the placements pop
-        // before them.
-        for child in node.children.iter().rev() {
-            work.push(Work::Visit(child, compose_node_local(child).then(acc)));
-        }
-        // Nested components: a def can place another def via <instance_node>
-        // (e.g. a door handle nested inside a door). Flatten the referenced
-        // def's meshes into this one, baking the placement transform — the
-        // same element `convert_node` turns into `ImportNode::Instance` in
-        // the visual-scene tree, but `DefRecipe` has no nested-Instance slot
-        // to hold it, so flattening is the only way to preserve the geometry.
-        for inst_node in node.instance_node.iter().rev() {
-            work.push(Work::Place(url_as_str(&inst_node.url), *acc));
-        }
-    }
 }

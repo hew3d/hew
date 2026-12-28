@@ -98,9 +98,7 @@ fn page_content(pdf: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-// HLR-7: a drawn sketch line is missing from line art, and nothing says so.
-// HLR-7 held: the fix is feature-sized, not a patch.
-#[ignore]
+// HLR-7
 #[test]
 fn a_drawn_sketch_line_beside_a_solid_is_printed_or_reported_as_not_printed() {
     let mut solid_only = Document::new();

@@ -2605,7 +2605,7 @@ fn line_drawing_segments_are_stable() {
     assert_eq!((r.count, fnv64(text.as_bytes())), PIN_SEGMENTS);
 }
 
-const PIN_SNAPSHOT_PIXELS: (u32, u32, usize, u64) = (128, 128, 65664, 7410834696598770317);
+const PIN_SNAPSHOT_PIXELS: (u32, u32, usize, u64) = (128, 128, 65664, 6598646430258536796);
 const PIN_SEGMENTS: (usize, u64) = (24, 15869532378070628210);
 
 /// A scene's own transition and delay are set through `hew.scenes.update`

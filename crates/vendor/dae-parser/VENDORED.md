@@ -42,6 +42,13 @@ fix has to live in our tree.
 - `src/core/mod.rs` — `library_animations` is read as empty: Hew never uses
   animations, and nested ones overflowed the stack.
 
+- `src/core/data.rs`, `src/core/transform.rs`, `src/api/source.rs` —
+  `<float_array>`, `<matrix>`, `<translate>`, `<rotate>` and `<scale>` are
+  read as `f64`: `f32` loses millimeters in large coordinates.
+
+- `src/fx/render.rs` — `WithSid` keeps the `opaque` attribute of its
+  element, which says how `<transparent>` reads.
+
 ## Manifest changes
 
 - Dropped the optional `nalgebra` dependency (unused; Hew has its own math).

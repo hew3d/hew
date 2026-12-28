@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 /// SHA-256 of the plain document below, built by `hew-cli` on main before
 /// embedded fonts (`ed26d8b7`).
-const PLAIN_PINNED: &str = "79781158e1ea63029f667653019f8983ba3df20d8fb60abf0badf6978e33bff9";
+const PLAIN_PINNED: &str = "2da496497f1673c14ea01396a643abcac1a55f27d4d5960c9ee60b977e141fd5";
 
 fn base64_decode(s: &str) -> Vec<u8> {
     fn val(c: u8) -> u32 {

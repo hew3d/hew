@@ -19,17 +19,38 @@ pub fn line_drawing(
             .map_err(|e| Refusal::from_document_error(&e))?,
         None => softrender::document_geometry_hiding(sdoc, &hidden),
     };
-    if items.is_empty() {
+    // Drawn lines are part of the drawing: solids hide them like any edge.
+    let lines = match &params.selection {
+        Some(roots) => hlr::drawn::selection_lines(sdoc, roots, &hidden.instances)
+            .map_err(|e| Refusal::from_document_error(&e))?,
+        None => {
+            let mut lines = hlr::drawn::world_lines(sdoc);
+            lines.extend(hlr::drawn::instance_lines(sdoc, &hidden.instances));
+            lines
+        }
+    };
+    let mut hlr_items: Vec<hlr::Item> = items
+        .iter()
+        .map(|it| hlr::Item {
+            mesh: &it.mesh,
+            pose: it.pose,
+            sid: it.sid,
+        })
+        .collect();
+    let lines = hlr::drawn::without_drawn_edges(lines, &hlr_items);
+    if items.is_empty() && lines.is_empty() {
         return Err(Refusal::api(
             "nothing_to_render",
-            "This document has no visible solids to draw. Check that something is unhidden and un-tagged-away.",
+            "This document has no visible solids or lines to draw. Check that something is unhidden and un-tagged-away.",
         ));
     }
-    let bbox = match &params.selection {
-        Some(_) => softrender::items_bbox(&items)
-            .unwrap_or_else(|| softrender::document_bbox_hiding(sdoc, &hidden)),
-        None => softrender::document_bbox_hiding(sdoc, &hidden),
+    let solids = match &params.selection {
+        Some(_) => softrender::items_bbox(&items),
+        None if items.is_empty() => None,
+        None => Some(softrender::document_bbox_hiding(sdoc, &hidden)),
     };
+    let bbox = hlr::drawn::grow_bbox(solids, &lines)
+        .unwrap_or_else(|| softrender::document_bbox_hiding(sdoc, &hidden));
     // A selection never takes the saved working camera (it frames the whole
     // model, not the part): without a camera or view it gets the fitted
     // isometric, as a snapshot does.
@@ -48,19 +69,14 @@ pub fn line_drawing(
             hlr::Projection::Parallel
         },
     };
-    let hlr_items: Vec<hlr::Item> = items
-        .iter()
-        .map(|it| hlr::Item {
-            mesh: &it.mesh,
-            pose: it.pose,
-            sid: it.sid,
-        })
-        .collect();
+    hlr_items.extend(lines.iter().map(hlr::drawn::DrawnLines::as_item));
     let opts = hlr::Options {
         section: hlr_section(doc, scene.as_ref()),
         include_hidden: params.include_hidden,
         include_soft: params.include_soft,
         budget: hlr::DEFAULT_BUDGET,
+        // There is no page here to print as a bitmap instead.
+        bitmap_fallback: false,
     };
     // A perspective drawing is framed by what the lens covers; this path has
     // no image shape, so the window is generous along the width and trims

@@ -1941,6 +1941,47 @@ fn fill_and_build(
                 continue;
             }
         };
+        // A face run along one edge from both sides is no valid face, and the
+        // builder's own check of that is a panic, in debug builds only: what
+        // made it is left out here instead, in every build. A patch that
+        // closes the seam between a face and a hole on points of its own
+        // does; so can the weld, which no patch undoes.
+        if meets_itself(&island) {
+            let within = |n: usize| {
+                apply_patches(
+                    soup,
+                    faces,
+                    &patches[..n],
+                    stitch_width,
+                    source.planarity_tol,
+                    plan.folds,
+                )
+                .is_ok_and(|(island, _)| meets_itself(&island))
+            };
+            if within(0) {
+                tracing::warn!(target: "kernel::op", "mend: a face runs along one edge twice");
+                return Err(RepairError::Invalid);
+            }
+            // The fewest patches, in order, that do it: the last of them.
+            let (mut clean, mut bad) = (0, patches.len());
+            while bad - clean > 1 {
+                let n = clean + (bad - clean) / 2;
+                if within(n) {
+                    bad = n;
+                } else {
+                    clean = n;
+                }
+            }
+            let tag = patches[bad - 1].0;
+            drop_patch(
+                &mut patches,
+                &mut skipped,
+                &rim_edge,
+                tag,
+                RepairError::FillCrossesFaces,
+            );
+            continue;
+        }
         let tag_of_face = |i: usize| island.get(i).and_then(|f| f.fill);
         let (obj, ids, used) = match build(&soup.pos, &island, source, claims) {
             Ok(b) => b,
@@ -2068,6 +2109,22 @@ fn fill_and_build(
             skipped,
         });
     }
+}
+
+/// Whether some face runs along one edge from both sides, in one loop or in
+/// two: [`TopologyError::EdgeWithinOneFace`], asked before the build.
+fn meets_itself(faces: &[SFace]) -> bool {
+    let mut seen: BTreeSet<(usize, usize)> = BTreeSet::new();
+    faces.iter().any(|face| {
+        seen.clear();
+        face.rings.iter().any(|ring| {
+            (0..ring.len()).any(|k| {
+                let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                seen.insert((a, b));
+                seen.contains(&(b, a))
+            })
+        })
+    })
 }
 
 fn drop_patch(

@@ -86,7 +86,8 @@ function jpegInfo(b: Uint8Array): ImageInfo | null {
   let i = 2
   let turned = false
   for (;;) {
-    if (i >= b.length || b[i] !== 0xff) return null
+    // A stray byte between segments is skipped to the next marker, as browsers do.
+    while (i < b.length && b[i] !== 0xff) i++
     while (i < b.length && b[i] === 0xff) i++
     if (i >= b.length) return null
     const marker = b[i]

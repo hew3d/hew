@@ -8578,8 +8578,8 @@ msgstr "Нечего копировать"
 
 #: src/App.tsx
 #: src/shop/ShopApp.tsx
-msgid "Nothing to export — the model has no solids."
-msgstr "Нечего экспортировать — в модели нет тел."
+msgid "Nothing to export — the model has no visible faces."
+msgstr "Нечего экспортировать — в модели нет видимых граней."
 
 #: src/App.tsx
 msgid "Nothing to export — the model has nothing visible."

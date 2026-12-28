@@ -24,15 +24,19 @@
 //!
 //! Determinism: f64 arithmetic in a fixed traversal order; tolerances are the
 //! named constants below. Every input triangle counts against a
-//! candidate×occluder budget so a pathological model returns
-//! `HlrError::TooComplex` (the caller falls back to raster) instead of
-//! spinning.
+//! candidate×occluder budget, so a pathological model returns
+//! `HlrError::TooComplex` instead of spinning. A caller that prints a bitmap
+//! instead ([`Options::bitmap_fallback`]) gives up sooner: the walk over the
+//! grid counts too, the grid's memory is capped, and a model over
+//! `MAX_TRIANGLES` returns `HlrError::TooManyTriangles` before anything is
+//! allocated for it.
 //!
 //! Kernel purity (DEVELOPMENT.md rule 1): depends on `kernel` and
 //! `tessellate` only. Which items to draw — hidden nodes, hidden tags, a
 //! Scene's leaf sets — is the caller's decision (softrender's
 //! `document_items_hiding` already resolves it for snapshots).
 
+pub mod drawn;
 pub mod svg;
 
 use kernel::{Point3, Transform, Vec3};
@@ -80,8 +84,15 @@ pub struct Options {
     pub include_hidden: bool,
     /// Also return non-silhouette soft facet seams (kind `Soft`).
     pub include_soft: bool,
-    /// Maximum candidate×occluder pair tests before `TooComplex`.
+    /// Maximum candidate×occluder pair tests before `TooComplex`. The tests
+    /// of an item with no triangles (a drawn line) count only with
+    /// `bitmap_fallback`.
     pub budget: u64,
+    /// The caller prints a bitmap when there is no drawing, so a huge model
+    /// is given up early: over [`MAX_TRIANGLES`], or once the walk over the
+    /// acceleration grid passes the budget. Off, as for an SVG export, which
+    /// has nothing to fall back to, only the solids' own pairs refuse.
+    pub bitmap_fallback: bool,
 }
 
 impl Default for Options {
@@ -91,6 +102,7 @@ impl Default for Options {
             include_hidden: false,
             include_soft: false,
             budget: DEFAULT_BUDGET,
+            bitmap_fallback: false,
         }
     }
 }
@@ -98,6 +110,22 @@ impl Default for Options {
 /// Default pair budget: comfortably above a room-sized furniture model
 /// (~50k edges × ~200 nearby triangles), well below anything that hangs.
 pub const DEFAULT_BUDGET: u64 = 40_000_000;
+
+/// The most triangles a line drawing with a bitmap to fall back to takes
+/// ([`Options::bitmap_fallback`]). Each costs several hundred bytes while the
+/// drawing is made, so a larger model is answered
+/// [`HlrError::TooManyTriangles`] before any of that is allocated.
+pub const MAX_TRIANGLES: u64 = 1_000_000;
+
+/// The most entries (triangle, cell) the acceleration grid holds: 64 MB of
+/// indices. Long diagonal triangles each cover many cells; past this the grid
+/// is made coarser until it fits. A coarser grid finds more pairs to test, so
+/// it applies only with [`Options::bitmap_fallback`].
+const MAX_GRID_ENTRIES: u64 = 16_000_000;
+
+/// Grid cells and entries read per unit of the pair budget: reading one is
+/// that much cheaper than testing a pair.
+const GRID_READS_PER_PAIR: u64 = 16;
 
 /// Depth tolerance as a fraction of the scene's projected diagonal: a
 /// segment counts as hidden only when it lies deeper than the occluder by
@@ -160,6 +188,10 @@ pub struct LineDrawing {
 pub enum HlrError {
     /// More candidate×occluder tests than the budget allows.
     TooComplex { pairs: u64, budget: u64 },
+    /// More triangles than [`MAX_TRIANGLES`], with
+    /// [`Options::bitmap_fallback`] only. Callers treat it as
+    /// [`HlrError::TooComplex`].
+    TooManyTriangles { triangles: u64, limit: u64 },
     /// Eye on the target, or up parallel to the view direction with no
     /// perpendicular to fall back to.
     DegenerateCamera,
@@ -172,6 +204,12 @@ impl std::fmt::Display for HlrError {
                 write!(
                     f,
                     "line drawing too complex: {pairs} candidate/occluder pairs (budget {budget})"
+                )
+            }
+            HlrError::TooManyTriangles { triangles, limit } => {
+                write!(
+                    f,
+                    "line drawing too complex: {triangles} triangles (limit {limit})"
                 )
             }
             HlrError::DegenerateCamera => write!(f, "degenerate camera"),
@@ -324,6 +362,8 @@ struct Cand {
     b: Point3,
     kind: Kind,
     sid: u64,
+    /// From an item with no triangles: a drawn line, not a solid's.
+    drawn: bool,
 }
 
 /// A projected occluder: 2D footprint + plane in the frame's (x, y, metric)
@@ -342,6 +382,8 @@ struct Occ {
     n: Vec3,
     /// n · p for points on the plane.
     c: f64,
+    /// The triangle's corners in world space.
+    w: [Point3; 3],
     /// Winding sign of the 2D footprint (+1 CCW, -1 CW).
     sign: f64,
     /// Per footprint edge (`p[e]` to `p[e + 1]`): whether a coplanar
@@ -349,8 +391,9 @@ struct Occ {
     /// the rounding slack of the footprint clip: past it this triangle's
     /// plane is the neighbor's own depth, while past a silhouette or a
     /// crease it is not the depth of anything. A coplanar triangle on the
-    /// same side of the edge, or one from a mesh whose vertices do not match
-    /// bit for bit, does not count, and the edge then clips exactly.
+    /// same side of the edge does not count, and the edge then clips exactly.
+    /// One whose vertices do not match bit for bit (the next part in a row)
+    /// is found per segment, by its plane ([`joint_cover`]).
     shared_flat: [bool; 3],
 }
 
@@ -566,7 +609,7 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(occs: &[Occ]) -> Grid {
+    fn new(occs: &[Occ], max_entries: u64) -> Grid {
         let mut min = [f64::INFINITY; 2];
         let mut max = [f64::NEG_INFINITY; 2];
         for o in occs {
@@ -586,38 +629,57 @@ impl Grid {
         }
         let w = (max[0] - min[0]).max(1e-12);
         let h = (max[1] - min[1]).max(1e-12);
-        // Aim for ~4 triangles per cell, capped so the grid stays small.
-        let n = ((occs.len() as f64 / 4.0).sqrt().ceil() as usize).clamp(1, 512);
-        let cell = (w.max(h)) / n as f64;
-        let nx = ((w / cell).ceil() as usize).clamp(1, 1024);
-        let ny = ((h / cell).ceil() as usize).clamp(1, 1024);
-        let mut cells = vec![Vec::new(); nx * ny];
-        let inv_cell = 1.0 / cell;
+        // Aim for ~4 triangles per cell, capped so the grid stays small, and
+        // coarser while the triangles would fill too many cells. At one cell
+        // each triangle has one entry.
+        let mut n = ((occs.len() as f64 / 4.0).sqrt().ceil() as usize).clamp(1, 512);
+        let mut grid = loop {
+            let cell = (w.max(h)) / n as f64;
+            let grid = Grid {
+                min,
+                inv_cell: 1.0 / cell,
+                nx: ((w / cell).ceil() as usize).clamp(1, 1024),
+                ny: ((h / cell).ceil() as usize).clamp(1, 1024),
+                cells: Vec::new(),
+            };
+            let entries: u64 = occs
+                .iter()
+                .map(|o| {
+                    let (x0, y0, x1, y1) = grid.span(o.min, o.max);
+                    ((x1 - x0 + 1) * (y1 - y0 + 1)) as u64
+                })
+                .sum();
+            if n == 1 || entries <= max_entries {
+                break grid;
+            }
+            n /= 2;
+        };
+        let mut cells = vec![Vec::new(); grid.nx * grid.ny];
         for (i, o) in occs.iter().enumerate() {
-            let (x0, y0) = (
-                cell_index(o.min[0], min[0], inv_cell, nx),
-                cell_index(o.min[1], min[1], inv_cell, ny),
-            );
-            let (x1, y1) = (
-                cell_index(o.max[0], min[0], inv_cell, nx),
-                cell_index(o.max[1], min[1], inv_cell, ny),
-            );
+            let (x0, y0, x1, y1) = grid.span(o.min, o.max);
             for cy in y0..=y1 {
                 for cx in x0..=x1 {
-                    cells[cy * nx + cx].push(i as u32);
+                    cells[cy * grid.nx + cx].push(i as u32);
                 }
             }
         }
-        Grid {
-            min,
-            inv_cell,
-            nx,
-            ny,
-            cells,
-        }
+        grid.cells = cells;
+        grid
     }
 
-    /// Visit each occluder index overlapping the box once.
+    /// The cells a box covers: first column and row, last column and row.
+    fn span(&self, min: [f64; 2], max: [f64; 2]) -> (usize, usize, usize, usize) {
+        (
+            cell_index(min[0], self.min[0], self.inv_cell, self.nx),
+            cell_index(min[1], self.min[1], self.inv_cell, self.ny),
+            cell_index(max[0], self.min[0], self.inv_cell, self.nx),
+            cell_index(max[1], self.min[1], self.inv_cell, self.ny),
+        )
+    }
+
+    /// Add each occluder index near the box that `stamp_id` has not marked
+    /// yet. Returns how many cells and entries it read; it stops early past
+    /// `max_reads`.
     fn query(
         &self,
         min: [f64; 2],
@@ -625,19 +687,18 @@ impl Grid {
         stamp: &mut [u32],
         stamp_id: u32,
         out: &mut Vec<u32>,
-    ) {
-        out.clear();
-        let (x0, y0) = (
-            cell_index(min[0], self.min[0], self.inv_cell, self.nx),
-            cell_index(min[1], self.min[1], self.inv_cell, self.ny),
-        );
-        let (x1, y1) = (
-            cell_index(max[0], self.min[0], self.inv_cell, self.nx),
-            cell_index(max[1], self.min[1], self.inv_cell, self.ny),
-        );
+        max_reads: u64,
+    ) -> u64 {
+        let (x0, y0, x1, y1) = self.span(min, max);
+        let mut reads = 0u64;
         for cy in y0..=y1 {
             for cx in x0..=x1 {
-                for &i in &self.cells[cy * self.nx + cx] {
+                let cell = &self.cells[cy * self.nx + cx];
+                reads += 1 + cell.len() as u64;
+                if reads > max_reads {
+                    return reads;
+                }
+                for &i in cell {
                     if stamp[i as usize] != stamp_id {
                         stamp[i as usize] = stamp_id;
                         out.push(i);
@@ -645,6 +706,7 @@ impl Grid {
                 }
             }
         }
+        reads
     }
 }
 
@@ -656,6 +718,89 @@ fn cell_index(v: f64, min: f64, inv_cell: f64, n: usize) -> usize {
     } else {
         (i as usize).min(n - 1)
     }
+}
+
+// ---------------------------------------------------------- footprints
+
+/// The parameter range of the projected segment `pa → pb` inside `o`'s
+/// footprint, or `None` if none is.
+///
+/// Across an edge marked in `slack`, one that another occluder in the same
+/// plane continues, a segment with both ends within `tol` of the edge line,
+/// or inside it, satisfies the edge whole: a line projecting onto that edge
+/// is then covered by both despite rounding, while a segment crossing the
+/// edge is still cut at the exact crossing. Any other edge is exact: past a
+/// silhouette or a crease this plane extrapolated is not the surface, and a
+/// segment just outside it is not behind it.
+fn clip_to_footprint(
+    o: &Occ,
+    slack: [bool; 3],
+    pa: [f64; 2],
+    pb: [f64; 2],
+    tol: f64,
+) -> Option<(f64, f64)> {
+    let (mut s0, mut s1) = (0.0f64, 1.0f64);
+    for (e, slack) in slack.into_iter().enumerate() {
+        // Half-plane: f(s) = fa + (fb - fa) s >= 0 is inside.
+        let (fa, fb, len) = edge_sides(o, e, pa, pb);
+        let limit = if slack { -tol * len } else { 0.0 };
+        if fa >= limit && fb >= limit {
+            continue;
+        }
+        if fa < 0.0 && fb < 0.0 {
+            return None;
+        }
+        let root = fa / (fa - fb);
+        if fa < 0.0 {
+            s0 = s0.max(root);
+        } else {
+            s1 = s1.min(root);
+        }
+        if s0 >= s1 {
+            return None;
+        }
+    }
+    Some((s0, s1))
+}
+
+/// Which side of footprint edge `e` two points lie on, as distances scaled
+/// by the edge's length (positive inside), and that length.
+fn edge_sides(o: &Occ, e: usize, a: [f64; 2], b: [f64; 2]) -> (f64, f64, f64) {
+    let (p, q) = (o.p[e], o.p[(e + 1) % 3]);
+    let (ex, ey) = (q[0] - p[0], q[1] - p[1]);
+    let side = |x: [f64; 2]| o.sign * (ex * (x[1] - p[1]) - ey * (x[0] - p[0]));
+    (side(a), side(b), (ex * ex + ey * ey).sqrt())
+}
+
+/// The parameter range of the segment `pa → pb`, which runs along footprint
+/// edge `e` of `o`, over which `other` continues `o`'s surface across that
+/// edge: `other` lies in `o`'s plane, on the far side of the edge, with an
+/// edge of its own on the same line, all within `tol`.
+fn joint_cover(
+    o: &Occ,
+    e: usize,
+    other: &Occ,
+    pa: [f64; 2],
+    pb: [f64; 2],
+    tol: f64,
+) -> Option<(f64, f64)> {
+    let nlen = o.n.length();
+    let in_plane = |p: Point3| ((dot(o.n, p - Point3::ORIGIN) - o.c) / nlen).abs() <= tol;
+    if nlen <= 0.0 || !other.w.into_iter().all(in_plane) {
+        return None;
+    }
+    let (dx, dy) = (pb[0] - pa[0], pb[1] - pa[1]);
+    let along = |p: [f64; 2]| ((p[0] - pa[0]) * dx + (p[1] - pa[1]) * dy) / (dx * dx + dy * dy);
+    (0..3).find_map(|k| {
+        let (p, q, far) = (other.p[k], other.p[(k + 1) % 3], other.p[(k + 2) % 3]);
+        let (fp, fq, len) = edge_sides(o, e, p, q);
+        let (ff, _, _) = edge_sides(o, e, far, far);
+        let on_line = fp.abs() <= tol * len && fq.abs() <= tol * len;
+        (on_line && ff < -tol * len).then(|| {
+            let (s, t) = (along(p), along(q));
+            (s.min(t), s.max(t))
+        })
+    })
 }
 
 // ------------------------------------------------------ main routine
@@ -731,6 +876,19 @@ fn line_drawing_impl(
     window: Option<Window>,
 ) -> Result<LineDrawing, HlrError> {
     let frame = Frame::new(camera)?;
+    if opts.bitmap_fallback {
+        let triangles: u64 = items
+            .iter()
+            .flat_map(|item| item.mesh.groups.iter().filter(|g| !g.back))
+            .map(|g| u64::from(g.count / 3))
+            .sum();
+        if triangles > MAX_TRIANGLES {
+            return Err(HlrError::TooManyTriangles {
+                triangles,
+                limit: MAX_TRIANGLES,
+            });
+        }
+    }
 
     // The section's on-plane tolerance, from the largest posed coordinate.
     let section_tol = opts.section.as_ref().map(|sec| {
@@ -751,6 +909,7 @@ fn line_drawing_impl(
     let mut cands: Vec<Cand> = Vec::new();
     for item in items {
         let m = item.mesh;
+        let drawn = m.indices.is_empty();
         let pos = |i: usize| -> Point3 {
             item.pose.apply_point(Point3::new(
                 m.positions[i * 3] as f64,
@@ -823,6 +982,7 @@ fn line_drawing_impl(
                 b,
                 kind: Kind::Hard,
                 sid: item.sid,
+                drawn,
             });
         }
         for seg in m
@@ -854,6 +1014,7 @@ fn line_drawing_impl(
                 b,
                 kind,
                 sid: item.sid,
+                drawn,
             });
         }
         if smoothed {
@@ -886,6 +1047,7 @@ fn line_drawing_impl(
                     b: at(3),
                     kind: Kind::Silhouette,
                     sid: item.sid,
+                    drawn,
                 });
             }
         }
@@ -894,18 +1056,19 @@ fn line_drawing_impl(
             // Every removed triangle on an edge that lies in the plane reports
             // that whole edge as its cut (both sides of a valley, each in its
             // own direction); it is one line.
-            let mut drawn = std::collections::BTreeSet::new();
+            let mut cuts = std::collections::BTreeSet::new();
             for t in &item_tris {
                 let (kept, cut) = clip_tri(t, sec, tol);
                 tris.extend(kept);
                 if let Some((a, b)) = cut
-                    && drawn.insert(world_edge_key(a, b))
+                    && cuts.insert(world_edge_key(a, b))
                 {
                     cands.push(Cand {
                         a,
                         b,
                         kind: Kind::Section,
                         sid: item.sid,
+                        drawn,
                     });
                 }
             }
@@ -942,9 +1105,13 @@ fn line_drawing_impl(
         [-2.0 * frame.dist, -2.0 * frame.dist],
         [2.0 * frame.dist, 2.0 * frame.dist],
     ));
+    // Kept for the solids alone too: their tolerances, and so their lines and
+    // what they cost, do not depend on what is drawn beside them.
     let mut all_min = [f64::INFINITY; 2];
     let mut all_max = [f64::NEG_INFINITY; 2];
-    let mut note = |p: Point3| {
+    let mut solid_min = all_min;
+    let mut solid_max = all_max;
+    let mut note = |p: Point3, drawn: bool| {
         let v = frame.view(p);
         let mut q = frame.proj(&v);
         if frame.perspective || window.is_some() {
@@ -960,6 +1127,10 @@ fn line_drawing_impl(
         for k in 0..2 {
             all_min[k] = all_min[k].min(q[k]);
             all_max[k] = all_max[k].max(q[k]);
+            if !drawn {
+                solid_min[k] = solid_min[k].min(q[k]);
+                solid_max[k] = solid_max[k].max(q[k]);
+            }
         }
     };
     // Cut everything at the perspective near plane instead of dropping what
@@ -972,14 +1143,14 @@ fn line_drawing_impl(
         let zs = [frame.view(t.a).z, frame.view(t.b).z, frame.view(t.c).z];
         if !frame.perspective || zs.iter().all(|&z| z > clip_z) {
             for p in [t.a, t.b, t.c] {
-                note(p);
+                note(p, false);
             }
             kept_tris.push(*t);
             continue;
         }
         for piece in clip_tri_near(t, zs, clip_z) {
             for p in [piece.a, piece.b, piece.c] {
-                note(p);
+                note(p, false);
             }
             kept_tris.push(piece);
         }
@@ -990,22 +1161,30 @@ fn line_drawing_impl(
     for c in cands {
         let (za, zb) = (frame.view(c.a).z, frame.view(c.b).z);
         if !frame.perspective {
-            note(c.a);
-            note(c.b);
+            note(c.a, c.drawn);
+            note(c.b, c.drawn);
             kept_cands.push(c);
         } else if let Some((a, b)) = clip_seg_near(c.a, c.b, za, zb, clip_z) {
-            note(a);
-            note(b);
+            note(a, c.drawn);
+            note(b, c.drawn);
             kept_cands.push(Cand { a, b, ..c });
         }
     }
     let mut cands = kept_cands;
-    let diag = if all_min[0].is_finite() {
-        ((all_max[0] - all_min[0]).powi(2) + (all_max[1] - all_min[1]).powi(2))
+    let diagonal = |min: [f64; 2], max: [f64; 2]| {
+        ((max[0] - min[0]).powi(2) + (max[1] - min[1]).powi(2))
             .sqrt()
             .max(1e-9)
+    };
+    let all_diag = if all_min[0].is_finite() {
+        diagonal(all_min, all_max)
     } else {
         1.0
+    };
+    let diag = if solid_min[0].is_finite() {
+        diagonal(solid_min, solid_max)
+    } else {
+        all_diag
     };
     // The page: the drawing's extent (inside the caller's window, if any).
     // What runs past it is trimmed here (the drawing's `bounds` therefore
@@ -1149,11 +1328,17 @@ fn line_drawing_impl(
             ky,
             n,
             c,
+            w: pts,
             sign: if area2 >= 0.0 { 1.0 } else { -1.0 },
             shared_flat,
         });
     }
-    let grid = Grid::new(&occs);
+    let max_entries = if opts.bitmap_fallback {
+        MAX_GRID_ENTRIES
+    } else {
+        u64::MAX
+    };
+    let grid = Grid::new(&occs, max_entries);
 
     // ---- 3. per candidate: hidden intervals → pieces
     let mut out: Vec<Seg> = Vec::new();
@@ -1162,6 +1347,10 @@ fn line_drawing_impl(
     let mut hits: Vec<u32> = Vec::new();
     let mut hidden: Vec<(f64, f64)> = Vec::new();
     let mut pairs: u64 = 0;
+    let mut reads: u64 = 0;
+    // Tests of a joint between two occluders ([`joint_cover`]).
+    let mut joints: u64 = 0;
+    let max_reads = opts.budget.saturating_mul(GRID_READS_PER_PAIR);
     for c in &cands {
         let (va, vb) = (frame.view(c.a), frame.view(c.b));
         if frame.perspective && (va.z <= near || vb.z <= near) {
@@ -1170,6 +1359,12 @@ fn line_drawing_impl(
         }
         let (pa, pb) = (frame.proj(&va), frame.proj(&vb));
         let len = ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2)).sqrt();
+        // A drawn line is as long, and as coarse, as the whole drawing.
+        let (depth_tol, min_piece) = if c.drawn {
+            (all_diag * DEPTH_TOL_REL, all_diag * MIN_PIECE_REL)
+        } else {
+            (depth_tol, min_piece)
+        };
         if len < min_piece {
             continue;
         }
@@ -1182,14 +1377,44 @@ fn line_drawing_impl(
             stamp.iter_mut().for_each(|s| *s = 0);
             stamp_id = 1;
         }
-        grid.query(smin, smax, &mut stamp, stamp_id, &mut hits);
+        let mut query = |min, max, hits: &mut Vec<u32>| {
+            let left = if opts.bitmap_fallback {
+                max_reads.saturating_sub(reads)
+            } else {
+                u64::MAX
+            };
+            reads += grid.query(min, max, &mut stamp, stamp_id, hits, left);
+        };
+        hits.clear();
+        query(smin, smax, &mut hits);
         hidden.clear();
-        pairs += hits.len() as u64;
-        if pairs > opts.budget {
-            return Err(HlrError::TooComplex {
-                pairs,
+        // With no bitmap to fall back to, the solids alone spend the budget.
+        if opts.bitmap_fallback || !c.drawn {
+            pairs += hits.len() as u64;
+        }
+        // A depth tolerance wider than the segment, so a line on the joint of
+        // two occluders meets both, whichever side of it rounding put them.
+        // What only the wider box finds is not counted as pairs.
+        let wmin = smin.map(|v| v - depth_tol);
+        let wmax = smax.map(|v| v + depth_tol);
+        if grid.span(wmin, wmax) != grid.span(smin, smax) {
+            query(wmin, wmax, &mut hits);
+        }
+        // Tests keep to the budget; with a bitmap to fall back to, reads and
+        // joint tests do too, and `spent` is the larger.
+        let over_budget = |pairs: u64, reads: u64| {
+            let spent = if opts.bitmap_fallback {
+                pairs.max(reads.div_ceil(GRID_READS_PER_PAIR))
+            } else {
+                pairs
+            };
+            (spent > opts.budget).then_some(HlrError::TooComplex {
+                pairs: spent,
                 budget: opts.budget,
-            });
+            })
+        };
+        if let Some(e) = over_budget(pairs, reads.saturating_add(joints)) {
+            return Err(e);
         }
         for &oi in &hits {
             let o = &occs[oi as usize];
@@ -1202,51 +1427,6 @@ fn line_drawing_impl(
                 if da.abs() <= depth_tol && db.abs() <= depth_tol {
                     continue;
                 }
-            }
-            // Clip the projected segment's parameter range to the footprint.
-            let (mut s0, mut s1) = (0.0f64, 1.0f64);
-            let mut inside = true;
-            for e in 0..3 {
-                let (p, q) = (o.p[e], o.p[(e + 1) % 3]);
-                // Half-plane: sign · cross(q - p, x - p) >= 0 is inside.
-                let ex = q[0] - p[0];
-                let ey = q[1] - p[1];
-                let fa = o.sign * (ex * (pa[1] - p[1]) - ey * (pa[0] - p[0]));
-                let fb = o.sign * (ex * (pb[1] - p[1]) - ey * (pb[0] - p[0]));
-                // f(s) = fa + (fb - fa) s >= 0. Across an edge two coplanar
-                // occluders share, a segment with both ends within the
-                // depth tolerance (as a distance) of the edge line, or
-                // inside it, satisfies the edge whole: a line projecting
-                // onto that edge is then covered by both despite rounding,
-                // while a segment crossing the edge is still cut at the
-                // exact crossing. Any other edge is exact: past a
-                // silhouette or a crease this plane extrapolated is not the
-                // surface, and a segment just outside it is not behind it.
-                let slack = if o.shared_flat[e] {
-                    -depth_tol * (ex * ex + ey * ey).sqrt()
-                } else {
-                    0.0
-                };
-                if fa >= slack && fb >= slack {
-                    continue;
-                }
-                if fa < 0.0 && fb < 0.0 {
-                    inside = false;
-                    break;
-                }
-                let root = fa / (fa - fb);
-                if fa < 0.0 {
-                    s0 = s0.max(root);
-                } else {
-                    s1 = s1.min(root);
-                }
-                if s0 >= s1 {
-                    inside = false;
-                    break;
-                }
-            }
-            if !inside || s0 >= s1 {
-                continue;
             }
             // Depth comparison on [s0, s1]: g(s) = m_seg(s) - m_plane(s) - thr(s).
             let g = |s: f64| -> f64 {
@@ -1263,17 +1443,55 @@ fn line_drawing_impl(
                 };
                 m_seg - m_plane - thr
             };
-            let (g0, g1) = (g(s0), g(s1));
-            match (g0 > 0.0, g1 > 0.0) {
-                (true, true) => hidden.push((s0, s1)),
-                (false, false) => {}
-                (true, false) => {
-                    let r = s0 + (s1 - s0) * (g0 / (g0 - g1));
-                    hidden.push((s0, r));
+            let mut hide = |s0: f64, s1: f64| {
+                let (g0, g1) = (g(s0), g(s1));
+                match (g0 > 0.0, g1 > 0.0) {
+                    (true, true) => hidden.push((s0, s1)),
+                    (false, false) => {}
+                    (true, false) => {
+                        let r = s0 + (s1 - s0) * (g0 / (g0 - g1));
+                        hidden.push((s0, r));
+                    }
+                    (false, true) => {
+                        let r = s0 + (s1 - s0) * (g0 / (g0 - g1));
+                        hidden.push((r, s1));
+                    }
                 }
-                (false, true) => {
-                    let r = s0 + (s1 - s0) * (g0 / (g0 - g1));
-                    hidden.push((r, s1));
+            };
+            if let Some((s0, s1)) = clip_to_footprint(o, o.shared_flat, pa, pb, depth_tol)
+                && s0 < s1
+            {
+                hide(s0, s1);
+            }
+            // A segment along an edge no triangle shares bit for bit: where
+            // another part in this plane continues the surface past it, the
+            // edge has the same slack. Once these tests pass what the budget
+            // allows, a drawing with no bitmap to fall back to goes on
+            // without them: a line may then show at such a joint.
+            for e in 0..3 {
+                if joints > max_reads {
+                    break;
+                }
+                let (fa, fb, len) = edge_sides(o, e, pa, pb);
+                let limit = -depth_tol * len;
+                if o.shared_flat[e] || fa.min(fb) >= 0.0 || fa < limit || fb < limit {
+                    continue;
+                }
+                let mut slack = o.shared_flat;
+                slack[e] = true;
+                let Some((s0, s1)) = clip_to_footprint(o, slack, pa, pb, depth_tol) else {
+                    continue;
+                };
+                joints += hits.len() as u64;
+                for &j in &hits {
+                    if let Some((t0, t1)) = joint_cover(o, e, &occs[j as usize], pa, pb, depth_tol)
+                        && s0.max(t0) < s1.min(t1)
+                    {
+                        hide(s0.max(t0), s1.min(t1));
+                    }
+                }
+                if let Some(e) = over_budget(pairs, reads.saturating_add(joints)) {
+                    return Err(e);
                 }
             }
         }
@@ -1351,5 +1569,48 @@ fn edge_key(a: [u32; 3], b: [u32; 3]) -> [u32; 6] {
         [a[0], a[1], a[2], b[0], b[1], b[2]]
     } else {
         [b[0], b[1], b[2], a[0], a[1], a[2]]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Occluders with these bounding boxes; the grid reads nothing else.
+    fn occs(boxes: &[([f64; 2], [f64; 2])]) -> Vec<Occ> {
+        boxes
+            .iter()
+            .map(|&(min, max)| Occ {
+                p: [min, max, min],
+                min,
+                max,
+                k0: 0.0,
+                kx: 0.0,
+                ky: 0.0,
+                n: Vec3::new(0.0, 0.0, 1.0),
+                c: 0.0,
+                w: [Point3::ORIGIN; 3],
+                sign: 1.0,
+                shared_flat: [false; 3],
+            })
+            .collect()
+    }
+
+    /// Triangles that each cover the whole drawing coarsen the grid until its
+    /// entries fit, and every one is still found.
+    #[test]
+    fn a_grid_of_long_triangles_is_coarsened_to_its_entry_limit() {
+        let all = occs(&[([0.0, 0.0], [1.0, 0.8]); 4_000]);
+        let entries = |g: &Grid| g.cells.iter().map(Vec::len).sum::<usize>();
+        let fine = Grid::new(&all, u64::MAX);
+        assert!(entries(&fine) > 3_000_000);
+        for limit in [100_000u64, 1] {
+            let grid = Grid::new(&all, limit);
+            assert!(entries(&grid) as u64 <= limit.max(all.len() as u64));
+            let mut hits = Vec::new();
+            let mut stamp = vec![0; all.len()];
+            grid.query([0.4, 0.4], [0.5, 0.5], &mut stamp, 1, &mut hits, u64::MAX);
+            assert_eq!(hits.len(), all.len());
+        }
     }
 }

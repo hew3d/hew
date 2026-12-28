@@ -68,11 +68,17 @@ pub struct SkpSource {
     pub saved_as: Option<Target>,
 }
 
+/// Whether a drawing stands on its own: no group holds it and no solid
+/// owns it (those are written with their group or solid).
+pub(crate) fn is_free(doc: &Document, s: SketchId) -> bool {
+    doc.sketch_owner_group(s).is_none() && doc.sketch_owner_object(s).is_none()
+}
+
 /// Every free sketch's tags, by stable id ([`SkpSource::sketch_tags`]).
 pub(crate) fn free_sketch_tags(doc: &Document) -> BTreeMap<u64, Vec<Vec<String>>> {
     doc.sketch_ids()
         .into_iter()
-        .filter(|&s| doc.sketch_owner_group(s).is_none())
+        .filter(|&s| is_free(doc, s))
         .filter_map(|s| {
             Some((
                 doc.sid_of(&EntityRef::Sketch(s))?,
@@ -112,7 +118,8 @@ pub fn annotation_of(doc: &Document, sid: u64) -> Option<AnnotationId> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeSource {
     pub origin: Origin,
-    /// An Object's geometry hash ([`geometry_hash`]); 0 for other nodes.
+    /// An Object's shape and own drawing ([`object_hash`]); 0 for other
+    /// nodes.
     pub geometry: u64,
     /// The whole node's hash ([`node_hash`]).
     pub node: u64,
@@ -277,9 +284,7 @@ impl SkpSource {
                     NodeSource {
                         origin,
                         geometry: match node {
-                            NodeId::Object(o) => {
-                                doc.object(o).map_or(0, |ob| geometry_hash(doc, ob))
-                            }
+                            NodeId::Object(o) => object_hash(doc, &gs, o),
                             _ => 0,
                         },
                         node: node_hash(doc, &gs, node),
@@ -917,6 +922,27 @@ pub fn geometry_hash(doc: &Document, obj: &Object) -> u64 {
     h.0
 }
 
+/// An Object's geometry ([`geometry_hash`]) and the lines drawn on it. The
+/// drawing is mixed in only when there is some, so the hash of a solid
+/// without any is what it always was.
+pub fn object_hash(doc: &Document, gs: &GroupSketches, id: kernel::ObjectId) -> u64 {
+    let shape = doc.object(id).map_or(0, |o| geometry_hash(doc, o));
+    let mut drawn: Vec<u64> = gs
+        .of_object(id)
+        .iter()
+        .filter_map(|&s| sketch_hash(doc, s))
+        .collect();
+    if drawn.is_empty() {
+        return shape;
+    }
+    drawn.sort_unstable();
+    let mut h = Fnv::new();
+    h.u64(shape);
+    h.str("drawing");
+    drawn.iter().for_each(|&s| h.u64(s));
+    h.0
+}
+
 fn attrs_hash(doc: &Document, e: EntityRef, h: &mut Fnv) {
     h.str(&format!(
         "{:?}",
@@ -937,7 +963,7 @@ pub fn node_hash(doc: &Document, gs: &GroupSketches, node: NodeId) -> u64 {
     match node {
         NodeId::Object(id) => {
             h.str(doc.object_name(id).unwrap_or(""));
-            h.u64(doc.object(id).map_or(0, |o| geometry_hash(doc, o)));
+            h.u64(object_hash(doc, gs, id));
         }
         NodeId::Group(id) => {
             h.str(doc.group_name(id).unwrap_or(""));
@@ -977,16 +1003,19 @@ pub fn node_hash(doc: &Document, gs: &GroupSketches, node: NodeId) -> u64 {
     h.0
 }
 
-/// The live sketches each group holds, in id order, built once from the
+/// The live sketches each group holds and each Object owns, in id order, built once from the
 /// document: asking the document for one group's sketches walks every
 /// group's, so a save that asked for each group's would be quadratic in
 /// the groups.
 #[derive(Default)]
-pub struct GroupSketches(BTreeMap<kernel::GroupId, Vec<kernel::SketchId>>);
+pub struct GroupSketches {
+    by_group: BTreeMap<kernel::GroupId, Vec<kernel::SketchId>>,
+    by_object: BTreeMap<kernel::ObjectId, Vec<kernel::SketchId>>,
+}
 
 impl GroupSketches {
     pub fn of(doc: &Document) -> Self {
-        let mut by_group: BTreeMap<kernel::GroupId, Vec<kernel::SketchId>> = BTreeMap::new();
+        let mut out = GroupSketches::default();
         // The drawing at the root and the drawing inside definitions: a
         // group in a component holds sketches the component owns.
         let in_definitions = doc
@@ -995,16 +1024,24 @@ impl GroupSketches {
             .flat_map(|c| doc.def_member_sketches(c).unwrap_or_default());
         for s in doc.sketch_ids().into_iter().chain(in_definitions) {
             if let Some(g) = doc.sketch_owner_group(s) {
-                by_group.entry(g).or_default().push(s);
+                out.by_group.entry(g).or_default().push(s);
+            } else if let Some(o) = doc.sketch_owner_object(s) {
+                out.by_object.entry(o).or_default().push(s);
             }
         }
-        by_group.values_mut().for_each(|v| v.sort_unstable());
-        GroupSketches(by_group)
+        out.by_group.values_mut().for_each(|v| v.sort_unstable());
+        out.by_object.values_mut().for_each(|v| v.sort_unstable());
+        out
     }
 
     /// The live sketches `group` holds.
     pub fn of_group(&self, group: kernel::GroupId) -> &[kernel::SketchId] {
-        self.0.get(&group).map_or(&[], Vec::as_slice)
+        self.by_group.get(&group).map_or(&[], Vec::as_slice)
+    }
+
+    /// The live sketches `object` owns: the lines drawn on it.
+    pub fn of_object(&self, object: kernel::ObjectId) -> &[kernel::SketchId] {
+        self.by_object.get(&object).map_or(&[], Vec::as_slice)
     }
 }
 

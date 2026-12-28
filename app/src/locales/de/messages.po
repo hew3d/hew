@@ -8698,8 +8698,8 @@ msgstr "Nichts zu kopieren"
 
 #: src/App.tsx
 #: src/shop/ShopApp.tsx
-msgid "Nothing to export — the model has no solids."
-msgstr "Nichts zu exportieren – das Modell hat keine Volumenkörper."
+msgid "Nothing to export — the model has no visible faces."
+msgstr "Nichts zu exportieren – im Modell gibt es keine sichtbaren Flächen."
 
 #: src/App.tsx
 msgid "Nothing to export — the model has nothing visible."

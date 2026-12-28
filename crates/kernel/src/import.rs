@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::attr::AttrDict;
 use crate::camera::CameraState;
 use crate::document::NodeId;
+use crate::face_pieces::{Piece, cut_rings};
 use crate::ids::{ComponentId, GroupId, InstanceId, MaterialId, ObjectId};
 use crate::material::{Material, UvFrame};
 use crate::math::{Plane, Point3};
@@ -95,6 +96,10 @@ impl MeshRecipe {
     /// - rings meeting along one unbroken run of edges, and nowhere else,
     ///   become one ring without that run: the same region. A vertex in no
     ///   loop any more is dropped;
+    /// - a face its holes cut into pieces (a slot clean across it, or a hole
+    ///   touching its outline at two points) becomes
+    ///   one face per piece, each with the paint, texture placement and
+    ///   surface of the face it was cut from: the same region again;
     /// - a face its holes cover is left out, so a mesh of nothing else is
     ///   [`crate::TopologyError::EmptyObject`];
     /// - any other such hole is built on coincident vertices of its own.
@@ -133,6 +138,8 @@ impl MeshRecipe {
                         None => joined.origin,
                     });
                     built.holes.joined = joined.joined;
+                    built.holes.joined_in_cut_faces = joined.joined_in_cut_faces;
+                    built.holes.faces_cut = joined.faces_cut;
                     built.holes.faces_left_out = joined.faces_left_out;
                     return Ok((obj, built));
                 }
@@ -159,7 +166,7 @@ impl MeshRecipe {
             .faces
             .iter()
             .zip(&self.face_holes)
-            .any(|(face, holes)| shares_a_hole_edge(face, holes));
+            .any(|(face, holes)| shares_a_hole_edge(face, holes) || holes_cut_face(face, holes));
         if !shared {
             return HoleRepairs::default();
         }
@@ -313,6 +320,40 @@ fn shares_a_hole_edge(face: &[usize], holes: &[Vec<usize>]) -> bool {
     })
 }
 
+/// Whether the holes of a face cut it into pieces: its rings, joined where
+/// they share a vertex, close a chain (a hole that meets the outer ring in two
+/// places, two holes that meet each other in two, a row of holes from one side
+/// to another).
+fn holes_cut_face(face: &[usize], holes: &[Vec<usize>]) -> bool {
+    fn root(joined: &[usize], mut r: usize) -> usize {
+        while joined[r] != r {
+            r = joined[r];
+        }
+        r
+    }
+    if holes.is_empty() {
+        return false;
+    }
+    let mut joined: Vec<usize> = (0..=holes.len()).collect();
+    let mut first: BTreeMap<usize, usize> = face.iter().map(|&v| (v, 0)).collect();
+    for (r, hole) in holes.iter().enumerate().map(|(r, hole)| (r + 1, hole)) {
+        for &v in hole {
+            let met = *first.entry(v).or_insert(r);
+            if met == r {
+                continue;
+            }
+            let (a, b) = (root(&joined, met), root(&joined, r));
+            if a == b {
+                return true;
+            }
+            // Later rings under earlier ones; each ring joins from its own
+            // root, so a chain stays as short as the row of holes it is.
+            joined[a.max(b)] = a.min(b);
+        }
+    }
+    false
+}
+
 /// Whether every ring names vertices the mesh has. One that does not is left
 /// to the builder, which refuses it
 /// ([`crate::TopologyError::InvalidVertexIndex`]).
@@ -393,13 +434,18 @@ struct Joined {
     origin: Vec<usize>,
     /// Holes joined to another ring.
     joined: usize,
+    /// Of `joined`, those of the faces in `faces_cut`.
+    joined_in_cut_faces: usize,
+    /// Faces cut into pieces by their holes.
+    faces_cut: usize,
     /// Faces left out, their holes covering them.
     faces_left_out: usize,
 }
 
 /// The mesh with every hole that meets its face's outer ring, or another hole,
-/// along one unbroken run of edges joined to it, and without the faces their
-/// holes cover; `None` when there is neither. The region of every face is what
+/// along one unbroken run of edges joined to it, every face its holes cut into
+/// pieces as one face per piece, and without the faces their holes cover;
+/// `None` when there is none of these. The region of every face is what
 /// it was: no point moves, and a vertex only such a run or face used is
 /// dropped. A face whose holes leave it or overlap has no such region and is
 /// left as it is, to the builder.
@@ -412,21 +458,29 @@ fn join_shared_hole_edges(
         .iter()
         .zip(holes)
         .enumerate()
-        .filter(|(_, (face, holes))| shares_a_hole_edge(face, holes))
+        .filter(|(_, (face, holes))| shares_a_hole_edge(face, holes) || holes_cut_face(face, holes))
         .map(|(i, _)| i)
         .collect();
     if shared.is_empty() || !indices_in_range(positions, faces, holes) {
         return None;
     }
     let mut joined = 0;
+    let mut joined_in_cut_faces = 0;
+    let mut faces_cut = 0;
     let mut corners = JOIN_CORNERS;
     let mut settled: BTreeMap<usize, FaceRings> = BTreeMap::new();
     for i in shared {
         match join_face_rings(positions, &faces[i], &holes[i], &mut corners) {
             FaceRings::Kept => {}
             rings => {
-                if let FaceRings::Joined { holes: left, .. } = &rings {
-                    joined += holes[i].len() - left.len();
+                if let FaceRings::Joined(pieces) = &rings {
+                    let left: usize = pieces.iter().map(|p| p.holes.len()).sum();
+                    let gone = holes[i].len().saturating_sub(left);
+                    joined += gone;
+                    if pieces.len() > 1 {
+                        faces_cut += 1;
+                        joined_in_cut_faces += gone;
+                    }
                 }
                 settled.insert(i, rings);
             }
@@ -442,22 +496,27 @@ fn join_shared_hole_edges(
         holes: Vec::with_capacity(faces.len()),
         origin: Vec::with_capacity(faces.len()),
         joined,
+        joined_in_cut_faces,
+        faces_cut,
         faces_left_out: 0,
     };
     for (i, face) in faces.iter().enumerate() {
-        let (face, face_holes) = match settled.remove(&i) {
+        let pieces = match settled.remove(&i) {
             Some(FaceRings::Covered) => {
                 out.faces_left_out += 1;
                 continue;
             }
-            Some(FaceRings::Joined { outer, holes }) => (outer, holes),
-            Some(FaceRings::Kept) | None => {
-                (face.clone(), holes.get(i).cloned().unwrap_or_default())
-            }
+            Some(FaceRings::Joined(pieces)) => pieces,
+            Some(FaceRings::Kept) | None => vec![Piece {
+                outer: face.clone(),
+                holes: holes.get(i).cloned().unwrap_or_default(),
+            }],
         };
-        out.faces.push(face);
-        out.holes.push(face_holes);
-        out.origin.push(i);
+        for piece in pieces {
+            out.faces.push(piece.outer);
+            out.holes.push(piece.holes);
+            out.origin.push(i);
+        }
     }
 
     // Drop the vertices this left in no loop. One the recipe itself uses
@@ -497,17 +556,17 @@ const JOIN_CORNERS: usize = 2_000_000;
 enum FaceRings {
     /// No two of its rings join.
     Kept,
-    /// Its rings with those that join joined.
-    Joined {
-        outer: Vec<usize>,
-        holes: Vec<Vec<usize>>,
-    },
+    /// Its rings with those that join joined: one piece, or the several its
+    /// holes cut it into.
+    Joined(Vec<Piece>),
     /// Its holes leave nothing of it.
     Covered,
 }
 
 /// Join the rings of one face wherever two meet along one unbroken run of
-/// edges ([`join_rings`]), until none do or `corners` are walked.
+/// edges ([`join_rings`]), until none do or `corners` are walked. Rings that
+/// then still meet in a closed chain ([`holes_cut_face`]) cut the face into
+/// pieces, which [`cut_rings`] traces.
 fn join_face_rings(
     positions: &[Point3],
     face: &[usize],
@@ -589,12 +648,45 @@ fn join_face_rings(
         any = true;
     }
     let mut rings = rings.into_iter();
-    match rings.next().flatten() {
-        Some(outer) if any => FaceRings::Joined {
-            outer,
-            holes: rings.flatten().collect(),
-        },
-        _ => FaceRings::Kept,
+    let Some(outer) = rings.next().flatten() else {
+        return FaceRings::Kept;
+    };
+    let holes: Vec<Vec<usize>> = rings.flatten().collect();
+    if *corners > 0 && holes_cut_face(&outer, &holes) {
+        // The face's own points alone, so a mesh of many such faces does not
+        // project every point for each.
+        let mut ids: Vec<usize> = holes.iter().flatten().chain(&outer).copied().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let (u, v) = crate::triangulate::plane_basis(normal);
+        let flat: Vec<[f64; 2]> = ids
+            .iter()
+            .map(|&i| positions[i].to_vec())
+            .map(|p| [p.dot(u), p.dot(v)])
+            .collect();
+        let local = |ring: &Vec<usize>| -> Vec<usize> {
+            ring.iter()
+                .filter_map(|v| ids.binary_search(v).ok())
+                .collect()
+        };
+        let rings: Vec<Vec<usize>> = std::iter::once(&outer).chain(&holes).map(local).collect();
+        if let Some(pieces) = cut_rings(&flat, &rings, corners) {
+            let back = |ring: Vec<usize>| ring.into_iter().map(|i| ids[i]).collect();
+            return FaceRings::Joined(
+                pieces
+                    .into_iter()
+                    .map(|p| Piece {
+                        outer: back(p.outer),
+                        holes: p.holes.into_iter().map(back).collect(),
+                    })
+                    .collect(),
+            );
+        }
+    }
+    if any {
+        FaceRings::Joined(vec![Piece { outer, holes }])
+    } else {
+        FaceRings::Kept
     }
 }
 
@@ -639,6 +731,11 @@ pub struct HoleRepairs {
     /// Holes built on coincident vertices of their own: the shape is open
     /// there.
     pub parted: usize,
+    /// Of `joined`, the holes of the faces in `faces_cut`: a report of both
+    /// counts leaves these out of the first.
+    pub joined_in_cut_faces: usize,
+    /// Faces their holes cut into pieces, each piece now a face of its own.
+    pub faces_cut: usize,
     /// Faces left out, their holes covering them.
     pub faces_left_out: usize,
 }
@@ -830,7 +927,10 @@ pub struct ImportSketch {
     /// The key ([`ImportNode::Group::key`]) of the group the sketch is
     /// drawn in (a `.skp` group of edges), `None` for one in no group. The
     /// group must lie in the sketch's frame (`def`); one that does not is
-    /// ignored and the sketch stays free.
+    /// ignored and the sketch stays free. A key that names no such group
+    /// but an Object of the sketch's frame ([`MeshExtra::key`]) with a face
+    /// on the sketch's plane makes the sketch that Object's own drawing
+    /// ([`crate::Document::sketch_owner_object`]).
     pub group: Option<u64>,
     /// Segment endpoints, in drawing order. Each must lie on `plane`.
     pub segments: Vec<[Point3; 2]>,

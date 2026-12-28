@@ -414,10 +414,8 @@ fn held_beside_the_solid(bytes: &[u8]) -> Held {
     }
 }
 
-// SKP-6: any change to the solid writes it into a bare new definition and the
-// old one is pruned.
-// Held: finding SKP-6 is not fixed yet.
-#[ignore]
+// SKP-6: any change to the solid wrote it into a bare new definition and the
+// old one was pruned.
 #[test]
 fn painting_a_one_solid_group_keeps_what_its_definition_also_holds() {
     let bytes = one_solid_group_file();
@@ -439,4 +437,181 @@ fn painting_a_one_solid_group_keeps_what_its_definition_also_holds() {
     doc.paint_face(o, face, Some(red)).unwrap();
     let out = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     assert_eq!(held_beside_the_solid(&out.export.bytes), before);
+}
+
+/// World positions of what the definitions hold beside the solid, by kind:
+/// the hidden line's and the polyline's points, and the section plane as its
+/// nearest point to the world origin and its normal. Tenths of a millimeter.
+fn beside_in_the_world(bytes: &[u8]) -> Vec<(&'static str, Vec<[i64; 3]>)> {
+    let m = Model::parse(bytes).unwrap();
+    let at = |t: &[f64; 13], p: [f64; 3]| -> [f64; 3] {
+        std::array::from_fn(|r| {
+            t[3 * r] * p[0] + t[3 * r + 1] * p[1] + t[3 * r + 2] * p[2] + t[9 + r] * 0.0254
+        })
+    };
+    let round = |p: [f64; 3]| p.map(|c| (c * 1e4).round() as i64);
+    let root = m
+        .geometry
+        .iter()
+        .position(|r| r.def_index.is_none())
+        .unwrap();
+    let mut out = Vec::new();
+    let mut todo = vec![(root, Vec::<[f64; 13]>::new())];
+    while let Some((ri, path)) = todo.pop() {
+        let run = &m.geometry[ri];
+        let world = |p: [f64; 3]| path.iter().rev().fold(p, |p, t| at(t, p));
+        for e in run.mesh.edges.iter().filter(|e| e.hidden) {
+            let mut ends = [e.v0, e.v1].map(|v| round(world(run.mesh.vertices[v as usize])));
+            ends.sort();
+            out.push(("hidden line", ends.to_vec()));
+        }
+        for l in &run.polylines {
+            out.push((
+                "polyline",
+                l.points_m.iter().map(|&p| round(world(p))).collect(),
+            ));
+        }
+        for s in &run.sections {
+            // Three points of the plane, and one on its normal's side.
+            let [a, b, c, d] = s.plane;
+            let n = Vec3::new(a, b, c);
+            let on = Point3::ORIGIN + n * (-d / 39.37007874015748);
+            let u = n.cross(if a.abs() < 0.9 {
+                Vec3::new(1., 0., 0.)
+            } else {
+                Vec3::new(0., 1., 0.)
+            });
+            let v = n.cross(u);
+            let w = |p: Point3| {
+                let q = world([p.x, p.y, p.z]);
+                Point3::new(q[0], q[1], q[2])
+            };
+            let (o, pu, pv, front) = (w(on), w(on + u), w(on + v), w(on + n));
+            let mut k = (pu - o).cross(pv - o).normalized().unwrap();
+            if k.dot(front - o) < 0.0 {
+                k = -k;
+            }
+            let near = k * k.dot(o.to_vec());
+            out.push((
+                "section",
+                vec![round([near.x, near.y, near.z]), round([k.x, k.y, k.z])],
+            ));
+        }
+        for p in &run.placed {
+            if let Some(child) = m
+                .geometry
+                .iter()
+                .position(|r| r.def_index == Some(p.defref as usize))
+            {
+                let mut down = path.clone();
+                down.push(p.transform);
+                todo.push((child, down));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// [`one_solid_group_file`] with the solid's group turned, stretched and
+/// mirrored in place, as SketchUp may hold it.
+fn posed_one_solid_group_file() -> Vec<u8> {
+    let mut m = Model::parse(&one_solid_group_file()).unwrap();
+    let map = m
+        .geometry
+        .iter()
+        .find(|r| r.def_index.is_some() && !r.mesh.faces.is_empty())
+        .unwrap()
+        .def_index
+        .unwrap();
+    for p in m.geometry.iter_mut().flat_map(|r| &mut r.placed) {
+        if p.defref as usize == map {
+            let (s, c) = 0.5f64.sin_cos();
+            p.transform = [c, 0., s, 0., -2., 0., -s, 0., c, 30., 40., 50., 1.];
+        }
+    }
+    write26(&m)
+}
+
+fn paint_one_face(doc: &mut Document) {
+    let o = doc.live_object_ids()[0];
+    let red = doc.add_material(Material::solid("Red".to_string(), Rgba8::rgb(255, 0, 0)));
+    let face = doc.object(o).unwrap().faces().keys().next().unwrap();
+    doc.paint_face(o, face, Some(red)).unwrap();
+}
+
+#[test]
+fn what_a_posed_one_solid_group_also_holds_stays_where_it_was() {
+    let bytes = posed_one_solid_group_file();
+    let before = beside_in_the_world(&bytes);
+    assert_eq!(before.len(), 3, "{before:?}");
+    let (mut doc, src) = open(&bytes);
+    paint_one_face(&mut doc);
+    let out = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
+    assert_eq!(beside_in_the_world(&out.export.bytes), before);
+    assert_eq!(
+        held_beside_the_solid(&out.export.bytes),
+        held_beside_the_solid(&bytes)
+    );
+    assert!(
+        !out.export
+            .simplified
+            .iter()
+            .any(|n| n.contains("stays where it was"))
+    );
+
+    // Edited again after that save: still there, still once.
+    let again = {
+        let o = doc.live_object_ids()[0];
+        doc.set_node_name(NodeId::Object(o), Some("Renamed".into()))
+            .unwrap();
+        let face = doc.object(o).unwrap().faces().keys().nth(2).unwrap();
+        let blue = doc.add_material(Material::solid("Blue".to_string(), Rgba8::rgb(0, 0, 255)));
+        doc.paint_face(o, face, Some(blue)).unwrap();
+        save(&doc, Target::ByContent, env(), Some(&out.source)).unwrap()
+    };
+    assert_eq!(beside_in_the_world(&again.export.bytes), before);
+}
+
+#[test]
+fn a_line_drawn_on_a_one_solid_group_keeps_what_its_definition_also_holds() {
+    let bytes = one_solid_group_file();
+    let before = beside_in_the_world(&bytes);
+    let (mut doc, src) = open(&bytes);
+    let o = doc.live_object_ids()[0];
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    let top = Plane::from_point_normal(Point3::new(0., 0., 1.), up).unwrap();
+    doc.begin_draft(top, None, &[o], "Line").unwrap();
+    doc.draft_sketch_mut()
+        .unwrap()
+        .add_segment(Point3::new(0.25, 0.25, 1.), Point3::new(0.75, 0.6, 1.))
+        .unwrap();
+    doc.end_draft().unwrap();
+    let out = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
+    assert_eq!(beside_in_the_world(&out.export.bytes), before);
+    let (back, _) = open(&out.export.bytes);
+    let s = back.sketch_ids()[0];
+    assert!(back.sketch_owner_object(s).is_some());
+}
+
+/// Moved in Hew, the solid leaves behind what Hew never showed, and the
+/// save says so, as it does for a group.
+#[test]
+fn a_moved_one_solid_group_says_what_stays_behind() {
+    let bytes = posed_one_solid_group_file();
+    let before = beside_in_the_world(&bytes);
+    let (mut doc, src) = open(&bytes);
+    let o = doc.live_object_ids()[0];
+    doc.transform_object(o, &Transform::translation(Vec3::new(9., 0., 0.)))
+        .unwrap();
+    let out = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
+    assert_eq!(beside_in_the_world(&out.export.bytes), before);
+    assert!(
+        out.export
+            .simplified
+            .iter()
+            .any(|n| n.contains("stays where it was")),
+        "{:?}",
+        out.export.simplified
+    );
 }

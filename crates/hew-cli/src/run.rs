@@ -740,6 +740,10 @@ fn note_pdf_warnings(reply: &serde_json::Value) {
                 "hew-cli: pdf_annotations_not_drawn: the PDF leaves out {}",
                 strings.join(", ")
             ),
+            Some("pdf_line_art_bitmap") => eprintln!(
+                "hew-cli: pdf_line_art_bitmap: line art printed as a bitmap: {}",
+                strings.join("; ")
+            ),
             Some("pdf_dpi_reduced") => eprintln!(
                 "hew-cli: pdf_dpi_reduced: the sheet is large, so the shaded pages are drawn at {}",
                 strings.join(", ")

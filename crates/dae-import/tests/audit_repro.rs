@@ -110,7 +110,6 @@ fn a_hole_reaching_outside_its_face_ingests_without_breaking_an_invariant() {
 }
 
 #[test]
-#[ignore = "audit2-import finding FZ4"]
 fn a_component_placed_at_1e38_ingests_without_breaking_an_invariant() {
     import_saves_a_loadable_document(&collada(
         &cube("g"),
@@ -338,7 +337,6 @@ fn a_library_node_nested_in_another_can_be_placed() {
 }
 
 #[test]
-#[ignore = "audit2-import F77"]
 fn a_file_with_no_scene_element_says_so() {
     let xml = collada(&cube("g"), "", PLACE_G)
         .replace("<scene><instance_visual_scene url=\"#S\"/></scene>", "");
@@ -411,7 +409,6 @@ fn polygons_with_a_plain_face_after_a_holed_face_parse() {
 }
 
 #[test]
-#[ignore = "audit2-import F62"]
 fn a_picture_that_cannot_be_mapped_on_a_face_is_reported() {
     // A square face unwrapped onto a trapezoid: no affine frame fits it.
     let g = "<geometry id=\"g\"><mesh>\
@@ -436,7 +433,6 @@ fn a_picture_that_cannot_be_mapped_on_a_face_is_reported() {
 }
 
 #[test]
-#[ignore = "audit2-import F74"]
 fn a_texture_coordinate_index_past_the_data_is_reported() {
     let g = "<geometry id=\"g\"><mesh>\
          <source id=\"gp\"><float_array id=\"ga\" count=\"9\">0 0 0 1 0 0 0 1 0</float_array>\
@@ -561,7 +557,6 @@ fn a_negative_unit_does_not_mirror_the_model_silently() {
 }
 
 #[test]
-#[ignore = "audit2-import F73"]
 fn large_coordinates_keep_their_millimeters() {
     let g = geometry(
         "g",
@@ -587,7 +582,6 @@ fn warns_about_a_transform(transform: &str) {
 }
 
 #[test]
-#[ignore = "audit2-import F75"]
 fn a_skew_transform_is_applied_or_reported() {
     let scene = "<node id=\"a\"><skew>45 0 1 0 1 0 0</skew><instance_geometry url=\"#g\"/></node>";
     let out = run(&collada(&cube("g"), "", scene));
@@ -603,7 +597,6 @@ fn a_skew_transform_is_applied_or_reported() {
 }
 
 #[test]
-#[ignore = "audit2-import F75"]
 fn a_lookat_transform_is_applied_or_reported() {
     let lookat = "<lookat>5 5 5 0 0 0 0 0 1</lookat>";
     let scene = format!("<node id=\"a\">{lookat}<instance_geometry url=\"#g\"/></node>");
@@ -618,7 +611,6 @@ fn a_lookat_transform_is_applied_or_reported() {
 }
 
 #[test]
-#[ignore = "audit2-import F79"]
 fn a_library_node_that_places_itself_does_not_double_its_geometry() {
     let out = run(&collada(
         &cube("g"),
@@ -629,7 +621,6 @@ fn a_library_node_that_places_itself_does_not_double_its_geometry() {
 }
 
 #[test]
-#[ignore = "audit2-import F80"]
 fn two_geometries_with_one_id_are_reported() {
     let g = format!("{}{}", cube("g"), cube("g"));
     let out = run(&collada(&g, "", PLACE_G));
@@ -698,7 +689,6 @@ fn a_texture_that_names_its_image_directly_is_used() {
 }
 
 #[test]
-#[ignore = "audit2-import F61"]
 fn rgb_zero_transparency_of_zero_is_opaque() {
     let xml = painted(
         "",
@@ -711,7 +701,6 @@ fn rgb_zero_transparency_of_zero_is_opaque() {
 }
 
 #[test]
-#[ignore = "audit2-import F76"]
 fn a_color_written_from_bytes_comes_back_as_those_bytes() {
     let xml = painted(
         "",
@@ -723,7 +712,6 @@ fn a_color_written_from_bytes_comes_back_as_those_bytes() {
 }
 
 #[test]
-#[ignore = "audit2-import F78"]
 fn a_material_with_a_missing_effect_is_reported() {
     let xml = painted("", "<diffuse><color>1 0 0 1</color></diffuse>")
         .replace("url=\"#e\"", "url=\"#gone\"");
@@ -735,7 +723,6 @@ fn a_material_with_a_missing_effect_is_reported() {
 }
 
 #[test]
-#[ignore = "audit2-import I9"]
 fn a_picture_is_read_as_what_its_bytes_are() {
     let params = "<newparam sid=\"surf\"><surface type=\"2D\"><init_from>wood-image</init_from>\
          </surface></newparam><newparam sid=\"samp\"><sampler2D><source>surf</source></sampler2D>\
@@ -1025,13 +1012,13 @@ fn a_hole_built_on_points_of_its_own_and_a_covered_face_are_reported() {
     );
     let xml = collada(&g, "", PLACE_G);
     let out = run(&xml);
-    for part in ["1 hole runs along", "1 face covered by its own holes"] {
-        assert_eq!(
-            out.warnings.iter().filter(|w| w.contains(part)).count(),
-            1,
-            "{part}: {:?}",
-            out.warnings
-        );
-    }
+    assert_eq!(
+        out.warnings,
+        [
+            "1 face cut into pieces by its own holes was made into separate faces; together they \
+             cover the same area",
+            "1 face covered by its own holes was left out",
+        ]
+    );
     import_saves_a_loadable_document(&xml);
 }

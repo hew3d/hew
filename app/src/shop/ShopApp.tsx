@@ -2147,9 +2147,9 @@ export function ShopApp() {
       }
       if (bytes === null) {
         // Mirrors App.tsx's exportUsdz toast for the same null-bytes case
-        // (crates/mesh-export's Scene::export refuses when the document has
-        // no solids at all).
-        showToast(t`Nothing to export — the model has no solids.`)
+        // (crates/mesh-export's Scene::export gives nothing when the document
+        // has no visible faces).
+        showToast(t`Nothing to export — the model has no visible faces.`)
         return
       }
       launchArQuickLook(bytes, (docName ?? 'Model').replace(/\.hew$/i, ''))

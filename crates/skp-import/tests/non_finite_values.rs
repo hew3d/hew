@@ -194,3 +194,63 @@ fn a_nan_vertex_coordinate_is_reported() {
 fn an_infinite_vertex_coordinate_is_reported() {
     bad_corner_is_reported(f64::INFINITY);
 }
+
+#[test]
+fn a_drawn_sketch_line_with_an_end_that_is_not_a_number_is_counted() {
+    use skpwright::{Attributes, Dictionary, MeshEdge, Owner, Value};
+
+    let mut run = skpwright::GeometryRun::default();
+    run.mesh.vertices.extend([
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [0.0, 5.0, 0.0],
+        // The file stores inches: this meter value is stored as the sentinel.
+        [SENTINEL / skpwright::INCH, 5.0, 0.0],
+    ]);
+    for v0 in [0, 2] {
+        run.mesh.edges.push(MeshEdge {
+            v0,
+            v1: v0 + 1,
+            ..Default::default()
+        });
+    }
+    // A list Hew wrote: its loose lines are the sketches they were drawn as.
+    let plane = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0].map(Value::Double).to_vec();
+    let m = skpwright::Model {
+        geometry: vec![run],
+        dictionaries: vec![Attributes {
+            owner: Owner::Model,
+            dictionaries: vec![Dictionary {
+                name: "hew".into(),
+                entries: vec![
+                    ("version".into(), Value::Int(1)),
+                    ("loose".into(), Value::Text("sketches".into())),
+                    (
+                        "sketch_planes".into(),
+                        Value::Array(vec![Value::Array(plane)]),
+                    ),
+                ],
+                flag: 0,
+                ..Default::default()
+            }],
+        }],
+        ..Default::default()
+    };
+    let bytes = written_with("sketch nan", &m, f64::NAN);
+    let out = skp_import::import(&bytes).expect("imports");
+    let kept: usize = out
+        .scene
+        .extra
+        .sketches
+        .iter()
+        .map(|s| s.segments.len())
+        .sum();
+    assert_eq!(kept, 1);
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w == "1 line with coordinates that are not numbers was left out"),
+        "{:?}",
+        out.warnings
+    );
+}

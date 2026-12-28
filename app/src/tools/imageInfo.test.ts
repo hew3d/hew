@@ -51,6 +51,11 @@ describe('readImageInfo (mirrors image_import::read_info)', () => {
     }
   })
 
+  it('reads a JPEG with a stray byte between header segments, as browsers do', () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0x00, 0xff, 0xc0, 0, 11, 8, 0, 2, 0, 4, 1, 1, 0x11, 0])
+    expect(readImageInfo(bytes)).toEqual({ ok: true, info: { format: 1, width: 4, height: 2 } })
+  })
+
   it('refuses bytes that are not a picture, and pictures over 64 megapixels', () => {
     for (const bytes of [
       new TextEncoder().encode('GIF89a....'),

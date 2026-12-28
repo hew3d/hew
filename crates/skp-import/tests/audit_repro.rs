@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use fuzz_support::archive;
-use kernel::{Document, ImportScene, ImportSceneExtra, ImportSketch, Plane, Point3};
+use kernel::Document;
 use skp_import::skpwright;
 
 /// Counts live bytes and their high-water mark.
@@ -148,58 +148,79 @@ const FAN: &[[u64; 6]] = &[
     [0xa7f, 0x60aee2ebec775a65, 0x0, 0x3fe55c376e938eb9, 0x400089753cd555b7, 0x0],
 ];
 
+/// A SketchUp file whose model holds `lines` as loose edges.
+fn file_of_lines(lines: &[[[f64; 3]; 2]]) -> Vec<u8> {
+    let mut run = skpwright::GeometryRun::default();
+    for (i, line) in lines.iter().enumerate() {
+        run.mesh.vertices.extend(line);
+        run.mesh.edges.push(skpwright::MeshEdge {
+            v0: 2 * i as u32,
+            v1: 2 * i as u32 + 1,
+            ..Default::default()
+        });
+    }
+    let m = skpwright::Model {
+        geometry: vec![run],
+        ..Default::default()
+    };
+    let env = skpwright::WriteEnv {
+        unix_time: 1_800_000_000,
+        seed: 7,
+    };
+    m.to_release_with(skpwright::Release::R2017, env)
+        .expect("writes")
+        .0
+}
+
 #[test]
-#[ignore = "audit2-import FZ11"]
 fn a_sketch_with_a_point_very_far_away_ingests_quickly() {
-    let segments = FAN
+    let lines: Vec<[[f64; 3]; 2]> = FAN
         .iter()
         .map(|r| {
             let v = r.map(f64::from_bits);
-            [Point3::new(v[0], v[1], v[2]), Point3::new(v[3], v[4], v[5])]
+            [[v[0], v[1], v[2]], [v[3], v[4], v[5]]]
         })
         .collect();
-    let plane = Plane::from_polygon(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(0.0, 1.0, 0.0),
-    ])
-    .expect("the ground plane");
-    let sketch = ImportSketch {
-        plane,
-        def: None,
-        group: None,
-        segments,
-        curves: Vec::new(),
-        filled: Vec::new(),
-        tags: Vec::new(),
-        imported: true,
-    };
-    let scene = ImportScene {
-        extra: ImportSceneExtra {
-            sketches: vec![sketch],
-            ..Default::default()
-        },
-        materials: Vec::new(),
-        defs: Vec::new(),
-        roots: Vec::new(),
-        guides: Vec::new(),
-        tags: Vec::new(),
-        camera: None,
-        scenes: Vec::new(),
-        section: None,
-        view_style: None,
-        geo: None,
-    };
     let (done, finished) = mpsc::channel();
     std::thread::spawn(move || {
+        let out = skp_import::import(&file_of_lines(&lines)).expect("imports");
         let mut doc = Document::new();
-        let _ = doc.ingest(scene, Vec::new());
-        let _ = done.send(());
+        let _ = doc.ingest(out.scene, Vec::new());
+        let _ = done.send((out.warnings, doc.sketch_ids().len()));
     });
+    let (warnings, sketches) = finished
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("{} segments took more than two seconds", FAN.len()));
+    assert_eq!(sketches, 1, "the lines near the origin are drawn");
     assert!(
-        finished.recv_timeout(Duration::from_secs(2)).is_ok(),
-        "{} segments took more than two seconds",
-        FAN.len()
+        warnings
+            .iter()
+            .any(|w| w == "41 lines more than 10,000 km from the origin were left out"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_line_is_left_out_only_past_ten_thousand_kilometers() {
+    let out = skp_import::import(&file_of_lines(&[
+        [[9.99e6, 0.0, 0.0], [9.99e6, 1.0, 0.0]],
+        [[0.0, 0.0, 0.0], [1.001e7, 0.0, 0.0]],
+    ]))
+    .expect("imports");
+    let kept: usize = out
+        .scene
+        .extra
+        .sketches
+        .iter()
+        .map(|s| s.segments.len())
+        .sum();
+    assert_eq!(kept, 1);
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w == "1 line more than 10,000 km from the origin was left out"),
+        "{:?}",
+        out.warnings
     );
 }
 

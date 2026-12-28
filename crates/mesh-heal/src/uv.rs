@@ -14,7 +14,8 @@
 //!    via normal equations on the 2D coords (least-squares, handles n ≥ 3 corners).
 //! 4. Lift back to 3D: `s = α·e1 + β·e2`, `u0 = γ − s·o` and symmetrically for t.
 //! 5. Residual guard: if `max_i |frame.apply(p_i) − (u_i,v_i)|` exceeds
-//!    [`UV_AFFINE_RESIDUAL_TOL`], return `None` (non-affine mapping — fall back
+//!    [`UV_AFFINE_RESIDUAL_TOL`] (more for UVs too large to be stored that
+//!    finely), return `None` (non-affine mapping — fall back
 //!    to, don't store a bad frame).
 
 use kernel::{Point3, UvFrame, Vec3, tol};
@@ -51,11 +52,27 @@ fn newell_normal(pts: &[Point3]) -> Vec3 {
 ///
 /// `positions` and `uvs` must be parallel slices of length ≥ 3.
 /// Returns `None` if the fit is numerically degenerate (collinear corners) or
-/// if the affine residual exceeds [`UV_AFFINE_RESIDUAL_TOL`].
+/// if the affine residual exceeds [`UV_AFFINE_RESIDUAL_TOL`], or two
+/// single-precision steps at the largest UV where that is more.
 pub fn fit_uv_frame(positions: &[Point3], uvs: &[[f64; 2]]) -> Option<UvFrame> {
     fit_uv_frame_approx(positions, uvs)
-        .filter(|&(_, residual)| residual <= UV_AFFINE_RESIDUAL_TOL)
+        .filter(|&(_, residual)| residual <= residual_tol(uvs))
         .map(|(frame, _)| frame)
+}
+
+/// Whether one frame places every corner of faces lying in one plane, whose
+/// normal is `normal`.
+pub(crate) fn one_frame_fits(positions: &[Point3], uvs: &[[f64; 2]], normal: Vec3) -> bool {
+    fit_about(positions, uvs, normal).is_some_and(|(_, residual)| residual <= residual_tol(uvs))
+}
+
+/// The largest residual that still counts as affine for these UVs:
+/// [`UV_AFFINE_RESIDUAL_TOL`], or two single-precision steps at the largest
+/// of them where that is more. A texture repeated every centimeter on a wall
+/// a kilometer from the origin has UVs a hundredth of a tile apart at best.
+fn residual_tol(uvs: &[[f64; 2]]) -> f64 {
+    let largest = uvs.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+    UV_AFFINE_RESIDUAL_TOL.max(2.0 * f64::from(f32::EPSILON) * largest)
 }
 
 /// The least-squares affine frame of the corner UVs, with the largest
@@ -69,6 +86,12 @@ pub fn fit_uv_frame_approx(positions: &[Point3], uvs: &[[f64; 2]]) -> Option<(Uv
         uvs.len(),
         "positions and uvs must be parallel"
     );
+    fit_about(positions, uvs, newell_normal(positions))
+}
+
+/// [`fit_uv_frame_approx`] for corners in a plane with normal `raw_normal`,
+/// of any length and whichever faces they belong to.
+fn fit_about(positions: &[Point3], uvs: &[[f64; 2]], raw_normal: Vec3) -> Option<(UvFrame, f64)> {
     if positions.len() < 3 || uvs.len() < 3 {
         return None;
     }
@@ -97,7 +120,6 @@ pub fn fit_uv_frame_approx(positions: &[Point3], uvs: &[[f64; 2]]) -> Option<(Uv
         positions.iter().map(|p| p.y).sum::<f64>() * inv_m,
         positions.iter().map(|p| p.z).sum::<f64>() * inv_m,
     );
-    let raw_normal = newell_normal(positions);
     let raw_len = raw_normal.length();
     if raw_len < tol::NORMALIZE_MIN_LENGTH {
         return None; // degenerate face

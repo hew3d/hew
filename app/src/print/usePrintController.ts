@@ -550,6 +550,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
         hiddenAuthoritative: sc?.hidden !== null && sc?.hidden !== undefined,
         only: plan.restrictTo === null ? null : { objects: [...plan.restrictTo.objects], instances: [...plan.restrictTo.instances] },
         includeHidden: opts.hiddenDashed,
+        bitmapFallback: true,
       })
       if (res.kind !== 'ok') {
         return { svgs: [], drawing: null, annotations: null, fallbackNote: res.kind === 'too-complex' ? t`Line art printed as a bitmap — the model is too complex for vector line work.` : lineArtBitmapNote(res.message) }

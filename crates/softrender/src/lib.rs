@@ -101,7 +101,8 @@ impl Camera {
             .max(1e-6);
         let dist = extent * 1.8;
         let (dir, up) = match view {
-            StandardView::Iso => (Vec3::new(-1.0, -1.0, 0.75), Vec3::new(0.0, 0.0, 1.0)),
+            // The app's own isometric corner: +X, -Y, above.
+            StandardView::Iso => (Vec3::new(1.0, -1.0, 1.0), Vec3::new(0.0, 0.0, 1.0)),
             StandardView::Front => (Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
             StandardView::Back => (Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
             StandardView::Left => (Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
@@ -162,13 +163,15 @@ pub struct Rendered {
     /// Per-pixel index into `id_palette_sids`; 0 = background. A pixel that
     /// shows an edge line reports the edge's item, also where the line lies
     /// over another item's face. Where two edge lines lie at exactly the
-    /// same depth, the later item's.
+    /// same depth, the later item's. A see-through face counts here, in
+    /// [`Rendered::depth`] and in [`Rendered::normals`] as an opaque one
+    /// does: only the colors show what is behind it.
     pub ids: Vec<u16>,
     /// `id_palette_sids[index - 1]` is the stable id under that pixel.
     pub id_palette_sids: Vec<u64>,
     /// Per-pixel SURFACE depth: distance from the eye along the view axis
     /// (camera-space z, metres), `f32::INFINITY` where nothing was drawn.
-    /// Face fills only — the edge overlay's depth bias is not in it.
+    /// Face fills only — edge lines are not in it.
     pub depth: Vec<f32>,
     /// Per-pixel camera-space surface normal, RGB8, `(n * 0.5 + 0.5) * 255`
     /// per axis with x right, y up, z toward the viewer; background pixels
@@ -258,9 +261,17 @@ const BACKGROUND: [u8; 4] = [245, 246, 248, 255];
 pub const BACKGROUND_RGBA: [u8; 4] = BACKGROUND;
 const AMBIENT: f32 = 0.35;
 const EDGE_COLOR: [u8; 4] = [40, 44, 52, 255];
-/// Depth bias pulling edges toward the viewer so they win the z-test
-/// against their own faces.
+/// Where two edge lines share a pixel their depths are compared, each pulled
+/// toward the viewer by this much (relative). It does not decide whether a
+/// face hides a line: see [`FacePlanes::hides`].
 const EDGE_DEPTH_BIAS: f32 = 2e-3;
+/// How far behind a face's plane a line may lie, relative to its depth, and
+/// still count as lying on it: the round-off of `f32` positions, no more. A
+/// part thicker than this hides its far edges.
+const ON_FACE_REL: f32 = 1e-4;
+/// The same allowance for round-off in a face's screen-space slope, in
+/// pixels of that slope.
+const ON_FACE_PIXELS: f32 = 0.05;
 /// How far in front of its stored depth a painted back is tested, relative as
 /// [`EDGE_DEPTH_BIAS`] is and well under it: enough to beat the face it lies
 /// on through interpolation round-off, not enough to hide that face's edges.
@@ -671,7 +682,7 @@ pub fn render_section(
         rgba: out.rgba,
         ids: out.ids,
         id_palette_sids: palette,
-        depth: out.surface_depth,
+        depth: out.depth,
         normals: out.normals,
     })
 }
@@ -679,9 +690,12 @@ pub fn render_section(
 /// The buffers of one drawing of the items.
 struct Buffers {
     rgba: Vec<u8>,
-    /// The depth test's buffer: faces and edge lines.
+    /// The faces' depth.
     depth: Vec<f32>,
-    surface_depth: Vec<f32>,
+    /// The faces' planes, which hide the edge lines behind them.
+    planes: FacePlanes,
+    /// The depth of the edge line at each pixel that has one.
+    lines: Vec<f32>,
     normals: Vec<u8>,
     ids: Vec<u16>,
     /// Where the surface drawn is a face's painted back.
@@ -703,45 +717,29 @@ fn draw_surfaces(
     let mut out = Buffers {
         rgba: background.repeat(n),
         depth: vec![f32::INFINITY; n],
-        surface_depth: vec![f32::INFINITY; n],
+        planes: FacePlanes {
+            slopes: vec![[0.0; 2]; n],
+        },
+        lines: vec![f32::INFINITY; n],
         normals: [128u8, 128, 255].repeat(n),
         ids: vec![0u16; n],
         painted_back: vec![false; n],
     };
-    let perspective = matches!(frame.proj, Projection::Perspective { .. });
+    // Every face first and every edge line after, so a line is tested
+    // against the whole picture whichever item it belongs to.
     for (index, item) in items.iter().enumerate() {
-        let id_index = index as u16 + 1; // 0 is background
-        let mesh = item.mesh;
         let mut target = Target::Surfaces {
             opaque_only,
-            id_index,
+            id_index: index as u16 + 1, // 0 is background
             out: &mut out,
         };
         draw_faces(item, camera, frame, see_through, &mut target);
-
-        // Hard-edge overlay (soft edges deliberately suppressed).
-        for seg in item_edges(mesh) {
-            let (p0, p1) = seg;
-            let c0 = frame.camera(item.pose.apply_point(p0));
-            let c1 = frame.camera(item.pose.apply_point(p1));
-            let cut = frame
-                .clip_segment(c0, c1)
-                .and_then(|(a, b)| frame.clip_segment_section(a, b));
-            if let Some((c0, c1)) = cut {
-                draw_edge(
-                    frame.screen(c0),
-                    frame.screen(c1),
-                    perspective,
-                    width,
-                    height,
-                    &mut out.rgba,
-                    &mut out.depth,
-                    &mut out.ids,
-                    id_index,
-                );
-            }
-        }
     }
+    let mut lines = std::mem::take(&mut out.lines);
+    for (index, item) in items.iter().enumerate() {
+        draw_lines(item, index, frame, &mut lines, &mut out);
+    }
+    out.lines = lines;
     out
 }
 
@@ -783,13 +781,20 @@ fn blend_see_through(
     picture: &mut Buffers,
 ) {
     let (width, height) = (frame.width, frame.height);
+    // A line on a pane or in front of it stays as drawn.
+    let under: Vec<f32> = picture
+        .depth
+        .iter()
+        .zip(&picture.lines)
+        .map(|(face, line)| face.min(*line))
+        .collect();
     let band = (BLEND_BAND_PIXELS / width.max(1)).max(1);
     let mut fragments: Vec<Fragment> = Vec::new();
     for first_row in (0..height).step_by(band as usize) {
         fragments.clear();
         for item in items.iter().filter(|i| has_see_through(i, materials)) {
             let mut target = Target::Glass {
-                opaque: &picture.depth,
+                opaque: &under,
                 opaque_back: &picture.painted_back,
                 first_row,
                 end_row: first_row.saturating_add(band).min(height),
@@ -998,6 +1003,72 @@ fn draw_faces(
     }
 }
 
+/// The plane of the face that shows at each pixel, as its change per pixel
+/// in x and y: of `1/z` under perspective, of `z` under parallel projection.
+/// With the depth at the pixel's center it gives the face's depth anywhere
+/// near.
+struct FacePlanes {
+    slopes: Vec<[f32; 2]>,
+}
+
+impl FacePlanes {
+    /// Whether the face at pixel `idx`, `depth` deep at the pixel's center,
+    /// lies in front of a point `offset` pixels from that center at depth
+    /// `z`. The face's plane is taken AT the point, so a line on the face is
+    /// never behind it however edge-on the face is seen, and a line any real
+    /// distance behind it always is.
+    fn hides(&self, idx: usize, depth: f32, offset: (f32, f32), z: f32, perspective: bool) -> bool {
+        if !depth.is_finite() {
+            return false;
+        }
+        let [gx, gy] = self.slopes[idx];
+        let along = gx * offset.0 + gy * offset.1;
+        let slack = ON_FACE_PIXELS * (gx.abs() + gy.abs());
+        let behind = z - ON_FACE_REL * (1.0 + z.abs());
+        if perspective {
+            // In 1/z, where a face is linear; larger is nearer. A plane run
+            // past its horizon there is behind the eye and hides nothing.
+            (1.0 / depth + along - slack) * behind > 1.0
+        } else {
+            behind > depth + along + slack
+        }
+    }
+}
+
+/// Draws the hard edges of `items[index]` over the faces in `out`; soft
+/// edges are deliberately suppressed. `lines` holds the depth of the line at
+/// each pixel that has one.
+fn draw_lines(
+    item: &RenderItem,
+    index: usize,
+    frame: &Frame,
+    lines: &mut [f32],
+    out: &mut Buffers,
+) {
+    let perspective = matches!(frame.proj, Projection::Perspective { .. });
+    for (p0, p1) in item_edges(item.mesh) {
+        let c0 = frame.camera(item.pose.apply_point(p0));
+        let c1 = frame.camera(item.pose.apply_point(p1));
+        let cut = frame
+            .clip_segment(c0, c1)
+            .and_then(|(a, b)| frame.clip_segment_section(a, b));
+        if let Some((c0, c1)) = cut {
+            draw_edge(
+                frame.screen(c0),
+                frame.screen(c1),
+                perspective,
+                frame.width,
+                frame.height,
+                &mut out.rgba,
+                lines,
+                Some((&out.planes, &out.depth)),
+                &mut out.ids,
+                index as u16 + 1,
+            );
+        }
+    }
+}
+
 fn item_edges(mesh: &tessellate::RenderMesh) -> impl Iterator<Item = (Point3, Point3)> + '_ {
     mesh.edge_positions.as_chunks::<6>().0.iter().map(|s| {
         (
@@ -1133,6 +1204,15 @@ fn fill_triangle(
     if area.abs() < 1e-12 {
         return;
     }
+    // The plane's change per pixel (see [`FacePlanes`]).
+    let slope = {
+        let at = |z: f32| if perspective { 1.0 / z } else { z };
+        let (za, zb, zc) = (at(a.2), at(b.2), at(c.2));
+        [
+            (za * (b.1 - c.1) + zb * (c.1 - a.1) + zc * (a.1 - b.1)) / area,
+            (za * (c.0 - b.0) + zb * (a.0 - c.0) + zc * (b.0 - a.0)) / area,
+        ]
+    };
     for y in min_y..=max_y {
         let Some((from, to)) = row_span([a, b, c], area, y, (min_x, max_x)) else {
             continue;
@@ -1198,9 +1278,9 @@ fn fill_triangle(
                 match target {
                     Target::Surfaces { id_index, out, .. } => {
                         out.depth[idx] = z;
+                        out.planes.slopes[idx] = slope;
                         out.ids[idx] = *id_index;
                         out.rgba[idx * 4..idx * 4 + 4].copy_from_slice(&[px[0], px[1], px[2], 255]);
-                        out.surface_depth[idx] = z;
                         // Only a painted back is drawn with a bias.
                         out.painted_back[idx] = depth_bias > 0.0;
                         out.normals[idx * 3..idx * 3 + 3].copy_from_slice(&lit.normal);
@@ -1322,7 +1402,18 @@ fn draw_line(
     depth: &mut [f32],
 ) {
     let mut ids = vec![1; depth.len()];
-    draw_edge(a, b, perspective, width, height, rgba, depth, &mut ids, 1);
+    draw_edge(
+        a,
+        b,
+        perspective,
+        width,
+        height,
+        rgba,
+        depth,
+        None,
+        &mut ids,
+        1,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1333,7 +1424,8 @@ fn draw_edge(
     width: u32,
     height: u32,
     rgba: &mut [u8],
-    depth: &mut [f32],
+    lines: &mut [f32],
+    faces: Option<(&FacePlanes, &[f32])>,
     ids: &mut [u16],
     id_index: u16,
 ) {
@@ -1370,12 +1462,17 @@ fn draw_edge(
             continue;
         }
         let idx = (y as usize) * (width as usize) + (x as usize);
-        if z <= depth[idx] {
-            depth[idx] = z;
+        let hidden = faces.is_some_and(|(planes, depth)| {
+            let offset = (
+                (x - (x.floor() + 0.5)) as f32,
+                (y - (y.floor() + 0.5)) as f32,
+            );
+            planes.hides(idx, depth[idx], offset, z_surface, perspective)
+        });
+        if !hidden && z <= lines[idx] {
+            lines[idx] = z;
             rgba[idx * 4..idx * 4 + 4].copy_from_slice(&EDGE_COLOR);
-            // The line is what shows here, so the pixel is its item's. A
-            // face nearer than the line fails the depth test above, or
-            // overwrites both when it is drawn later.
+            // The line is what shows here, so the pixel is its item's.
             ids[idx] = id_index;
         }
     }

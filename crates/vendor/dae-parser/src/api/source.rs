@@ -211,8 +211,8 @@ pub struct XYZReader {
 }
 
 impl SourceRead<XYZ> for XYZReader {
-    type Output = [f32; 3];
-    fn load(&self, data: &[f32]) -> Self::Output {
+    type Output = [f64; 3];
+    fn load(&self, data: &[f64]) -> Self::Output {
         [data[self.x], data[self.y], data[self.z]]
     }
 }
@@ -244,8 +244,8 @@ pub struct STReader {
 }
 
 impl SourceRead<ST> for STReader {
-    type Output = [f32; 2];
-    fn load(&self, data: &[f32]) -> Self::Output {
+    type Output = [f64; 2];
+    fn load(&self, data: &[f64]) -> Self::Output {
         [data[self.s], data[self.t]]
     }
 }

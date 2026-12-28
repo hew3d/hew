@@ -286,10 +286,10 @@ fn jpeg_info(b: &[u8]) -> Result<ImageInfo, ImageError> {
     let mut i = 2;
     let mut turned = false;
     loop {
-        if *b.get(i).ok_or_else(short)? != 0xff {
-            return Err(ImageError::Unreadable(
-                "a JPEG with a damaged header".into(),
-            ));
+        // Stray bytes between segments are skipped to the next marker, as
+        // browsers and decoders do; a file cut short still ends at `short`.
+        while b.get(i).is_some_and(|&c| c != 0xff) {
+            i += 1;
         }
         // Any number of fill bytes may precede a marker.
         while b.get(i) == Some(&0xff) {

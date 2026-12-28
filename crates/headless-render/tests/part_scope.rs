@@ -306,3 +306,28 @@ fn orient_part_with_scope_own_and_nothing_own_is_a_params_error() {
     }
     assert_eq!(reply["error"]["code"], -32602, "{reply}");
 }
+
+/// The iso view of a part frame is the app's corner, +x, -y, above, as the
+/// world's is.
+#[test]
+fn snapshot_orient_part_iso_looks_from_the_apps_corner() {
+    let mut doc = Document::new();
+    let b = cuboid(&mut doc, [0.0, 0.0, 0.0], [0.4, 0.2, 0.1]);
+    let id = public(&doc, EntityRef::Object(b));
+    let part = ok(
+        &mut doc,
+        "hew.view.snapshot",
+        json!({ "selection": [id], "orient": "part", "width": 128, "height": 128 }),
+    );
+    let reach = 1.8 * (0.4_f64 * 0.4 + 0.2 * 0.2 + 0.1 * 0.1).sqrt() / 3.0_f64.sqrt();
+    let eye = [0.2 + reach, 0.1 - reach, 0.05 + reach];
+    let explicit = ok(
+        &mut doc,
+        "hew.view.snapshot",
+        json!({ "selection": [id], "width": 128, "height": 128,
+                "camera": { "eye": eye, "target": [0.2, 0.1, 0.05], "up": [0.0, 0.0, 1.0],
+                            "projection": "perspective", "fov_deg": 35.0 } }),
+    );
+    assert_eq!(part["png_base64"], explicit["png_base64"]);
+    assert!(part["png_base64"].is_string(), "{part}");
+}

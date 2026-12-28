@@ -2701,7 +2701,9 @@ accepts) and returns either an SVG string — a true-size drawing in
 millimeters at a given paper/model `scale` (default 1, full size) — or
 raw 2D segments in view-plane meters, each tagged with its kind (`hard`,
 `silhouette`, `soft`, `section`, `hidden`) and the public id of the
-entity it belongs to. `include_hidden`/`include_soft` opt into hidden and
+entity it belongs to. Drawn lines (sketch edges the viewport shows) are
+in it as `hard` segments, hidden by the solids in front of them.
+`include_hidden`/`include_soft` opt into hidden and
 non-silhouette curved-wall lines, both off by default. `selection` draws
 only the named placements (§7.4), the camera fitted to them: with no
 `camera` or `view` the drawing is a fitted isometric over the selection,
@@ -2732,21 +2734,23 @@ is a params error. `background` is `"transparent"`, `#rrggbb`, or
 `#rrggbbaa` (alpha 255 when omitted); it fills pixels no surface
 touches, and the id, depth, and normals passes are unaffected. It
 applies to snapshots only: a line drawing is vector and has no
-background. The render is the software rasterizer's shaded look
-(no textures, edges, or section planes), not the viewport's. A model too
-complex for the vector pass refuses typed (`too_complex`) rather than
-hanging or silently falling back — headless callers get an honest error
-where the UI falls back to a raster page instead.
+background. The render is the software rasterizer's shaded look, not the
+viewport's: shading, textures, and hard edges, with a line drawn only
+where the view can see it. See-through materials draw opaque unless
+`transparency` is set (above). The named `iso` view looks from the app's own
+corner (+x, −y, above). A model too
+complex for the vector pass (past its work budget) refuses a line drawing
+typed (`too_complex`) rather than hanging. Neither the triangle count nor
+the drawn lines ever refuse one.
 
 **`hew.print.pdf`** composes a full print job — standard (one page, the
 view as given) or scaled (parallel projection at an exact drawing ratio,
 tiled across pages with overlap bands, crop/trim marks, a scale bar, and
 a title block) — and writes it as a PDF, exactly like the dialog's own
 **Save PDF…**. `style: "line_art"` (the default) embeds the `hlr` output
-as vector paths, refusing `too_complex` on a model the vector pass can't
-handle rather than quietly rasterizing (unlike the interactive dialog,
-which falls back to a bitmap page and says so — a headless caller gets a
-typed refusal to act on instead); `style: "shaded"` rasterizes through
+as vector paths; a model the vector pass can't handle prints as a shaded
+bitmap instead, as in the interactive dialog, and the result carries a
+`pdf_line_art_bitmap` warning that says so; `style: "shaded"` rasterizes through
 the same headless software renderer `hew.view.snapshot` uses, at lower
 fidelity (no textures or antialiasing) than the live-viewport "As shown"
 style. Bytes return base64 inline by default, or write to `path` on a
@@ -2786,7 +2790,8 @@ not occur for `core`/`app`, both of which always grant a render route),
 `nothing_to_render` (an empty document, or a camera whose eye sits on its
 target, which `hew.view.snapshot` refuses the same way for a `camera` it
 is given),
-`too_complex` (the `hlr` vector pass, on both commands — see above),
+`too_complex` (the `hlr` vector pass, `hew.view.line_drawing` only — see
+above),
 `save_failed` (a `path` the host couldn't write), `unknown_scene`.
 
 ### 7.3 Selection and view state

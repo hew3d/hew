@@ -2,8 +2,8 @@
 //!
 //! Hand-written on `std` (DESIGN §1 — no external STL crate). Every STL
 //! triangle owns three private vertices (the format never shares an index
-//! buffer), so [`RawTriangles`] is deliberately "soup": `positions.len() ==
-//! 3 * faces.len()` and no two triangles ever reference the same slot.
+//! buffer), so [`Soup`] is deliberately "soup": every three positions
+//! are one triangle, and no two triangles share a slot.
 //! Welding (deduplicating coincident vertices) is [`crate::build`]'s job, not
 //! this module's — that keeps detection/parsing format-only and geometry-free.
 //!
@@ -14,6 +14,7 @@
 //! file (DEVELOPMENT.md rule 4 — we do not trust foreign normals).
 
 use kernel::Point3;
+use mesh_heal::F32_PRECISION;
 
 use crate::StlError;
 
@@ -31,28 +32,65 @@ const BINARY_RECORD_LEN: usize = 50;
 /// Byte length of one `f32` LE coordinate.
 const F32_LEN: usize = 4;
 
-/// Unwelded triangle soup: every triangle owns its own three vertex slots.
-/// `positions.len() == 3 * faces.len()`; `faces[i] == [3*i, 3*i+1, 3*i+2]`.
+/// Unwelded triangle soup: triangle `i` owns `positions[3 * i..3 * i + 3]`.
+pub(crate) struct Soup {
+    pub positions: Vec<Point3>,
+    /// How finely the file gives its coordinates, relative to the largest.
+    pub precision: f64,
+}
+
+impl Soup {
+    fn with_capacity(n: usize) -> Self {
+        Soup {
+            positions: Vec::with_capacity(3 * n),
+            precision: F32_PRECISION,
+        }
+    }
+
+    /// Whether the file held no triangle.
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    fn push_triangle(&mut self, corners: [Point3; 3]) {
+        self.positions.extend(corners);
+    }
+}
+
+/// Triangles as an indexed list, for a caller that wants to look at them or
+/// brings its own ([`crate::build::build_scene`]).
 pub struct RawTriangles {
     pub positions: Vec<Point3>,
     pub faces: Vec<Vec<usize>>,
 }
 
-impl RawTriangles {
-    fn with_capacity(n: usize) -> Self {
-        RawTriangles {
-            positions: Vec::with_capacity(n * 3),
-            faces: Vec::with_capacity(n),
+impl From<RawTriangles> for Soup {
+    fn from(raw: RawTriangles) -> Self {
+        let corners = raw.faces.iter().flat_map(|f| &f[..3]);
+        Soup {
+            positions: corners.map(|&i| raw.positions[i]).collect(),
+            precision: F32_PRECISION,
         }
     }
+}
 
-    fn push_triangle(&mut self, v0: Point3, v1: Point3, v2: Point3) {
-        let base = self.positions.len();
-        self.positions.push(v0);
-        self.positions.push(v1);
-        self.positions.push(v2);
-        self.faces.push(vec![base, base + 1, base + 2]);
-    }
+/// How finely text gives a coordinate, relative to the largest, when none is
+/// written with more than `digits` significant digits. Half a unit in the
+/// last place on every axis moves a corner, and the plane through its face,
+/// by less than twice that.
+fn text_precision(digits: usize) -> f64 {
+    let last_place = (1..digits).fold(1.0_f64, |unit, _| unit / 10.0);
+    (2.0 * last_place).max(F32_PRECISION)
+}
+
+/// The significant digits `number` is written with.
+fn significant_digits(number: &str) -> usize {
+    let mantissa = number.split(['e', 'E']).next().unwrap_or(number);
+    mantissa
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .skip_while(|&d| d == b'0')
+        .count()
 }
 
 /// Parse STL bytes (binary or ASCII, auto-detected per DESIGN §2) into raw
@@ -62,6 +100,15 @@ impl RawTriangles {
 /// triangles) is NOT an error here — [`crate::import`] maps that to
 /// `StlError::Empty` once, in one place, covering both encodings.
 pub fn parse(bytes: &[u8]) -> Result<(RawTriangles, Vec<String>), StlError> {
+    let (Soup { positions, .. }, warnings) = parse_soup(bytes)?;
+    let faces = (0..positions.len() / 3)
+        .map(|i| vec![3 * i, 3 * i + 1, 3 * i + 2])
+        .collect();
+    Ok((RawTriangles { positions, faces }, warnings))
+}
+
+/// [`parse`], without the index lists.
+pub(crate) fn parse_soup(bytes: &[u8]) -> Result<(Soup, Vec<String>), StlError> {
     let mut warnings = Vec::new();
 
     // Step 1: too short for even a binary header — the only chance is ASCII.
@@ -172,8 +219,8 @@ fn read_f32_le(bytes: &[u8], offset: usize) -> f32 {
 
 /// Read `n` complete triangle records starting at [`BINARY_BODY_OFFSET`].
 /// Callers guarantee `bytes.len() >= BINARY_BODY_OFFSET + n * BINARY_RECORD_LEN`.
-fn parse_binary(bytes: &[u8], n: usize) -> RawTriangles {
-    let mut raw = RawTriangles::with_capacity(n);
+fn parse_binary(bytes: &[u8], n: usize) -> Soup {
+    let mut raw = Soup::with_capacity(n);
     for i in 0..n {
         let record = BINARY_BODY_OFFSET + i * BINARY_RECORD_LEN;
         // Skip the 3×f32 facet normal (12 bytes) — untrusted, never read
@@ -189,7 +236,7 @@ fn parse_binary(bytes: &[u8], n: usize) -> RawTriangles {
         }
         // The trailing u16 attribute byte count is skipped implicitly — the
         // next record starts at record + BINARY_RECORD_LEN regardless.
-        raw.push_triangle(verts[0], verts[1], verts[2]);
+        raw.push_triangle(verts);
     }
     raw
 }
@@ -199,16 +246,16 @@ fn parse_binary(bytes: &[u8], n: usize) -> RawTriangles {
 /// bytes carry no sign of being STL (no `solid`/`facet`/`vertex` keyword
 /// anywhere) — zero-triangle text that DOES carry that structure (e.g.
 /// `"solid empty\nendsolid empty\n"`) comes back `Ok` with empty
-/// `RawTriangles`, and `crate::import`'s single zero-triangle check turns that
+/// [`Soup`], and `crate::import`'s single zero-triangle check turns that
 /// into `StlError::Empty` uniformly for both encodings, rather than this
 /// module guessing Empty-vs-Parse itself. Bytes that are not UTF-8 (a solid
 /// name in another encoding) are decoded lossily. Facets that cannot be read
 /// are counted in `warnings`.
-fn read_ascii(bytes: &[u8], warnings: &mut Vec<String>) -> Result<RawTriangles, StlError> {
+fn read_ascii(bytes: &[u8], warnings: &mut Vec<String>) -> Result<Soup, StlError> {
     let text = String::from_utf8_lossy(bytes);
     let (raw, unread) = parse_ascii_tokens(&text);
     warnings.extend(unread_warning(unread));
-    if raw.faces.is_empty() && !looks_like_stl_ascii(&text) {
+    if raw.is_empty() && !looks_like_stl_ascii(&text) {
         return Err(StlError::Parse(
             "no STL structure (a `solid`/`facet` keyword or a `vertex` line) was found".to_string(),
         ));
@@ -217,7 +264,7 @@ fn read_ascii(bytes: &[u8], warnings: &mut Vec<String>) -> Result<RawTriangles, 
 }
 
 #[cfg(test)]
-fn parse_ascii_or_fail(bytes: &[u8]) -> Result<RawTriangles, StlError> {
+fn parse_ascii_or_fail(bytes: &[u8]) -> Result<Soup, StlError> {
     read_ascii(bytes, &mut Vec::new())
 }
 
@@ -259,10 +306,11 @@ impl OpenFacet {
 /// facet and no other.
 /// Always returns (possibly with zero triangles), with the number of facets
 /// it could not read; see [`read_ascii`] for the Empty-vs-Parse decision.
-fn parse_ascii_tokens(text: &str) -> (RawTriangles, usize) {
+fn parse_ascii_tokens(text: &str) -> (Soup, usize) {
     let mut unread = 0;
     let mut tokens = text.split_ascii_whitespace().peekable();
-    let mut raw = RawTriangles::with_capacity(0);
+    let mut raw = Soup::with_capacity(0);
+    let mut digits = 0;
     let mut facet = OpenFacet::default();
 
     while let Some(tok) = tokens.next() {
@@ -283,6 +331,7 @@ fn parse_ascii_tokens(text: &str) -> (RawTriangles, usize) {
                     break;
                 };
                 xyz[read] = t.parse().unwrap_or_default();
+                digits = digits.max(significant_digits(t));
                 read += 1;
             }
             if read < 3 {
@@ -290,13 +339,14 @@ fn parse_ascii_tokens(text: &str) -> (RawTriangles, usize) {
             }
             facet.pending.push(Point3::new(xyz[0], xyz[1], xyz[2]));
             if let [a, b, c] = facet.pending[..] {
-                raw.push_triangle(a, b, c);
+                raw.push_triangle([a, b, c]);
                 facet.pending.clear();
                 facet.made_triangle = true;
             }
         }
     }
     facet.close(&mut unread);
+    raw.precision = text_precision(digits);
 
     (raw, unread)
 }
@@ -321,8 +371,7 @@ mod specs {
                        endloop\n\
                      endfacet\n\
                      endsolid t\n";
-        let (raw, warnings) = parse(text.as_bytes()).unwrap();
-        assert_eq!(raw.faces.len(), 1);
+        let (raw, warnings) = parse_soup(text.as_bytes()).unwrap();
         assert_eq!(raw.positions.len(), 3);
         assert!(warnings.is_empty());
     }
@@ -330,7 +379,7 @@ mod specs {
     #[test]
     fn ascii_recognized_but_empty_is_ok_with_zero_faces() {
         let raw = parse_ascii_or_fail(b"solid empty\nendsolid empty\n").expect("recognized as STL");
-        assert!(raw.faces.is_empty());
+        assert!(raw.is_empty());
     }
 
     #[test]
@@ -345,8 +394,8 @@ mod specs {
         bytes[BINARY_COUNT_OFFSET] = 1;
         // A coordinate byte no UTF-8 text holds, as float data nearly always has.
         bytes[BINARY_BODY_OFFSET + 3 * F32_LEN] = 0xFF;
-        let (raw, warnings) = parse(&bytes).unwrap();
-        assert_eq!(raw.faces.len(), 1);
+        let (raw, warnings) = parse_soup(&bytes).unwrap();
+        assert_eq!(raw.positions.len(), 3);
         assert_eq!(warnings.len(), 1);
     }
 
@@ -355,8 +404,20 @@ mod specs {
         let text = "solid vertex test\nfacet normal 0 0 1\nouter loop\n\
                     vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n\
                     endloop\nendfacet\nendsolid vertex test\n";
-        let (raw, warnings) = parse(text.as_bytes()).unwrap();
-        assert_eq!(raw.faces.len(), 1);
+        let (raw, warnings) = parse_soup(text.as_bytes()).unwrap();
+        assert_eq!(raw.positions.len(), 3);
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// Text says how finely it was written; a binary file is always `f32`.
+    #[test]
+    fn precision_follows_the_digits_the_file_gives() {
+        let read = |x: &str| {
+            let text = format!("solid\nfacet\nvertex 0 0 0\nvertex {x} 0 0\nvertex 0 1 0\n");
+            parse_ascii_tokens(&text).0.precision
+        };
+        assert!((read("12.34") - 2e-3).abs() < 1e-12);
+        assert!((read("-0.001234e2") - 2e-3).abs() < 1e-12);
+        assert_eq!(read("12.345678901"), F32_PRECISION);
     }
 }

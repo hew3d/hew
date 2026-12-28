@@ -876,7 +876,7 @@ fn part_view_camera(
     // renderer's fitted standard views use them in world coordinates.
     use crate::host::StandardView;
     let (dir, up): ([f64; 3], [f64; 3]) = match view.unwrap_or(StandardView::Iso) {
-        StandardView::Iso => ([-1.0, -1.0, 0.75], [0.0, 0.0, 1.0]),
+        StandardView::Iso => ([1.0, -1.0, 1.0], [0.0, 0.0, 1.0]),
         StandardView::Front => ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),
         StandardView::Back => ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
         StandardView::Left => ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),

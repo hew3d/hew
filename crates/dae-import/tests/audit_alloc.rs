@@ -88,7 +88,6 @@ fn an_array_count_the_file_cannot_back_reserves_nothing() {
 }
 
 #[test]
-#[ignore = "audit2-import F26"]
 fn many_namespace_declarations_are_not_copied_for_every_element() {
     let names: String = (0..2000).map(|i| format!("xmlns:n{i}=\"u{i}\" ")).collect();
     let many = format!(
@@ -106,7 +105,6 @@ fn many_namespace_declarations_are_not_copied_for_every_element() {
 }
 
 #[test]
-#[ignore = "audit2-import F48"]
 fn each_primitive_group_does_not_copy_every_position() {
     const VERTICES: usize = 20_000;
     let group = "<triangles count=\"1\"><input semantic=\"VERTEX\" source=\"#gv\" offset=\"0\"/>\

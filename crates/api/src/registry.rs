@@ -3677,14 +3677,13 @@ impl Registry {
                     "pages": { "type": "integer" },
                     "cols": { "type": "integer" },
                     "rows": { "type": "integer" },
-                    "warnings": { "type": "array", "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used. pdf_textures_not_drawn: the strings name the materials whose texture image cannot be read, so the shaded pages show their plain color.", "items": { "type": "object", "properties": { "code": { "type": "string", "enum": ["pdf_text_not_drawn", "pdf_annotations_not_drawn", "pdf_dpi_reduced", "pdf_textures_not_drawn"] }, "strings": { "type": "array", "items": { "type": "string" } } }, "required": ["code", "strings"] } }
+                    "warnings": { "type": "array", "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used. pdf_textures_not_drawn: the strings name the materials whose texture image cannot be read, so the shaded pages show their plain color. pdf_line_art_bitmap: the model is too complex for vector line work, so line art prints as shaded bitmap pages instead, and the strings say whether drawn lines are left out of the bitmap.", "items": { "type": "object", "properties": { "code": { "type": "string", "enum": ["pdf_text_not_drawn", "pdf_annotations_not_drawn", "pdf_dpi_reduced", "pdf_textures_not_drawn", "pdf_line_art_bitmap"] }, "strings": { "type": "array pdf_line_art_bitmap: the model is too complex for vector line work, so line art prints as shaded bitmap pages instead, and the strings say whether drawn lines are left out of the bitmap.", "items": { "type": "string" } } }, "required": ["code", "strings"] } }
                 },
                 "required": ["pages", "cols", "rows"]
             });
             cmd.refusals = vec![
                 "host_capability_missing",
                 "nothing_to_render",
-                "too_complex",
                 "print_too_many_pages",
                 "save_failed",
                 "unknown_scene",

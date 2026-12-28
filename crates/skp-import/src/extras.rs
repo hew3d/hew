@@ -369,6 +369,83 @@ pub(crate) fn path_of(v: &Value) -> Option<Vec<String>> {
     (!path.is_empty()).then_some(path)
 }
 
+/// One sketch of a solid's own drawing, from its definition's `drawing`
+/// entry.
+pub(crate) struct DrawnSketch {
+    pub plane: kernel::Plane,
+    pub tags: Vec<Vec<String>>,
+    pub imported: bool,
+    pub curves: Vec<Option<kernel::CurveAnalytic>>,
+    pub filled: Vec<Vec<Point3>>,
+}
+
+/// `[plane origin and normal, [tag path, ...], imported, [curve, ...],
+/// [filled ring, ...]]`: a curve is `[]`, or `[kind, center xyz, radius]`;
+/// a ring is its corners' coordinates in a row. `None` for anything else.
+pub(crate) fn drawn_sketch_of(v: &Value) -> Option<DrawnSketch> {
+    let numbers = |v: &Value| -> Option<Vec<f64>> {
+        let Value::Array(items) = v else { return None };
+        items
+            .iter()
+            .map(|x| match x {
+                Value::Double(d) if d.is_finite() => Some(*d),
+                _ => None,
+            })
+            .collect()
+    };
+    let Value::Array(parts) = v else { return None };
+    let [
+        plane,
+        Value::Array(tags),
+        Value::Bool(imported),
+        Value::Array(curves),
+        Value::Array(filled),
+    ] = parts.as_slice()
+    else {
+        return None;
+    };
+    let [ox, oy, oz, nx, ny, nz] = numbers(plane)?.try_into().ok()?;
+    let curve = |v: &Value| -> Option<Option<kernel::CurveAnalytic>> {
+        let Value::Array(c) = v else { return None };
+        let [Value::Text(kind), rest @ ..] = c.as_slice() else {
+            return c.is_empty().then_some(None);
+        };
+        let kind = match kind.as_str() {
+            "circle" => kernel::SketchCurveKind::Circle,
+            "polygon" => kernel::SketchCurveKind::Polygon,
+            _ => return None,
+        };
+        let [x, y, z, radius] = numbers(&Value::Array(rest.to_vec()))?.try_into().ok()?;
+        Some(Some(kernel::CurveAnalytic {
+            geom: kernel::CurveGeom {
+                center: Point3::new(x, y, z),
+                radius,
+            },
+            kind,
+        }))
+    };
+    Some(DrawnSketch {
+        plane: kernel::Plane::from_point_normal(Point3::new(ox, oy, oz), Vec3::new(nx, ny, nz))
+            .ok()?,
+        tags: tags.iter().map(path_of).collect::<Option<_>>()?,
+        imported: *imported,
+        curves: curves.iter().map(curve).collect::<Option<_>>()?,
+        filled: filled
+            .iter()
+            .map(|r| {
+                let n = numbers(r)?;
+                Some(
+                    n.as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|&[x, y, z]| Point3::new(x, y, z))
+                        .collect(),
+                )
+            })
+            .collect::<Option<_>>()?,
+    })
+}
+
 /// A `hew` face `surface` value: `[axis point xyz, axis xyz, radius]`.
 pub(crate) fn surface_of(v: &Value) -> Option<SurfaceRef> {
     let Value::Array(items) = v else { return None };
