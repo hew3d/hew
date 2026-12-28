@@ -1,8 +1,11 @@
 //! Equality of the live triangulation with the frozen copies in
 //! `common/triangulate_frozen.rs`.
 //!
-//! The live code must equal `prefiltered` on every input: the same bridged
-//! polygon, the same triangles in the same order, the same errors.
+//! The live code must equal `guarded` on every input, forever: the same
+//! bridged polygon, the same triangles in the same order, the same errors.
+//! `guarded` differs from the original triangulation in three documented
+//! ways: the vertex prefilter and the edge prefilter, which `prefiltered`
+//! has too, and the ear check, which only `guarded` has.
 //!
 //! `prefiltered` equals `pristine` on axis-aligned input. It does not on
 //! every input: where collinear runs are oblique, rounding can make the
@@ -10,10 +13,16 @@
 //! ear as blocking it (a phantom block). [`phantom_blocks`] pins such faces.
 //! So the families here come in two kinds: the axis-aligned ones also assert
 //! `prefiltered == pristine`; the rotated ones assert only live ==
-//! `prefiltered`. Since `pristine` is no oracle there, `prefiltered` is
-//! judged on those by `triangulate_validity::check` instead.
+//! `guarded`. Since `pristine` is no oracle there, `guarded` is judged on
+//! those by `triangulate_validity::check` instead.
+//!
+//! `guarded` equals `prefiltered` on every face `prefiltered` triangulates
+//! validly, which every face here asserts. It does not where holes touching
+//! at corners make `prefiltered` clip a corner lying over a hole
+//! ([`corners_over_holes`] pins such faces), nor on every self-crossing
+//! polygon, which has no region to be valid about.
 
-use crate::common::triangulate_frozen::{prefiltered, pristine};
+use crate::common::triangulate_frozen::{guarded, prefiltered, pristine};
 use crate::common::triangulate_shapes::{self as shapes, Face};
 use crate::common::triangulate_validity;
 use kernel::triangulate::{
@@ -35,26 +44,24 @@ enum Pristine {
     MayDiffer,
 }
 
-/// `ear_clip` and `ear_clip_reference` on one polygon, all three copies.
+/// `ear_clip` and `ear_clip_reference` on one polygon, live and frozen.
 fn assert_clip_equal(what: &str, poly: &[Pt5], pristine_too: Pristine) {
     let same = pristine_too == Pristine::Same;
-    let want = prefiltered::ear_clip(poly);
     assert!(
-        !same || want == pristine::ear_clip(poly),
+        !same || prefiltered::ear_clip(poly) == pristine::ear_clip(poly),
         "{what}: prefiltered differs from pristine (ear_clip)"
     );
     assert!(
-        ear_clip(poly) == want,
-        "{what}: live differs from prefiltered (ear_clip)"
+        ear_clip(poly) == guarded::ear_clip(poly),
+        "{what}: live differs from guarded (ear_clip)"
     );
-    let want = prefiltered::ear_clip_reference(poly).0;
     assert!(
-        !same || want == pristine::ear_clip_reference(poly).0,
+        !same || prefiltered::ear_clip_reference(poly).0 == pristine::ear_clip_reference(poly).0,
         "{what}: prefiltered differs from pristine (ear_clip_reference)"
     );
     assert!(
-        ear_clip_reference(poly).0 == want,
-        "{what}: live differs from prefiltered (ear_clip_reference)"
+        ear_clip_reference(poly).0 == guarded::ear_clip_reference(poly).0,
+        "{what}: live differs from guarded (ear_clip_reference)"
     );
 }
 
@@ -93,19 +100,20 @@ fn assert_loops_equal(
         vec3(n),
     )
     .ok();
-    let want = prefiltered::triangulate_face(outer, holes, n).ok();
     assert!(
         pristine_too == Pristine::MayDiffer
-            || want == pristine::triangulate_face(outer, holes, n).ok(),
+            || prefiltered::triangulate_face(outer, holes, n).ok()
+                == pristine::triangulate_face(outer, holes, n).ok(),
         "{what}: prefiltered differs from pristine (triangulate_face)"
     );
     assert!(
-        live == want,
-        "{what}: live differs from prefiltered (triangulate_face)"
+        live == guarded::triangulate_face(outer, holes, n).ok(),
+        "{what}: live differs from guarded (triangulate_face)"
     );
 }
 
 fn assert_face_equal(what: &str, face: &Face, pristine_too: Pristine) {
+    assert_guard_changes_only_wrong_faces(what, face);
     assert_loops_equal(
         what,
         &face.outer,
@@ -156,33 +164,74 @@ fn assert_rotated_shapes_equal(n: usize, angle: f64, seed: u64, pristine_too: Pr
     }
 }
 
-/// `prefiltered`, both clippers, covers `face` exactly once.
-fn assert_prefiltered_valid(what: &str, face: &Face) {
+/// Bridges `face` (on z = 0).
+fn bridged(face: &Face) -> Vec<Pt5> {
     let (u, v) = pristine::plane_basis([0.0, 0.0, 1.0]);
-    let poly = pristine::bridge_holes(&face.outer, &face.holes, u, v).expect("bridgeable");
-    for (clipper, tris) in [
-        ("ear_clip", prefiltered::ear_clip(&poly)),
+    pristine::bridge_holes(&face.outer, &face.holes, u, v).expect("bridgeable")
+}
+
+/// Whether `tris`, indices into the bridged `poly`, cover `face` once.
+fn covers_once(face: &Face, poly: &[Pt5], tris: &[[usize; 3]]) -> Result<(), String> {
+    let corners: Vec<[[f64; 2]; 3]> = tris
+        .iter()
+        .map(|t| t.map(|i| [poly[i][0], poly[i][1]]))
+        .collect();
+    triangulate_validity::check(&face.outer, &face.holes, &corners)
+}
+
+/// `guarded == prefiltered`, both clippers, unless `prefiltered` covers
+/// `face` wrongly.
+fn assert_guard_changes_only_wrong_faces(what: &str, face: &Face) {
+    let poly = bridged(face);
+    for (clipper, before, after) in [
+        (
+            "ear_clip",
+            prefiltered::ear_clip(&poly),
+            guarded::ear_clip(&poly),
+        ),
         (
             "ear_clip_reference",
             prefiltered::ear_clip_reference(&poly).0,
+            guarded::ear_clip_reference(&poly).0,
         ),
     ] {
-        let corners: Vec<[[f64; 2]; 3]> = tris
-            .iter()
-            .map(|t| t.map(|i| [poly[i][0], poly[i][1]]))
-            .collect();
-        if let Err(why) = triangulate_validity::check(&face.outer, &face.holes, &corners) {
-            panic!("{what}: prefiltered {clipper} is not valid: {why}");
+        assert!(
+            before == after || covers_once(face, &poly, &before).is_err(),
+            "{what}: guarded differs from prefiltered ({clipper}), which is valid"
+        );
+    }
+}
+
+/// `guarded`, both clippers, covers `face` exactly once.
+fn assert_guarded_valid(what: &str, face: &Face) {
+    let poly = bridged(face);
+    for (clipper, tris) in [
+        ("ear_clip", guarded::ear_clip(&poly)),
+        ("ear_clip_reference", guarded::ear_clip_reference(&poly).0),
+    ] {
+        if let Err(why) = covers_once(face, &poly, &tris) {
+            panic!("{what}: guarded {clipper} is not valid: {why}");
         }
     }
 }
 
+/// The pruned clipper of `guarded` equals its reference on `face`.
+fn assert_guarded_paths_agree(what: &str, face: &Face) {
+    let poly = bridged(face);
+    assert!(
+        guarded::ear_clip(&poly) == guarded::ear_clip_reference(&poly).0,
+        "{what}: guarded ear_clip differs from guarded ear_clip_reference"
+    );
+}
+
 fn assert_turned_families_valid(n: usize, angle: f64, seed: u64) {
     for (name, face) in &turned_families(n, angle, seed) {
-        assert_prefiltered_valid(
-            &format!("rotated {name} n={n} angle={angle:?} seed={seed}"),
-            face,
-        );
+        let what = format!("rotated {name} n={n} angle={angle:?} seed={seed}");
+        assert_guarded_valid(&what, face);
+        assert_guard_changes_only_wrong_faces(&what, face);
+        if *name == "touching holes" {
+            assert_guarded_paths_agree(&what, face);
+        }
     }
 }
 
@@ -207,14 +256,14 @@ fn validity_check_rejects_an_overlap_hidden_by_a_gap() {
 }
 
 #[test]
-fn prefiltered_is_valid_where_it_departs_from_pristine() {
+fn guarded_is_valid_where_prefiltered_departs_from_pristine() {
     for (what, face) in &phantom_blocks() {
-        assert_prefiltered_valid(what, face);
+        assert_guarded_valid(what, face);
     }
 }
 
 #[test]
-fn prefiltered_is_valid_on_turned_shapes_at_ten_thousand_vertices() {
+fn guarded_is_valid_on_turned_shapes_at_ten_thousand_vertices() {
     assert_turned_families_valid(10_000, 0.7, 1);
 }
 
@@ -260,10 +309,200 @@ fn phantom_blocks_separate_the_frozen_copies() {
 }
 
 #[test]
-fn phantom_blocks_equal_prefiltered() {
+fn phantom_blocks_equal_guarded() {
     for (what, face) in &phantom_blocks() {
         assert_face_equal(what, face, Pristine::MayDiffer);
     }
+}
+
+/// A square of side `side` with unit-square holes, each `(x, y, first)`: the
+/// hole at (x, y), listed clockwise from its corner `first`.
+fn squares(side: u32, holes: &[(u32, u32, usize)]) -> Face {
+    let w = side as f64;
+    Face {
+        outer: vec![[0.0, 0.0, 0.0], [w, 0.0, 0.0], [w, w, 0.0], [0.0, w, 0.0]],
+        holes: holes
+            .iter()
+            .map(|&(x, y, first)| {
+                let (x, y) = (x as f64, y as f64);
+                let mut ring = vec![
+                    [x, y, 0.0],
+                    [x, y + 1.0, 0.0],
+                    [x + 1.0, y + 1.0, 0.0],
+                    [x + 1.0, y, 0.0],
+                ];
+                ring.rotate_left(first);
+                ring
+            })
+            .collect(),
+    }
+}
+
+/// Faces whose touching holes leave a convex corner lying over a hole that
+/// every blocking test passes: `(what, face)`. On the five squares every
+/// predicate is exact; on the checkerboard rounding brings the ring to that
+/// state. On the last two the corner's centroid lies on the ring, where its
+/// winding number is rounding noise.
+fn corners_over_holes() -> [(&'static str, Face); 4] {
+    [
+        (
+            "five squares",
+            squares(7, &[(2, 4, 0), (4, 2, 2), (1, 3, 0), (3, 3, 2), (2, 2, 3)]),
+        ),
+        (
+            "turned checkerboard",
+            shapes::touching_holes(188).rotated(3.342330095595307),
+        ),
+        (
+            "twelve squares, centroid on the ring",
+            squares(
+                9,
+                &[
+                    (3, 1, 3),
+                    (2, 2, 3),
+                    (7, 6, 2),
+                    (1, 3, 1),
+                    (6, 4, 3),
+                    (3, 3, 3),
+                    (1, 1, 1),
+                    (7, 3, 2),
+                    (6, 2, 3),
+                    (7, 1, 2),
+                    (5, 3, 0),
+                    (4, 2, 2),
+                ],
+            )
+            .rotated(3.033914436974983),
+        ),
+        (
+            "nine squares, centroid on the ring",
+            squares(
+                9,
+                &[
+                    (7, 3, 3),
+                    (6, 4, 2),
+                    (6, 7, 3),
+                    (5, 3, 1),
+                    (2, 2, 0),
+                    (3, 1, 1),
+                    (4, 2, 2),
+                    (3, 3, 3),
+                    (1, 3, 2),
+                ],
+            )
+            .rotated(3.0794960751631515),
+        ),
+    ]
+}
+
+/// Faces the ear check does not cure: a pass finds no ear, and a forced
+/// removal emits the first triangle over a hole.
+fn forced_over_holes() -> [(&'static str, Face); 2] {
+    [
+        (
+            "twelve squares, side 10",
+            squares(
+                10,
+                &[
+                    (3, 7, 3),
+                    (6, 3, 0),
+                    (2, 8, 1),
+                    (1, 7, 1),
+                    (5, 4, 0),
+                    (4, 5, 0),
+                    (6, 5, 1),
+                    (2, 3, 3),
+                    (5, 2, 0),
+                    (7, 2, 0),
+                    (4, 3, 3),
+                    (3, 2, 2),
+                ],
+            )
+            .rotated(3.442070909669235),
+        ),
+        (
+            "twelve squares, side 8",
+            squares(
+                8,
+                &[
+                    (1, 4, 0),
+                    (5, 5, 2),
+                    (2, 3, 2),
+                    (6, 4, 3),
+                    (6, 6, 2),
+                    (3, 4, 0),
+                    (1, 6, 0),
+                    (3, 6, 3),
+                    (4, 1, 2),
+                    (1, 2, 2),
+                    (2, 5, 0),
+                    (4, 3, 2),
+                ],
+            )
+            .rotated(5.849120559386092),
+        ),
+    ]
+}
+
+#[test]
+fn corners_over_holes_separate_prefiltered_from_guarded() {
+    for (what, face) in &corners_over_holes() {
+        let poly = bridged(face);
+        for (clipper, before) in [
+            ("ear_clip", prefiltered::ear_clip(&poly)),
+            (
+                "ear_clip_reference",
+                prefiltered::ear_clip_reference(&poly).0,
+            ),
+        ] {
+            assert!(
+                covers_once(face, &poly, &before).is_err(),
+                "{what}: the case no longer shows prefiltered {clipper} going wrong"
+            );
+        }
+        assert_guarded_valid(what, face);
+        assert_guarded_paths_agree(what, face);
+    }
+}
+
+#[test]
+fn corners_over_holes_equal_guarded() {
+    for (what, face) in &corners_over_holes() {
+        assert_face_equal(what, face, Pristine::MayDiffer);
+    }
+}
+
+#[test]
+fn forced_over_holes_equal_guarded() {
+    for (what, face) in &forced_over_holes() {
+        assert_face_equal(what, face, Pristine::MayDiffer);
+        assert_guarded_paths_agree(what, face);
+    }
+}
+
+#[test]
+#[ignore = "open defect: a forced removal covers a hole on about 1 in 2,000,000 turned faces of touching squares"]
+fn forced_over_holes_are_covered_once() {
+    for (what, face) in &forced_over_holes() {
+        assert_guarded_valid(what, face);
+    }
+}
+
+/// The ear check runs only on ears whose apex another vertex shares, so
+/// rings without doubled corners never pay for it.
+#[test]
+fn ear_check_never_runs_without_a_doubled_corner() {
+    for (what, face) in [
+        ("circle", shapes::circle(2_000)),
+        ("star", shapes::star(2_000)),
+        ("comb", shapes::comb(2_000)),
+        ("crescent", shapes::crescent(2_000)),
+    ] {
+        let tests = guarded::ear_clip_reference(&bridged(&face)).1.winding_tests;
+        assert_eq!(tests, 0, "{what}");
+    }
+    let touching = bridged(&shapes::touching_holes(2_000));
+    assert!(guarded::ear_clip_reference(&touching).1.winding_tests > 0);
 }
 
 #[test]
@@ -338,7 +577,17 @@ fn pinched_ring() -> Vec<Pt5> {
 
 #[test]
 fn pinched_ring_taking_the_split_fallback_equals_the_frozen_copies() {
-    assert_clip_equal("pinched ring", &pinched_ring(), Pristine::Same);
+    let ring = pinched_ring();
+    for (copy, splits) in [
+        (
+            "prefiltered",
+            prefiltered::ear_clip_reference(&ring).1.splits,
+        ),
+        ("guarded", guarded::ear_clip_reference(&ring).1.splits),
+    ] {
+        assert!(splits > 0, "{copy} no longer splits the ring");
+    }
+    assert_clip_equal("pinched ring", &ring, Pristine::Same);
 }
 
 /// The faces the existing triangulation tests pin.
@@ -450,14 +699,37 @@ fn existing_regression_faces_equal_the_frozen_copies() {
     );
 }
 
-/// Polygons on a small integer grid: duplicate points, collinear runs and
-/// self-crossings, which drive every no-ear fallback.
+/// 2 to 12 unit squares on a lattice, in any order and from any corner, some
+/// touching at corners and none sharing an edge, turned by `angle`.
+fn arb_touching_squares(angle: impl Strategy<Value = f64>) -> impl Strategy<Value = Face> {
+    (
+        prop::collection::vec((1u32..8, 1u32..8, 0usize..4), 2..40),
+        angle,
+    )
+        .prop_map(|(cells, angle)| {
+            let mut kept: Vec<(u32, u32, usize)> = Vec::new();
+            for c in cells {
+                let apart = kept
+                    .iter()
+                    .all(|k| k.0.abs_diff(c.0) + k.1.abs_diff(c.1) > 1);
+                if apart && kept.len() < 12 {
+                    kept.push(c);
+                }
+            }
+            squares(9, &kept).rotated(angle)
+        })
+}
+
+/// Polygons on an integer grid of `side` points a side. A small grid gives
+/// duplicate points, collinear runs and self-crossings, which drive every
+/// no-ear fallback.
 fn arb_grid_polygon(
+    side: u32,
     angle: impl Strategy<Value = f64>,
     scale: impl Strategy<Value = f64>,
 ) -> impl Strategy<Value = Vec<Pt5>> {
     (
-        prop::collection::vec((0u32..5, 0u32..5), 4..48),
+        prop::collection::vec((0..side, 0..side), 4..48),
         angle,
         scale,
     )
@@ -479,19 +751,61 @@ proptest! {
     /// Whole-number coordinates, where every predicate is exact.
     #[test]
     fn grid_polygons_equal_the_frozen_copies(
-        poly in arb_grid_polygon(Just(0.0), prop_oneof![Just(1.0), Just(1000.0)]),
+        poly in arb_grid_polygon(5, Just(0.0), prop_oneof![Just(1.0), Just(1000.0)]),
     ) {
         assert_clip_equal("grid polygon", &poly, Pristine::Same);
     }
 
     #[test]
-    fn turned_grid_polygons_equal_prefiltered(
+    fn turned_grid_polygons_equal_guarded(
         poly in arb_grid_polygon(
+            5,
             prop_oneof![Just(0.0), 0.0f64..std::f64::consts::TAU],
             prop_oneof![Just(0.001), Just(0.3), Just(1.0), Just(1000.0)],
         ),
     ) {
         assert_clip_equal("turned grid polygon", &poly, Pristine::MayDiffer);
+    }
+
+    /// Without two vertices at one position the ear check never runs, even
+    /// on a self-crossing polygon.
+    #[test]
+    fn guarded_equals_prefiltered_without_a_doubled_corner(
+        poly in arb_grid_polygon(
+            64,
+            prop_oneof![Just(0.0), 0.0f64..std::f64::consts::TAU],
+            prop_oneof![Just(0.001), Just(0.3), Just(1.0), Just(1000.0)],
+        ),
+    ) {
+        let doubled = (1..poly.len())
+            .any(|i| poly[..i].iter().any(|q| q[3] == poly[i][3] && q[4] == poly[i][4]));
+        prop_assume!(!doubled);
+        prop_assert_eq!(guarded::ear_clip(&poly), prefiltered::ear_clip(&poly));
+        prop_assert_eq!(
+            guarded::ear_clip_reference(&poly).0,
+            prefiltered::ear_clip_reference(&poly).0
+        );
+    }
+
+    /// Not judged for validity: see [`forced_over_holes`].
+    #[test]
+    fn guarded_paths_agree_on_touching_squares(
+        face in arb_touching_squares(
+            prop_oneof![Just(0.0), 0.0f64..std::f64::consts::TAU],
+        ),
+    ) {
+        assert_clip_equal("touching squares", &bridged(&face), Pristine::MayDiffer);
+        assert_guarded_paths_agree("touching squares", &face);
+        assert_guard_changes_only_wrong_faces("touching squares", &face);
+    }
+
+    /// Axis-aligned, where no forced removal has been seen to cut over a
+    /// hole.
+    #[test]
+    fn guarded_is_valid_on_axis_aligned_touching_squares(
+        face in arb_touching_squares(Just(0.0)),
+    ) {
+        assert_guarded_valid("axis-aligned touching squares", &face);
     }
 }
 
@@ -499,7 +813,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
 
     #[test]
-    fn prefiltered_is_valid_on_small_turned_shapes(
+    fn guarded_is_valid_on_small_turned_shapes(
         n in 16usize..200,
         angle in 0.0f64..std::f64::consts::TAU,
         seed in any::<u64>(),
@@ -512,7 +826,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
 
     #[test]
-    fn prefiltered_is_valid_on_large_turned_shapes(
+    fn guarded_is_valid_on_large_turned_shapes(
         n in 200usize..=3000,
         angle in 0.0f64..std::f64::consts::TAU,
         seed in any::<u64>(),
@@ -531,7 +845,7 @@ proptest! {
     }
 
     #[test]
-    fn small_rotated_shapes_equal_prefiltered(
+    fn small_rotated_shapes_equal_guarded(
         n in 16usize..200,
         angle in 0.0f64..std::f64::consts::TAU,
         seed in any::<u64>(),
@@ -550,7 +864,7 @@ proptest! {
     }
 
     #[test]
-    fn large_rotated_shapes_equal_prefiltered(
+    fn large_rotated_shapes_equal_guarded(
         n in 200usize..=3000,
         angle in 0.0f64..std::f64::consts::TAU,
         seed in any::<u64>(),

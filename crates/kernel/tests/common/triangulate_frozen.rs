@@ -1,9 +1,9 @@
 //! FROZEN COPY of `kernel::triangulate` as it stood before the open-hangs
 //! speed work, kept as the oracle for it. DO NOT edit this to follow the
-//! live code: the live code must equal [`prefiltered`] on every input
-//! forever. Self-contained except `kernel::tol` and `kernel::trig`.
+//! live code: the live code must equal [`guarded`] on every input forever.
+//! Self-contained except `kernel::tol` and `kernel::trig`.
 //!
-//! One body, exposed twice:
+//! One body, exposed three times. The documented differences:
 //!
 //! - `pristine`: unchanged.
 //! - `prefiltered`: the same with the two exact distance prefilters in the
@@ -13,9 +13,25 @@
 //!   never blocks, and an edge whose bounding box does not touch the
 //!   diagonal's ([`segment_boxes_touch`]) never crosses. Both reject only
 //!   pairs the predicates can accept through rounding alone.
+//! - `guarded`: `prefiltered` with the ear check, and nothing else. Where
+//!   holes touch at corners the ring can run out along two edges of a hole
+//!   and back, and the corner between them is convex but lies over the hole.
+//!   The returning vertices coincide with the ear's own corners, so the
+//!   strict blocking tests never see them. An ear that passes every other
+//!   test is therefore rejected when the remaining ring does not wind once
+//!   around its centroid ([`ring_winding`]). The check runs only when another
+//!   remaining vertex coincides with the ear's apex, and a near-degenerate
+//!   ear ([`must_containment_test`]'s band) skips it. The winding number
+//!   means nothing when the centroid lies on the ring itself, so an ear with
+//!   such an apex also has every remaining vertex tested with the full
+//!   predicate, as a sliver has: a convex vertex can lie strictly inside it.
+//!   Forced removal is not checked. `prefiltered` covers such a face wrongly, so it is no oracle
+//!   there; wherever its output is a valid triangulation, `guarded` returns
+//!   the same triangles in the same order.
 //!
 //! The only other differences from the original are mechanical: plain
-//! `[f64; 3]` instead of `Vec3`/`Point3`, and the `PRE` const parameter.
+//! `[f64; 3]` instead of `Vec3`/`Point3`, the `PRE` and `GUARD` const
+//! parameters, and the `splits` and `winding_tests` counters.
 
 #![allow(dead_code)]
 #![allow(clippy::needless_range_loop)]
@@ -647,8 +663,8 @@ fn signed_area_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
 ///
 /// The polygon is assumed CCW in (u2d, v2d). Returns a list of triangles as
 /// `[i, j, k]` index triples into the input slice, all CCW.
-pub fn ear_clip<const PRE: bool>(poly: &[Pt5]) -> Vec<[usize; 3]> {
-    ear_clip_impl::<PRE>(poly, true).0
+pub fn ear_clip<const PRE: bool, const GUARD: bool>(poly: &[Pt5]) -> Vec<[usize; 3]> {
+    ear_clip_impl::<PRE, GUARD>(poly, true).0
 }
 
 /// Reference implementation of [`ear_clip`] with the two-stage containment
@@ -657,8 +673,10 @@ pub fn ear_clip<const PRE: bool>(poly: &[Pt5]) -> Vec<[usize; 3]> {
 /// byte-for-byte identical triangulations (DEVELOPMENT.md rule 3), mirroring
 /// `resolve_linear` in crates/inference. Not part of the supported API.
 #[doc(hidden)]
-pub fn ear_clip_reference<const PRE: bool>(poly: &[Pt5]) -> (Vec<[usize; 3]>, ClipCounters) {
-    ear_clip_impl::<PRE>(poly, false)
+pub fn ear_clip_reference<const PRE: bool, const GUARD: bool>(
+    poly: &[Pt5],
+) -> (Vec<[usize; 3]>, ClipCounters) {
+    ear_clip_impl::<PRE, GUARD>(poly, false)
 }
 
 /// True if vertex `b` (with its current neighbours `a`, `c` in the remaining
@@ -818,6 +836,10 @@ pub struct ClipCounters {
     containment_tests: usize,
     /// Full ring passes that found no valid ear and entered the fallback.
     fallback_passes: usize,
+    /// Rings the fallback split in two.
+    pub splits: usize,
+    /// Ears whose centroid's winding number was taken (guarded copy only).
+    pub winding_tests: usize,
 }
 
 /// Shared body of `ear_clip`/`ear_clip_reference`: with `prune` set, the
@@ -836,7 +858,7 @@ pub struct ClipCounters {
 ///
 /// Rings are processed off a work stack because the no-ear fallback can
 /// split a pinched ring (see [`clip_ring`]) into two independent sub-rings.
-fn ear_clip_impl<const PRE: bool>(
+fn ear_clip_impl<const PRE: bool, const GUARD: bool>(
     poly: &[[f64; 5]],
     prune: bool,
 ) -> (Vec<[usize; 3]>, ClipCounters) {
@@ -848,7 +870,7 @@ fn ear_clip_impl<const PRE: bool>(
     let mut counters = ClipCounters::default();
     let mut rings: Vec<Vec<usize>> = vec![(0..n).collect()];
     while let Some(ring) = rings.pop() {
-        clip_ring::<PRE>(poly, ring, prune, &mut triangles, &mut rings, &mut counters);
+        clip_ring::<PRE, GUARD>(poly, ring, prune, &mut triangles, &mut rings, &mut counters);
     }
     (triangles, counters)
 }
@@ -875,6 +897,32 @@ fn ring_area_2d(poly: &[[f64; 5]], ring: &[usize]) -> f64 {
         );
     }
     sum
+}
+
+/// How many times the ring winds counterclockwise around `p`: the signed
+/// count of its edges crossing the ray from `p` toward +u. An edge crosses
+/// when it straddles `p`'s v-coordinate, its lower end included and its upper
+/// end not, so a vertex level with `p` is counted once; the sign of one cross
+/// product says whether `p` is on the ray's side of it. No tolerance.
+fn ring_winding(poly: &[[f64; 5]], ring: &[usize], p: [f64; 2]) -> i32 {
+    let mut winding = 0;
+    for k in 0..ring.len() {
+        let d = [poly[ring[k]][3], poly[ring[k]][4]];
+        let next = ring[(k + 1) % ring.len()];
+        let e = [poly[next][3], poly[next][4]];
+        let upward = d[1] <= p[1] && e[1] > p[1];
+        let downward = e[1] <= p[1] && d[1] > p[1];
+        if !upward && !downward {
+            continue;
+        }
+        let cross = (e[0] - d[0]) * (p[1] - d[1]) - (e[1] - d[1]) * (p[0] - d[0]);
+        if upward && cross > 0.0 {
+            winding += 1;
+        } else if downward && cross < 0.0 {
+            winding -= 1;
+        }
+    }
+    winding
 }
 
 /// True if the segment joining ring positions `i` and `j` is a diagonal the
@@ -970,7 +1018,7 @@ fn valid_split_diagonal(poly: &[[f64; 5]], ring: &[usize], i: usize, j: usize) -
 /// fallback dissolves the bowtie without emitting. Point-touching hole
 /// rings from imported models hit this (see
 /// `point_touching_holes_are_area_honest`).
-fn clip_ring<const PRE: bool>(
+fn clip_ring<const PRE: bool, const GUARD: bool>(
     poly: &[[f64; 5]],
     mut indices: Vec<usize>,
     prune: bool,
@@ -1078,7 +1126,10 @@ fn clip_ring<const PRE: bool>(
             // lattice walls are where this fires (the proptest seed in
             // proptest-regressions/triangulate.txt pinned a convex far-off blocker
             // that reflex-only pruning skipped).
-            let sliver = prune && must_containment_test(a, b, c);
+            // So does an ear whose apex another remaining vertex shares
+            // (guarded copy only).
+            let doubled = GUARD && indices.iter().any(|&other| other != curr && p2(other) == b);
+            let sliver = prune && (must_containment_test(a, b, c) || doubled);
 
             // Is any other polygon vertex strictly inside the triangle
             // (a, b, c), or strictly on one of its OPEN sides? The interior
@@ -1093,7 +1144,7 @@ fn clip_ring<const PRE: bool>(
             // corners (zero-width corridor hubs) from blocking. The grid
             // narrows both tiers to the vertices near the triangle; the
             // reference path runs the full predicate on everything.
-            // D1: the exact distance prefilter (prefiltered copy only).
+            // D1: the exact distance prefilter (not in the pristine copy).
             let slack = 2.0
                 * grid_query_pad(a, c)
                     .max(grid_query_pad(a, b))
@@ -1124,7 +1175,7 @@ fn clip_ring<const PRE: bool>(
                 let pad = grid_query_pad(a, c)
                     .max(grid_query_pad(a, b))
                     .max(grid_query_pad(b, c));
-                // The prefiltered copy reaches as far as its prefilter
+                // A copy with the prefilter reaches as far as its prefilter
                 // admits, so the grid never withholds a vertex the
                 // predicate accepts past a side's end.
                 let pad = if PRE { slack } else { pad };
@@ -1174,7 +1225,7 @@ fn clip_ring<const PRE: bool>(
                     {
                         continue;
                     }
-                    // D1: the exact box prefilter (prefiltered copy only).
+                    // D1: the exact box prefilter (not in the pristine copy).
                     if PRE && !segment_boxes_touch(a, c, p2(ei), p2(ej)) {
                         continue;
                     }
@@ -1183,6 +1234,14 @@ fn clip_ring<const PRE: bool>(
                         break 'diag;
                     }
                 }
+            }
+
+            // The ear check (guarded copy only): the remaining ring must
+            // wind once around the ear's centroid.
+            if doubled && !blocked && !must_containment_test(a, b, c) {
+                counters.winding_tests += 1;
+                let centroid = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0];
+                blocked = ring_winding(poly, &indices, centroid) != 1;
             }
 
             if !blocked {
@@ -1265,6 +1324,7 @@ fn clip_ring<const PRE: bool>(
                 // the diagonal becomes the closing edge of each.
                 let ring_a = indices[i..=j].to_vec();
                 let ring_b = [&indices[j..], &indices[..=i]].concat();
+                counters.splits += 1;
                 pending.push(ring_a);
                 pending.push(ring_b);
                 return;
@@ -1333,7 +1393,7 @@ fn clip_ring<const PRE: bool>(
 /// coordinate. Bridging never creates coordinates, so that case would be a
 /// breach of the bridging invariant; it refuses typed rather than panic, and
 /// no tolerance lookup is attempted (DEVELOPMENT.md rule 4).
-pub fn triangulate_face<const PRE: bool>(
+pub fn triangulate_face<const PRE: bool, const GUARD: bool>(
     outer_3d: &[[f64; 3]],
     holes_3d: &[Vec<[f64; 3]>],
     normal: [f64; 3],
@@ -1355,35 +1415,36 @@ pub fn triangulate_face<const PRE: bool>(
         .map(|q| index_of.get(&key([q[0], q[1], q[2]])).copied())
         .collect::<Option<Vec<usize>>>()
         .ok_or(UnbridgeableHole)?;
-    Ok(ear_clip::<PRE>(&poly)
+    Ok(ear_clip::<PRE, GUARD>(&poly)
         .into_iter()
         .map(|[i, j, k]| [map[i], map[j], map[k]])
         .collect())
 }
 
 macro_rules! entry_points {
-    ($name:ident, $pre:literal) => {
+    ($name:ident, $pre:literal, $guard:literal) => {
         pub mod $name {
             use super::{ClipCounters, Pt5, UnbridgeableHole};
             #[allow(unused_imports)]
             pub use super::{bridge_holes, plane_basis};
 
             pub fn ear_clip(poly: &[Pt5]) -> Vec<[usize; 3]> {
-                super::ear_clip::<$pre>(poly)
+                super::ear_clip::<$pre, $guard>(poly)
             }
             pub fn ear_clip_reference(poly: &[Pt5]) -> (Vec<[usize; 3]>, ClipCounters) {
-                super::ear_clip_reference::<$pre>(poly)
+                super::ear_clip_reference::<$pre, $guard>(poly)
             }
             pub fn triangulate_face(
                 outer: &[[f64; 3]],
                 holes: &[Vec<[f64; 3]>],
                 normal: [f64; 3],
             ) -> Result<Vec<[usize; 3]>, UnbridgeableHole> {
-                super::triangulate_face::<$pre>(outer, holes, normal)
+                super::triangulate_face::<$pre, $guard>(outer, holes, normal)
             }
         }
     };
 }
 
-entry_points!(pristine, false);
-entry_points!(prefiltered, true);
+entry_points!(pristine, false, false);
+entry_points!(prefiltered, true, false);
+entry_points!(guarded, true, true);

@@ -2524,6 +2524,57 @@ impl ClipIndex {
         found
     }
 
+    /// Is there a live vertex other than `v` at `v`'s position. `work` gains
+    /// the vertices offered and the nodes examined.
+    fn shares_position(&self, pt: &[[f64; 2]], links: &Links, v: u32, work: &mut usize) -> bool {
+        let p = pt[v as usize];
+        let mut offered = 0;
+        let found = self.points.query(
+            &|bb| p[0] < bb[0] || p[0] > bb[2] || p[1] < bb[1] || p[1] > bb[3],
+            &mut |item| {
+                offered += 1;
+                let id = self.point_ids[item as usize];
+                id != v && links.alive[id as usize] && pt[id as usize] == p
+            },
+            work,
+        );
+        *work += offered;
+        found
+    }
+
+    /// The sum of [`winding_step`] at `p` over the live ring edges. `work`
+    /// gains the edges offered and the nodes examined.
+    fn winding(&self, pt: &[[f64; 2]], links: &Links, p: [f64; 2], work: &mut usize) -> i32 {
+        // An edge adds nothing when the ray's line misses it, or when it lies
+        // wholly toward -u of `p`: rounding is monotone, so the side test
+        // cannot then report `p` on the ray's side of it.
+        let skip = |bb: &[f64; 4]| bb[1] > p[1] || bb[3] <= p[1] || bb[2] < p[0];
+        let mut winding = 0;
+        let mut offered = 0;
+        let mut add = |t: u32, h: u32| {
+            offered += 1;
+            if Self::live(links, t, h) {
+                winding += winding_step(pt[t as usize], pt[h as usize], p);
+            }
+        };
+        for &(t, h) in &self.buffer {
+            add(t, h);
+        }
+        for level in self.levels.iter().flatten() {
+            level.tree.query(
+                &skip,
+                &mut |item| {
+                    let (t, h) = level.edges[item as usize];
+                    add(t, h);
+                    false
+                },
+                work,
+            );
+        }
+        *work += offered;
+        winding
+    }
+
     /// The tail of a live ring edge not touching `prev`, `curr` or `next`
     /// whose box touches the diagonal `a -> c`'s and which properly crosses
     /// it, if there is one.
@@ -2583,6 +2634,28 @@ impl ClipIndex {
             }
         }
         None
+    }
+}
+
+/// What the ring edge `d -> e` adds to the winding number of the ring around
+/// `p`: the signed count of its crossing the ray from `p` toward +u. An edge
+/// crosses when it straddles `p`'s v-coordinate, its lower end included and
+/// its upper end not, so a vertex level with `p` is counted once; the sign of
+/// one cross product says whether `p` is on the ray's side of it. No
+/// tolerance.
+fn winding_step(d: [f64; 2], e: [f64; 2], p: [f64; 2]) -> i32 {
+    let upward = d[1] <= p[1] && e[1] > p[1];
+    let downward = e[1] <= p[1] && d[1] > p[1];
+    if !upward && !downward {
+        return 0;
+    }
+    let cross = (e[0] - d[0]) * (p[1] - d[1]) - (e[1] - d[1]) * (p[0] - d[0]);
+    if upward && cross > 0.0 {
+        1
+    } else if downward && cross < 0.0 {
+        -1
+    } else {
+        0
     }
 }
 
@@ -2648,6 +2721,40 @@ impl ClipRing {
             blocker_vertex: vec![u32::MAX; witnesses],
             blocker_edge: vec![u32::MAX; witnesses],
         }
+    }
+
+    /// Is there another remaining vertex at `v`'s position, compared with
+    /// `==` on both coordinates.
+    fn shares_position(&self, v: u32, work: &mut usize) -> bool {
+        if let Some(ix) = &self.index {
+            return ix.shares_position(&self.pt, &self.links, v, work);
+        }
+        let p = self.pt[v as usize];
+        let mut other = self.links.head;
+        for _ in 0..self.links.len {
+            *work += 1;
+            if other != v && self.pt[other as usize] == p {
+                return true;
+            }
+            other = self.links.next[other as usize];
+        }
+        false
+    }
+
+    /// How many times the remaining ring winds counterclockwise around `p`.
+    fn winding(&self, p: [f64; 2], work: &mut usize) -> i32 {
+        if let Some(ix) = &self.index {
+            return ix.winding(&self.pt, &self.links, p, work);
+        }
+        let mut winding = 0;
+        let mut tail = self.links.head;
+        for _ in 0..self.links.len {
+            *work += 1;
+            let head = self.links.next[tail as usize];
+            winding += winding_step(self.pt[tail as usize], self.pt[head as usize], p);
+            tail = head;
+        }
+        winding
     }
 
     /// Takes the vertex `v` out of the ring and updates everything that
@@ -2732,9 +2839,9 @@ pub struct ClipCounters {
     /// Work of the diagonal-crossing test: one per ring edge it is offered,
     /// plus one per index node it visits to find them.
     edge_tests: usize,
-    /// Work of the blocked-vertex scan: one per vertex it is offered, plus
-    /// one per index node it visits and dead entry it passes over to find
-    /// them.
+    /// Work of the blocked-vertex scan and of the lookup for a second vertex
+    /// at an ear's apex: one per vertex offered, plus one per index node
+    /// visited and dead entry passed over to find them.
     vertex_tests: usize,
     /// Ring positions the ear search examines.
     ear_search_steps: usize,
@@ -2754,6 +2861,9 @@ pub struct ClipCounters {
     /// entry of every array, list or index filled or scanned, whether sized
     /// by the ring or by the whole polygon.
     ring_setup: usize,
+    /// Work of the ear check: one per ring edge it is offered, plus one per
+    /// index node it visits to find them.
+    winding_tests: usize,
 }
 
 /// Shared body of `ear_clip`/`ear_clip_reference`: with `prune` set, the
@@ -2906,6 +3016,17 @@ fn valid_split_diagonal(poly: &[[f64; 5]], ring: &[usize], i: usize, j: usize) -
 /// fallback dissolves the bowtie without emitting. Point-touching hole
 /// rings from imported models hit this (see
 /// `point_touching_holes_are_area_honest`).
+///
+/// An ear whose apex position another remaining vertex shares is checked
+/// further: every remaining vertex gets the full blocked predicate, and the
+/// remaining ring must wind once around the ear's centroid. Holes that touch
+/// at corners make such ears. Forced removal is not checked.
+///
+/// "Shares a position" is `==` on both coordinates, with no tolerance. It
+/// relies on two copies of one corner being bit-equal: a pair that differed
+/// in its last bits would pass unnoticed as two separate corners. Distinct
+/// vertices closer than [`crate::tol::MAKING`] do occur, in imported
+/// meshes, and count as separate corners.
 fn clip_ring(
     poly: &[[f64; 5]],
     indices: Vec<usize>,
@@ -2992,6 +3113,11 @@ fn clip_ring(
             // skipped).
             let sliver = prune && must_containment_test(a, b, c);
 
+            // Another remaining vertex at the apex: the ring may run out
+            // along two edges of a hole and back, leaving a convex corner
+            // that lies over the hole (see the ear check below).
+            let doubled = ring.shares_position(curr, &mut counters.vertex_tests);
+
             // Is any other polygon vertex strictly inside the triangle
             // (a, b, c), or strictly on one of its OPEN sides? The interior
             // half of the predicate is needed only for interior-test-set
@@ -3032,7 +3158,7 @@ fn clip_ring(
             };
             let mut blocked = false;
             if let Some(index) = &ring.index {
-                let full = |other: u32| sliver || !prune || in_test[other as usize];
+                let full = |other: u32| sliver || doubled || !prune || in_test[other as usize];
                 let witness = ring.blocker_vertex[curr_at];
                 if witness != u32::MAX && ring.links.alive[witness as usize] {
                     blocked = test_one(witness, full(witness));
@@ -3060,7 +3186,8 @@ fn clip_ring(
             } else {
                 let mut other = ring.links.head;
                 for _ in 0..ring.links.len {
-                    if test_one(other, sliver || !prune || in_test[other as usize]) {
+                    let full = sliver || doubled || !prune || in_test[other as usize];
+                    if test_one(other, full) {
                         blocked = true;
                         break;
                     }
@@ -3123,6 +3250,15 @@ fn clip_ring(
                         }
                     }
                 }
+            }
+
+            // The ear check. The vertices that close such a corner coincide
+            // with the ear's own corners, so no test above sees them: the
+            // remaining ring must wind once around the ear's centroid. A
+            // near-degenerate ear has no centroid to speak of and skips it.
+            if !blocked && doubled && !must_containment_test(a, b, c) {
+                let centroid = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0];
+                blocked = ring.winding(centroid, &mut counters.winding_tests) != 1;
             }
 
             if !blocked {
@@ -3952,7 +4088,7 @@ mod tests {
     fn clip_work_is_near_linear_on_a_grid_of_holes() {
         // Fan ears along a row of holes make strips whose length grows as
         // sqrt(n), so the edge tree does n^1.5 work: observed 2.65x edge and
-        // 2.75x vertex (28,277,258 and 20,874,680 at 40,000 vertices).
+        // 2.62x vertex (28,277,258 and 24,812,454 at 40,000 vertices).
         let b = assert_clip_budget_with("hole grid", shapes::hole_grid, 3.0);
         assert!(b.edge_tests <= 42_000_000, "edge tests {}", b.edge_tests);
         assert!(
@@ -3965,6 +4101,34 @@ mod tests {
     #[test]
     fn clip_work_is_near_linear_on_a_crescent() {
         assert_clip_budget("crescent", shapes::crescent);
+    }
+
+    /// The ear check, on the family that needs it: every hole corner that
+    /// two holes share is a doubled corner of the bridged ring.
+    #[test]
+    fn clip_work_is_near_linear_on_touching_holes() {
+        assert_clip_budget("touching holes", shapes::touching_holes);
+        let work = |n: usize| {
+            let (poly, _) = bridged(&shapes::touching_holes(n));
+            ear_clip_impl(&poly, true).1.winding_tests
+        };
+        let (a, b) = (work(BUDGET_N), work(2 * BUDGET_N));
+        assert!(b > 0, "the ear check never ran");
+        assert_near_linear("touching holes", &[("winding tests", a, b)]);
+    }
+
+    /// A ring without a doubled corner never pays for the ear check.
+    #[test]
+    fn ear_check_costs_nothing_without_a_doubled_corner() {
+        for (what, face) in [
+            ("circle", shapes::circle(BUDGET_N)),
+            ("star", shapes::star(BUDGET_N)),
+            ("comb", shapes::comb(BUDGET_N)),
+            ("crescent", shapes::crescent(BUDGET_N)),
+        ] {
+            let (poly, _) = bridged(&face);
+            assert_eq!(ear_clip_impl(&poly, true).1.winding_tests, 0, "{what}");
+        }
     }
 
     /// The upkeep that is already linear, on one ring.
