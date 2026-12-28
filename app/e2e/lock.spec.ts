@@ -362,12 +362,12 @@ test.describe('lock', () => {
     await page.keyboard.press('m')
     await clickWorld(page, [1, 1, 1])
     await expect(toastLine(page, LOCKED_LINE)).toBeVisible()
-    // 3 is the Push/Pull quick pick: with it live, hovering the locked box
-    // would put the Locked line beside the cursor. Move is still the tool.
+    // 3 is the Push/Pull quick pick: Move is still the tool after it.
     await page.keyboard.type('3')
     await moveToWorld(page, [1, 1, 1])
     await page.waitForTimeout(300)
-    await expect(page.getByTestId('inference-tip-hint')).toHaveCount(0)
+    await expect(page.getByRole('radio', { name: 'Move' })).toBeChecked()
+    await expect(page.getByTestId('inference-tip-hint')).toHaveText('Locked')
   })
 
   test('cut_with_a_locked_and_a_free_box_takes_only_the_free_one_to_the_clipboard', async ({ page }) => {
@@ -400,8 +400,9 @@ test.describe('lock', () => {
     await select(page, [free])
     await page.keyboard.press('ControlOrMeta+/')
     await page.getByPlaceholder(/search tools, actions, help/i).fill('lock the selection')
-    await page.getByRole('option').filter({ hasText: /^Lock/ }).first().click()
-    await expect(page.locator('span', { hasText: /open for editing/ }).first()).toBeVisible()
+    const row = page.getByRole('option').filter({ hasText: /^Lock/ }).first()
+    await expect(row).toBeDisabled()
+    await expect(row).toContainText('close the component first')
     expect(await isLocked(page, 'object', free)).toBe(false)
   })
 

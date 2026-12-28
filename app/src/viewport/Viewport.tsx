@@ -11856,6 +11856,9 @@ export default function Viewport({
     function publishSnapCues(snap: Snap | null, activeTool: Tool, buttons = 0, ray?: Ray): void {
       lastPublishedSnap = snap
       tipHiddenForButton = false
+      // A camera mode parks the controller on Select: publishing then would
+      // rename the mode to Select and show Select's words beside the cursor.
+      if (activeCameraTool !== null) return
       onStatusChangeRef.current?.(toolController.activeToolName, snap !== null ? snap.kind : null)
 
       // Inference tooltip chip + snap dot (Refinement B) —

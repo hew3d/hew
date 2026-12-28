@@ -14,7 +14,7 @@ Interface under test
       Runs scripts/verify.sh rust <part>. With part plugin-host it also runs
       check-workflows.py and the unit tests under scripts/ci/tests (D53).
 
-Nothing here builds. `cargo` and `python3` are fakes first on PATH that
+Nothing here builds. `cargo`, `node` and `python3` are fakes first on PATH that
 append one JSON line per call to a log and exit 0. HOME is a fresh empty
 directory, so verify.sh's `$HOME/.cargo/bin` prefix finds no real cargo.
 `cargo tree` (the preview_crates() query) is not a build; the fake answers
@@ -63,6 +63,10 @@ def py(argv):
     return {"tool": "python3", "argv": argv, "preview": False}
 
 
+def node(argv):
+    return {"tool": "node", "argv": argv, "preview": False}
+
+
 CLIPPY_WS = ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
 CLIPPY_PH = ["clippy", "-p", "plugin-host", "--all-features", "--all-targets",
              "--", "-D", "warnings"]
@@ -79,6 +83,8 @@ PART_COMMANDS = {
         cargo(["fmt", "--check"]),
         cargo(CLIPPY_WS),
         cargo(["test", "--workspace", "--exclude", "kernel", "--exclude", "skp-export"]),
+        cargo(["build", "-p", "hew-cli"]),
+        node(["scripts/check-format-probe.mjs", "--cli", "target/debug/hew-cli"]),
     ],
     "skp": [
         cargo(["test", "-p", "skp-export", "--features", "kernel/format-probe"]),
@@ -112,6 +118,7 @@ class FakeToolchain(unittest.TestCase):
         os.makedirs(self.home)
         self.log = os.path.join(tmp.name, "calls.jsonl")
         self._fake("cargo", CARGO_EXTRA)
+        self._fake("node", "")
         self._fake("python3", "")
 
     def _fake(self, tool, extra):

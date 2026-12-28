@@ -166,6 +166,20 @@ async function paintWith(page: Page, name = 'Notice Red'): Promise<void> {
   await expect(page.getByText(/Click a face to paint it with the current material/i)).toBeVisible()
 }
 
+/** Paint the top face the copies share, so Ctrl+Shift has a color to replace
+ *  in all of them. On a copy with no color it paints that copy alone. */
+async function colorTheCopies(page: Page): Promise<void> {
+  const blue = await material(page, 'Notice Blue', [40, 40, 220])
+  await page.evaluate(
+    ([w, m]) => {
+      const h = window.__hew_test!
+      const hit = h.pickFace([w[0], w[1], 20], [0, 0, -1])!
+      h.paintFace(hit.object, hit.face, m)
+    },
+    [top(1), blue] as const,
+  )
+}
+
 /** Double-click into copy `i` with Select. */
 async function enter(page: Page, i: number, z = 1): Promise<void> {
   await page.keyboard.press('Space')
@@ -239,7 +253,7 @@ async function openEditingSettings(page: Page) {
 }
 
 async function undoKey(page: Page): Promise<void> {
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press('ControlOrMeta+z')
   await page.waitForTimeout(150)
 }
 
@@ -367,19 +381,17 @@ test.describe('paint notice', () => {
     })
   }
 
-  test('ctrl_shift_on_an_unpainted_copy_offers_only_this_one_as_one_undo_step', async ({ page }) => {
+  test('ctrl_shift_on_an_unpainted_copy_paints_only_that_copy_as_one_undo_step', async ({ page }) => {
     const { ids } = await fourCopies(page)
     const red = await material(page)
     await paintWith(page)
     const before = await hash(page)
     const d = await depth(page)
     await clickWorld(page, top(1), 'Control', 'Shift')
-    expect(await faceAt(page, top(2))).toBe(red)
-    await action(page, PAINTED, 'Only this one').click()
-    await expectClosed(page)
-    expect(await ownMaterials(page, ids)).toEqual([null, red, null, null])
+    await expect.poll(() => ownMaterials(page, ids)).toEqual([null, red, null, null])
     expect(await faceAt(page, top(1))).toBeNull()
     expect(await faceAt(page, top(2))).toBeNull()
+    await expectNoNotice(page)
     expect(await depth(page)).toBe(d + 1)
     await undoKey(page)
     expect(await hash(page)).toBe(before)
@@ -387,16 +399,8 @@ test.describe('paint notice', () => {
 
   test('ctrl_shift_replacing_a_real_color_offers_undo', async ({ page }) => {
     await fourCopies(page)
-    const blue = await material(page, 'Notice Blue', [40, 40, 220])
     await material(page)
-    await page.evaluate(
-      ([w, m]) => {
-        const h = window.__hew_test!
-        const hit = h.pickFace([w[0], w[1], 20], [0, 0, -1])!
-        h.paintFace(hit.object, hit.face, m)
-      },
-      [top(1), blue] as const,
-    )
+    await colorTheCopies(page)
     await paintWith(page)
     const before = await hash(page)
     await clickWorld(page, top(1), 'Control', 'Shift')
@@ -421,6 +425,7 @@ test.describe('paint notice', () => {
     })
     await copyThrice(page)
     await material(page)
+    await colorTheCopies(page)
     await paintWith(page)
     const before = await hash(page)
     await clickWorld(page, top(1), 'Control', 'Shift')
@@ -657,7 +662,7 @@ test.describe('the notice closes', () => {
     await renamed(page)
     await undoKey(page)
     await expectClosed(page)
-    await page.keyboard.press('Control+y')
+    await page.keyboard.press('ControlOrMeta+Shift+z')
     await page.waitForTimeout(200)
     expect(await rowLabels(page)).toContain('Leg')
     await expectNoNotice(page)
@@ -724,6 +729,7 @@ test.describe('counts and the switch', () => {
     expect((await counts(page)).rename).toBe(3)
     // Another kind still has its own three.
     await material(page)
+    await colorTheCopies(page)
     await paintWith(page)
     await clickWorld(page, top(1), 'Control', 'Shift')
     await expect(toast(page, PAINTED)).toBeVisible()
@@ -735,8 +741,11 @@ test.describe('counts and the switch', () => {
   test('a_kind_already_at_three_stays_quiet_after_a_restart', async ({ page }) => {
     await fourCopies(page, { paint: 3 })
     await material(page)
+    await colorTheCopies(page)
     await paintWith(page)
+    const before = await hash(page)
     await clickWorld(page, top(1), 'Control', 'Shift')
+    await expect.poll(() => hash(page)).not.toBe(before)
     await expectNoNotice(page)
     expect((await counts(page)).paint).toBe(3)
   })
@@ -746,8 +755,11 @@ test.describe('counts and the switch', () => {
     await renameRow(page, 0, 'Leg')
     await expectNoNotice(page)
     await material(page)
+    await colorTheCopies(page)
     await paintWith(page)
+    const before = await hash(page)
     await clickWorld(page, top(1), 'Control', 'Shift')
+    await expect.poll(() => hash(page)).not.toBe(before)
     await expectNoNotice(page)
     await scaleCopy(page, 3, [1.5, 1.5, 1.5])
     await pushTop(page, top(1))
