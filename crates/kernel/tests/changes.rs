@@ -479,11 +479,12 @@ fn an_emptied_explode_close_names_what_it_deletes() {
 }
 
 /// An ordinary (not emptied) component close takes the session's members
-/// back into the definition, so an annotation anchored to a member
-/// detaches. The close's change set names that annotation, and so do the
-/// change sets of its undo (which reattaches it) and its redo.
+/// back into the definition, so an annotation anchored to a member goes to
+/// the placement. The close's change set names that annotation, and so do
+/// the change sets of its undo (which puts it back on the member) and its
+/// redo.
 #[test]
-fn an_explode_close_names_the_annotations_it_detaches() {
+fn an_explode_close_names_the_annotations_it_moves_to_the_placement() {
     let mut doc = Document::new();
     let m = boxed(&mut doc, 0.0);
     let (_, instance, _) = doc.make_component(&[NodeId::Object(m)]).unwrap();
@@ -500,8 +501,9 @@ fn an_explode_close_names_the_annotations_it_detaches() {
         .unwrap();
     assert_eq!(doc.annotation_detached(note), Some(false));
 
+    let on = |doc: &Document| doc.annotation(note).unwrap().anchor(0).unwrap().node;
     doc.close_explode_session().unwrap();
-    assert_eq!(doc.annotation_detached(note), Some(true));
+    assert_eq!(on(&doc), Some(NodeId::Instance(instance)));
     let r = last(&doc);
     assert_eq!(r.kind, ChangeKind::Commit);
     assert!(
@@ -511,7 +513,7 @@ fn an_explode_close_names_the_annotations_it_detaches() {
     );
 
     doc.undo().unwrap();
-    assert_eq!(doc.annotation_detached(note), Some(false));
+    assert_eq!(on(&doc), Some(NodeId::Object(m)));
     let r = last(&doc);
     assert_eq!(r.kind, ChangeKind::Undo);
     assert!(
@@ -521,7 +523,7 @@ fn an_explode_close_names_the_annotations_it_detaches() {
     );
 
     doc.redo().unwrap();
-    assert_eq!(doc.annotation_detached(note), Some(true));
+    assert_eq!(on(&doc), Some(NodeId::Instance(instance)));
     let r = last(&doc);
     assert_eq!(r.kind, ChangeKind::Redo);
     assert!(
@@ -531,11 +533,11 @@ fn an_explode_close_names_the_annotations_it_detaches() {
     );
 }
 
-/// Closing a component edit detaches an annotation on one of its parts,
-/// which a save writes, so the close and its undo both name it, although
-/// the definition survives.
+/// Closing a component edit moves an annotation on one of its parts to the
+/// placement, which a save writes, so the close and its undo both name it,
+/// and nothing else.
 #[test]
-fn an_explode_close_names_the_annotation_it_detaches_on_a_part() {
+fn an_explode_close_names_only_the_annotation_it_moves() {
     let mut doc = Document::new();
     let m = boxed(&mut doc, 0.0);
     let (_, instance, _) = doc.make_component(&[NodeId::Object(m)]).unwrap();
@@ -551,7 +553,7 @@ fn an_explode_close_names_the_annotation_it_detaches_on_a_part() {
         )
         .unwrap();
     doc.close_explode_session().unwrap();
-    assert_eq!(doc.annotation_detached(note), Some(true));
+    assert_eq!(doc.annotation_detached(note), Some(false));
     let closed = last(&doc);
     assert!(closed.bookkeeping);
     assert_eq!(

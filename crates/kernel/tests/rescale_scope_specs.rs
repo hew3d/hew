@@ -12,7 +12,8 @@
 //!   resize composes the scale into member instance poses.
 
 use kernel::{
-    Document, InstanceId, LinkPolicy, NodeId, ObjectId, Plane, Point3, SketchId, Transform, Vec3,
+    Document, DocumentError, InstanceId, LinkPolicy, NodeId, ObjectId, Plane, Point3, SketchId,
+    Transform, Vec3,
 };
 
 fn plane_z(z: f64) -> Plane {
@@ -365,4 +366,143 @@ fn component_edit_resize_of_only_nested_instances_scales_them() {
         2.0,
         "instances-only component after the close",
     );
+}
+
+// ------------------------------------- a shrink that leaves nothing to open
+
+const ORIGIN: Point3 = Point3 {
+    x: 0.0,
+    y: 0.0,
+    z: 0.0,
+};
+
+/// A unit box in a component nested in another.
+fn nested_box() -> (Document, InstanceId, InstanceId) {
+    let mut d = Document::new();
+    let a = unit_box(&mut d, 0.0);
+    let (_, inner, _) = d.make_component(&[NodeId::Object(a)]).unwrap();
+    let (_, outer, _) = d.make_component(&[NodeId::Instance(inner)]).unwrap();
+    (d, outer, inner)
+}
+
+/// Opens the outer component, then the one in it.
+fn opens(d: &Document, outer: InstanceId, inner: InstanceId) -> bool {
+    let mut d = d.clone();
+    d.open_explode_session(outer).is_ok() && d.open_explode_session(inner).is_ok()
+}
+
+/// The check, the resize and what can be opened afterwards agree, on both
+/// sides of the smallest size a component can be opened at.
+#[test]
+fn a_model_shrink_is_blocked_exactly_where_a_component_stops_opening() {
+    let mut blocked = 0;
+    for f in [2.0, 1.0, 0.5, 1e-2, 1e-3, 1.1e-4, 9e-5, 1e-5, 1e-6, 1e-9] {
+        let (mut d, outer, inner) = nested_box();
+        assert!(opens(&d, outer, inner));
+        let check = d.rescale_document_check(f);
+        let before = d.save();
+        match d.rescale_document(f) {
+            Ok(_) => {
+                assert_eq!(check, Ok(()), "{f}");
+                assert!(opens(&d, outer, inner), "{f}: resized and cannot be opened");
+                Document::load(&d.save()).expect("reopens");
+            }
+            Err(e) => {
+                blocked += 1;
+                assert_eq!(e, DocumentError::RescaleLeavesComponentUnopenable, "{f}");
+                assert_eq!(check, Err(e), "{f}");
+                assert_eq!(d.save(), before, "{f}: a refused resize changes nothing");
+            }
+        }
+    }
+    assert_eq!(blocked, 4, "9e-5 and below");
+}
+
+/// The same inside an open component and an open group.
+#[test]
+fn a_scoped_shrink_is_blocked_where_the_nested_component_stops_opening() {
+    for (f, fits) in [(1e-3, true), (1e-5, false)] {
+        let (mut d, outer, inner) = nested_box();
+        d.open_explode_session(outer).unwrap();
+        assert_eq!(d.rescale_session_check(f).is_ok(), fits, "component {f}");
+        let got = d.rescale_session(f, ORIGIN).map(|_| ());
+        assert_eq!(got.is_ok(), fits, "component {f}: {got:?}");
+        d.close_explode_session().unwrap();
+        assert!(opens(&d, outer, inner), "component {f}");
+
+        let (mut d, outer, inner) = nested_box();
+        let (g, _) = d.group_nodes(&[NodeId::Instance(outer)]).unwrap();
+        d.open_group_session(g).unwrap();
+        assert_eq!(d.rescale_session_check(f).is_ok(), fits, "group {f}");
+        let got = d.rescale_session(f, ORIGIN).map(|_| ());
+        assert_eq!(got.is_ok(), fits, "group {f}: {got:?}");
+        assert!(opens(&d, outer, inner), "group {f}");
+    }
+}
+
+/// A small part stops opening long before its placement is too small, and
+/// the check sees that too.
+#[test]
+fn a_shrink_that_makes_a_nested_part_too_small_is_blocked() {
+    let (mut d, outer, inner) = nested_box();
+    d.transform_instance(outer, &Transform::uniform_scale(2e-3))
+        .unwrap();
+    assert!(opens(&d, outer, inner));
+    for f in [0.9, 0.5, 0.2, 0.1, 0.06, 0.04, 0.01] {
+        let mut e = d.clone();
+        let check = e.rescale_document_check(f);
+        assert_eq!(e.rescale_document(f).map(|_| ()), check, "{f}");
+        assert!(opens(&e, outer, inner), "{f}");
+    }
+    assert!(d.rescale_document_check(0.04).is_err());
+}
+
+/// One placement that stays large enough keeps the component editable, and
+/// one that could not be opened to begin with stops nothing.
+#[test]
+fn a_shrink_goes_through_while_the_component_can_still_be_opened() {
+    let mut d = Document::new();
+    let a = unit_box(&mut d, 0.0);
+    let (def, big, _) = d.make_component(&[NodeId::Object(a)]).unwrap();
+    d.place_instance(def, Transform::uniform_scale(2e-4))
+        .unwrap();
+    assert_eq!(d.rescale_document_check(1e-2), Ok(()));
+    d.rescale_document(1e-2).unwrap();
+    assert!(d.clone().open_explode_session(big).is_ok());
+
+    // A resize that grows is never blocked, whatever is in the model.
+    assert_eq!(d.rescale_document_check(10.0), Ok(()));
+    d.rescale_document(10.0).unwrap();
+}
+
+/// A component open for editing is still drawn at its other placement, and
+/// what is nested in it can be opened from there.
+#[test]
+fn a_scoped_shrink_counts_the_other_placement_of_the_open_component() {
+    let (mut d, outer, inner) = nested_box();
+    let def = d.instance_def(outer).unwrap();
+    d.place_instance(def, Transform::uniform_scale(100.0))
+        .unwrap();
+    d.open_explode_session(outer).unwrap();
+    // 3e-5 here, 3e-3 there.
+    d.rescale_session(3e-5, ORIGIN).unwrap();
+    d.close_explode_session().unwrap();
+    let there = d
+        .instance_ids()
+        .into_iter()
+        .find(|&i| i != outer && d.instance_is_world(i))
+        .unwrap();
+    assert!(opens(&d, there, inner));
+}
+
+/// The block is for a component nested in another. A model of plain
+/// placements shrinks at any factor.
+#[test]
+fn a_shrink_of_a_component_nested_in_nothing_is_not_blocked() {
+    let mut d = Document::new();
+    let a = unit_box(&mut d, 0.0);
+    d.make_component(&[NodeId::Object(a)]).unwrap();
+    assert_eq!(d.rescale_document_check(1e-6), Ok(()));
+    d.rescale_document(1e-6).unwrap();
+    Document::load(&d.save()).expect("reopens");
 }

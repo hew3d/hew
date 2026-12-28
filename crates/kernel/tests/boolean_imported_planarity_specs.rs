@@ -289,24 +289,95 @@ fn a_bent_face_with_a_hole_is_cut_across_its_rim_and_its_hole() {
     }
 }
 
+/// Two boxes that meet in one bent face, whichever corner each lists it from:
+/// both stand for the same surface. Stacked they are one solid with nothing
+/// between them, and neither takes anything from the other. (They used to be
+/// cut along different diagonals, which left a film or a gap of a sixth of
+/// the bend.)
+#[test]
+fn two_boxes_that_meet_in_one_bent_face_have_nothing_between_them() {
+    for d in [1e-7, 1e-6, 1e-5, 1e-4] {
+        for turn_top in 0..4 {
+            for turn_bottom in 0..4 {
+                let lower_pts = {
+                    let mut p = corners(Point3::ORIGIN, Point3::new(1.0, 1.0, 1.0));
+                    p[6].z += d;
+                    p
+                };
+                let upper_pts = {
+                    let mut p = corners(Point3::new(0.0, 0.0, 1.0), Point3::new(1.0, 1.0, 2.0));
+                    p[2].z += d;
+                    p
+                };
+                let mut lower_faces = box_faces();
+                lower_faces[1].rotate_left(turn_top);
+                let mut upper_faces = box_faces();
+                upper_faces[0].rotate_left(turn_bottom);
+                let lower =
+                    Object::from_polygons_import_for_test(&lower_pts, &lower_faces).unwrap();
+                let upper =
+                    Object::from_polygons_import_for_test(&upper_pts, &upper_faces).unwrap();
+                let what = format!("d={d:e} turns {turn_top} {turn_bottom}");
+                let both = solid(run(BooleanOp::Union, &lower, &upper), &what);
+                assert_eq!(both.faces().len(), 10, "{what}: faces");
+                assert!((volume(&both) - 2.0).abs() < 1e-12, "{what}: volume");
+                for (a, b) in [(&lower, &upper), (&upper, &lower)] {
+                    assert_eq!(
+                        run(BooleanOp::Subtract, a, b).err(),
+                        Some(BooleanError::NothingRemoved),
+                        "{what}"
+                    );
+                    assert_eq!(
+                        run(BooleanOp::Intersect, a, b).err(),
+                        Some(BooleanError::EmptyResult),
+                        "{what}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 // ─────────────────────────────────────────── 5. refusals keep their names
 
-/// Boxes meeting only along an edge still refuse as a degenerate contact,
-/// and a disjoint subtract still removes nothing, whether the operand is
-/// native or imported and bent.
+/// Every corner of a solid, as bits, in a fixed order.
+fn corner_bits(obj: &Object) -> Vec<[u64; 3]> {
+    let mut all: Vec<[u64; 3]> = obj
+        .vertices()
+        .values()
+        // `+ 0.0` folds a negative zero into zero.
+        .map(|v| [v.position.x, v.position.y, v.position.z].map(|c| (c + 0.0).to_bits()))
+        .collect();
+    all.sort_unstable();
+    all
+}
+
+/// A disjoint subtract still removes nothing, whether the operand is native
+/// or imported and bent. Boxes meeting only along an edge union as both,
+/// side by side.
 #[test]
 fn refusals_keep_their_names_with_a_bent_operand() {
     let edge_touch = native_box(Point3::new(1.0, -1.0, 0.0), Point3::new(2.0, 0.0, 1.0));
     let apart = native_box(Point3::new(3.0, 0.0, 0.0), Point3::new(4.0, 1.0, 1.0));
     let native = native_box(Point3::ORIGIN, Point3::new(1.0, 1.0, 1.0));
-    let mut operands = vec![("native", native)];
+    let mut operands = vec![("native", 0.0, native)];
     for d in BENDS {
-        operands.push(("bent", unit_bent(d)));
+        operands.push(("bent", d, unit_bent(d)));
     }
-    for (name, a) in &operands {
-        assert_eq!(
-            run(BooleanOp::Union, a, &edge_touch).unwrap_err(),
-            BooleanError::DegenerateContact,
+    for (name, bend, a) in &operands {
+        let both = run(BooleanOp::Union, a, &edge_touch).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(both.validate(), Ok(()), "{name}");
+        assert_eq!(both.split_connected_components().len(), 2, "{name}");
+        // Every corner of both boxes, and no other. The bent face comes back
+        // as its two flat halves, so the volume may differ by a part of the
+        // bend.
+        let mut expected = corner_bits(a);
+        expected.extend(corner_bits(&edge_touch));
+        expected.sort_unstable();
+        assert_eq!(corner_bits(&both), expected, "{name}");
+        let volume = a.volume().unwrap() + 1.0;
+        assert!(
+            (both.volume().unwrap() - volume).abs() < 1e-9 + bend,
             "{name}"
         );
         assert_eq!(

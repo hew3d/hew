@@ -27,12 +27,19 @@
 //! ground, shared walls, stacking, coincident solids, and interpenetrating
 //! coplanar overlaps.
 //!
+//! **Almost coplanar faces are made coplanar first** ([`snap`]): a face of a
+//! native `b` that crosses a face of a native `a` while staying within
+//! [`tol::COPLANAR_SNAP`] of it is moved onto its plane in the boolean's own
+//! copy of `b`. Whether a pair is coplanar is then one answer for both
+//! operands ([`PairTable`]).
+//!
 //! Known gaps (refused, never silently wrong):
-//! - **Measure-zero tangency** (`DegenerateContact`) — two solids whose only
-//!   contact carries no volume: a shared edge with no adjoining face overlap,
-//!   an edge lying within a non-coplanar face, or a lone vertex on a face.
-//!   There is nothing to weld the shells into, so assembly reports a
-//!   non-watertight result. (Partial coplanar *face* contact — boxes set
+//! - **One solid touching itself along a line** (`DegenerateContact`): the
+//!   result would hold an edge between four faces of one shell, which no
+//!   manifold can. (Two solids whose only contact is a line, an edge along
+//!   an edge or an edge resting on a face, are no such result: a Union of
+//!   them is both, each a shell with vertices of its own,
+//!   [`touching_pieces`]. Partial coplanar *face* contact — boxes set
 //!   side-by-side, a smaller face resting wholly inside a larger one — does
 //!   weld, resolved by the coplanar-boundary imprint.)
 //! - **Faces of an imported operand that coincide with the other operand's
@@ -70,7 +77,7 @@
 //! entirely is `EmptyResult`.
 //!
 //! **Imported operands** are flat only to their own tolerance
-//! (`tol::IMPORT_PLANE_DIST`). Before arranging, [`refine_operand`] splits
+//! (`tol::IMPORT_PLANE_DIST`). Before arranging, [`refine_operand_along`] splits
 //! each face of such an operand that is not flat to `tol::PLANE_DIST` and
 //! that a face of the other operand comes near into flat triangles through
 //! its own vertices (the diagonals come out soft), and marks the other
@@ -155,7 +162,13 @@ use crate::transform::Transform;
 use ear_clip::triangulate;
 
 mod ear_clip;
+mod snap;
+mod strip;
 mod tidy;
+
+use snap::FacePairs;
+pub(crate) use snap::Snapped;
+use strip::Strips;
 
 /// A face flattened to position lists for geometric queries: the outer boundary,
 /// any hole boundaries, the supporting (oriented) plane, its material,
@@ -170,9 +183,9 @@ struct FacePoly {
     /// of a native operand's, and the flat ones of an imported operand,
     /// which so take exactly the native path), else how far its farthest
     /// vertex strays (a face of an imported operand that the pre-pass
-    /// passes through whole, [`refine_operand`]). Every "is this point on
-    /// the plane" test against this face uses it; points are never
-    /// projected.
+    /// passes through whole, [`refine_operand_along`]). Every "is this point on
+    /// the plane" test against this face uses it. No point is projected but
+    /// a coplanar partner's that is past it ([`PairTable::projects`]).
     flat_tol: f64,
     outer: Vec<Point3>,
     holes: Vec<Vec<Point3>>,
@@ -194,7 +207,7 @@ struct FacePoly {
     /// is kept or dropped whole, never arranged (see [`execute`]).
     far: bool,
     /// For a triangle of an imported face the pre-pass split
-    /// ([`refine_operand`]): the operand and source face, so the diagonals
+    /// ([`refine_operand_along`]): the operand and source face, so the diagonals
     /// between the triangles come out soft.
     split_from: Option<(Side, FaceId)>,
     /// An imported face that is not flat and that no face of the other
@@ -292,7 +305,38 @@ pub(crate) fn execute(
     b_to_a: &Transform,
     report: &mut BooleanTidy,
 ) -> Result<Object, BooleanError> {
-    execute_region(op, a, b, b_to_a, report).map(|(o, _)| o)
+    let contact = LineContact::Apart;
+    execute_region(op, a, b, b_to_a, contact, Diagonals::default(), report).map(|(o, _)| o)
+}
+
+/// Which diagonals the bent faces of both operands are cut along, for one
+/// whole boolean: the corner of each face's canonical outline
+/// ([`canonical_rings`]) its triangulation starts from, counted past its
+/// end. A bent face has no one surface, and any choice is as good a reading
+/// of it as another; the default is the one every boolean takes. A caller
+/// may ask for another where that one leaves a solid touching itself
+/// ([`Object::push_through`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Diagonals(pub(crate) usize);
+
+impl Diagonals {
+    /// The ones that follow from the corner each face's outline is stored
+    /// from, so two listings of one solid may be cut differently.
+    pub(crate) const AS_STORED: Diagonals = Diagonals(usize::MAX);
+}
+
+/// What a Union answers where its operands (or shells of them) share a
+/// line and nothing else: an edge along an edge, or an edge resting on a
+/// face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineContact {
+    /// Both solids, side by side, each a shell with vertices of its own
+    /// ([`touching_pieces`]): what solids that stand apart or touch at a
+    /// corner give.
+    Apart,
+    /// [`BooleanError::DegenerateContact`], for a caller that joins one
+    /// solid to another and has its own answer when they do not join.
+    Refuse,
 }
 
 /// What a boolean rebuilt when it kept one operand's untouched faces as
@@ -330,6 +374,8 @@ pub(crate) fn execute_region(
     a: &Object,
     b: &Object,
     b_to_a: &Transform,
+    contact: LineContact,
+    diagonals: Diagonals,
     report: &mut BooleanTidy,
 ) -> Result<(Object, Option<BooleanTouch>), BooleanError> {
     if a.watertight() != WatertightState::Watertight {
@@ -344,7 +390,16 @@ pub(crate) fn execute_region(
 
     // Everything happens in `a`'s frame.
     let b_in_a = transformed_object(b, b_to_a)?;
-    let solids = [RaySolid::new(a), RaySolid::new(&b_in_a)];
+    // A face of `b` almost in the plane of one of `a`'s is put in it first.
+    let (b_in_a, snapped, unsnapped) = if near_coplanar_on() {
+        snap::snap(a, b_in_a)
+    } else {
+        (b_in_a, Snapped::default(), FacePairs::new())
+    };
+    let solids = [a, &b_in_a].map(|o| RaySolid {
+        diagonals,
+        ..RaySolid::new(o)
+    });
     let reach = [solids[0].bounds(), solids[1].bounds()];
     // near[s][i]: face i of operand s meets the other operand's box.
     let mut near: [Vec<bool>; 2] = [0, 1].map(|s| {
@@ -354,6 +409,7 @@ pub(crate) fn execute_region(
             .map(|f| reach[1 - s].is_some_and(|r| boxes_overlap(f.2, r)))
             .collect()
     });
+    let apart = op == BooleanOp::Union && contact == LineContact::Apart;
     let mut grown = 0usize;
     let cap = max_region_growth();
     for round in 0..=cap {
@@ -366,8 +422,39 @@ pub(crate) fn execute_region(
         }
         let grow = std::cell::RefCell::new(Vec::new());
         let mut tidy = BooleanTidy::default();
-        let answer = execute_near(op, a, &b_in_a, &solids, &near, &mut tidy, &grow);
+        let mut answer = execute_near(
+            op, a, &b_in_a, &solids, &near, &unsnapped, apart, &mut tidy, &grow,
+        );
         let grow = grow.into_inner();
+        if apart
+            && grow.is_empty()
+            && matches!(answer, Err(BooleanError::DegenerateContact))
+            && near.iter().flatten().any(|&n| !n)
+        {
+            // The kept faces of the base are not in the arrangement, so it
+            // cannot tell whether the two are apart from the line they
+            // share: arrange every face, as the last round does.
+            for n in near.iter_mut() {
+                n.fill(true);
+            }
+            // Where that finds no answer either, the first refusal stands.
+            let mut full_tidy = BooleanTidy::default();
+            let full = execute_near(
+                op,
+                a,
+                &b_in_a,
+                &solids,
+                &near,
+                &unsnapped,
+                apart,
+                &mut full_tidy,
+                &grow_none(),
+            );
+            if full.is_ok() {
+                tidy = full_tidy;
+                answer = full;
+            }
+        }
         if grow.is_empty() || round == cap {
             if grown > 0 {
                 info!(
@@ -379,6 +466,8 @@ pub(crate) fn execute_region(
             }
             if answer.is_ok() {
                 report.absorb(&tidy, &Transform::IDENTITY);
+                report.snapped.absorb(&snapped, &Transform::IDENTITY);
+                report.snapped.faces = snapped.faces;
             }
             return answer;
         }
@@ -392,6 +481,12 @@ pub(crate) fn execute_region(
     unreachable!("the last round always answers")
 }
 
+/// An empty growth list, for a run in which every face is arranged: with no
+/// untouched face there is no seam to disturb.
+fn grow_none() -> std::cell::RefCell<Vec<(usize, usize)>> {
+    std::cell::RefCell::new(Vec::new())
+}
+
 /// The most times [`execute_region`] grows the region it rebuilds before
 /// arranging every face.
 const MAX_REGION_GROWTH: usize = 6;
@@ -400,6 +495,30 @@ const MAX_REGION_GROWTH: usize = 6;
 thread_local! {
     /// A spec's cap on the growth rounds, in place of [`MAX_REGION_GROWTH`].
     static GROWTH_CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_REGION_GROWTH) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A spec's switch that turns off the treatment of almost coplanar
+    /// faces, both the snap of the second operand and the table of pair
+    /// verdicts, so a boolean with it on can be compared with one without
+    /// ([`near_coplanar_on`]).
+    pub(crate) static NEAR_COPLANAR_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+mod near_coplanar_specs;
+
+/// Whether almost coplanar faces are treated: always, but for a spec's switch.
+fn near_coplanar_on() -> bool {
+    #[cfg(test)]
+    {
+        !NEAR_COPLANAR_OFF.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
 }
 
 /// The cap [`execute_region`] runs under: [`MAX_REGION_GROWTH`], which a
@@ -499,13 +618,19 @@ impl RegionSeam {
 /// One run of [`execute_region`] over the faces `near` marks. A tidy that
 /// disturbed the seam with the base's untouched faces puts the faces to
 /// add in `grow` (side, face index) and answers as the untidied faces do;
-/// the caller runs again.
+/// the caller runs again. With `apart`, a full build whose faces meet four
+/// to an edge is built again as the pieces it falls into
+/// ([`touching_pieces`]). `unsnapped` are the pairs [`snap`] looked at and
+/// left ([`PairTable`]).
+#[allow(clippy::too_many_arguments)]
 fn execute_near(
     op: BooleanOp,
     a: &Object,
     b_in_a: &Object,
     solids: &[RaySolid<'_>; 2],
     near: &[Vec<bool>; 2],
+    unsnapped: &FacePairs,
+    apart: bool,
     report: &mut BooleanTidy,
     grow: &std::cell::RefCell<Vec<(usize, usize)>>,
 ) -> Result<(Object, Option<BooleanTouch>), BooleanError> {
@@ -551,14 +676,15 @@ fn execute_near(
     // of the other operand reaches a face that is not flat to
     // `tol::PLANE_DIST`, the face is split into flat triangles through its
     // own vertices; the rest of such faces pass through whole (see
-    // `refine_operand`). Native operands skip this, and flat faces take the
+    // `refine_operand_along`). Native operands skip this, and flat faces take the
     // path they always have.
     let refine_reach = a.planarity_tol + b.planarity_tol;
     let boxes = [FaceBoxes::of(&polys[0]), FaceBoxes::of(&polys[1])];
     let [a_polys, b_polys] = polys;
     let refine = |polys: Vec<FacePoly>, s: usize, side: Side| {
         if operands[s].planarity_tol > tol::PLANE_DIST {
-            refine_operand(polys, &boxes[1 - s], refine_reach, side)
+            let diagonals = solids[s].diagonals;
+            refine_operand_along(polys, &boxes[1 - s], refine_reach, side, diagonals)
         } else {
             Ok((polys, Refined::default()))
         }
@@ -584,12 +710,22 @@ fn execute_near(
             .collect()
     });
 
+    let native = a.planarity_tol <= tol::PLANE_DIST && b.planarity_tol <= tol::PLANE_DIST;
+    let pairs = if native && near_coplanar_on() {
+        PairTable::of(&near_polys, unsnapped)
+    } else {
+        PairTable::default()
+    };
+    let strips = Strips::of(&polys);
+
     let mut faces = Vec::new();
     let a_dropped = collect_faces(
         op,
         Side::A,
         &polys[0],
         &near_polys[1],
+        &pairs,
+        &strips,
         solids,
         &touch[0],
         &mut faces,
@@ -600,6 +736,8 @@ fn execute_near(
         Side::B,
         &polys[1],
         &near_polys[0],
+        &pairs,
+        &strips,
         solids,
         &touch[1],
         &mut faces,
@@ -639,7 +777,14 @@ fn execute_near(
         let ((mut result, prov), tags) =
             tidy::assemble_tidied(op, faces, tidy_polys, planarity_tol, report, false, |f| {
                 let tags = split_tags(&f);
-                let built = assemble(f, planarity_tol, operands)?;
+                let again = apart.then(|| f.clone());
+                let built = match (assemble(f, None, planarity_tol, operands), again) {
+                    (Err(BooleanError::DegenerateContact), Some(f)) => {
+                        let pieces = touching_pieces(&f).ok_or(BooleanError::DegenerateContact)?;
+                        assemble(f, Some(&pieces), planarity_tol, operands)?
+                    }
+                    (built, _) => built?,
+                };
                 let ids: Vec<FaceId> = built.0.faces().keys().collect();
                 Ok((built, ids.into_iter().zip(tags).collect::<Vec<_>>()))
             })?;
@@ -901,7 +1046,7 @@ fn touch_points(polys: &[FacePoly]) -> Vec<Point3> {
 
 // ─────────────────────────────────────────── imported operands: the pre-pass
 
-/// What [`refine_operand`] did to one operand: how many faces it split,
+/// What [`refine_operand_along`] did to one operand: how many faces it split,
 /// into how many triangles, and how many it passed through whole.
 #[derive(Debug, Default, Clone, Copy)]
 struct Refined {
@@ -986,6 +1131,152 @@ fn plane_deviation(fp: &FacePoly) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// The flat triangles a face of these rings, not flat itself, stands for:
+/// what the arrangement cuts it as ([`refine_operand_along`]) and what a ray meets
+/// ([`ray_cast`]), each wound with the face. `None` where it cannot be split.
+///
+/// A bent face has as many surfaces as it has triangulations, so the choice
+/// is the face's own: it follows from where the corners are, not from the
+/// corner a ring starts at or the side the face is seen from
+/// ([`canonical_rings`]). Two solids that meet in one bent face, and two
+/// passes over one solid, get the same triangles. `diagonals` picks one of
+/// its triangulations, the same way, but for [`Diagonals::AS_STORED`].
+fn bent_face_triangles_along(
+    outer: &[Point3],
+    holes: &[Vec<Point3>],
+    plane: &Plane,
+    diagonals: Diagonals,
+) -> Option<Vec<[Point3; 3]>> {
+    if diagonals == Diagonals::AS_STORED {
+        let all: Vec<Point3> = outer
+            .iter()
+            .chain(holes.iter().flatten())
+            .copied()
+            .collect();
+        let tris = triangulate(outer, holes, plane.normal())?;
+        return Some(tris.iter().map(|t| t.map(|i| all[i])).collect());
+    }
+    let (mut rings, reversed) = canonical_rings(outer, holes)?;
+    let outline = rings.first_mut()?;
+    let start = diagonals.0 % outline.len();
+    outline.rotate_left(start);
+    let (outer, holes) = rings.split_first()?;
+    // The normal comes from the canonical ring too, about its own first
+    // corner: the stored planes of two faces over one ring differ by rounding.
+    let near: Vec<Point3> = outer
+        .iter()
+        .map(|&p| Point3::ORIGIN + (p - outer[0]))
+        .collect();
+    let normal = Plane::from_polygon_unfloored(&near)?.normal();
+    if (normal.dot(plane.normal()) < 0.0) != reversed {
+        return None;
+    }
+    let all: Vec<Point3> = rings.iter().flatten().copied().collect();
+    let tris = triangulate(outer, holes, normal)?;
+    Some(
+        tris.iter()
+            .map(|&[a, b, c]| {
+                if reversed {
+                    [all[c], all[b], all[a]]
+                } else {
+                    [all[a], all[b], all[c]]
+                }
+            })
+            .collect(),
+    )
+}
+
+/// [`bent_face_triangles_along`] the default diagonals.
+#[cfg(test)]
+fn bent_face_triangles(
+    outer: &[Point3],
+    holes: &[Vec<Point3>],
+    plane: &Plane,
+) -> Option<Vec<[Point3; 3]>> {
+    bent_face_triangles_along(outer, holes, plane, Diagonals::default())
+}
+
+/// The rings of a face, outer first, as they read whichever corner each was
+/// stored from and whichever side the face is seen from, and whether that
+/// reversed them. Each ring starts at its least corner ([`least_corner`]),
+/// the holes follow in the order of theirs, and the direction is the one
+/// whose second corner is the greater. `None` for a ring of no points.
+fn canonical_rings(outer: &[Point3], holes: &[Vec<Point3>]) -> Option<(Vec<Vec<Point3>>, bool)> {
+    let from_least = |ring: &[Point3], reversed: bool| -> Option<Vec<Point3>> {
+        let mut ring = ring.to_vec();
+        if reversed {
+            ring.reverse();
+        }
+        let start = least_corner(&ring)?;
+        ring.rotate_left(start);
+        Some(ring)
+    };
+    let first = from_least(outer, false)?;
+    let reversed = least_corner(&[first[1 % first.len()], first[first.len() - 1]]) == Some(0);
+    // The direction is chosen from the two corners beside the start, which
+    // reversing the ring swaps.
+    let mut rings = vec![if reversed {
+        from_least(outer, true)?
+    } else {
+        first
+    }];
+    let mut rest = holes
+        .iter()
+        .map(|h| from_least(h, reversed))
+        .collect::<Option<Vec<_>>>()?;
+    while !rest.is_empty() {
+        let starts: Vec<Point3> = rest.iter().map(|h| h[0]).collect();
+        rings.push(rest.swap_remove(least_corner(&starts)?));
+    }
+    Some((rings, reversed))
+}
+
+/// The index of the least of `points` by x, then y, then z, where
+/// coordinates within [`tol::POINT_MERGE`] of the least count as equal, so a
+/// copy of the points that differs by rounding gives the same one.
+fn least_corner(points: &[Point3]) -> Option<usize> {
+    let mut left: Vec<usize> = (0..points.len()).collect();
+    for axis in [|p: Point3| p.x, |p: Point3| p.y, |p: Point3| p.z] {
+        let least = left
+            .iter()
+            .map(|&i| axis(points[i]))
+            .fold(f64::INFINITY, f64::min);
+        left.retain(|&i| axis(points[i]) <= least + tol::POINT_MERGE);
+    }
+    left.first().copied()
+}
+
+/// The plane of one flat triangle of a bent face, and whether it is too
+/// narrow for a kernel face ([`tol::MIN_FACE_WIDTH`]) and so has only its own
+/// Newell plane. `None` for a triangle with no area at all.
+fn triangle_plane(triangle: &[Point3; 3]) -> Option<(Plane, bool)> {
+    match crate::serialize::own_ring_plane(triangle, &[], tol::PLANE_DIST) {
+        Ok(plane) => Some((plane, false)),
+        Err(_) => Plane::from_polygon_unfloored(triangle).map(|plane| (plane, true)),
+    }
+}
+
+/// The flat pieces the boolean works on for a face of these rings: the outer
+/// ring itself when every vertex lies in `plane`, else its triangles along
+/// `diagonals`.
+pub(crate) fn flat_pieces(
+    outer: &[Point3],
+    holes: &[Vec<Point3>],
+    plane: &Plane,
+    diagonals: Diagonals,
+) -> Vec<Vec<Point3>> {
+    let bent = outer
+        .iter()
+        .chain(holes.iter().flatten())
+        .any(|&p| plane.signed_distance(p).abs() > tol::PLANE_DIST);
+    bent.then(|| bent_face_triangles_along(outer, holes, plane, diagonals))
+        .flatten()
+        .map_or_else(
+            || vec![outer.to_vec()],
+            |tris| tris.iter().map(|t| t.to_vec()).collect(),
+        )
+}
+
 /// The pre-pass over an imported operand (one whose faces are held only to
 /// a tolerance looser than [`tol::PLANE_DIST`]), before the arrangement.
 ///
@@ -997,7 +1288,7 @@ fn plane_deviation(fp: &FacePoly) -> f64 {
 ///
 /// - **near** the other operand (its box, grown by `reach`, meets the box of
 ///   a face of `partner`) is replaced by flat triangles through its own
-///   vertices, bit for bit ([`triangulate`]), each wound with the face and
+///   vertices, bit for bit ([`bent_face_triangles_along`]), each wound with the face and
 ///   carrying its paint, UV frame, surface, blend tag, attributes and source
 ///   face (`split_from`, so the diagonals come out soft). A face that cannot
 ///   be triangulated is refused as [`BooleanError::OperandFaceNotFlat`].
@@ -1014,11 +1305,12 @@ fn plane_deviation(fp: &FacePoly) -> f64 {
 /// triangulated, and both compute the crossing in the same exact regime. A
 /// pass-through face shares an edge with a triangulated one only where no
 /// seam crosses it, and both keep the edge's own endpoints.
-fn refine_operand(
+fn refine_operand_along(
     polys: Vec<FacePoly>,
     partner: &FaceBoxes,
     reach: f64,
     side: Side,
+    diagonals: Diagonals,
 ) -> Result<(Vec<FacePoly>, Refined), BooleanError> {
     let mut count = Refined::default();
     let mut out: Vec<FacePoly> = Vec::with_capacity(polys.len());
@@ -1043,30 +1335,18 @@ fn refine_operand(
             face: fp.source.face,
         };
         let normal = fp.plane.normal();
-        let tris = triangulate(&fp.outer, &fp.holes, normal).ok_or(refuse)?;
-        let all: Vec<Point3> = fp
-            .outer
-            .iter()
-            .chain(fp.holes.iter().flatten())
-            .copied()
-            .collect();
+        let tris =
+            bent_face_triangles_along(&fp.outer, &fp.holes, &fp.plane, diagonals).ok_or(refuse)?;
         count.split += 1;
         count.triangles += tris.len();
         for t in tris {
-            let outer = vec![all[t[0]], all[t[1]], all[t[2]]];
             // A triangle with no plane is narrower than the kernel keeps
             // (`tol::MIN_FACE_WIDTH`), not a face that will not flatten: it
             // is arranged on its own Newell plane and every piece of it
             // left for the tidy to merge. Only a triangle with no area at
             // all is too thin to arrange.
-            let (plane, no_plane) =
-                match crate::serialize::own_ring_plane(&outer, &[], tol::PLANE_DIST) {
-                    Ok(plane) => (plane, false),
-                    Err(_) => (
-                        Plane::from_polygon_unfloored(&outer).ok_or(BooleanError::ResultTooThin)?,
-                        true,
-                    ),
-                };
+            let (plane, no_plane) = triangle_plane(&t).ok_or(BooleanError::ResultTooThin)?;
+            let outer = t.to_vec();
             if plane.normal().dot(normal) <= 0.0 {
                 return Err(refuse);
             }
@@ -1094,6 +1374,17 @@ fn refine_operand(
     Ok((out, count))
 }
 
+/// [`refine_operand_along`] the default diagonals.
+#[cfg(test)]
+fn refine_operand(
+    polys: Vec<FacePoly>,
+    partner: &FaceBoxes,
+    reach: f64,
+    side: Side,
+) -> Result<(Vec<FacePoly>, Refined), BooleanError> {
+    refine_operand_along(polys, partner, reach, side, Diagonals::default())
+}
+
 /// An operand as a ray-cast target: every face's plane and padded box, in
 /// face order, its loops read from the object only for the faces a ray
 /// lands in the box of ([`ray_cast`]).
@@ -1105,6 +1396,15 @@ struct RaySolid<'a> {
     /// native operand). Ray casts treat hits that close to a face's
     /// boundary as grazing ([`ray_cast`]).
     off_plane: Vec<f64>,
+    /// Per face, for one that strays, its flat triangles, made when a ray
+    /// first comes near it: the ones the arrangement cuts it as
+    /// ([`bent_face_triangles_along`]), so a point between them and the fitted
+    /// plane is on the side it is cut on. `None` where it cannot be split.
+    /// Empty when no face strays.
+    bent: Vec<std::cell::OnceCell<Option<BentFace>>>,
+    /// The diagonals the bent faces are cut along, here and in the
+    /// arrangement.
+    diagonals: Diagonals,
 }
 
 impl<'a> RaySolid<'a> {
@@ -1146,9 +1446,49 @@ impl<'a> RaySolid<'a> {
         }
         RaySolid {
             obj,
+            bent: if off_plane.iter().any(|&off| off > 0.0) {
+                faces.iter().map(|_| std::cell::OnceCell::new()).collect()
+            } else {
+                Vec::new()
+            },
             faces,
             off_plane,
+            diagonals: Diagonals::default(),
         }
+    }
+
+    /// Face `i`'s plane and loops.
+    fn loops(&self, i: usize) -> FaceLoops {
+        let (fid, plane, _) = self.faces[i];
+        let f = &self.obj.faces()[fid];
+        FaceLoops {
+            plane,
+            outer: self.obj.loop_positions(f.outer_loop).collect(),
+            holes: f
+                .inner_loops
+                .iter()
+                .map(|&l| self.obj.loop_positions(l).collect())
+                .collect(),
+        }
+    }
+
+    /// Face `i`, one that strays from its plane, as its flat triangles.
+    fn bent(&self, i: usize) -> Option<&BentFace> {
+        self.bent[i]
+            .get_or_init(|| {
+                let f = self.loops(i);
+                let cut = bent_face_triangles_along(&f.outer, &f.holes, &f.plane, self.diagonals)?;
+                let triangles = cut
+                    .into_iter()
+                    .map(|t| Some((triangle_plane(&t)?.0, t)))
+                    .collect::<Option<Vec<_>>>()?;
+                let outline = std::iter::once(&f.outer)
+                    .chain(&f.holes)
+                    .flat_map(|ring| loop_edges(ring))
+                    .collect();
+                Some(BentFace { triangles, outline })
+            })
+            .as_ref()
     }
 
     /// The union of the face boxes, `None` for no faces.
@@ -1163,6 +1503,76 @@ impl<'a> RaySolid<'a> {
     }
 }
 
+/// A face that strays from its plane, as a ray meets it ([`RaySolid`]).
+struct BentFace {
+    triangles: Vec<(Plane, [Point3; 3])>,
+    /// The face's own edges, holes included; no diagonal is among them.
+    outline: Vec<(Point3, Point3)>,
+}
+
+impl BentFace {
+    /// How often the ray `p + t·d` (t > 0) crosses the triangles, and whether
+    /// it grazes the face's outline or runs in a triangle's plane, which
+    /// leaves that open ([`ray_cast`]).
+    ///
+    /// The triangles are looked at along the ray. Each holds the ray by the
+    /// half-open crossing rule, and a diagonal's test reads its two ends in
+    /// one order for both triangles beside it, so the two always disagree on
+    /// it: a ray through a diagonal, however close, is in exactly one of them.
+    /// Every corner is on the outline, where the neighboring face meets it.
+    fn cast(&self, p: Point3, d: Vec3) -> (usize, bool) {
+        let along = d / d.length();
+        let (u, v) = plane_axes(along);
+        let seen = |q: Point3| {
+            let r = q - p;
+            [r.dot(u), r.dot(v), r.dot(along)]
+        };
+        let mut ambiguous = self
+            .outline
+            .iter()
+            .any(|&(a, b)| ray_grazes(seen(a), seen(b)));
+        let mut count = 0;
+        for (plane, triangle) in &self.triangles {
+            let [a, b, c] = triangle.map(seen);
+            let holds = crosses_right_of(a, b) ^ crosses_right_of(b, c) ^ crosses_right_of(c, a);
+            match plane_hit(plane, p, d) {
+                PlaneHit::Along => ambiguous = true,
+                PlaneHit::At(..) if holds => count += 1,
+                PlaneHit::At(..) | PlaneHit::Miss => {}
+            }
+        }
+        (count, ambiguous)
+    }
+}
+
+/// Whether the edge `a`–`b`, seen along a ray (the ray at the origin, depth
+/// third), crosses the half-line to the ray's right. The ends are read lowest
+/// first, so `b`–`a` answers the same, bit for bit.
+fn crosses_right_of(a: [f64; 3], b: [f64; 3]) -> bool {
+    if (a[1] > 0.0) == (b[1] > 0.0) {
+        return false;
+    }
+    let (lo, hi) = if a[1] < b[1] { (a, b) } else { (b, a) };
+    lo[0] * hi[1] - lo[1] * hi[0] > 0.0
+}
+
+/// Whether the edge `a`–`b`, seen along a ray as in [`crosses_right_of`], comes
+/// within [`tol::POINT_MERGE`] of the ray ahead of its start.
+fn ray_grazes(a: [f64; 3], b: [f64; 3]) -> bool {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let reach2 = tol::POINT_MERGE * tol::POINT_MERGE;
+    let (t, depth) = if len2 <= reach2 {
+        // Along the ray: anywhere on it.
+        (0.0, a[2].max(b[2]))
+    } else {
+        let t = (-(a[0] * dx + a[1] * dy) / len2).clamp(0.0, 1.0);
+        (t, a[2] + (b[2] - a[2]) * t)
+    };
+    let (x, y) = (a[0] + dx * t, a[1] + dy * t);
+    x * x + y * y <= reach2 && depth > tol::POINT_MERGE
+}
+
 /// Arranges each face of one operand against the other, classifies every
 /// sub-face by the coverage-based neighborhood test, and pushes the kept
 /// (correctly oriented) ones into `out`. Returns how many sub-faces of this
@@ -1172,11 +1582,15 @@ impl<'a> RaySolid<'a> {
 /// cross its plane) *and* by the boundaries of any coplanar partner faces, so
 /// each resulting sub-face is uniformly inside-or-outside every partner. Then
 /// [`classify`] keeps it iff it separates inside-result from outside-result.
+/// Which partners are coplanar is `pairs`' to say.
+#[allow(clippy::too_many_arguments)]
 fn collect_faces(
     op: BooleanOp,
     this_side: Side,
     these: &[FacePoly],
     others: &[&FacePoly],
+    pairs: &PairTable,
+    strips: &Strips,
     solids: &[RaySolid; 2],
     touch_points: &[Point3],
     out: &mut Vec<OrientedFace>,
@@ -1186,6 +1600,7 @@ fn collect_faces(
     // them equally in or out of the result): for a subtract, the patches of
     // `a`'s skin that lie inside `b`.
     let mut dropped = 0usize;
+    let side = usize::from(this_side == Side::B);
     let other_boxes: Vec<(Point3, Point3)> = others.iter().map(|o| padded_box(o)).collect();
     for (index, fp) in these.iter().enumerate() {
         if fp.far {
@@ -1211,17 +1626,40 @@ fn collect_faces(
                 holes: fp.holes.clone(),
             };
             let ctx = (op, this_side, solids);
-            if !keep_region(ctx, (fp, index), region, &[], &[], &mut kept)? {
+            if !keep_region(
+                ctx,
+                (fp, index),
+                region,
+                (&[], &[]),
+                (&[], &[]),
+                &BTreeMap::new(),
+                &mut kept,
+            )? {
                 dropped += 1;
             }
             continue;
         }
 
+        let fp_box = padded_box(fp);
         // Partner faces of the other operand lying in this face's plane.
         let coplanar: Vec<&FacePoly> = others
             .iter()
             .copied()
-            .filter(|o| coplanar_planes(fp, o))
+            .filter(|o| pairs.coplanar(fp, o))
+            .collect();
+
+        // Partner faces that cross this plane at a shallow angle: beside the
+        // line where they cross, a strip of the two lies in one plane as far
+        // as the arrangement can tell ([`strip_partners`]).
+        let shallow: Vec<&FacePoly> = others
+            .iter()
+            .zip(&other_boxes)
+            .filter(|(o, b)| {
+                boxes_overlap(fp_box, **b)
+                    && fp.plane.normal().cross(o.plane.normal()).length() < SHALLOW_SEAM_SINE
+                    && !pairs.coplanar(fp, o)
+            })
+            .map(|(o, _)| *o)
             .collect();
 
         // Imprint: transversal seams (empty for parallel planes) plus coplanar
@@ -1232,14 +1670,28 @@ fn collect_faces(
         // Coplanar partner boundaries are the *authoritative* imprint for any chord
         // they carry — their endpoints are exact partner vertices. Collect them up
         // front so a transversal seam that merely duplicates one can be dropped.
-        let mut authoritative_edges: Vec<(Point3, Point3)> = coplanar
-            .iter()
-            .flat_map(|cp| {
-                loop_edges(&cp.outer)
-                    .chain(cp.holes.iter().flat_map(|h| loop_edges(h)))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        //
+        // A point of one that lies off this plane by more than the arrangement
+        // reads as on it is put on it, and stays the partner's vertex to the
+        // weld (`carried`).
+        let mut carried: BTreeMap<[u64; 3], Ident> = BTreeMap::new();
+        let mut authoritative_edges: Vec<(Point3, Point3)> = Vec::new();
+        for cp in &coplanar {
+            let puts = pairs.projects(fp, cp);
+            let mut on_plane = |p: Point3| {
+                let d = fp.plane.signed_distance(p);
+                if !puts || d.abs() <= fp.flat_tol {
+                    return p;
+                }
+                let q = p - fp.plane.normal() * d;
+                carried.insert(pos_key(q), cp.ident(p));
+                q
+            };
+            for ring in std::iter::once(&cp.outer).chain(&cp.holes) {
+                let ring: Vec<Point3> = ring.iter().map(|&p| on_plane(p)).collect();
+                authoritative_edges.extend(loop_edges(&ring));
+            }
+        }
 
         // Partner edges lying in `fp`'s plane whose *faces* are not coplanar with
         // it — tangency rows. Where the partner solid grazes this face's plane
@@ -1269,7 +1721,7 @@ fn collect_faces(
         // refuses at the weld, as before.)
         let mut tangent_only: Vec<(Point3, Point3)> = Vec::new();
         for &ofp in others {
-            if coplanar_planes(fp, ofp) {
+            if pairs.coplanar(fp, ofp) {
                 continue; // its edges are already collected above
             }
             let in_plane = |p: Point3, q: Point3| {
@@ -1278,7 +1730,7 @@ fn collect_faces(
             };
             for (p, q) in loop_edges(&ofp.outer).chain(ofp.holes.iter().flat_map(|h| loop_edges(h)))
             {
-                if in_plane(p, q) {
+                if in_plane(p, q) && !strips.takes(side, index, (p, q)) {
                     if (touch_points
                         .iter()
                         .any(|t| t.approx_eq(p, tol::POINT_MERGE))
@@ -1295,15 +1747,19 @@ fn collect_faces(
             }
         }
 
+        // The edges of a strip along a shallow partner, which reach the
+        // line where the two cross but not across the face.
+        authoritative_edges.extend(strips.imprints(side, index));
+
         let mut seams: Vec<(Point3, Point3)> = Vec::new();
-        let fp_box = padded_box(fp);
         for (ofp, ob) in others.iter().zip(&other_boxes) {
             // A seam lies on both faces, so faces whose padded boxes are
             // disjoint have none — skipping them changes nothing (KB-25).
             if !boxes_overlap(fp_box, *ob) {
                 continue;
             }
-            for seg in seam_segments(fp, ofp) {
+            for (p, q) in seam_segments(fp, ofp, pairs) {
+                let seg = (strips.at(p), strips.at(q));
                 // A partner face perpendicular to `fp` that meets it exactly along a
                 // coplanar partner's rim — a cylinder's side wall meeting this face
                 // along its cap circle — yields a transversal seam collinear with,
@@ -1329,22 +1785,29 @@ fn collect_faces(
         // Nothing crosses the face: it is its own one region (the region
         // tracer would trace back the same loops), unless a loop has two
         // corners closer than the tracer merges.
+        let mut dangling = Vec::new();
         let regions = if seams.is_empty() && !has_merged_corner(fp) {
             vec![Region {
                 outer: fp.outer.clone(),
                 holes: fp.holes.clone(),
             }]
         } else {
-            arrange_face(fp, &seams, this_side)?
+            let (regions, loose) = arrange_face(fp, &seams, this_side)?;
+            dangling = loose;
+            regions
         };
-        for region in regions {
+        for mut region in regions {
+            if !strips.settle(&mut region.outer, &mut region.holes) {
+                continue;
+            }
             let ctx = (op, this_side, solids);
             if !keep_region(
                 ctx,
                 (fp, index),
                 region,
-                &tangent_only,
-                &coplanar,
+                (&tangent_only, &dangling),
+                (&coplanar, &shallow),
+                &carried,
                 &mut kept,
             )? {
                 dropped += 1;
@@ -1358,13 +1821,16 @@ fn collect_faces(
 /// `ctx`'s side, in the op `ctx` names against both operands) and, if it
 /// lies on the result's boundary, keeps it correctly wound unless an equal
 /// patch is already kept. Returns `false` when the classification dropped
-/// it.
+/// it. `dangling` holds the seams that end inside the face without cutting
+/// it ([`arrange_face`]), `carried` the partner vertices imprinted on it away
+/// from their own places.
 fn keep_region(
     (op, this_side, solids): (BooleanOp, Side, &[RaySolid; 2]),
     (fp, index): (&FacePoly, usize),
     region: Region,
-    tangent_only: &[(Point3, Point3)],
-    coplanar: &[&FacePoly],
+    (tangent_only, dangling): (&[Segment], &[Segment]),
+    (coplanar, shallow): (&[&FacePoly], &[&FacePoly]),
+    carried: &BTreeMap<[u64; 3], Ident>,
     kept: &mut KeptFaces<'_>,
 ) -> Result<bool, BooleanError> {
     let na = fp.plane.normal();
@@ -1372,16 +1838,26 @@ fn keep_region(
     // the partner's boundary, where its membership is undecidable.
     // No such point (every candidate on such a line) is no decidable
     // classification: refused, never guessed.
-    let c = interior_point(&region, na, tangent_only).ok_or(BooleanError::DegenerateContact)?;
+    let c = interior_point_off(&region, na, tangent_only, dangling)
+        .ok_or(BooleanError::DegenerateContact)?;
     // Coplanar partner boundaries can trace regions outside the original
     // face; keep only sub-faces actually inside it.
     if !region_contains(fp, c) {
         return Ok(true);
     }
-    let Some(flip) = classify(op, this_side, na, c, solids, coplanar) else {
+    let mut coplanar = coplanar.to_vec();
+    coplanar.extend(strip_partners(&region, shallow));
+    let Some(flip) = classify(op, this_side, na, c, solids, &coplanar) else {
         return Ok(false);
     };
-    let face = OrientedFace::new(region, fp, flip, (this_side, index))?;
+    let mut face = OrientedFace::new(region, fp, flip, (this_side, index))?;
+    if !carried.is_empty() {
+        let rings = std::iter::once((&face.outer, &mut face.outer_ids))
+            .chain(face.holes.iter().zip(&mut face.hole_ids));
+        for (p, id) in rings.flat_map(|(ring, ids)| ring.iter().zip(ids)) {
+            *id = id.or_else(|| carried.get(&pos_key(*p)).copied().flatten());
+        }
+    }
     // A coincident shared patch is produced by both operands (e.g.
     // a shared ground for union, or A's top vs B's flipped bottom for
     // subtract). Both describe one boundary face — keep the first.
@@ -1511,6 +1987,30 @@ fn op_member(op: BooleanOp, a: bool, b: bool) -> bool {
     }
 }
 
+/// The partner faces among `shallow` that `region` lies in the plane of, as
+/// far as the arrangement can tell: every corner of it within
+/// [`tol::PLANE_DIST`].
+///
+/// Two faces that cross at a tiny angle stay that close for a whole strip
+/// beside the line where they cross (a nanometer over the angle: a
+/// millimeter at a microradian). Where a partner edge ends the strip it is a
+/// sub-face of its own, on both operands, and a ray cast cannot say on which
+/// side of the partner a point of it lies: it passes over a surface within
+/// [`tol::POINT_MERGE`], so both copies read as outside. Contact in one
+/// plane is decided once for both instead, and the two copies agree because
+/// both are measured by the same corners.
+fn strip_partners<'a>(
+    region: &'a Region,
+    shallow: &'a [&'a FacePoly],
+) -> impl Iterator<Item = &'a FacePoly> {
+    shallow.iter().copied().filter(|o| {
+        region
+            .outer
+            .iter()
+            .all(|&p| o.plane.signed_distance(p).abs() <= tol::PLANE_DIST)
+    })
+}
+
 /// Outward normal of the coplanar partner whose region contains `c`, if any.
 fn cover_normal(coplanar: &[&FacePoly], c: Point3) -> Option<Vec3> {
     coplanar
@@ -1556,6 +2056,76 @@ fn coplanar_planes(fa: &FacePoly, fb: &FacePoly) -> bool {
         return false;
     }
     fa.plane.signed_distance(fb.outer[0]).abs() <= tol::PLANE_DIST
+}
+
+/// Which pairs of faces of the two operands are coplanar, the same for both
+/// operands' arrangements.
+///
+/// [`coplanar_planes`] measures one vertex of its second face against the
+/// first, so a pair can be coplanar from one side and not from the other,
+/// and the two arrangements would cut the shared region differently. Between
+/// native operands such a pair is coplanar from neither side. One that
+/// [`snap`] would have moved and could not is left its two answers: its
+/// planes cross, and only the move makes one answer right for both.
+///
+/// The default table answers every pair as [`coplanar_planes`] does.
+#[derive(Default)]
+struct PairTable<'a> {
+    /// Pairs whose two answers differ, taken as not coplanar.
+    split: FacePairs,
+    /// The pairs left as they are, `None` for the default table.
+    unsnapped: Option<&'a FacePairs>,
+}
+
+/// Pairs at this sine or more are no business of a [`PairTable`]: far above
+/// [`tol::NORMAL_DIRECTION`], past which no pair is coplanar.
+const PAIR_TABLE_SINE: f64 = 1e-4;
+
+impl<'a> PairTable<'a> {
+    /// The table for native operands, from the faces `near` of each.
+    fn of(near: &[Vec<&FacePoly>; 2], unsnapped: &'a FacePairs) -> PairTable<'a> {
+        let boxes: Vec<_> = near[1].iter().map(|f| padded_box(f)).collect();
+        let mut split = FacePairs::new();
+        for fa in &near[0] {
+            let fa_box = padded_box(fa);
+            for (fb, &fb_box) in near[1].iter().zip(&boxes) {
+                if boxes_overlap(fa_box, fb_box)
+                    && fa.plane.normal().cross(fb.plane.normal()).length() < PAIR_TABLE_SINE
+                    && coplanar_planes(fa, fb) != coplanar_planes(fb, fa)
+                    && !unsnapped.contains(&PairTable::key(fa, fb))
+                {
+                    split.insert(PairTable::key(fa, fb));
+                }
+            }
+        }
+        PairTable {
+            split,
+            unsnapped: Some(unsnapped),
+        }
+    }
+
+    /// The pair, `a`'s face first.
+    fn key(f: &FacePoly, g: &FacePoly) -> (FaceId, FaceId) {
+        if f.source.side == 0 {
+            (f.source.face, g.source.face)
+        } else {
+            (g.source.face, f.source.face)
+        }
+    }
+
+    /// Whether `f`'s arrangement takes `g` as coplanar with it.
+    fn coplanar(&self, f: &FacePoly, g: &FacePoly) -> bool {
+        coplanar_planes(f, g) && (self.split.is_empty() || !self.split.contains(&Self::key(f, g)))
+    }
+
+    /// Whether points of `g`, coplanar with `f`, are put on `f`'s plane
+    /// where they are off it. Not only where the two faces' boxes meet: a
+    /// coplanar face is imprinted whole however far off it lies, and the
+    /// farther, the more a tilt too small to count takes it off the plane.
+    fn projects(&self, f: &FacePoly, g: &FacePoly) -> bool {
+        self.unsnapped
+            .is_some_and(|left| !left.contains(&Self::key(f, g)))
+    }
 }
 
 /// The edges of a closed loop as `(start, end)` pairs.
@@ -1789,18 +2359,18 @@ const SUB_GATE_SEAM_FLOOR: f64 = 0.5 * tol::NORMAL_DIRECTION;
 /// overlap, so the reference sits near the seam however large either face
 /// is, and both arrangements get the same bits. Each point is then moved
 /// onto both planes by [`onto_plane_pair`].
-fn seam_segments(fa: &FacePoly, fb: &FacePoly) -> Vec<(Point3, Point3)> {
+fn seam_segments(fa: &FacePoly, fb: &FacePoly, pairs: &PairTable) -> Vec<(Point3, Point3)> {
     if fa.outer.is_empty() || fb.outer.is_empty() {
         return Vec::new();
     }
     // Under the parallel gate a pair gets no seam (the behavior before any
     // seam was drawn under the gate), except in the rounding band between
     // [`SUB_GATE_SEAM_FLOOR`] and the gate: there a pair that the caller's
-    // own coplanar filter does not take ([`coplanar_planes`], asked in the
+    // own coplanar filter does not take ([`PairTable::coplanar`], asked in the
     // same order) is seamed, so a tilt of 1e-9 whose computed sine rounds a
     // hair low is not left neither coplanar nor crossing.
     let cross = fa.plane.normal().cross(fb.plane.normal()).length();
-    if cross <= tol::NORMAL_DIRECTION && (cross <= SUB_GATE_SEAM_FLOOR || coplanar_planes(fa, fb)) {
+    if cross <= tol::NORMAL_DIRECTION && (cross <= SUB_GATE_SEAM_FLOOR || pairs.coplanar(fa, fb)) {
         return Vec::new();
     }
     let shallow = fa.plane.normal().cross(fb.plane.normal()).length() < SHALLOW_SEAM_SINE;
@@ -1915,7 +2485,7 @@ fn seam_end(
     }
     let ((v0, v1), owned_by_a) = edge;
     let other = if owned_by_a { fb } else { fa };
-    shallow_edge_crossing(v0, v1, &other.plane, on_line).unwrap_or(on_line)
+    shallow_edge_crossing(v0, v1, other, on_line).unwrap_or(on_line)
 }
 
 /// Below this sine between a boundary edge and the plane it crosses, a seam
@@ -1928,17 +2498,27 @@ fn seam_end(
 /// arithmetic they had, bit for bit.
 const SHALLOW_EDGE_SINE: f64 = 1e-4;
 
-/// Where the edge `v0`-`v1` meets `plane`, computed from the edge's
-/// endpoints in canonical order so every face that holds the edge gets the
-/// same bits, when the edge rises across the plane at a sine under
-/// [`SHALLOW_EDGE_SINE`]. A crossing past either end is that endpoint,
+/// Where the edge `v0`-`v1` meets the plane of `face`, computed from the
+/// edge's endpoints in canonical order so every face that holds the edge gets
+/// the same bits, when the edge rises across the plane at a sine under
+/// [`SHALLOW_EDGE_SINE`].
+///
+/// At such a sine the rounding of the endpoints' distances moves the computed
+/// crossing along the edge by about itself over the sine: 1e-16 m at 5e-9 is
+/// 2e-8 m, which no merge closes. So a crossing the geometry holds already is
+/// taken as it is: an endpoint that lies on the plane but for rounding, with
+/// its own bits, or the point where the edge crosses an edge of `face`
+/// ([`outline_crossing`]).
+///
+/// Otherwise a crossing past either end is that endpoint,
 /// with its own bits, when the endpoint lies within `PLANE_DIST` of
-/// `plane` (else the seam keeps its own point). `None` for a steeper edge
+/// the plane (else the seam keeps its own point). `None` for a steeper edge
 /// (whose seam arithmetic stays as it is), an edge that does not rise
 /// across the plane (its ends equally far from it, in the plane or not), or a
 /// crossing farther than [`tol::MAKING`] from `near`, the seam's own point,
 /// which this rule does not try to reconcile.
-fn shallow_edge_crossing(v0: Point3, v1: Point3, plane: &Plane, near: Point3) -> Option<Point3> {
+fn shallow_edge_crossing(v0: Point3, v1: Point3, face: &FacePoly, near: Point3) -> Option<Point3> {
+    let plane = &face.plane;
     let (a, b) = if pos_order(v0, v1) {
         (v0, v1)
     } else {
@@ -1953,6 +2533,19 @@ fn shallow_edge_crossing(v0: Point3, v1: Point3, plane: &Plane, near: Point3) ->
     if (da - db).abs() <= tol::NORMALIZE_MIN_LENGTH {
         return None;
     }
+    let (end, off) = if da.abs() <= db.abs() {
+        (a, da)
+    } else {
+        (b, db)
+    };
+    let held = if off.abs() <= tol::NORMALIZE_MIN_LENGTH {
+        Some(end)
+    } else {
+        outline_crossing(a, b, face)
+    };
+    if let Some(p) = held.filter(|p| p.approx_eq(near, tol::MAKING)) {
+        return Some(p);
+    }
     let f = da / (da - db);
     let p = if f <= 0.0 || f >= 1.0 {
         // Past an end: that endpoint, if it lies on the plane. One farther
@@ -1966,6 +2559,43 @@ fn shallow_edge_crossing(v0: Point3, v1: Point3, plane: &Plane, near: Point3) ->
         a + e * f
     };
     p.approx_eq(near, tol::MAKING).then_some(p)
+}
+
+/// Where the edge `a`-`b` crosses an edge of `face`'s outline, the two
+/// touching but for rounding. That point is on `face`'s plane and, the edges
+/// crossing at an ordinary angle, exact, however shallow the edge rises
+/// across the plane.
+fn outline_crossing(a: Point3, b: Point3, face: &FacePoly) -> Option<Point3> {
+    let e = b - a;
+    loop_edges(&face.outer)
+        .chain(face.holes.iter().flat_map(|h| loop_edges(h)))
+        .find_map(|(p, q)| {
+            let (p, q) = if pos_order(p, q) { (p, q) } else { (q, p) };
+            let g = q - p;
+            let n = e.cross(g);
+            let nn = n.dot(n);
+            if nn.sqrt() <= SHALLOW_EDGE_SINE * e.length() * g.length() {
+                return None;
+            }
+            let r = p - a;
+            let gap = r.dot(n).abs() / nn.sqrt();
+            let (s, t) = (r.cross(g).dot(n) / nn, r.cross(e).dot(n) / nn);
+            let within = |t: f64| (0.0..=1.0).contains(&t);
+            (gap <= tol::NORMALIZE_MIN_LENGTH && within(s) && within(t)).then(|| p + g * t)
+        })
+}
+
+/// Where the edge `v0`-`v1`, whose ends lie on either side of `plane`,
+/// meets it, from the ends in canonical order: the same bits for every face
+/// that holds the edge.
+fn edge_crossing(v0: Point3, v1: Point3, plane: &Plane) -> Option<Point3> {
+    let (a, b) = if pos_order(v0, v1) {
+        (v0, v1)
+    } else {
+        (v1, v0)
+    };
+    let (da, db) = (plane.signed_distance(a), plane.signed_distance(b));
+    ((da - db).abs() > tol::NORMALIZE_MIN_LENGTH).then(|| a + (b - a) * (da / (da - db)))
 }
 
 /// `q`, a point of the computed line of planes `pa` and `pb`, moved along
@@ -2056,6 +2686,9 @@ fn plane_line(pa: &Plane, pb: &Plane, reference: Point3) -> Option<(Point3, Vec3
 /// A boundary edge of a face, as its two endpoints.
 type Edge = (Point3, Point3);
 
+/// A straight piece of a line, as its two endpoints.
+type Segment = (Point3, Point3);
+
 /// The parameter intervals (along `dir` from `p0`) where the line lies inside the
 /// face region, each end with the boundary edge it crosses there. The line is
 /// assumed to lie in the face plane.
@@ -2128,11 +2761,16 @@ fn line_segment_param(p0: Point3, dir: Vec3, v0: Point3, v1: Point3, normal: Vec
 /// A zero-length piece of either is a degenerate operand,
 /// [`BooleanError::DegenerateInput`] (KB-25). Any other sketch failure is
 /// [`BooleanError::ArrangementFailed`].
+///
+/// Also returned: the pieces of `seams` that bound no region. A partner
+/// edge that lies in the face and ends inside it cuts nothing off, but the
+/// partner's surface still passes through it, so a sub-face must not be
+/// classified by a point on it.
 fn arrange_face(
     fp: &FacePoly,
     seams: &[(Point3, Point3)],
     side: Side,
-) -> Result<Vec<Region>, BooleanError> {
+) -> Result<(Vec<Region>, Vec<Segment>), BooleanError> {
     // The boundary first, then the seams, imprinted as one batch: the same
     // sketch one-by-one insertion builds, without its cost of a copy, a scan
     // of every edge and a region recompute per segment.
@@ -2159,7 +2797,23 @@ fn arrange_face(
             SketchError::DegenerateSegment => BooleanError::DegenerateInput { at: segs[i].0 },
             _ => BooleanError::ArrangementFailed,
         })?;
-    Ok(sketch
+    let mut bounding = std::collections::BTreeSet::new();
+    for r in sketch.regions().values() {
+        for ring in std::iter::once(&r.outer).chain(r.holes.iter()) {
+            for i in 0..ring.len() {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                bounding.insert((p.min(q), p.max(q)));
+            }
+        }
+    }
+    let at = |v: crate::sketch::SketchVertexId| sketch.vertices()[v].position;
+    let dangling = sketch
+        .edges()
+        .values()
+        .filter(|e| !bounding.contains(&(e.from.min(e.to), e.from.max(e.to))))
+        .map(|e| (at(e.from), at(e.to)))
+        .collect();
+    let regions = sketch
         .regions()
         .values()
         .map(|r| Region {
@@ -2174,7 +2828,8 @@ fn arrange_face(
                 .map(|h| h.iter().map(|&v| sketch.vertices()[v].position).collect())
                 .collect(),
         })
-        .collect())
+        .collect();
+    Ok((regions, dangling))
 }
 
 /// Whether a loop of `fp` has consecutive corners within `POINT_MERGE`
@@ -2212,7 +2867,17 @@ fn push_loop_segments(segs: &mut Vec<(Point3, Point3)>, loop_pts: &[Point3]) {
 /// clear candidate, the centroid: always when no ray found a boundary to
 /// stop at, otherwise only when it is inside and clear, else
 /// `None` when every candidate lies on an `avoid` segment.
-fn interior_point(region: &Region, normal: Vec3, avoid: &[(Point3, Point3)]) -> Option<Point3> {
+///
+/// A `dangling` seam ([`arrange_face`]) counts as boundary here: the
+/// partner's surface passes through it, so a candidate on it is as
+/// undecidable as one on the region's edge, and one clear of it is
+/// preferred the same way.
+fn interior_point_off(
+    region: &Region,
+    normal: Vec3,
+    avoid: &[Segment],
+    dangling: &[Segment],
+) -> Option<Point3> {
     let mut boundary: Vec<(Point3, Point3)> = Vec::new();
     let mut push_loop = |pts: &[Point3]| {
         for i in 0..pts.len() {
@@ -2242,6 +2907,7 @@ fn interior_point(region: &Region, normal: Vec3, avoid: &[(Point3, Point3)]) -> 
     let clearance = |c: Point3| {
         boundary
             .iter()
+            .chain(dangling)
             .map(|&(p, q)| point_segment_distance(c, p, q))
             .fold(f64::INFINITY, f64::min)
     };
@@ -2299,6 +2965,12 @@ fn interior_point(region: &Region, normal: Vec3, avoid: &[(Point3, Point3)]) -> 
         return Some(c);
     }
     None
+}
+
+/// [`interior_point_off`] with no dangling seam.
+#[cfg(test)]
+fn interior_point(region: &Region, normal: Vec3, avoid: &[Segment]) -> Option<Point3> {
+    interior_point_off(region, normal, avoid, &[])
 }
 
 fn centroid(pts: &[Point3]) -> Point3 {
@@ -2366,6 +3038,10 @@ const RAY_DIRS: [Vec3; 4] = [
 /// Point-in-solid by ray-cast parity against a watertight face set. Tries each
 /// candidate direction until one casts cleanly (no boundary graze).
 fn point_in_solid(solid: &RaySolid, p: Point3) -> bool {
+    #[cfg(test)]
+    if ray_specs::FITTED_CAST.with(|c| c.get()) {
+        return ray_specs::fitted_point_in_solid(solid, p);
+    }
     for d in RAY_DIRS {
         let (count, ambiguous) = ray_cast(solid, p, d);
         if !ambiguous {
@@ -2386,20 +3062,27 @@ fn point_in_solid(solid: &RaySolid, p: Point3) -> bool {
 fn ray_cast(solid: &RaySolid, p: Point3, d: Vec3) -> (usize, bool) {
     let mut count = 0;
     let mut ambiguous = false;
-    for (&(fid, plane, (lo, hi)), &off_plane) in solid.faces.iter().zip(&solid.off_plane) {
-        let denom = d.dot(plane.normal());
-        let signed = plane.signed_distance(p);
-        if denom.abs() < tol::NORMALIZE_MIN_LENGTH {
-            if signed.abs() <= tol::PLANE_DIST {
-                ambiguous = true;
+    for (i, (&(_, plane, bx), &off_plane)) in solid.faces.iter().zip(&solid.off_plane).enumerate() {
+        if off_plane > 0.0 {
+            if !ray_meets_box(p, d, bx) {
+                continue;
             }
-            continue;
+            if let Some(face) = solid.bent(i) {
+                let (crossings, grazes) = face.cast(p, d);
+                count += crossings;
+                ambiguous |= grazes;
+                continue;
+            }
         }
-        let t = -signed / denom;
-        if t <= tol::POINT_MERGE {
-            continue;
-        }
-        let hit = p + d * t;
+        let (hit, denom) = match plane_hit(&plane, p, d) {
+            PlaneHit::At(hit, denom) => (hit, denom),
+            PlaneHit::Miss => continue,
+            PlaneHit::Along => {
+                ambiguous = true;
+                continue;
+            }
+        };
+        let (lo, hi) = bx;
         if hit.x < lo.x
             || hit.x > hi.x
             || hit.y < lo.y
@@ -2409,21 +3092,11 @@ fn ray_cast(solid: &RaySolid, p: Point3, d: Vec3) -> (usize, bool) {
         {
             continue;
         }
-        let obj = solid.obj;
-        let f = &obj.faces()[fid];
-        let fp = FaceLoops {
-            plane,
-            outer: obj.loop_positions(f.outer_loop).collect(),
-            holes: f
-                .inner_loops
-                .iter()
-                .map(|&l| obj.loop_positions(l).collect())
-                .collect(),
-        };
-        // A face that strays from its plane (an imported one) is only near
-        // the plane the hit is computed on: a hit within that stray of its
-        // boundary, stretched by how obliquely the ray meets it, may belong
-        // to the face next door.
+        let fp = solid.loops(i);
+        // A face that strays from its plane (an imported one) and has no
+        // triangles is only near the plane the hit is computed on: a hit
+        // within that stray of its boundary, stretched by how obliquely the
+        // ray meets it, may belong to the face next door.
         let band = tol::POINT_MERGE.max(2.0 * off_plane / denom.abs());
         if near_polygon_boundary(hit, &fp, band) {
             ambiguous = true;
@@ -2434,6 +3107,49 @@ fn ray_cast(solid: &RaySolid, p: Point3, d: Vec3) -> (usize, bool) {
         }
     }
     (count, ambiguous)
+}
+
+/// Where a ray meets a plane.
+enum PlaneHit {
+    /// Ahead of its start, and the cosine to the plane's normal.
+    At(Point3, f64),
+    /// Behind its start or on it, or never.
+    Miss,
+    /// It runs in the plane.
+    Along,
+}
+
+fn plane_hit(plane: &Plane, p: Point3, d: Vec3) -> PlaneHit {
+    let denom = d.dot(plane.normal());
+    let signed = plane.signed_distance(p);
+    if denom.abs() < tol::NORMALIZE_MIN_LENGTH {
+        return if signed.abs() <= tol::PLANE_DIST {
+            PlaneHit::Along
+        } else {
+            PlaneHit::Miss
+        };
+    }
+    let t = -signed / denom;
+    if t <= tol::POINT_MERGE {
+        return PlaneHit::Miss;
+    }
+    PlaneHit::At(p + d * t, denom)
+}
+
+/// Whether the ray from `p` along `d` passes through the box.
+fn ray_meets_box(p: Point3, d: Vec3, (lo, hi): (Point3, Point3)) -> bool {
+    let (mut near, mut far) = (0.0_f64, f64::INFINITY);
+    for (p, d, lo, hi) in [
+        (p.x, d.x, lo.x, hi.x),
+        (p.y, d.y, lo.y, hi.y),
+        (p.z, d.z, lo.z, hi.z),
+    ] {
+        // Every direction cast has all three parts ([`RAY_DIRS`]).
+        let (a, b) = ((lo - p) / d, (hi - p) / d);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far
 }
 
 /// True if `p` lies within `band` of any boundary segment of `fp`.
@@ -2463,19 +3179,34 @@ fn point_segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
 /// Builds the result object from the kept faces, and maps each result face
 /// to the operand face it came from (both builders insert faces in input
 /// order, and a fresh slotmap iterates in insertion order).
+///
+/// `pieces`, when given, names the piece each face belongs to
+/// ([`touching_pieces`]): faces of different pieces share no vertex, and no
+/// corner of one splits an edge of another, so each piece comes out as it
+/// would alone.
 fn assemble(
     mut faces: Vec<OrientedFace>,
+    pieces: Option<&[usize]>,
     planarity_tol: f64,
     operands: [&Object; 2],
 ) -> Result<(Object, BTreeMap<FaceId, Provenance>), BooleanError> {
-    split_edges_at_vertices(&mut faces);
+    match pieces {
+        None => split_edges_at_vertices(&mut faces),
+        Some(pieces) => {
+            split_edges_within_pieces(&mut faces, pieces);
+            drop_loose_corners(&mut faces, pieces);
+        }
+    }
+    let piece_of = |i: usize| pieces.map_or(0, |p| p[i]);
     let mut interner = Interner::new();
     let has_holes = faces.iter().any(|f| !f.holes.is_empty());
 
     let mut obj = if !has_holes {
         let polys: Vec<Vec<usize>> = faces
             .iter()
-            .map(|f| {
+            .enumerate()
+            .map(|(i, f)| {
+                interner.piece = piece_of(i);
                 f.outer
                     .iter()
                     .zip(&f.outer_ids)
@@ -2503,7 +3234,9 @@ fn assemble(
     } else {
         let with_holes: Vec<_> = faces
             .iter()
-            .map(|f| {
+            .enumerate()
+            .map(|(i, f)| {
+                interner.piece = piece_of(i);
                 let outer = f
                     .outer
                     .iter()
@@ -2594,6 +3327,188 @@ fn assemble(
     Ok((obj, prov))
 }
 
+/// [`split_edges_at_vertices`] within each piece of `faces` alone.
+fn split_edges_within_pieces(faces: &mut Vec<OrientedFace>, pieces: &[usize]) {
+    let mut by_piece: BTreeMap<usize, (Vec<usize>, Vec<OrientedFace>)> = BTreeMap::new();
+    for (i, (f, &p)) in std::mem::take(faces).into_iter().zip(pieces).enumerate() {
+        let (index, list) = by_piece.entry(p).or_default();
+        index.push(i);
+        list.push(f);
+    }
+    let mut back: Vec<(usize, OrientedFace)> = Vec::with_capacity(pieces.len());
+    for (_, (index, mut list)) in by_piece {
+        split_edges_at_vertices(&mut list);
+        back.extend(index.into_iter().zip(list));
+    }
+    back.sort_by_key(|&(i, _)| i);
+    faces.extend(back.into_iter().map(|(_, f)| f));
+}
+
+/// Drops from each piece the corners the other piece left on its edges: a
+/// point that is no vertex of the operand it lies on, on a straight edge
+/// between two faces of its piece.
+fn drop_loose_corners(faces: &mut [OrientedFace], pieces: &[usize]) {
+    let mut interner = Interner::new();
+    // Per point: how many corners it has, and whether each is a cut point
+    // in the middle of a straight run.
+    let mut corners: Vec<(usize, bool)> = Vec::new();
+    let mut at: Vec<Vec<Vec<usize>>> = Vec::with_capacity(faces.len());
+    for (f, &piece) in faces.iter().zip(pieces) {
+        interner.piece = piece;
+        let rings =
+            std::iter::once((&f.outer, &f.outer_ids)).chain(f.holes.iter().zip(&f.hole_ids));
+        let mut of_face = Vec::new();
+        for (ring, ids) in rings {
+            let n = ring.len();
+            let mut of_ring = Vec::with_capacity(n);
+            for i in 0..n {
+                let k = interner.intern_id(ring[i], ids[i]);
+                if k == corners.len() {
+                    corners.push((0, true));
+                }
+                let straight =
+                    point_segment_distance(ring[i], ring[(i + n - 1) % n], ring[(i + 1) % n])
+                        <= tol::POINT_MERGE;
+                corners[k].0 += 1;
+                corners[k].1 &= ids[i].is_none() && straight;
+                of_ring.push(k);
+            }
+            of_face.push(of_ring);
+        }
+        at.push(of_face);
+    }
+    let keep = |k: usize| corners[k] != (2, true);
+    for (f, of_face) in faces.iter_mut().zip(at) {
+        let rings = std::iter::once((&mut f.outer, &mut f.outer_ids))
+            .chain(f.holes.iter_mut().zip(&mut f.hole_ids));
+        for ((ring, ids), of_ring) in rings.zip(of_face) {
+            let mut i = of_ring.iter();
+            ring.retain(|_| i.next().is_some_and(|&k| keep(k)));
+            let mut i = of_ring.iter();
+            ids.retain(|_| i.next().is_some_and(|&k| keep(k)));
+        }
+    }
+}
+
+/// The piece each kept face belongs to, when the faces close into two or
+/// more solids that share a line and nothing else; `None` when they do not
+/// (no edge holds more than two faces, an edge is open, or one solid would
+/// touch itself, which no split into pieces mends).
+///
+/// Around an edge with four faces or more the material fills separate
+/// wedges, each bounded by two of the faces. Those two are neighbors in one
+/// solid; the faces of different wedges only meet at the line. Joining
+/// neighbors across every edge gives the solids, and each such line must
+/// then lie between different ones.
+fn touching_pieces(faces: &[OrientedFace]) -> Option<Vec<usize>> {
+    let mut split = faces.to_vec();
+    split_edges_at_vertices(&mut split);
+    let mut interner = Interner::new();
+    // Every edge by its ends, with the faces on it and whether each runs
+    // from the lower end to the higher.
+    let mut edges: BTreeMap<(usize, usize), Vec<(usize, bool)>> = BTreeMap::new();
+    for (fi, f) in split.iter().enumerate() {
+        let rings =
+            std::iter::once((&f.outer, &f.outer_ids)).chain(f.holes.iter().zip(&f.hole_ids));
+        for (ring, ids) in rings {
+            let ring: Vec<usize> = ring
+                .iter()
+                .zip(ids)
+                .map(|(&p, &id)| interner.intern_id(p, id))
+                .collect();
+            for i in 0..ring.len() {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                edges
+                    .entry((p.min(q), p.max(q)))
+                    .or_default()
+                    .push((fi, p < q));
+            }
+        }
+    }
+    let mut root: Vec<usize> = (0..split.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    let mut lines: Vec<Vec<(usize, usize)>> = Vec::new();
+    for (&(p, q), on) in &edges {
+        let along = (interner.positions[q] - interner.positions[p])
+            .normalized()
+            .ok()?;
+        let wedges = material_wedges(&split, along, on)?;
+        for &(f, g) in &wedges {
+            let (f, g) = (find(&mut root, f), find(&mut root, g));
+            // The lower index stays the root, whatever the order.
+            root[f.max(g)] = f.min(g);
+        }
+        if wedges.len() > 1 {
+            lines.push(wedges);
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let pieces: Vec<usize> = (0..split.len()).map(|i| find(&mut root, i)).collect();
+    let apart = lines.iter().all(|wedges| {
+        let on: std::collections::BTreeSet<usize> =
+            wedges.iter().map(|&(f, _)| pieces[f]).collect();
+        on.len() == wedges.len()
+    });
+    apart.then_some(pieces)
+}
+
+/// The faces around one edge in pairs, each pair bounding one wedge of
+/// material. `on` holds each face's index and whether it runs along
+/// `along`. `None` when they do not pair: an open edge, or faces that do not
+/// alternate around it or lie on one another.
+fn material_wedges(
+    faces: &[OrientedFace],
+    along: Vec3,
+    on: &[(usize, bool)],
+) -> Option<Vec<(usize, usize)>> {
+    if let &[(f, x), (g, y)] = on {
+        return (x != y).then(|| vec![(f, g)]);
+    }
+    // Each face's direction away from the edge, into the face, as an angle
+    // about `along`. A face running along the edge has its material on the
+    // side of falling angle, one running against it on the side of rising
+    // angle.
+    let into = |&(f, with): &(usize, bool)| {
+        let d = if with { along } else { along * -1.0 };
+        faces[f].plane.normal().cross(d)
+    };
+    let u = into(on.first()?).normalized().ok()?;
+    let w = along.cross(u);
+    let mut around: Vec<(f64, usize, bool)> = on
+        .iter()
+        .map(|x| {
+            let v = into(x);
+            (crate::trig::atan2(v.dot(w), v.dot(u)), x.0, x.1)
+        })
+        .collect();
+    around.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let n = around.len();
+    let mut wedges = Vec::with_capacity(n / 2);
+    for i in 0..n {
+        let (this, next) = (around[i], around[(i + 1) % n]);
+        let turn = if i + 1 == n {
+            std::f64::consts::TAU
+        } else {
+            0.0
+        };
+        if this.2 == next.2 || next.0 + turn - this.0 <= tol::NORMAL_DIRECTION {
+            return None;
+        }
+        if !this.2 {
+            wedges.push((this.1, next.1));
+        }
+    }
+    Some(wedges)
+}
+
 /// The boolean's refusal for a result that fails validation (see
 /// [`assemble`]).
 fn validate_error(e: TopologyError) -> BooleanError {
@@ -2609,7 +3524,7 @@ fn validate_error(e: TopologyError) -> BooleanError {
 }
 
 /// Marks soft every edge between two faces cut from the triangles of one
-/// split imported face ([`refine_operand`]), or of one face the tidy split
+/// split imported face ([`refine_operand_along`]), or of one face the tidy split
 /// because a weld bent it ([`tidy`]): those diagonals were drawn by the
 /// boolean, not by the person, so it adds no visible line beyond the cut
 /// itself. `tags` names each such face of `obj` with its split source and
@@ -3031,8 +3946,11 @@ fn split_edges_at_vertices(faces: &mut [OrientedFace]) {
 /// and never one holding a different vertex of the same operand.
 struct Interner {
     positions: Vec<Point3>,
-    cells: BTreeMap<[i64; 3], Vec<usize>>,
-    ids: BTreeMap<(u8, VertexId), usize>,
+    /// The piece the points now interned belong to: points of different
+    /// pieces never merge ([`touching_pieces`]; 0 throughout otherwise).
+    piece: usize,
+    cells: BTreeMap<(usize, [i64; 3]), Vec<usize>>,
+    ids: BTreeMap<(usize, u8, VertexId), usize>,
     /// Per entry, the vertex of each operand it is (if any).
     sides: Vec<[Option<VertexId>; 2]>,
 }
@@ -3041,6 +3959,7 @@ impl Interner {
     fn new() -> Interner {
         Interner {
             positions: Vec::new(),
+            piece: 0,
             cells: BTreeMap::new(),
             ids: BTreeMap::new(),
             sides: Vec::new(),
@@ -3049,8 +3968,8 @@ impl Interner {
 
     /// [`Interner::intern`] for a corner that may be an operand vertex.
     fn intern_id(&mut self, p: Point3, id: Ident) -> usize {
-        if let Some(key) = id
-            && let Some(&i) = self.ids.get(&key)
+        if let Some((s, v)) = id
+            && let Some(&i) = self.ids.get(&(self.piece, s, v))
         {
             return i;
         }
@@ -3059,7 +3978,7 @@ impl Interner {
         });
         if let Some((s, v)) = id {
             self.sides[i][usize::from(s)] = Some(v);
-            self.ids.insert((s, v), i);
+            self.ids.insert((self.piece, s, v), i);
         }
         i
     }
@@ -3085,7 +4004,7 @@ impl Interner {
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    if let Some(list) = self.cells.get(&[cx + dx, cy + dy, cz + dz]) {
+                    if let Some(list) = self.cells.get(&(self.piece, [cx + dx, cy + dy, cz + dz])) {
                         for &i in list {
                             if best.is_none_or(|b| i < b)
                                 && p.approx_eq(self.positions[i], tol::POINT_MERGE)
@@ -3104,7 +4023,10 @@ impl Interner {
         let i = self.positions.len();
         self.positions.push(p);
         self.sides.push([None, None]);
-        self.cells.entry([cx, cy, cz]).or_default().push(i);
+        self.cells
+            .entry((self.piece, [cx, cy, cz]))
+            .or_default()
+            .push(i);
         i
     }
 }
@@ -3873,6 +4795,41 @@ mod tests {
             split_from: None,
             pass_through: false,
             no_plane: false,
+        }
+    }
+
+    /// An edge that crosses a face's plane at a few nanoradians crosses it
+    /// where the geometry says, not where the rounding of a distance lands
+    /// (1e-16 m over the sine, 1e-8 m along the edge): at its own end when
+    /// that lies on the plane but for rounding, and where it crosses an edge
+    /// of the face.
+    #[test]
+    fn a_shallow_edge_meets_a_plane_at_a_point_the_geometry_holds() {
+        let tilted = |rise: f64| {
+            let mut face = flat_square(1.0);
+            face.outer = vec![
+                Point3::new(0.0, 0.0, 1.0),
+                Point3::new(2.0, 0.0, 1.0 - rise),
+                Point3::new(2.0, 1.0, 1.0),
+            ];
+            face.plane = Plane::from_polygon(&face.outer).unwrap();
+            face
+        };
+        for rise in [1e-8, -1e-8, 7e-9, 3.3e-8] {
+            let face = tilted(rise);
+            for ulp in [-f64::EPSILON, 0.0, f64::EPSILON] {
+                let corner = Point3::new(0.0, 0.0, 1.0 + ulp);
+                let far = Point3::new(1.0, 0.0, 1.0);
+                let near = Point3::new(1e-8, 0.0, 1.0);
+                let met = shallow_edge_crossing(corner, far, &face, near);
+                assert_eq!(met, Some(corner), "{rise:e} {ulp:e}");
+            }
+            // Across the long edge, whose middle is (1, 0.5, 1).
+            let (a, b) = (Point3::new(1.0, 0.0, 1.0), Point3::new(1.0, 2.0, 1.0));
+            let near = Point3::new(1.0, 0.5 + 1e-8, 1.0);
+            let met = shallow_edge_crossing(a, b, &face, near).expect("a crossing");
+            let off = (met - Point3::new(1.0, 0.5, 1.0)).length();
+            assert!(off < 1e-14, "{rise:e}: {off:e}");
         }
     }
 
@@ -4716,6 +5673,379 @@ mod tests {
                     "{op:?} cap {cap}: volume {v} against {w}"
                 );
             }
+        }
+    }
+}
+
+/// How rays read a face that strays from its plane, and that a flat one is
+/// read as it always was.
+#[cfg(test)]
+mod ray_specs {
+    use super::*;
+    use proptest::prelude::*;
+
+    thread_local! {
+        /// Classify by [`fitted_ray_cast`] instead of [`ray_cast`].
+        pub(super) static FITTED_CAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The ray cast as it was before bent faces were read as triangles:
+    /// every face on its fitted plane. The reference for flat faces.
+    fn fitted_ray_cast(solid: &RaySolid, p: Point3, d: Vec3) -> (usize, bool) {
+        let mut count = 0;
+        let mut ambiguous = false;
+        for (&(fid, plane, (lo, hi)), &off_plane) in solid.faces.iter().zip(&solid.off_plane) {
+            let denom = d.dot(plane.normal());
+            let signed = plane.signed_distance(p);
+            if denom.abs() < tol::NORMALIZE_MIN_LENGTH {
+                if signed.abs() <= tol::PLANE_DIST {
+                    ambiguous = true;
+                }
+                continue;
+            }
+            let t = -signed / denom;
+            if t <= tol::POINT_MERGE {
+                continue;
+            }
+            let hit = p + d * t;
+            if hit.x < lo.x
+                || hit.x > hi.x
+                || hit.y < lo.y
+                || hit.y > hi.y
+                || hit.z < lo.z
+                || hit.z > hi.z
+            {
+                continue;
+            }
+            let obj = solid.obj;
+            let f = &obj.faces()[fid];
+            let fp = FaceLoops {
+                plane,
+                outer: obj.loop_positions(f.outer_loop).collect(),
+                holes: f
+                    .inner_loops
+                    .iter()
+                    .map(|&l| obj.loop_positions(l).collect())
+                    .collect(),
+            };
+            let band = tol::POINT_MERGE.max(2.0 * off_plane / denom.abs());
+            if near_polygon_boundary(hit, &fp, band) {
+                ambiguous = true;
+                continue;
+            }
+            if region_contains(&fp, hit) {
+                count += 1;
+            }
+        }
+        (count, ambiguous)
+    }
+
+    pub(super) fn fitted_point_in_solid(solid: &RaySolid, p: Point3) -> bool {
+        for d in RAY_DIRS {
+            let (count, ambiguous) = fitted_ray_cast(solid, p, d);
+            if !ambiguous {
+                return count % 2 == 1;
+            }
+        }
+        fitted_ray_cast(solid, p, RAY_DIRS[0]).0 % 2 == 1
+    }
+
+    fn quad_box_faces() -> Vec<Vec<usize>> {
+        vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ]
+    }
+
+    /// The box `lo` to `hi` through the import builder, each coordinate of
+    /// each corner moved by `nudge`.
+    fn nudged_box(lo: [f64; 3], hi: [f64; 3], nudge: &[f64]) -> Object {
+        let pts: Vec<Point3> = [
+            (0, 0, 0),
+            (1, 0, 0),
+            (1, 1, 0),
+            (0, 1, 0),
+            (0, 0, 1),
+            (1, 0, 1),
+            (1, 1, 1),
+            (0, 1, 1),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(k, &(x, y, z))| {
+            let at = |axis: usize, i: usize| [lo, hi][i][axis] + nudge[3 * k + axis];
+            Point3::new(at(0, x), at(1, y), at(2, z))
+        })
+        .collect();
+        Object::from_polygons_import_for_test(&pts, &quad_box_faces()).unwrap()
+    }
+
+    /// The unit box with its top corner (1, 1, 1) raised by `bend`. Its top
+    /// is cut along the diagonal from (1, 0) to (0, 1).
+    fn bent_box(bend: f64) -> Object {
+        let mut nudge = [0.0; 24];
+        nudge[3 * 6 + 2] = bend;
+        nudged_box([0.0; 3], [1.0; 3], &nudge)
+    }
+
+    /// A ray through the diagonal two triangles of a bent quad share crosses
+    /// the quad once, and nothing is left open: from below, from above, dead
+    /// on the diagonal and a rounding error to either side of it.
+    #[test]
+    fn a_ray_through_the_diagonal_of_a_bent_quad_crosses_it_once() {
+        for bend in [1e-8, 1e-6, 1e-5, 5e-4, -1e-5] {
+            let obj = bent_box(bend);
+            let solid = RaySolid::new(&obj);
+            let top = solid
+                .off_plane
+                .iter()
+                .position(|&off| off > 0.0)
+                .expect("the top strays");
+            let face = solid.bent(top).expect("it splits");
+            assert_eq!(face.triangles.len(), 2);
+            for s in [0.1, 0.25, 0.5, 0.7] {
+                for side in [0.0, 1e-16, -1e-16, 1e-12, -1e-12, 1e-10, -1e-10] {
+                    let on = Point3::new(1.0 - s + side, s + side, 1.0);
+                    for d in RAY_DIRS {
+                        for from in [0.5, -0.5] {
+                            // Upward from inside, or downward from above.
+                            let d = d * if from > 0.0 { 1.0 } else { -1.0 };
+                            let tag = format!("bend {bend:e} s {s} side {side:e} {d:?}");
+                            assert_eq!(face.cast(on - d * 0.05, d), (1, false), "{tag}");
+                        }
+                        let p = on - d * 0.05;
+                        assert!(point_in_solid(&solid, p), "bend {bend:e} s {s}: below");
+                        assert_eq!(ray_cast(&solid, p, d), (1, false), "bend {bend:e} s {s}");
+                        let above = on + d * 0.05;
+                        assert!(!point_in_solid(&solid, above), "bend {bend:e} s {s}: above");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A ray through a corner of a bent quad meets three faces at once. No
+    /// face counts it twice, the cast says it is open, and the next direction
+    /// decides: inside from inside, outside from outside, whether the ray
+    /// goes on into the solid or only brushes the corner.
+    #[test]
+    fn a_ray_through_a_corner_of_a_bent_quad_is_decided_once() {
+        for bend in [1e-8, 1e-6, 1e-5, 5e-4, -1e-5] {
+            let obj = bent_box(bend);
+            let solid = RaySolid::new(&obj);
+            let mut inside = 0;
+            for corner in obj.vertices().values().map(|v| v.position) {
+                for d in RAY_DIRS {
+                    for back in [0.05, 0.3] {
+                        let p = corner - d * back;
+                        let tag = format!("bend {bend:e} corner {corner:?} {d:?} back {back}");
+                        for i in (0..solid.faces.len()).filter(|&i| solid.off_plane[i] > 0.0) {
+                            let (count, _) = solid.bent(i).expect("it splits").cast(p, d);
+                            assert!(count <= 1, "{tag}: {count} crossings of one face");
+                        }
+                        assert!(ray_cast(&solid, p, d).1, "{tag}: not seen as open");
+                        let want = [p.x, p.y, p.z].iter().all(|&c| c > 0.0 && c < 1.0);
+                        inside += usize::from(want);
+                        assert_eq!(point_in_solid(&solid, p), want, "{tag}");
+                    }
+                }
+            }
+            assert!(inside > 0, "no ray starts inside");
+        }
+    }
+
+    /// A point between the fitted plane of a bent quad and its triangles is on
+    /// the side the triangles put it, where the fitted plane puts it on the
+    /// other.
+    #[test]
+    fn a_point_between_a_bent_quad_and_its_plane_is_on_the_side_it_is_cut_on() {
+        let bend = 1e-5;
+        let obj = bent_box(bend);
+        let solid = RaySolid::new(&obj);
+        // Over the diagonal the triangles are at 1, the fitted plane a
+        // quarter of the bend above.
+        let p = Point3::new(0.5, 0.5, 1.0 + bend / 8.0);
+        assert!(!point_in_solid(&solid, p));
+        assert!(fitted_point_in_solid(&solid, p), "control");
+        // Over the raised corner's half the triangles are above the plane.
+        let p = Point3::new(0.95, 0.95, 1.0 + 0.9 * bend - bend / 32.0);
+        assert!(point_in_solid(&solid, p));
+    }
+
+    fn sorted(mut tris: Vec<[Point3; 3]>, reversed: bool) -> Vec<Vec<[u64; 3]>> {
+        let mut out: Vec<Vec<[u64; 3]>> = tris
+            .drain(..)
+            .map(|mut t| {
+                if reversed {
+                    t.reverse();
+                }
+                let mut t: Vec<[u64; 3]> = t
+                    .iter()
+                    .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                    .collect();
+                let least = (0..3).min_by_key(|&i| t[i]).unwrap();
+                t.rotate_left(least);
+                t
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The triangles of a bent face follow from its corners alone: the same
+    /// ones whichever corner its rings start at, in whichever order its holes
+    /// come, and seen from either side.
+    #[test]
+    fn a_bent_face_has_one_triangulation() {
+        // An L with two square holes, everything off one plane.
+        let lift = |x: f64, y: f64| Point3::new(x, y, 1e-5 * (x * y + 0.3 * x * x));
+        let outer: Vec<Point3> = [
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 2.0),
+            (2.0, 2.0),
+            (2.0, 4.0),
+            (0.0, 4.0),
+        ]
+        .map(|(x, y)| lift(x, y))
+        .to_vec();
+        let hole = |x: f64, y: f64| -> Vec<Point3> {
+            [(x, y), (x, y + 0.5), (x + 0.5, y + 0.5), (x + 0.5, y)]
+                .map(|(x, y)| lift(x, y))
+                .to_vec()
+        };
+        let quad: Vec<Point3> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+            .map(|(x, y)| lift(x, y))
+            .to_vec();
+        for (outer, holes) in [
+            (quad, vec![]),
+            (outer.clone(), vec![]),
+            (outer, vec![hole(0.5, 0.5), hole(0.5, 2.5)]),
+        ] {
+            let plane = Plane::from_polygon(&outer).unwrap();
+            let want = sorted(bent_face_triangles(&outer, &holes, &plane).unwrap(), false);
+            let corners = outer.len() + holes.iter().map(|h| h.len() + 2).sum::<usize>();
+            assert_eq!(want.len(), corners - 2);
+            for start in 0..outer.len() {
+                for hole_start in 0..4 {
+                    for swap in [false, true] {
+                        for reversed in [false, true] {
+                            let mut outer = outer.clone();
+                            outer.rotate_left(start);
+                            let mut holes = holes.clone();
+                            for h in &mut holes {
+                                h.rotate_left(hole_start);
+                            }
+                            if swap {
+                                holes.reverse();
+                            }
+                            if reversed {
+                                outer.reverse();
+                                holes.iter_mut().for_each(|h| h.reverse());
+                            }
+                            let plane = Plane::from_polygon(&outer).unwrap();
+                            let got = bent_face_triangles(&outer, &holes, &plane).unwrap();
+                            assert_eq!(
+                                sorted(got, reversed),
+                                want,
+                                "start {start} hole {hole_start} swap {swap} reversed {reversed}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the arrangement cuts a bent face as is what a ray meets.
+    #[test]
+    fn a_ray_meets_the_triangles_the_arrangement_cuts() {
+        let obj = bent_box(1e-5);
+        let solid = RaySolid::new(&obj);
+        let i = solid.off_plane.iter().position(|&off| off > 0.0).unwrap();
+        let polys = vec![face_poly(&obj, solid.faces[i].0, 0, 0, false)];
+        let partner = FaceBoxes::of(&polys);
+        let (cut, _) = refine_operand(polys, &partner, 1e-3, Side::A).unwrap();
+        let met = &solid.bent(i).unwrap().triangles;
+        assert_eq!(cut.len(), met.len());
+        for (cut, (plane, triangle)) in cut.iter().zip(met) {
+            assert_eq!(cut.outer, triangle.to_vec());
+            assert_eq!(cut.plane, *plane);
+        }
+    }
+
+    fn encoded(r: Result<Object, BooleanError>) -> Result<Vec<u8>, BooleanError> {
+        r.map(|o| o.encode(&|_| 0))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// Imported solids whose faces are flat within the plane tolerance,
+        /// though not exactly: every ray counts what it counted before, and
+        /// every boolean gives the same bytes or the same refusal.
+        #[test]
+        fn a_face_flat_within_tolerance_is_read_as_before(
+            nudge_a in proptest::collection::vec(-2e-10f64..2e-10, 24),
+            nudge_b in proptest::collection::vec(-2e-10f64..2e-10, 24),
+            size in (0.2f64..2.0, 0.2f64..2.0, 0.2f64..2.0),
+            at in (-1.0f64..1.5, -1.0f64..1.5, -1.0f64..1.5),
+            snap in any::<bool>(),
+            rays in proptest::collection::vec((-0.5f64..1.5, -0.5f64..1.5, -0.5f64..1.5), 32),
+        ) {
+            // Snapped to quarters, the boxes meet along planes and edges.
+            let q = |x: f64| if snap { (x * 4.0).round() / 4.0 } else { x };
+            let lo = [q(at.0), q(at.1), q(at.2)];
+            let hi = [
+                lo[0] + q(size.0).max(0.25),
+                lo[1] + q(size.1).max(0.25),
+                lo[2] + q(size.2).max(0.25),
+            ];
+            let a = nudged_box([0.0; 3], [1.0; 3], &nudge_a);
+            let b = nudged_box(lo, hi, &nudge_b);
+            prop_assert!(a.planarity_tol > tol::PLANE_DIST);
+            let solid = RaySolid::new(&a);
+            prop_assert!(solid.off_plane.iter().all(|&off| off == 0.0), "not flat");
+            for (x, y, z) in rays {
+                let p = Point3::new(q(x), q(y), q(z));
+                for d in RAY_DIRS {
+                    prop_assert_eq!(ray_cast(&solid, p, d), fitted_ray_cast(&solid, p, d));
+                }
+            }
+            for op in [BooleanOp::Union, BooleanOp::Subtract, BooleanOp::Intersect] {
+                let run = |fitted: bool| {
+                    FITTED_CAST.with(|c| c.set(fitted));
+                    let r = Object::boolean(op, &a, &b, &Transform::IDENTITY);
+                    FITTED_CAST.with(|c| c.set(false));
+                    encoded(r)
+                };
+                prop_assert_eq!(run(false), run(true), "{:?}", op);
+            }
+        }
+
+        /// Any ray from inside a bent box crosses its boundary an odd number
+        /// of times and any from outside an even number, unless it is open.
+        #[test]
+        fn a_ray_across_a_bent_box_keeps_parity(
+            bend in prop_oneof![1e-8f64..1e-4, -1e-4f64..-1e-8],
+            p in (-0.5f64..1.5, -0.5f64..1.5, -0.5f64..1.5),
+            // Aimed at the diagonal, or this far off it.
+            s in 0.0f64..1.0,
+            off in prop_oneof![Just(0.0), -1e-9f64..1e-9, -0.5f64..0.5],
+        ) {
+            let p = Point3::new(p.0, p.1, p.2);
+            prop_assume!((p.z - 1.0).abs() > 1e-3);
+            let d = Point3::new(1.0 - s + off, s + off, 1.0) - p;
+            prop_assume!(d.x.abs() > 1e-6 && d.y.abs() > 1e-6 && d.z.abs() > 1e-6);
+            let obj = bent_box(bend);
+            let solid = RaySolid::new(&obj);
+            let (count, ambiguous) = ray_cast(&solid, p, d);
+            let inside = [p.x, p.y, p.z].iter().all(|&c| c > 0.0 && c < 1.0);
+            prop_assert!(ambiguous || (count % 2 == 1) == inside, "{} crossings", count);
         }
     }
 }

@@ -1349,7 +1349,7 @@ impl Document {
             let mut tidy = crate::ops::BooleanTidy::default();
             let union = target.and_then(|o| {
                 let base = &self.objects[o].object;
-                let mut result = Object::boolean_reported(
+                let mut result = Object::boolean_joined_reported(
                     BooleanOp::Union,
                     base,
                     &solid,
@@ -1490,6 +1490,35 @@ impl Document {
         {
             *slot = NodeId::Object(to);
         }
+    }
+
+    /// Puts the objects of `to` where the first of `from` stands in the
+    /// member list of `from`'s group, and takes the rest of `from` out of it
+    /// (a push in place that made another object of its source, its undo
+    /// and its redo). Returns the group. Nothing changes when `from` is in
+    /// none, or `to` is not placed in the same one (a push past other
+    /// material of a part of a component).
+    pub(super) fn swap_group_members(
+        &mut self,
+        from: &[ObjectId],
+        to: &[ObjectId],
+    ) -> Vec<GroupId> {
+        let parent_of = |ids: &[ObjectId]| {
+            let first = ids.first().and_then(|&o| self.objects.get(o));
+            first.and_then(|r| r.group_parent())
+        };
+        let parent = parent_of(from).filter(|&g| parent_of(to) == Some(g));
+        let Some((g, rec)) = parent.and_then(|g| Some((g, self.groups.get_mut(g)?))) else {
+            return Vec::new();
+        };
+        let leaves = |m: &NodeId| matches!(m, NodeId::Object(o) if from.contains(o));
+        let Some(at) = rec.members.iter().position(leaves) else {
+            return Vec::new();
+        };
+        rec.members.retain(|m| !leaves(m));
+        rec.members
+            .splice(at..at, to.iter().map(|&o| NodeId::Object(o)));
+        vec![g]
     }
 
     /// Lists a new Object with its owner: a group's member list, or the

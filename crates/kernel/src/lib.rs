@@ -42,6 +42,7 @@ pub mod loft;
 pub mod material;
 pub mod math;
 pub mod offset;
+mod offset_trim;
 pub mod ops;
 /// The patch primitive and its guards. Crate-internal API; public only so
 /// the executable specs can drive it through the `…_for_test` hooks.

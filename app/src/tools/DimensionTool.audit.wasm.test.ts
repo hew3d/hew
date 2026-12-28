@@ -97,8 +97,8 @@ describe('Dimension inside a component', () => {
     }
   })
 
-  // E12 held: re-anchoring on session close is a kernel change.
-  it.fails('made while editing a component follows the component after it is closed', () => {
+  // E12
+  it('made while editing a component follows the component after it is closed', () => {
     const scene = new Scene()
     const box = makeBox(scene, 0, 0, 1, 1, 1)
     scene.make_component(new Uint8Array([0]), new BigUint64Array([box]))

@@ -110,6 +110,18 @@ pub const FEATURE_MIN: f64 = 1e-7;
 /// this, and anchors never move, so clusters cannot chain along a strip.
 pub const TIDY_REACH: f64 = 2.0 * FEATURE_MIN;
 
+/// The most a face of a boolean's second operand may part from the plane of
+/// a face of the first, anywhere on their overlap, and still be moved onto
+/// it (meters; [`PLANE_DIST`] × 10).
+///
+/// Faces that cross at a few nanoradians stay within nanometers of each
+/// other, and the line where they cross is known no better than rounding
+/// over that angle, so the arrangement can take them neither as coplanar
+/// nor as crossing. The failures measured part by up to 5 nm; twice that
+/// covers them. The planes must also meet over the overlap: parallel faces
+/// this far apart are left as they are.
+pub const COPLANAR_SNAP: f64 = 10.0 * PLANE_DIST;
+
 /// Two unit normals whose difference is shorter than this are considered the
 /// same direction (dimensionless).
 pub const NORMAL_DIRECTION: f64 = 1e-9;
@@ -447,3 +459,14 @@ pub const WELD_MIN: f64 = POINT_MERGE * 10.0;
 /// a refusal. See the Guiding Light in DEVELOPMENT.md section 3. A drawing
 /// drag landing this close to its plane lands on it.
 pub const MAKING: f64 = 1e-5;
+
+/// How far past a wall's highest point a through push's tool clears it
+/// (meters), when the wall and the tool's side drift apart by no more than
+/// [`MAKING`] over the push: far above what the boolean needs to tell the
+/// two apart, a tenth of what a person could measure.
+pub const PUSH_FILM_CLEARANCE: f64 = MAKING / 10.0;
+
+/// The most a corner of such a tool moves, as a multiple of how far its
+/// sides move (dimensionless). Past it (two sides almost in line) the corner
+/// becomes a small jog instead.
+pub const PUSH_FILM_MITER: f64 = 4.0;

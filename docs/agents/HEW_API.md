@@ -956,8 +956,8 @@ A declined entry leaves the window as it was. Steps of a path taken before
 the declined one are taken back with the window's own Undo, so the undo
 depth is what it was; the frames they opened may each send a
 `context_changed` event, and the last event shows where the window is. A
-Redo would reopen what was taken back, and any redo history the person had
-before is gone. If the window could not be put back, `detail.restored` is
+Redo would reopen what was taken back, before any redo history the person
+had. If the window could not be put back, `detail.restored` is
 `false` and the explanation says so; `hew.query.context` reports where it
 is. While a tool gesture is armed in the window (a Move drag in flight)
 all three refuse `gesture_in_progress`. A call inside a multi-command

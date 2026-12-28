@@ -5174,8 +5174,8 @@ impl InferenceScene {
     /// is not occluded by that face (`face_cone_hit` already rejects holes), so
     /// snaps seen through an imprinted opening stay visible.
     ///
-    /// `recent` holds the faces that hid the candidates asked about before
-    /// this one, and they are tried first: a wall in front of a plant hides
+    /// `recent` holds the faces and drawn regions that hid the candidates
+    /// asked about before this one, and they are tried first: a wall in front of a plant hides
     /// thousands of candidates in a row, and one test against it answers
     /// what a walk through every face behind it would. Whether some face
     /// hides `pos` does not depend on the order faces are tried in, so the
@@ -5264,48 +5264,12 @@ impl InferenceScene {
         // produced it); a placed face's is its own placement's.
         let world_tol =
             |face: &SceneFace| self.owner_plane_tol(&face.source, face.plane.normal(), Some(pos));
-        // The recent occluders only choose which faces are tried first. Each
-        // is tested again in full for this candidate: this eye, this `own`,
-        // and a world face's tolerance recomputed here. Nothing a previous
-        // candidate's test concluded is reused.
-        if recent
-            .any(|face, placed_tol| occludes(face, placed_tol.unwrap_or_else(|| world_tol(face))))
-        {
-            return true;
-        }
         // A placed face materializes on demand and skips singular poses,
         // exactly like the candidate paths (`DefGeometry::face_at`).
         let geom = |member: ObjectId| self.geometry(member, source);
         let members = Members {
             map: &self.def_members,
             geometry: &geom,
-        };
-        let mut hit: Option<(SceneFace, Option<f64>)> = None;
-        let mut occludes_world = |fi: usize| {
-            let face = &self.faces[fi];
-            let hides = occludes(face, world_tol(face));
-            if hides {
-                hit = Some((face.clone(), None));
-            }
-            hides
-        };
-        let mut hit_placed: Option<(SceneFace, Option<f64>)> = None;
-        let mut occludes_placed = |pi: usize, li: usize| {
-            let pl = &self.placements[pi];
-            let Some(face) = geom(pl.member).and_then(|g| g.face_at(li, pl)) else {
-                return false;
-            };
-            let plane_tol = self
-                .def_members
-                .get(&pl.member)
-                .map_or(tol::PLANE_DIST, |m| {
-                    placed_plane_tol(m.planarity_tol, &pl.pose, face.plane.normal())
-                });
-            let hides = occludes(&face, plane_tol);
-            if hides {
-                hit_placed = Some((face, Some(plane_tol)));
-            }
-            hides
         };
         // Sketch region faces occlude just like solid faces (a drawn region
         // hides what's behind it). Few per scene, so always a linear walk —
@@ -5365,22 +5329,67 @@ impl InferenceScene {
                 }
             })
         };
-        let sketch_occludes = || {
-            self.sketch_faces.iter().any(|(_sid, f, _)| {
-                // The cheap sight-line test first: no exemption can make
-                // a region hide more, so a region the ray misses (or hits
-                // beyond the candidate) needs no owner-tolerance scan.
-                let hit = face_cone_hit(origin, dir, &f.plane, &f.boundary, &f.holes, 0.0)
-                    .is_some_and(|(_p, _a, depth)| depth < near_threshold);
-                if !hit {
-                    self.occlusion_tests.set(self.occlusion_tests.get() + 1);
-                    return false;
-                }
-                match region_own_tol(f) {
-                    Some(t) => face_occludes(&f.plane, &f.boundary, &f.holes, t, true),
-                    None => face_occludes(&f.plane, &f.boundary, &f.holes, tol::PLANE_DIST, false),
-                }
-            })
+        let region_occludes = |f: &SketchRegionFace| {
+            // The cheap sight-line test first: no exemption can make a
+            // region hide more, so a region the ray misses (or hits beyond
+            // the candidate) needs no owner-tolerance scan.
+            let hit = face_cone_hit(origin, dir, &f.plane, &f.boundary, &f.holes, 0.0)
+                .is_some_and(|(_p, _a, depth)| depth < near_threshold);
+            if !hit {
+                self.occlusion_tests.set(self.occlusion_tests.get() + 1);
+                return false;
+            }
+            match region_own_tol(f) {
+                Some(t) => face_occludes(&f.plane, &f.boundary, &f.holes, t, true),
+                None => face_occludes(&f.plane, &f.boundary, &f.holes, tol::PLANE_DIST, false),
+            }
+        };
+        // The recent occluders only choose which faces and regions are tried
+        // first. Each is tested again in full for this candidate: this eye,
+        // this `own`, and a world face's or a region's tolerance recomputed
+        // here. Nothing a previous candidate's test concluded is reused.
+        if recent.any(|occluder| match occluder {
+            Occluder::Face(face, placed_tol) => {
+                occludes(face, placed_tol.unwrap_or_else(|| world_tol(face)))
+            }
+            Occluder::Region(i) => region_occludes(&self.sketch_faces[*i].1),
+        }) {
+            return true;
+        }
+        let mut hit: Option<(SceneFace, Option<f64>)> = None;
+        let mut occludes_world = |fi: usize| {
+            let face = &self.faces[fi];
+            let hides = occludes(face, world_tol(face));
+            if hides {
+                hit = Some((face.clone(), None));
+            }
+            hides
+        };
+        let mut hit_placed: Option<(SceneFace, Option<f64>)> = None;
+        let mut occludes_placed = |pi: usize, li: usize| {
+            let pl = &self.placements[pi];
+            let Some(face) = geom(pl.member).and_then(|g| g.face_at(li, pl)) else {
+                return false;
+            };
+            let plane_tol = self
+                .def_members
+                .get(&pl.member)
+                .map_or(tol::PLANE_DIST, |m| {
+                    placed_plane_tol(m.planarity_tol, &pl.pose, face.plane.normal())
+                });
+            let hides = occludes(&face, plane_tol);
+            if hides {
+                hit_placed = Some((face, Some(plane_tol)));
+            }
+            hides
+        };
+        let mut hit_region = None;
+        let mut sketch_occludes = || {
+            hit_region = self
+                .sketch_faces
+                .iter()
+                .position(|(_sid, f, _)| region_occludes(f));
+            hit_region.is_some()
         };
         // Sketch faces are linear-walked in both branches (they carry no index
         // membership); the boolean is order-independent, so testing them last
@@ -5411,8 +5420,11 @@ impl InferenceScene {
                     || sketch_occludes()
             }
         };
-        if let Some((face, placed_tol)) = hit.or(hit_placed) {
-            recent.remember(face, placed_tol);
+        let face = hit
+            .or(hit_placed)
+            .map(|(face, placed_tol)| Occluder::Face(face, placed_tol));
+        if let Some(occluder) = face.or(hit_region.map(Occluder::Region)) {
+            recent.remember(occluder);
         }
         hidden
     }
@@ -5612,24 +5624,33 @@ impl InferenceScene {
     }
 }
 
-/// The faces that last hid a candidate in one query's winner search, the
-/// latest first (see [`InferenceScene::is_occluded`]). In world space, so a
-/// placed face is not posed again for every candidate behind it. A placed
-/// face keeps its own placement's planarity tolerance beside it (`Some`); a
-/// world face's (`None`) is worked out again for each candidate. No verdict
-/// is kept: the faces are an order to try, nothing more.
+/// One thing that hid a candidate.
+enum Occluder {
+    /// A solid's face, in world space, so a placed face is not posed again
+    /// for every candidate behind it. A placed face keeps its own
+    /// placement's planarity tolerance beside it (`Some`); a world face's
+    /// (`None`) is worked out again for each candidate.
+    Face(SceneFace, Option<f64>),
+    /// A drawn region, by its place in the scene's list, which one query
+    /// does not change.
+    Region(usize),
+}
+
+/// What last hid a candidate in one query's winner search, the latest first
+/// (see [`InferenceScene::is_occluded`]). No verdict is kept: these are an
+/// order to try, nothing more.
 #[derive(Default)]
-struct RecentOccluders(Vec<(SceneFace, Option<f64>)>);
+struct RecentOccluders(Vec<Occluder>);
 
 impl RecentOccluders {
-    /// How many faces are kept. A pick cone is a few pixels wide, so what
+    /// How many are kept. A pick cone is a few pixels wide, so what
     /// stands in front of it is a handful of faces.
     const KEPT: usize = 8;
 
     /// Whether one of them satisfies `hides`; the one that does moves to
     /// the front.
-    fn any(&mut self, hides: impl Fn(&SceneFace, Option<f64>) -> bool) -> bool {
-        match self.0.iter().position(|(face, tol)| hides(face, *tol)) {
+    fn any(&mut self, hides: impl Fn(&Occluder) -> bool) -> bool {
+        match self.0.iter().position(hides) {
             Some(i) => {
                 self.0[..=i].rotate_right(1);
                 true
@@ -5638,9 +5659,9 @@ impl RecentOccluders {
         }
     }
 
-    fn remember(&mut self, face: SceneFace, placed_tol: Option<f64>) {
+    fn remember(&mut self, occluder: Occluder) {
         self.0.truncate(Self::KEPT - 1);
-        self.0.insert(0, (face, placed_tol));
+        self.0.insert(0, occluder);
     }
 }
 
@@ -8115,7 +8136,9 @@ mod tests {
         /// instance placing it twice among them), stretched so tolerances
         /// span centimeters; small native probes on and under the copies'
         /// tops, some set on the sight line to a bottom corner at a depth
-        /// counted in that copy's tolerance. Every corner is aimed at from
+        /// counted in that copy's tolerance; and drawn regions on, just under
+        /// and well above the copies' tops, so a region hides one candidate
+        /// and is exempt for the next. Every corner is aimed at from
         /// every eye under both aperture modes, so candidates lie on their
         /// own faces and one object's hidden point is asked about just
         /// before another's; each winner must be the one a search with no
@@ -8142,6 +8165,14 @@ mod tests {
                 1..4,
             ),
             stack in proptest::option::of((10.0f64..60.0, 0.5f64..8.0, 0.005f64..0.2)),
+            regions in proptest::collection::vec(
+                (
+                    0..4usize,
+                    (-0.3f64..0.6, -0.3f64..0.6, 0.4f64..1.4, 0.4f64..1.4),
+                    prop_oneof![-1.0f64..0.5, Just(0.0), 50.0f64..400.0],
+                ),
+                0..4,
+            ),
             aperture in 0.002f64..0.06,
         ) {
             const FACES: [[usize; 4]; 6] = [
@@ -8250,6 +8281,30 @@ mod tests {
                 targets.push(c);
                 targets.extend(pts);
             }
+            // Drawn regions, each over part of a copy's top: `f` counts the
+            // copy's tolerance above it, so a small one lies on the face
+            // (and takes its exemption) and a large one hangs in the air.
+            let mut region_ids: slotmap::SlotMap<SketchRegionId, ()> =
+                slotmap::SlotMap::with_key();
+            let sketch = slotmap::SlotMap::<SketchId, ()>::with_key().insert(());
+            let drawn: Vec<SketchRegionFace> = regions
+                .iter()
+                .map(|&(on, (u0, v0, u1, v1), f)| {
+                    let (lo, ext, tol_z) = tops[on % tops.len()];
+                    let z = ext.z + f * tol_z;
+                    let at = |u: f64, v: f64| {
+                        Point3::new(lo.x + u * ext.x, lo.y + v * ext.y, z)
+                    };
+                    let boundary = vec![at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+                    SketchRegionFace {
+                        region: region_ids.insert(()),
+                        plane: Plane::from_polygon(&boundary).unwrap(),
+                        boundary,
+                        holes: Vec::new(),
+                    }
+                })
+                .collect();
+            scene.add_sketch_faces(sketch, &drawn);
             // One instance placing the member twice, one copy over the other
             // and the lower one inset, stretched apart so their tolerances
             // differ: the upper copy's top hides the lower copy's corners,

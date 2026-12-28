@@ -704,6 +704,20 @@ describe('RescaleConfirmDialog', () => {
     expect(screen.getByRole('dialog', { name: /resize the model/i })).toBeInTheDocument()
   })
 
+  it('says why in red and never resizes when the kernel blocks the size', () => {
+    const onConfirm = vi.fn()
+    const onCancel = vi.fn()
+    render(<RescaleConfirmDialog {...props} factor={1e-5} blocked="RescaleLeavesComponentUnopenable"
+      onConfirm={onConfirm} onCancel={onCancel} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(/too small to open for editing/)
+    const resize = screen.getByRole('button', { name: /resize/i })
+    expect(resize).toBeDisabled()
+    fireEvent.click(resize)
+    expect(onConfirm).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }))
+    expect(onCancel).toHaveBeenCalledOnce()
+  })
+
   // The adversarial-review finding this dialog's Escape handler now fixes:
   // Escape used to double-dispatch — this dialog's own document-level
   // listener cancels (correctly), and the SAME event then bubbled to a

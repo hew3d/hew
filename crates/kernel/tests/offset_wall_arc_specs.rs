@@ -173,8 +173,7 @@ fn commit(doc: &mut Document, o: ObjectId, d: f64) {
 }
 
 /// Up to where the wider notch reaches the box's sides (about 0.417): from
-/// there the front edges are gone from the outline, which the offset does
-/// not build, for a drawn circle either.
+/// there the front edges are gone from the outline (`offset_trim_specs`).
 const FAR: [f64; 6] = [0.046, 0.08, 0.1, 0.2, 0.3, 0.4];
 
 #[test]

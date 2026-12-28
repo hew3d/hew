@@ -80,10 +80,21 @@ fn a_prism_that_stops_short_of_the_far_edge_still_unions() {
 }
 
 #[test]
-fn a_prism_touching_only_along_an_edge_is_still_refused() {
+fn a_prism_touching_only_along_an_edge_stays_its_own_piece() {
     // Measure-zero contact: the prism shares one edge line with the block and
-    // no face area — nothing to weld, refused as before.
+    // no face area. Nothing welds, so the union is both solids side by side.
     let base = stepped();
     let prism = boxed(Point3::new(1.0, 0.0, 0.85), Point3::new(2.0, 2.0, 1.5));
-    assert!(Object::boolean(BooleanOp::Union, &base, &prism, &Transform::IDENTITY).is_err());
+    let out = Object::boolean(BooleanOp::Union, &base, &prism, &Transform::IDENTITY).unwrap();
+    assert_eq!(out.watertight(), WatertightState::Watertight);
+    out.validate().unwrap();
+    let pieces = out.split_solids();
+    assert_eq!(pieces.len(), 2);
+    let mut volumes: Vec<f64> = pieces.iter().map(|p| p.volume().unwrap()).collect();
+    volumes.sort_by(f64::total_cmp);
+    assert!((volumes[0] - 1.3).abs() < 1e-9, "{volumes:?}");
+    assert!(
+        (volumes[1] - base.volume().unwrap()).abs() < 1e-9,
+        "{volumes:?}"
+    );
 }

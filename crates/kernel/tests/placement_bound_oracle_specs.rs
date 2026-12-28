@@ -371,25 +371,117 @@ fn wrapping_a_drawing_group_in_an_open_definition_is_predicted_exactly() {
 }
 
 #[test]
-#[ignore = "the wrap gate adds the wrapped leaves, which the total already holds: \
-            2 for 1, 4 for 2, 6 for 3, 12 for 6, 20 for 14"]
 fn wrapping_a_solid_in_an_open_definition_is_predicted_exactly() {
     let kinds = [Kind::Solid, Kind::Both];
     assert_exact(session_wraps(&kinds, Wrap::InPlace, &[false, true]));
 }
 
 #[test]
-#[ignore = "the wrap gate counts the wrapped leaves twice mid-session: \
-            3 for 2, 6 for 4, 9 for 6, 7 for 6, 18 for 12"]
 fn a_linked_copy_in_an_open_definition_is_predicted_exactly() {
     assert_exact(session_wraps(&KINDS, Wrap::LinkedCopy, &[false]));
 }
 
 #[test]
-#[ignore = "mid-session the wrap gate misses nested placements and accepts what the \
-            close then refuses: 7 for 10, 14 for 20, 13 for 14, 11 for 14, 26 for 28"]
 fn a_linked_copy_in_an_open_nested_definition_is_predicted_exactly() {
     assert_exact(session_wraps(&KINDS, Wrap::LinkedCopy, &[true]));
+}
+
+// ─────────────────────────── drawing in a placement ─────────────────────────
+
+/// A component placed once in the world, and `2^levels` times by a
+/// definition nothing in the world places.
+fn also_held_by_an_unplaced_definition(levels: usize) -> (Document, InstanceId) {
+    let mut doc = Document::new();
+    let ladder = Ladder::build(&mut doc, Leaf::Solid, levels);
+    doc.delete_node(NodeId::Instance(ladder.top))
+        .expect("delete the outer placement");
+    let (placed, _) = doc
+        .place_instance(ladder.defs[0], at(0.0, 0.0))
+        .expect("place");
+    assert_eq!(doc.expanded_total(), 1);
+    (doc, placed)
+}
+
+fn draw_in(doc: &mut Document, placed: InstanceId) -> Result<(), DocumentError> {
+    let (s, _) =
+        doc.begin_sketch_on_plane_in_instance(placed, crate::common::sketch_ladder::plane_at(0.0))?;
+    let sk = doc.sketch_mut(s).expect("live");
+    sk.add_segment(
+        kernel::Point3::new(3.0, 0.0, 0.0),
+        kernel::Point3::new(4.0, 0.0, 0.0),
+    )
+    .expect("segment");
+    Ok(())
+}
+
+/// The file loader bounds every definition, placed or not, so drawing in a
+/// placement is measured against the unplaced ones that hold it too.
+#[test]
+fn drawing_in_a_placement_counts_the_unplaced_definitions_that_hold_it() {
+    // 2^18 leaves become 2^19: the drawing fits and the file reopens.
+    let (mut doc, placed) = also_held_by_an_unplaced_definition(18);
+    draw_in(&mut doc, placed).expect("the drawing fits");
+    Document::load(&doc.save()).expect("the saved document reopens");
+
+    // 2^19 leaves become 2^20, past the bound.
+    let (mut doc, placed) = also_held_by_an_unplaced_definition(19);
+    assert_eq!(
+        draw_in(&mut doc, placed),
+        Err(DocumentError::ComponentExpansionExceeded)
+    );
+    Document::load(&doc.save()).expect("the saved document reopens");
+}
+
+/// The refused drawing changes nothing, and what is left still reopens.
+#[test]
+fn a_refused_drawing_in_a_placement_leaves_the_document_unchanged() {
+    let (mut doc, placed) = also_held_by_an_unplaced_definition(19);
+    let before = doc.save();
+    assert_eq!(
+        draw_in(&mut doc, placed),
+        Err(DocumentError::ComponentExpansionExceeded)
+    );
+    assert_eq!(doc.expanded_total(), 1);
+    assert!(doc.sketch_ids().is_empty());
+    let after = doc.save();
+    assert_eq!(after, before);
+    let reopened = Document::load(&after).expect("the saved document reopens");
+    assert_eq!(reopened.expanded_total(), 1);
+}
+
+/// The same drawing made through a draft, as the app's drawing tools make
+/// it: what the document accepts and saves must reopen.
+#[test]
+#[ignore = "open defect: a draft does not count the unplaced definitions that hold the component, so the saved file fails to load as TooManyPlacements"]
+fn a_draft_in_a_placement_held_by_an_unplaced_definition_reopens() {
+    let (mut doc, placed) = also_held_by_an_unplaced_definition(19);
+    let def = doc.instance_def(placed).expect("live");
+    doc.begin_draft(
+        crate::common::sketch_ladder::plane_at(0.0),
+        Some(def),
+        &[],
+        "Line",
+    )
+    .expect("the draft opens");
+    doc.draft_sketch_mut()
+        .expect("open draft")
+        .add_segment(
+            kernel::Point3::new(3.0, 0.0, 0.0),
+            kernel::Point3::new(4.0, 0.0, 0.0),
+        )
+        .expect("segment");
+    doc.end_draft().expect("the drawing is made");
+    let loaded = Document::load(&doc.save());
+    assert!(loaded.is_ok(), "the saved document: {:?}", loaded.err());
+}
+
+/// An unplaced definition already past the bound does not stop drawing in a
+/// component it does not hold.
+#[test]
+fn drawing_in_a_placement_ignores_definitions_that_do_not_hold_it() {
+    let (mut doc, _) = also_held_by_an_unplaced_definition(19);
+    let (_, other) = unit_component(&mut doc, Leaf::Solid);
+    draw_in(&mut doc, other).expect("an unrelated component");
 }
 
 // ───────────────────────────── the ways a drawing dies ──────────────────────

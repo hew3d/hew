@@ -328,6 +328,16 @@ below.
   dissolved on the result (a union of two flush boxes reads as one box).
   A subtract whose cutter sits apart from, or only touches, the target
   refuses with a typed `NothingRemoved` and leaves both solids in place.
+  Faces of two native solids that are almost coplanar are made coplanar before
+  the cut: where a face of the second solid lies within 10 nm of a face plane
+  of the first (`tol::COPLANAR_SNAP`) everywhere the two overlap, and the
+  planes meet or cross there, the second solid's face is moved onto that plane
+  (`boolean::snap`). Slice and push-through do the same. The move is not
+  reported and neither operand is changed. Parallel faces a few nanometers
+  apart are left as they are. Not moved: imported solids, a face with a curve
+  or blend claim on either side, and a corner the move cannot keep on its
+  other faces (four or more faces at the corner, or a fillet beside the
+  contact); those cases behave as before.
   Nothing narrower than 0.1 µm is a feature (`tol::FEATURE_MIN`): a face
   the boolean's own cut leaves narrower than that (a cut through a dense
   mesh passing nanometers from a vertex) is merged into its neighbors by

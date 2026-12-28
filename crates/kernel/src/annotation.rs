@@ -47,6 +47,11 @@
 //! the baked object an explode creates); that is future work. Until it
 //! lands, folding/exploding a node an annotation is anchored to always
 //! detaches rather than silently continuing to track the wrong node.
+//!
+//! Closing a component edit does remap: the parts were world nodes while
+//! the edit was open, and an annotation attached to one is attached to the
+//! placement that was edited from then on
+//! (`Document::attach_annotations_to_placement`).
 
 use crate::document::NodeId;
 use crate::math::{Plane, Point3, Vec3};
@@ -167,6 +172,21 @@ impl Annotation {
         }
     }
 
+    /// Makes each anchor that names a node name `to` of it instead. The
+    /// points stay.
+    pub(crate) fn rename_nodes(&mut self, to: impl Fn(NodeId) -> NodeId) {
+        let rename = |anchor: &mut Anchor| anchor.node = anchor.node.map(&to);
+        match self {
+            Annotation::LinearDimension { a, b, .. } => {
+                rename(a);
+                rename(b);
+            }
+            Annotation::RadialDimension { anchor, .. } | Annotation::LeaderText { anchor, .. } => {
+                rename(anchor);
+            }
+        }
+    }
+
     /// True if any of this annotation's anchors names a node in `nodes`.
     pub(crate) fn touches_any(&self, nodes: &[NodeId]) -> bool {
         self.anchored_nodes().iter().any(|n| nodes.contains(n))
@@ -201,7 +221,7 @@ impl Annotation {
 
     /// Carries each of this annotation's anchors through the exact
     /// world-space map `map_of` gives for its node, or leaves it where it is
-    /// when that is `None` — see `Document::reanchor_by` for the full
+    /// when that is `None` — see `Document::reanchor_touched` for the full
     /// contract. Both ends of a dimension move in one step, so nothing is
     /// ever judged against a place an end is about to leave. Returns `None`
     /// when no anchor's node moves (the caller leaves

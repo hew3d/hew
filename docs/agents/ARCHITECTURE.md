@@ -112,7 +112,14 @@ overlap) refuses cleanly rather than guess. Within its own result a
 boolean merges away the slivers its cut leaves narrower than 0.1 µm
 (`tol::FEATURE_MIN`): a bounded, reported weld that never changes an
 operand or joins two Objects (`boolean::tidy`; see DEVELOPMENT.md rule
-4).
+4). Before the arrangement, a face of the second operand that lies within
+`tol::COPLANAR_SNAP` (10 nm) of a face plane of the first over their whole
+overlap, with the planes meeting or crossing there, is moved onto that plane
+in a working copy (`crates/kernel/src/boolean/snap.rs`; `strip.rs` handles the
+shallow crossings left at the ends of the overlap). Faces crossing at a few
+nanoradians can be read neither as coplanar nor as crossing, and this decides
+them as coplanar. Faces with a curve or blend claim and imported solids are
+never moved.
 
 Under the Guiding Light (DEVELOPMENT.md section 3) these refusals are
 open defects: contact closer than the making tolerance is to be

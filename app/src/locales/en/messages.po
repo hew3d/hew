@@ -2256,6 +2256,10 @@ msgstr "Ask again…"
 msgid "Ask you to pick files, and save files you choose"
 msgstr "Ask you to pick files, and save files you choose"
 
+#: src/kernelErrors.ts
+msgid "At that size a nested component would be too small to open for editing. Type a longer length."
+msgstr "At that size a nested component would be too small to open for editing. Type a longer length."
+
 #: src/settings/ViewPane.tsx
 msgid "At the cursor"
 msgstr "At the cursor"

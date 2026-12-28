@@ -297,6 +297,9 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "InvalidRescaleFactor" => {
             "That resize factor isn't valid. Pick two points that aren't on top of each other and type a positive distance."
         }
+        "RescaleLeavesComponentUnopenable" => {
+            "At that size a nested component would be too small to open for editing. Type a longer length."
+        }
         "InvalidSelection" => {
             "Sketches can't be part of a group or component. Select only objects, groups, or components."
         }

@@ -567,10 +567,11 @@ fn opening_and_closing_a_group_session_is_bookkeeping_not_a_change() {
     assert!(doc.at_saved_mark());
 }
 
-/// A saved mark inside a redo branch is still invalidated by a new content
-/// action, and a new BOOKKEEPING action discards that branch just the same.
+/// A saved mark inside a redo branch outlives a new BOOKKEEPING action,
+/// which leaves that branch alone, and is invalidated by a new content
+/// action.
 #[test]
-fn bookkeeping_pushes_still_discard_a_redo_branch_holding_the_save() {
+fn bookkeeping_pushes_keep_a_redo_branch_holding_the_save() {
     let mut doc = Document::default();
     let a = build_box(&mut doc, 0.0);
     let b = build_box(&mut doc, 3.0);
@@ -580,11 +581,15 @@ fn bookkeeping_pushes_still_discard_a_redo_branch_holding_the_save() {
     doc.transform_group(g, &Transform::translation(Vec3::new(1.0, 0.0, 0.0)))
         .expect("move group");
     doc.mark_saved();
+    let saved = doc.saved_depth();
     doc.undo().expect("undo move"); // saved state now lives in the redo branch
-    doc.open_group_session(g)
-        .expect("open session discards redo");
-    assert_eq!(doc.saved_depth(), None);
+    doc.open_group_session(g).expect("open session keeps redo");
+    assert_eq!(doc.saved_depth(), saved);
     assert!(!doc.at_saved_mark());
     doc.close_group_session().expect("close");
-    assert!(!doc.at_saved_mark(), "still dirty: the saved state is gone");
+    assert!(!doc.at_saved_mark(), "still dirty: the move is undone");
+    doc.transform_group(g, &Transform::translation(Vec3::new(2.0, 0.0, 0.0)))
+        .expect("move group another way");
+    assert_eq!(doc.saved_depth(), None, "the saved state is gone");
+    assert!(!doc.at_saved_mark());
 }

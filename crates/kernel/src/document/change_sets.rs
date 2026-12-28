@@ -347,6 +347,11 @@ impl Document {
             } => {
                 b.objects(Added, results.iter().copied());
                 b.object(Removed, *source);
+                b.parent(
+                    results
+                        .first()
+                        .and_then(|&r| self.objects[r].group_parent()),
+                );
                 b.reanchored(reanchored);
             }
             DocAction::Transform {
@@ -686,8 +691,8 @@ impl Document {
             DocAction::SessionOpened { .. } => {}
             // The close's fold-in is bookkeeping too, with two exceptions a
             // save writes and a subscriber must hear about. Annotations
-            // anchored to session geometry that leaves the world detach
-            // (or, on undo, reattach) on every close. And when the close
+            // anchored to session geometry that leaves the world move to
+            // the placement (or, on undo, back) on every close. And when the close
             // finds the definition emptied, the definition, the entered
             // instance, and the live sibling placements are deleted
             // outright and anchored annotations detach, which a save

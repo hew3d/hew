@@ -2666,7 +2666,9 @@ struct Drift {
 
 /// The states this case has seen at each undo depth, on the lineage the
 /// history now holds. A forward op at depth `d` drops everything deeper
-/// (the redo stack was cleared); undo and redo only walk the lineage, so
+/// (the redo stack was cleared), except that one that only entered or left
+/// an edit sets it aside in [`Ledger::held`] (the redo stack stays, and a
+/// redo steps back over the look); undo and redo only walk the lineage, so
 /// every later visit to a recorded depth must find the same state with the
 /// same sessions open: byte for byte (DEVELOPMENT.md rule 9: replay
 /// restores the accepted state exactly), except
@@ -2697,7 +2699,27 @@ struct Ledger {
     /// History entry kinds (undo stack then redo stack) per history
     /// generation, with the undo count.
     kinds: Option<(u64, usize, Vec<&'static str>)>,
+    /// What each look recorded over a pending redo set aside, oldest first.
+    held: Vec<Held>,
 }
+
+/// The part of a [`Ledger`] deeper than `base`, where a look was recorded
+/// while there were entries to redo from there.
+#[derive(Clone)]
+struct Held {
+    base: usize,
+    at: std::collections::BTreeMap<usize, Snap>,
+    made_by: std::collections::BTreeMap<usize, String>,
+    drifts: Vec<Drift>,
+}
+
+/// History entries that only enter or leave an edit.
+const LOOKS: [&str; 4] = [
+    "edit-component",
+    "finish-editing-component",
+    "edit-group",
+    "finish-editing-group",
+];
 
 impl Ledger {
     fn snap(&mut self, doc: &Document) -> Snap {
@@ -2732,11 +2754,17 @@ impl Ledger {
     fn crossing(&mut self, doc: &Document, undo: bool) -> Option<usize> {
         let (u, kinds) = self.kinds(doc);
         let j = if undo { u.checked_sub(1)? } else { u };
-        if *kinds.get(j)? != "finish-editing-component" {
+        Self::open_of(&kinds[..j], kinds.get(j)?)
+    }
+
+    /// [`Ledger::crossing`] for an entry of kind `kind` over the entries
+    /// `under`.
+    fn open_of(under: &[&'static str], kind: &str) -> Option<usize> {
+        if kind != "finish-editing-component" {
             return None;
         }
         let mut open: Vec<usize> = Vec::new();
-        for (i, k) in kinds[..j].iter().enumerate() {
+        for (i, k) in under.iter().enumerate() {
             match *k {
                 "edit-component" | "edit-group" => open.push(i),
                 "finish-editing-component" | "finish-editing-group" => {
@@ -2843,6 +2871,93 @@ impl Ledger {
         self.at.insert(d1, after);
     }
 
+    /// The forward op that moved the history from depth `d0`, with `redo0`
+    /// entries to redo, to where `doc` is now: entering or leaving an edit
+    /// must have left the redo entries alone, and anything else must have
+    /// cleared them. A look sets the deeper states aside for the redo.
+    fn check_redo_kept(&mut self, doc: &Document, d0: usize, redo0: usize) -> Result<(), String> {
+        let (u, kinds) = self.kinds(doc);
+        if u <= d0 {
+            return Ok(());
+        }
+        let look = kinds[d0..u].iter().all(|k| LOOKS.contains(k));
+        let want = if look { redo0 } else { 0 };
+        if doc.redo_depth() != want {
+            return Err(format!(
+                "{redo0} entries to redo became {}, not {want}",
+                doc.redo_depth()
+            ));
+        }
+        if want == 0 {
+            self.held.clear();
+        } else {
+            self.held.push(Held {
+                base: d0,
+                at: self.at.split_off(&(d0 + 1)),
+                made_by: self.made_by.split_off(&d0),
+                drifts: self
+                    .drifts
+                    .iter()
+                    .filter(|d| d.open_depth >= d0)
+                    .cloned()
+                    .collect(),
+            });
+        }
+        Ok(())
+    }
+
+    /// A redo took the document from `before` to `after` by stepping back
+    /// over the looks recorded since the redone entry was undone. It must
+    /// be the state seen there when the entry was made.
+    fn redo_over_looks(
+        &mut self,
+        before: &Document,
+        after: &Document,
+        what: &str,
+    ) -> Result<(), String> {
+        let (d0, d1) = (before.undo_depth(), after.undo_depth());
+        let entries = before.history_entries();
+        let kinds: Vec<&'static str> = entries.undo.iter().map(|e| e.kind.id).collect();
+        let base = d1.wrapping_sub(1);
+        let over_looks = base < d0 && kinds[base..].iter().all(|k| LOOKS.contains(k));
+        if !over_looks || after.redo_depth() + 1 != before.redo_depth() {
+            return Err(format!(
+                "{what}: redo moved the history (undo {d0}, redo {}) to (undo {d1}, redo {})",
+                before.redo_depth(),
+                after.redo_depth()
+            ));
+        }
+        while let Some(held) = self.held.pop() {
+            if held.base == base {
+                self.at.split_off(&d1);
+                self.at.extend(held.at);
+                self.made_by.split_off(&base);
+                self.made_by.extend(held.made_by);
+                self.drifts.retain(|d| d.open_depth < base);
+                self.drifts.extend(held.drifts);
+                break;
+            }
+        }
+        let drift = |ledger: &mut Ledger, open_depth: usize| {
+            stats::bump(&stats::DRIFT_EVENTS);
+            ledger.clock += 1;
+            let epoch = ledger.clock;
+            ledger.drifts.push(Drift { epoch, open_depth });
+        };
+        for i in (base..d0).rev() {
+            if let Some(open_depth) = Self::open_of(&kinds[..i], kinds[i]) {
+                drift(self, open_depth);
+                self.tainted.push(open_depth);
+            }
+            self.tainted.retain(|&o| i > o);
+        }
+        if let Some(open_depth) = Self::open_of(&kinds[..base], entries.redo[0].kind.id) {
+            drift(self, open_depth);
+        }
+        self.tainted.retain(|&o| d1 > o);
+        self.visit(after, d1, what)
+    }
+
     /// The document now sits at `depth` after an undo or redo: it must be
     /// the state seen there before, if any.
     fn visit(&mut self, doc: &Document, depth: usize, what: &str) -> Result<(), String> {
@@ -2910,8 +3025,14 @@ fn step_undo(doc: &mut Document, ledger: &mut Ledger, what: &str) -> Result<(), 
 fn step_redo(doc: &mut Document, ledger: &mut Ledger, what: &str) -> Result<(), String> {
     let (u0, r0) = (doc.undo_depth(), doc.redo_depth());
     let crossing = ledger.crossing(doc, false);
+    let looked = (!ledger.held.is_empty()).then(|| doc.clone());
     doc.redo()
         .map_err(|e| format!("{what}: redo of entry {u0} refused: {e}"))?;
+    if let Some(before) = looked
+        && doc.undo_depth() != u0 + 1
+    {
+        return ledger.redo_over_looks(&before, doc, what);
+    }
     if let Some(open_depth) = crossing {
         stats::bump(&stats::DRIFT_EVENTS);
         ledger.clock += 1;
@@ -2977,9 +3098,19 @@ fn full_round_trip(
     // The walks below run on copies: what they cross is theirs, not the
     // document's, and the second pass starts from its own crossings.
     let (base_drifts, base_taint) = (ledger.drifts.len(), ledger.tainted.clone());
+    if ledger.held.is_empty() {
+        let out = full_round_trip_walks(doc, ledger, seed_bottom, label, base_drifts);
+        ledger.drifts.truncate(base_drifts);
+        ledger.tainted = base_taint;
+        return out;
+    }
+    // Over a look the walks move what was set aside, which the document's
+    // own next steps still need.
+    let kept = ledger.clone();
     let out = full_round_trip_walks(doc, ledger, seed_bottom, label, base_drifts);
-    ledger.drifts.truncate(base_drifts);
-    ledger.tainted = base_taint;
+    let clock = ledger.clock;
+    *ledger = kept;
+    ledger.clock = clock;
     out
 }
 
@@ -2994,10 +3125,16 @@ fn full_round_trip_walks(
     let mut doc = doc.clone();
     let mut built = doc.clone();
     let kept_taint = ledger.tainted.clone();
+    let kept = (!ledger.held.is_empty()).then(|| ledger.clone());
     while built.can_redo() {
         step_redo(&mut built, ledger, "pending redo").map_err(&fail)?;
     }
     let built_snap = ledger.snap(&built);
+    if let Some(kept) = kept {
+        let clock = ledger.clock;
+        *ledger = kept;
+        ledger.clock = clock;
+    }
     ledger.drifts.truncate(base_drifts);
     ledger.tainted = kept_taint;
     let built_depth = built.undo_depth();
@@ -3149,13 +3286,15 @@ fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
     for (step, op) in ops.iter().enumerate() {
         let mut before = (doc.state_hash(), doc.history_generation());
         let snap0 = ledger.snap(&doc);
-        let d0 = doc.undo_depth();
+        let (d0, redo0) = (doc.undo_depth(), doc.redo_depth());
         for i in doc.instance_ids() {
             if let Some(p) = doc.instance_pose(i) {
                 poses.insert(i, p);
             }
         }
         LAST_STEP_BEFORE.set(None);
+        let looked =
+            (matches!(op, Op::Redo) && redo0 > 0 && !ledger.held.is_empty()).then(|| doc.clone());
         let pre = lock_pre(&doc, op);
         // An undo or redo that crosses a component session close
         // reconstructs the session (see `Drift`).
@@ -3185,8 +3324,10 @@ fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
                 // history: older snapshots no longer hold the library stamp.
                 ledger.stamped.extend(take_stamped_rows());
             }
+            let looked = looked.filter(|_| doc.undo_depth() != d0 + 1);
             if let Some(open_depth) = crossing
                 && doc.undo_depth() != d0
+                && looked.is_none()
             {
                 stats::bump(&stats::DRIFT_EVENTS);
                 ledger.clock += 1;
@@ -3201,6 +3342,11 @@ fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
             // holds; a forward op that recorded entries replaces its tail.
             let d1 = doc.undo_depth();
             match op {
+                _ if let Some(before) = &looked => {
+                    ledger
+                        .redo_over_looks(before, &doc, "redo")
+                        .map_err(&fail)?;
+                }
                 Op::Undo | Op::Redo => {
                     let (want, what) = match op {
                         Op::Undo => (d0.saturating_sub(1), "undo"),
@@ -3226,6 +3372,7 @@ fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
                         if d1 < d0 {
                             stats::bump(&stats::FWD_DEPTH_DROP);
                         }
+                        ledger.check_redo_kept(&doc, d0, redo0).map_err(&fail)?;
                         ledger.forward(
                             d0,
                             snap0.clone(),
@@ -3308,7 +3455,7 @@ fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
     while !doc.session_stack().is_empty() {
         let sessions0 = doc.session_stack();
         let snap0 = ledger.snap(&doc);
-        let d0 = doc.undo_depth();
+        let (d0, redo0) = (doc.undo_depth(), doc.redo_depth());
         for i in doc.instance_ids() {
             if let Some(p) = doc.instance_pose(i) {
                 poses.insert(i, p);
@@ -3323,6 +3470,9 @@ fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
         }
         let d1 = doc.undo_depth();
         let after = ledger.snap(&doc);
+        ledger
+            .check_redo_kept(&doc, d0, redo0)
+            .map_err(|e| TestCaseError::fail(format!("end-of-case close: {e}")))?;
         ledger.forward(d0, snap0.clone(), d1, after, "the end-of-case close");
         lock_check(&doc, &pre, &Op::CloseSession, &sessions0, &poses)
             .map_err(|e| TestCaseError::fail(format!("end-of-case close: {e}")))?;

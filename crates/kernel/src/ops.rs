@@ -40,6 +40,7 @@
 //! it closes). This keeps every committed state a valid solid.
 
 use crate::attr::AttrDict;
+use crate::boolean::Diagonals;
 use crate::geom2d::{
     boundaries_contact, boundaries_contact_away_from_shared, hole_leaves_outer,
     interior_point_of_loops, point_inside_polygon, point_near_segment, polygon_is_simple,
@@ -517,6 +518,236 @@ pub(crate) struct OvershootPrep {
     flat: Option<FlatTranslationPrep>,
     /// The nearer of the opposing and co-facing walls on this side.
     depth: Option<f64>,
+    /// The slanted walls beside the face, which a push may leave a film of or
+    /// run outside of ([`Object::film_walls`]). Empty for a pull.
+    films: Vec<FilmWall>,
+}
+
+/// A wall beside a pushed face, measured against the side the push sweeps
+/// from the edge the two share: [`Object::film_walls`].
+#[derive(Debug, Clone)]
+struct FilmWall {
+    /// The pushed face's half-edge the wall shares.
+    edge: HalfEdgeId,
+    /// What the wall is measured in.
+    frame: FilmFrame,
+    /// The wall's plane leaves the direction of travel by more than the
+    /// flat path takes for square ([`BoundaryEdgeKind::Slanted`]).
+    slanted: bool,
+    /// The wall beside the pushed edge, as the boolean will see it: its
+    /// outline, or its flat triangles when it is bent.
+    pieces: Vec<Vec<FilmPoint>>,
+    /// The triangles of a bent wall whole, past the ends of the pushed edge
+    /// too. Empty for a wall that is not bent.
+    triangles: Vec<Vec<FilmPoint>>,
+    /// How many corners the wall's outline has.
+    corners: usize,
+}
+
+impl FilmWall {
+    /// The farthest the wall gets outside the swept side, and inside it,
+    /// over a push of `depth`. Both at least zero.
+    fn drift(&self, depth: f64) -> (f64, f64) {
+        let (mut rise, mut fall) = (0.0_f64, 0.0_f64);
+        let mut see = |p: FilmPoint| {
+            rise = rise.max(p.out);
+            fall = fall.max(-p.out);
+        };
+        for piece in &self.pieces {
+            for (i, &a) in piece.iter().enumerate() {
+                let b = piece[(i + 1) % piece.len()];
+                if a.depth <= depth {
+                    see(a);
+                }
+                if (a.depth <= depth) != (b.depth <= depth) {
+                    see(a.toward(b, (depth - a.depth) / (b.depth - a.depth)));
+                }
+            }
+        }
+        (rise, fall)
+    }
+
+    /// How far the wall rises outside the swept side over a push of `depth`,
+    /// when what the push would leave between the two is a film: nowhere
+    /// thicker than [`tol::MAKING`]. `None` when it is thicker, when the
+    /// wall is square and follows the swept side exactly, or when it only
+    /// slants away into the swept side (a wedge's), which leaves nothing.
+    fn film(&self, depth: f64) -> Option<f64> {
+        let (rise, fall) = self.drift(depth);
+        let limit = tol::MAKING + tol::PLANE_DIST;
+        let film = rise > tol::PLANE_DIST && rise <= limit;
+        let close =
+            rise <= tol::PLANE_DIST && fall <= limit && (self.slanted || fall > tol::PLANE_DIST);
+        (film || close).then_some(rise)
+    }
+
+    /// Whether a push of `depth` has to go through the boolean because of
+    /// this wall: it would leave a film along it ([`FilmWall::film`]), or
+    /// the wall falls inside the swept side by more than one. The flat path
+    /// stands a new wall on the swept side, and past a wall that falls
+    /// inside it that is outside the solid, so it can only refuse; the
+    /// boolean takes what material there is.
+    fn needs_boolean(&self, depth: f64) -> bool {
+        self.film(depth).is_some()
+            || (self.slanted && self.drift(depth).1 > tol::MAKING + tol::PLANE_DIST)
+    }
+
+    /// Whether the wall is bent and rises outside the swept side by more
+    /// than a film over a push of `depth`: what stays there is material of
+    /// the solid, but the flat path measures the wall by one plane, and may
+    /// refuse for the bend alone.
+    fn bends_outside(&self, depth: f64) -> bool {
+        self.pieces.len() > 1 && self.drift(depth).0 > tol::MAKING + tol::PLANE_DIST
+    }
+
+    /// How far the wall is from flat over the side a push of `depth` sweeps:
+    /// the thickness, measured out of that side, of the thinnest flat slab
+    /// along the pushed edge that holds the part of the wall there. Zero for
+    /// a wall that is not bent, however it slopes. Only the wall over the cut
+    /// counts, whatever the shape of the triangle at the pushed edge, so a
+    /// corner off by so much gives no more than that, or than twice that
+    /// where it ends the pushed edge and tilts the swept side as well. "Over
+    /// the cut" is as wide as for [`FilmWall::bend_covers`].
+    fn bend(&self, depth: f64) -> f64 {
+        let clip = |poly: &Vec<FilmPoint>| {
+            let poly = clip_film(poly, |p| p.depth + tol::MAKING);
+            let poly = clip_film(&poly, |p| depth + tol::MAKING - p.depth);
+            let poly = clip_film(&poly, |p| p.along + tol::MAKING);
+            clip_film(&poly, |p| self.frame.length + tol::MAKING - p.along)
+        };
+        let mut seen: Vec<FilmPoint> = self.triangles.iter().flat_map(clip).collect();
+        seen.sort_by(|a, b| a.depth.total_cmp(&b.depth).then(a.out.total_cmp(&b.out)));
+        // Seen along the edge the wall is a set of points, and the slab is
+        // as thick as the hull of that set at its thickest: the outer chain
+        // over the inner one, at a corner of either.
+        let chain = |side: f64| {
+            let mut chain: Vec<(f64, f64)> = Vec::new();
+            for p in &seen {
+                let p = (p.depth, side * p.out);
+                while let [.., a, b] = chain[..] {
+                    if (b.0 - a.0) * (p.1 - a.1) < (b.1 - a.1) * (p.0 - a.0) {
+                        break;
+                    }
+                    chain.pop();
+                }
+                chain.push(p);
+            }
+            chain
+        };
+        let at = |chain: &[(f64, f64)], depth: f64| {
+            let mut most = f64::NEG_INFINITY;
+            for (i, &a) in chain.iter().enumerate() {
+                if a.0 == depth {
+                    most = most.max(a.1);
+                }
+                if let Some(&b) = chain.get(i + 1)
+                    && a.0 < depth
+                    && depth < b.0
+                {
+                    most = most.max(a.1 + (b.1 - a.1) * (depth - a.0) / (b.0 - a.0));
+                }
+            }
+            most
+        };
+        let (outer, inner) = (chain(1.0), chain(-1.0));
+        outer
+            .iter()
+            .chain(&inner)
+            .map(|&(depth, _)| at(&outer, depth) + at(&inner, depth))
+            .fold(0.0, f64::max)
+    }
+
+    /// Whether `p` lies over the side a push of `depth` sweeps, no farther
+    /// outside it than `bend`, the wall's own ([`FilmWall::bend`]). `p` may
+    /// be off the swept side's own bounds by [`tol::MAKING`], as far as a
+    /// push moves a side to clear a film.
+    fn bend_covers(&self, p: FilmPoint, bend: f64, length: f64, depth: f64) -> bool {
+        let within = |v: f64, max: f64| v >= -tol::MAKING && v <= max + tol::MAKING;
+        within(p.depth, depth)
+            && within(p.along, length)
+            && p.out >= -tol::MAKING
+            && p.out <= bend + tol::PLANE_DIST
+    }
+}
+
+/// The frame a [`FilmWall`] is measured in: a pushed edge, the direction of
+/// the push and the direction out of the swept side.
+#[derive(Debug, Clone, Copy)]
+struct FilmFrame {
+    from: Point3,
+    length: f64,
+    dir: Vec3,
+    normal: Vec3,
+    out: Vec3,
+}
+
+impl FilmFrame {
+    fn see(&self, p: Point3) -> FilmPoint {
+        let d = p - self.from;
+        FilmPoint {
+            depth: -d.dot(self.normal),
+            along: d.dot(self.dir),
+            out: d.dot(self.out),
+        }
+    }
+}
+
+/// Why a push through the boolean refused, and the boolean's own error when
+/// that is what refused ([`Object::push_through_with_cause`]).
+type PushRefusal = (PushPullError, Option<BooleanError>);
+
+/// The most triangulations of the bent walls beside a face that a push tries
+/// before it refuses ([`Object::push_through`]): each costs a boolean.
+const MAX_DIAGONAL_CHOICES: usize = 8;
+
+/// Where a side of a push's tool stands beside a bent wall that is not
+/// already cleared whole as a film ([`FilmWall::film`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BentWalls {
+    /// On the line of the pushed edge.
+    Met,
+    /// [`tol::PUSH_FILM_CLEARANCE`] outside it, so the part of the wall
+    /// that follows the side but for rounding noise goes with the push, and
+    /// the rest crosses the side at an angle.
+    Cleared,
+}
+
+/// A point of a [`FilmWall`], seen from the pushed edge.
+#[derive(Debug, Clone, Copy)]
+struct FilmPoint {
+    /// How far along the push.
+    depth: f64,
+    /// How far along the pushed edge.
+    along: f64,
+    /// How far outside the swept side.
+    out: f64,
+}
+
+impl FilmPoint {
+    fn toward(self, other: FilmPoint, t: f64) -> FilmPoint {
+        let mix = |a: f64, b: f64| a + (b - a) * t;
+        FilmPoint {
+            depth: mix(self.depth, other.depth),
+            along: mix(self.along, other.along),
+            out: mix(self.out, other.out),
+        }
+    }
+}
+
+/// `poly` cut to where `inside` (linear over the polygon) is at least zero.
+fn clip_film(poly: &[FilmPoint], inside: impl Fn(FilmPoint) -> f64) -> Vec<FilmPoint> {
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    for (i, &a) in poly.iter().enumerate() {
+        let b = poly[(i + 1) % poly.len()];
+        let (da, db) = (inside(a), inside(b));
+        if da >= 0.0 {
+            out.push(a);
+        }
+        if (da >= 0.0) != (db >= 0.0) {
+            out.push(a.toward(b, da / (da - db)));
+        }
+    }
+    out
 }
 
 /// [`Object::flat_translation_prep`]'s answer.
@@ -658,9 +889,10 @@ pub enum BooleanError {
     /// [`BooleanError::OperandFaceNotFlat`], a face that is not flat to
     /// begin with.
     FaceNotFlat,
-    /// Operands touch in a way with no manifold result (coincident faces,
-    /// edge-on-face tangency). Refused rather than repaired; nudge or use a
-    /// merge-group container instead.
+    /// Operands touch in a way with no manifold result: one solid of it
+    /// would hold an edge between four faces. Refused rather than repaired;
+    /// nudge or use a merge-group container instead. (A Union of solids that
+    /// share only a line has a result, both side by side.)
     DegenerateContact,
     /// A face of an operand is not flat enough to cut, and could not be
     /// split into flat triangles through its own vertices where the cut
@@ -741,6 +973,11 @@ pub struct BooleanTidy {
     pub sites: Vec<Point3>,
     /// How many such places there were.
     pub sites_total: u32,
+    /// What the booleans moved in their second operands to make almost
+    /// coplanar faces coplanar. Not part of what is reported: it is here to
+    /// reach the callers that clean up after a boolean with segments or
+    /// planes of the operands.
+    pub(crate) snapped: crate::boolean::Snapped,
 }
 
 impl BooleanTidy {
@@ -767,6 +1004,7 @@ impl BooleanTidy {
             }
         }
         self.sites_total += other.sites_total;
+        self.snapped.absorb(&other.snapped, to_frame);
     }
 }
 
@@ -5142,6 +5380,28 @@ impl Object {
         })
     }
 
+    /// Whether `p` is within `dist` of this Object's surface: close to the
+    /// plane of a face and inside its outline, or close to an edge.
+    pub(crate) fn point_on_surface_within(&self, p: Point3, dist: f64) -> bool {
+        self.faces.values().any(|f| {
+            if f.plane.signed_distance(p).abs() > dist {
+                return false;
+            }
+            let normal = f.plane.normal();
+            let outer: Vec<Point3> = self.loop_positions(f.outer_loop).collect();
+            let holes: Vec<Vec<Point3>> = f
+                .inner_loops
+                .iter()
+                .map(|&l| self.loop_positions(l).collect())
+                .collect();
+            let near = |ring: &[Point3]| crate::geom2d::point_on_ring_within(p, ring, dist);
+            near(&outer)
+                || holes.iter().any(|h| near(h))
+                || (point_inside_polygon(p, &outer, normal)
+                    && !holes.iter().any(|h| point_inside_polygon(p, h, normal)))
+        })
+    }
+
     /// Decides how a closed loop drawn on `face` imprints: a loop clear of
     /// the face boundary becomes a new sub-face ([`Object::split_face_inner`]);
     /// a loop that RUNS ALONG part of the outer boundary (a rectangle drawn
@@ -7548,11 +7808,13 @@ impl Object {
     /// Inputs are untouched (non-destructive at the kernel level; the
     /// document layer decides what replaces what). The result is watertight
     /// and may have multiple shells (e.g., subtracting a slab that cuts `a`
-    /// in two).
+    /// in two). A Union of solids that share a line and nothing else holds
+    /// both, each a shell with vertices of its own, as one of solids that
+    /// stand apart does.
     ///
     /// # Errors
-    /// See [`BooleanError`]. Degenerate contact (coincident faces, tangent
-    /// edges) is refused, not repaired — resolution strategies (nudging,
+    /// See [`BooleanError`]. Degenerate contact (a result that would touch
+    /// itself along an edge) is refused, not repaired — resolution strategies (nudging,
     /// merge-group containers) belong to M2 UX. A subtract whose operands
     /// are disjoint or only touch, so that nothing is removed, refuses as
     /// [`BooleanError::NothingRemoved`] rather than returning `a` unchanged.
@@ -7592,7 +7854,26 @@ impl Object {
         b_to_a: &Transform,
         tidy: &mut BooleanTidy,
     ) -> Result<(Object, Option<crate::boolean::BooleanTouch>), BooleanError> {
-        crate::boolean::execute_region(op, a, b, b_to_a, tidy)
+        let contact = crate::boolean::LineContact::Apart;
+        let diagonals = Diagonals::default();
+        crate::boolean::execute_region(op, a, b, b_to_a, contact, diagonals, tidy)
+    }
+
+    /// [`Object::boolean_reported`] for a caller that joins one solid to
+    /// another and answers in its own way when they do not join: a Union
+    /// whose operands share a line and nothing else refuses
+    /// [`BooleanError::DegenerateContact`] instead of returning both side
+    /// by side.
+    pub(crate) fn boolean_joined_reported(
+        op: BooleanOp,
+        a: &Object,
+        b: &Object,
+        b_to_a: &Transform,
+        tidy: &mut BooleanTidy,
+    ) -> Result<Object, BooleanError> {
+        let contact = crate::boolean::LineContact::Refuse;
+        let diagonals = Diagonals::default();
+        crate::boolean::execute_region(op, a, b, b_to_a, contact, diagonals, tidy).map(|(o, _)| o)
     }
 
     /// [`Object::boolean`] as the document commits it: the coplanar seams
@@ -7624,8 +7905,13 @@ impl Object {
         b_to_a: &Transform,
         tidy: &mut BooleanTidy,
     ) -> Result<Object, BooleanError> {
-        let (mut result, touch) = Object::boolean_region(op, a, b, b_to_a, tidy)?;
-        let in_a = |(p, q): (Point3, Point3)| (b_to_a.apply_point(p), b_to_a.apply_point(q));
+        let mut own = BooleanTidy::default();
+        let (mut result, touch) = Object::boolean_region(op, a, b, b_to_a, &mut own)?;
+        // `b`'s edges, where the boolean had them.
+        let in_a = |(p, q): (Point3, Point3)| {
+            own.snapped
+                .follow((b_to_a.apply_point(p), b_to_a.apply_point(q)))
+        };
         // A boolean that kept an operand's untouched faces looks only where
         // it rebuilt.
         match touch {
@@ -7644,6 +7930,7 @@ impl Object {
                 result.merge_coplanar_faces_within(&preserve, &touch.new_faces);
             }
         }
+        tidy.absorb(&own, &Transform::IDENTITY);
         Ok(result)
     }
 
@@ -8084,6 +8371,15 @@ impl Object {
     /// pushed down past a slot that reaches the step) — the flat path can
     /// only refuse it, while the boolean cuts or grows the solid as it
     /// should.
+    /// So is a push that a neighbor nearly runs along, off square by less
+    /// than a person could measure over its depth: the flat path would wall
+    /// off the film between the two, while the boolean takes it away
+    /// ([`Object::push_through`]).
+    /// So is a push beside a neighbor that slants away under the face (a
+    /// wedge's long face): the flat path would stand its new wall outside
+    /// the solid there and can only refuse, while the boolean takes what
+    /// material the sweep meets. So is one beside a bent neighbor (an
+    /// imported face a little off flat) that the flat path refuses.
     /// Returns `false` for non-solids, stale faces, and attributed cylinder
     /// walls (which never overshoot: push/pull on them is a radial offset of
     /// the whole logical wall, the true-curves design §4.6, and deep pushes
@@ -8115,6 +8411,7 @@ impl Object {
                 pinned: false,
                 flat: None,
                 depth: None,
+                films: Vec::new(),
             };
         }
         if self.moved_ring_is_pinned(face) {
@@ -8123,6 +8420,7 @@ impl Object {
                 pinned: true,
                 flat: None,
                 depth: None,
+                films: Vec::new(),
             };
         }
         let (opposing, blocking) = if pull {
@@ -8146,7 +8444,282 @@ impl Object {
             pinned: false,
             flat: self.flat_translation_prep(face),
             depth,
+            films: if pull {
+                Vec::new()
+            } else {
+                let mut walls = self.film_walls(face, Diagonals::default());
+                walls.retain(|w| w.slanted);
+                walls
+            },
         }
+    }
+
+    /// The walls beside `face` that a push into the solid runs along, each
+    /// measured against the side the push sweeps from the shared edge. One
+    /// that stays close to that side without lying in it
+    /// ([`FilmWall::film`]) would leave a film nobody can see or make: the
+    /// arm of an L with one corner a few microns high, whose end face's top
+    /// edge slopes one way and the arm's top another. Empty for a face that
+    /// is not of a solid. A bent wall is read along `diagonals`, which must
+    /// be the ones the boolean will cut it along.
+    fn film_walls(&self, face: FaceId, diagonals: Diagonals) -> Vec<FilmWall> {
+        let mut walls = Vec::new();
+        if self.watertight != WatertightState::Watertight {
+            return walls;
+        }
+        let Some(f) = self.faces.get(face) else {
+            return walls;
+        };
+        let normal = f.plane.normal();
+        for loop_id in std::iter::once(f.outer_loop).chain(f.inner_loops.iter().copied()) {
+            for h in self.loop_half_edges(loop_id) {
+                let he = &self.half_edges[h];
+                let Some(twin) = he.twin else {
+                    continue;
+                };
+                let wall = &self.faces[self.loops[self.half_edges[twin].loop_id].face];
+                let wall_normal = wall.plane.normal();
+                let from = self.vertices[he.origin].position;
+                let to = self.vertices[self.half_edges[he.next].origin].position;
+                let length = (to - from).length();
+                let Ok(dir) = (to - from).normalized() else {
+                    continue;
+                };
+                // The loop runs with the material on its left, so this
+                // points out of it, in the face.
+                let out = dir.cross(normal);
+                if wall_normal.dot(out) <= tol::NORMAL_DIRECTION {
+                    continue;
+                }
+                let rings: Vec<Point3> = self.loop_positions(wall.outer_loop).collect();
+                let holes: Vec<Vec<Point3>> = wall
+                    .inner_loops
+                    .iter()
+                    .map(|&il| self.loop_positions(il).collect())
+                    .collect();
+                let flat = crate::boolean::flat_pieces(&rings, &holes, &wall.plane, diagonals);
+                let frame = FilmFrame {
+                    from,
+                    length,
+                    dir,
+                    normal,
+                    out,
+                };
+                let whole: Vec<Vec<FilmPoint>> = flat
+                    .iter()
+                    .map(|piece| piece.iter().map(|&p| frame.see(p)).collect())
+                    .collect();
+                let pieces: Vec<Vec<FilmPoint>> = whole
+                    .iter()
+                    .map(|seen| {
+                        let seen = clip_film(seen, |p| p.depth);
+                        let seen = clip_film(&seen, |p| p.along);
+                        clip_film(&seen, |p| length - p.along)
+                    })
+                    .collect();
+                walls.push(FilmWall {
+                    edge: h,
+                    frame,
+                    corners: rings.len(),
+                    slanted: wall_normal.dot(normal).abs() > tol::NORMAL_DIRECTION,
+                    triangles: if pieces.len() > 1 { whole } else { Vec::new() },
+                    pieces,
+                });
+            }
+        }
+        walls
+    }
+
+    /// Whether `result`, what a push of `face` by `depth` made of this
+    /// solid, holds a loose piece that is only what a bent wall left over the
+    /// cut. Such a piece
+    ///
+    /// - lies whole between the side the push swept and the wall, no farther
+    ///   out than the wall is from flat ([`FilmWall::bend`]), and
+    /// - touches the rest at a point that is no corner of this solid: the
+    ///   push itself pinched the two apart there.
+    ///
+    /// Anything else is a piece the push split the solid into, and stays: a
+    /// real one reaches farther than a bend, and one that meets the rest at
+    /// a corner the solid had (a step's) was set off from it before. No
+    /// thickness is judged: under [`tol::MAKING`] there is no such piece,
+    /// because the tool clears the wall ([`Object::film_clearing_profile`]).
+    ///
+    /// A tool moved clear of a bent wall ([`BentWalls::Cleared`]) leaves the
+    /// same piece without the touch, so there the first of the two decides.
+    fn cuts_a_bend_loose(
+        &self,
+        result: &Object,
+        face: FaceId,
+        depth: f64,
+        diagonals: Diagonals,
+        bent: BentWalls,
+    ) -> bool {
+        let shells = result.face_components();
+        if shells.len() < 2 {
+            return false;
+        }
+        let mut walls: Vec<(f64, FilmWall)> = self
+            .film_walls(face, diagonals)
+            .into_iter()
+            .map(|w| (w.bend(depth), w))
+            .collect();
+        walls.retain(|&(bend, _)| bend > 0.0);
+        if walls.is_empty() {
+            return false;
+        }
+        let corners = |faces: &[FaceId]| -> Vec<Point3> {
+            let mut corners = Vec::new();
+            for &f in faces {
+                let f = &result.faces[f];
+                for lid in std::iter::once(f.outer_loop).chain(f.inner_loops.iter().copied()) {
+                    corners.extend(result.loop_positions(lid));
+                }
+            }
+            corners
+        };
+        let shells: Vec<Vec<Point3>> = shells.iter().map(|s| corners(s)).collect();
+        let at = |p: Point3, q: Point3| (p - q).length() <= tol::POINT_MERGE;
+        let own = |p: Point3| self.vertices.values().any(|v| at(v.position, p));
+        shells.iter().enumerate().any(|(i, shell)| {
+            let over_the_cut = shell.iter().all(|&p| {
+                walls
+                    .iter()
+                    .any(|(bend, w)| w.bend_covers(w.frame.see(p), *bend, w.frame.length, depth))
+            });
+            over_the_cut
+                && (bent == BentWalls::Cleared
+                    || shell.iter().any(|&p| {
+                        let mut rest = shells.iter().enumerate().filter(|&(j, _)| j != i);
+                        rest.any(|(_, s)| s.iter().any(|&q| at(p, q))) && !own(p)
+                    }))
+        })
+    }
+
+    /// Whether one wall beside `face` is bent, and flat but for one corner. A
+    /// push that leaves a wedge of such a wall loose is refused; where the
+    /// wall is bent at more corners, or more walls are, it commits.
+    fn bent_at_one_corner(&self, face: FaceId) -> bool {
+        let Some(f) = self.faces.get(face) else {
+            return false;
+        };
+        let beside: std::collections::BTreeSet<FaceId> = std::iter::once(f.outer_loop)
+            .chain(f.inner_loops.iter().copied())
+            .flat_map(|lid| self.loop_half_edges(lid))
+            .filter_map(|h| self.half_edges[h].twin)
+            .map(|twin| self.loops[self.half_edges[twin].loop_id].face)
+            .collect();
+        let mut bent = beside.iter().map(|&w| &self.faces[w]).filter(|w| {
+            std::iter::once(w.outer_loop)
+                .chain(w.inner_loops.iter().copied())
+                .flat_map(|lid| self.loop_positions(lid))
+                .any(|p| w.plane.signed_distance(p).abs() > tol::PLANE_DIST)
+        });
+        let (Some(wall), None) = (bent.next(), bent.next()) else {
+            return false;
+        };
+        let outline: Vec<Point3> = self.loop_positions(wall.outer_loop).collect();
+        let holes: Vec<Point3> = wall
+            .inner_loops
+            .iter()
+            .flat_map(|&lid| self.loop_positions(lid))
+            .collect();
+        let flat = |ring: &[Point3], holes: &[Point3]| {
+            Plane::from_polygon_unfloored(ring).is_some_and(|plane| {
+                let mut corners = ring.iter().chain(holes);
+                corners.all(|&p| plane.signed_distance(p).abs() <= tol::PLANE_DIST)
+            })
+        };
+        let without = |corners: &[Point3], i: usize| [&corners[..i], &corners[i + 1..]].concat();
+        (0..outline.len()).any(|i| flat(&without(&outline, i), &holes))
+            || (0..holes.len()).any(|i| flat(&outline, &without(&holes, i)))
+    }
+
+    /// `profile` (of `face`) with each side a push of `depth` would leave a
+    /// film along ([`Object::film_walls`]) moved out just past the wall
+    /// there, so the swept tool takes the wall whole. Outside the wall is
+    /// air, and nothing moves by more than a person could measure. A bent
+    /// wall that leaves more than a film moves its side as `bent` says.
+    /// `None` when no side moves.
+    fn film_clearing_profile(
+        &self,
+        face: FaceId,
+        depth: f64,
+        diagonals: Diagonals,
+        bent: BentWalls,
+    ) -> Option<Profile> {
+        let mut offsets: std::collections::BTreeMap<HalfEdgeId, f64> =
+            std::collections::BTreeMap::new();
+        for w in self.film_walls(face, diagonals) {
+            if let Some(rise) = w.film(depth) {
+                offsets.insert(w.edge, rise + tol::PUSH_FILM_CLEARANCE);
+            } else if bent == BentWalls::Cleared && w.pieces.len() > 1 {
+                offsets.insert(w.edge, tol::PUSH_FILM_CLEARANCE);
+            }
+        }
+        if offsets.is_empty() {
+            return None;
+        }
+        let exact = self.profile_from_face(face)?;
+        let f = &self.faces[face];
+        let normal = f.plane.normal();
+        type Ring = (Vec<Point3>, Vec<Option<crate::sketch::CurveGeom>>);
+        let widen = |lid: LoopId,
+                     circle: &dyn Fn(usize) -> Option<crate::sketch::CurveGeom>|
+         -> Option<Ring> {
+            let hes: Vec<HalfEdgeId> = self.loop_half_edges(lid).collect();
+            let pts: Vec<Point3> = self.loop_positions(lid).collect();
+            let n = pts.len();
+            // Each side's outward direction and how far it moves.
+            let sides: Vec<(Vec3, f64)> = (0..n)
+                .map(|i| {
+                    let dir = (pts[(i + 1) % n] - pts[i]).normalized().ok()?;
+                    let by = offsets.get(&hes[i]).copied().unwrap_or(0.0);
+                    Some((dir.cross(normal), by))
+                })
+                .collect::<Option<_>>()?;
+            let moved = |i: usize| sides[(i + n - 1) % n].1 > 0.0 || sides[i].1 > 0.0;
+            let (mut ring, mut claims) = (Vec::new(), Vec::new());
+            for i in 0..n {
+                let ((m0, a), (m1, b)) = (sides[(i + n - 1) % n], sides[i]);
+                // A side that moved or slid is no longer a chord of its
+                // circle.
+                let claim = circle(i).filter(|_| !moved(i) && !moved((i + 1) % n));
+                if !moved(i) {
+                    ring.push(pts[i]);
+                    claims.push(claim);
+                    continue;
+                }
+                // Where the two moved sides cross.
+                let c = m0.dot(m1);
+                let cross = m0 * (a - b * c) + m1 * (b - a * c);
+                let sin2 = 1.0 - c * c;
+                if sin2 > tol::NORMAL_DIRECTION
+                    && cross.length() <= tol::PUSH_FILM_MITER * a.max(b) * sin2
+                {
+                    ring.push(pts[i] + cross * (1.0 / sin2));
+                } else {
+                    ring.push(pts[i] + m0 * a);
+                    if (a - b).abs() > tol::POINT_MERGE {
+                        claims.push(None);
+                        ring.push(pts[i] + m1 * b);
+                    }
+                }
+                claims.push(claim);
+            }
+            Some((ring, claims))
+        };
+        let (outer, outer_claims) = widen(f.outer_loop, &|i| exact.outer_curve(i))?;
+        let mut holes = Vec::new();
+        let mut hole_claims = Vec::new();
+        for (k, &il) in f.inner_loops.iter().enumerate() {
+            let (ring, claims) = widen(il, &|i| exact.hole_curve(k, i))?;
+            holes.push(ring);
+            hole_claims.push(claims);
+        }
+        let mut profile = Profile::new(f.plane, outer, holes).ok()?;
+        profile.set_curve_attribution(outer_claims, hole_claims);
+        Some(profile)
     }
 
     /// [`Object::push_pull_overshoots`] of `face` by `distance` from its
@@ -8157,20 +8730,57 @@ impl Object {
         distance: f64,
         prep: &OvershootPrep,
     ) -> bool {
-        if prep.cylinder {
-            return false;
-        }
-        if prep.pinned {
-            return true;
-        }
-        if self.flat_translation_folds_prepared(face, distance, prep.flat.as_ref()) {
-            return true;
-        }
-        let Some(depth) = prep.depth else {
-            return false;
-        };
+        !prep.cylinder
+            && (self.reaches_past_prepared(face, distance, prep)
+                || self.cut_for_a_wall_prepared(face, distance, prep))
+    }
+
+    /// Whether sweeping `face` by `distance` meets other material of the
+    /// solid, or moves a corner a face beside it holds in place: the part of
+    /// [`Object::push_pull_overshoots`] that is no matter of how square a
+    /// wall beside the face is.
+    fn reaches_past_prepared(&self, face: FaceId, distance: f64, prep: &OvershootPrep) -> bool {
         let reach = if distance >= 0.0 { distance } else { -distance };
-        reach >= depth - tol::POINT_MERGE
+        prep.pinned
+            || self.flat_translation_folds_prepared(face, distance, prep.flat.as_ref())
+            || prep
+                .depth
+                .is_some_and(|depth| reach >= depth - tol::POINT_MERGE)
+    }
+
+    /// Whether a push of `face` by `distance` has to be cut as a boolean
+    /// because of a wall beside it: the other part of
+    /// [`Object::push_pull_overshoots`].
+    fn cut_for_a_wall_prepared(&self, face: FaceId, distance: f64, prep: &OvershootPrep) -> bool {
+        // Beside a bent wall the flat path is asked, on a copy: it keeps
+        // every push it can make.
+        distance <= -tol::POINT_MERGE
+            && (prep.films.iter().any(|w| w.needs_boolean(-distance))
+                || (prep.films.iter().any(|w| w.bends_outside(-distance))
+                    && self.flat_sweep_refuses(face, distance)))
+    }
+
+    /// Whether [`Object::push_pull_overshoots`] holds for `face` and
+    /// `distance` only because a wall beside the face is off square or bent.
+    /// The push then reaches no other material: to the person making it, it
+    /// is a push in place, whatever it is computed as.
+    pub(crate) fn overshoots_only_beside_a_wall(&self, face: FaceId, distance: f64) -> bool {
+        let prep = self.overshoot_prep(face, distance >= 0.0);
+        !prep.cylinder
+            && !self.reaches_past_prepared(face, distance, &prep)
+            && self.cut_for_a_wall_prepared(face, distance, &prep)
+    }
+
+    /// Whether the flat path, run on a copy, answers `NonManifoldResult` to
+    /// `face` swept by `distance`.
+    fn flat_sweep_refuses(&self, face: FaceId, distance: f64) -> bool {
+        let mut copy = self.clone();
+        let swept = if copy.is_flat_sub_face(face) {
+            copy.extrude_sub_face(face, distance).map(|_| ())
+        } else {
+            copy.push_pull(face, distance).map(|_| ())
+        };
+        matches!(swept, Err(PushPullError::NonManifoldResult))
     }
 
     /// How each boundary half-edge of `face` (over `boundary_loops`, its
@@ -8738,13 +9348,23 @@ impl Object {
     /// UV frames propagate through the boolean. The source is borrowed, not
     /// mutated.
     ///
+    /// A wall beside `face` that an inward push runs along, but not quite
+    /// parallel to (within [`tol::MAKING`] over the push), is removed whole:
+    /// the swept material reaches just past it, so no film stays behind.
+    ///
+    /// A bent wall beside `face` is cut as flat triangles. Where an inward
+    /// push cannot be made with them (the solid would touch itself, say), the
+    /// wall's other triangulations are tried before the push refuses.
+    ///
     /// # Errors
     /// - [`PushPullError::ObjectNotSolid`] — not watertight.
     /// - [`PushPullError::UnknownFace`] — stale `face`.
     /// - [`PushPullError::DistanceTooSmall`] — `|distance|` below tolerance.
     /// - [`PushPullError::WouldVanish`] — the subtract removes all material.
     /// - [`PushPullError::NonManifoldResult`] — the swept tool is degenerate or
-    ///   the contact is tangent (refused, not repaired).
+    ///   the contact is tangent (refused, not repaired), or the cut would
+    ///   leave a wedge of a wall bent at one corner over it, touching the
+    ///   rest at a point.
     pub fn push_through(&self, face: FaceId, distance: f64) -> Result<Object, PushPullError> {
         self.push_through_reported(face, distance, &mut BooleanTidy::default())
     }
@@ -8770,7 +9390,7 @@ impl Object {
         face: FaceId,
         distance: f64,
         tidy: &mut BooleanTidy,
-    ) -> Result<Object, (PushPullError, Option<BooleanError>)> {
+    ) -> Result<Object, PushRefusal> {
         let plain = |e: PushPullError| (e, None);
         if self.watertight != WatertightState::Watertight {
             return Err(plain(PushPullError::ObjectNotSolid));
@@ -8781,8 +9401,137 @@ impl Object {
         if !distance.is_finite() || distance.abs() < tol::POINT_MERGE {
             return Err(plain(PushPullError::DistanceTooSmall));
         }
-        let profile = self
-            .profile_from_face(face)
+        let touches = (
+            PushPullError::NonManifoldResult,
+            Some(BooleanError::DegenerateContact),
+        );
+        let before = tidy.clone();
+        match self.push_through_along(face, distance, Diagonals::default(), BentWalls::Met, tidy) {
+            Ok(Some((result, false))) => Ok(result),
+            Ok(Some((result, true))) => {
+                let mut merged = BooleanTidy::default();
+                match self.push_through_along(
+                    face,
+                    distance,
+                    Diagonals::AS_STORED,
+                    BentWalls::Met,
+                    &mut merged,
+                ) {
+                    Ok(Some((stored, _))) => {
+                        *tidy = before;
+                        tidy.absorb(&merged, &Transform::IDENTITY);
+                        Ok(stored)
+                    }
+                    _ => Ok(result),
+                }
+            }
+            Ok(None) => Err(touches),
+            Err(e) if distance < 0.0 && e.0 == touches.0 && e.1.is_some() => self
+                .push_through_other_diagonals(face, distance, tidy)
+                .ok_or(e),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// An inward push of `face` that the boolean refuses when the bent walls
+    /// beside `face` are cut along the default diagonals, tried along the
+    /// others. What a bent wall leaves over the cut follows its diagonals, so
+    /// the line where the result touches itself, or a triangle too close to
+    /// a plane of the tool to cut, is there for one choice and not for the
+    /// next. A choice that cuts the solid in more
+    /// pieces is taken at once, since the others only hold the same pieces
+    /// together by what is left over the cut; else the first that works. The
+    /// stored diagonals come after those, then one that leaves a wedge of the
+    /// wall loose.
+    ///
+    /// Last, all of them again with the tool clear of the bent walls
+    /// ([`BentWalls::Cleared`]). Where rounding noise puts part of a bent
+    /// wall a few nanometers over the tool's side, what the push leaves
+    /// there thins to nothing along the line where that side leaves the
+    /// solid, and touches the rest along it whichever diagonals are cut.
+    ///
+    /// `None` when no wall beside `face` is bent or no choice works.
+    fn push_through_other_diagonals(
+        &self,
+        face: FaceId,
+        distance: f64,
+        tidy: &mut BooleanTidy,
+    ) -> Option<Object> {
+        let walls = self.film_walls(face, Diagonals::default());
+        let bent = walls.iter().filter(|w| w.pieces.len() > 1);
+        let choices = bent.map(|w| w.corners).max()?.min(MAX_DIAGONAL_CHOICES);
+        let whole = self.face_components().len();
+        let mut first = None;
+        let mut loose = None;
+        for choice in 1..choices {
+            let mut merged = BooleanTidy::default();
+            let Ok(Some((result, left_loose))) = self.push_through_along(
+                face,
+                distance,
+                Diagonals(choice),
+                BentWalls::Met,
+                &mut merged,
+            ) else {
+                continue;
+            };
+            if left_loose {
+                loose.get_or_insert((result, merged));
+                continue;
+            }
+            let splits = result.face_components().len() > whole;
+            if splits || first.is_none() {
+                first = Some((result, merged));
+            }
+            if splits {
+                break;
+            }
+        }
+        if first.is_none() {
+            let mut merged = BooleanTidy::default();
+            let stored = self.push_through_along(
+                face,
+                distance,
+                Diagonals::AS_STORED,
+                BentWalls::Met,
+                &mut merged,
+            );
+            if let Ok(Some((result, _))) = stored {
+                first = Some((result, merged));
+            }
+        }
+        let (result, merged) = first.or(loose).or_else(|| {
+            (0..choices).find_map(|choice| {
+                let mut merged = BooleanTidy::default();
+                let diagonals = Diagonals(choice);
+                let cleared = BentWalls::Cleared;
+                self.push_through_along(face, distance, diagonals, cleared, &mut merged)
+                    .ok()?
+                    .map(|(result, _)| (result, merged))
+            })
+        })?;
+        tidy.absorb(&merged, &Transform::IDENTITY);
+        Some(result)
+    }
+
+    /// [`Object::push_through_with_cause`] with the bent faces cut along
+    /// `diagonals`, its arguments already checked, and whether the result
+    /// holds a wedge of a bent wall come loose
+    /// ([`Object::cuts_a_bend_loose`]). `Ok(None)` when it does and the bend
+    /// is one corner's ([`Object::bent_at_one_corner`]).
+    fn push_through_along(
+        &self,
+        face: FaceId,
+        distance: f64,
+        diagonals: Diagonals,
+        bent: BentWalls,
+        tidy: &mut BooleanTidy,
+    ) -> Result<Option<(Object, bool)>, PushRefusal> {
+        let plain = |e: PushPullError| (e, None);
+        let clearing = (distance < 0.0)
+            .then(|| self.film_clearing_profile(face, -distance, diagonals, bent))
+            .flatten();
+        let profile = clearing
+            .or_else(|| self.profile_from_face(face))
             .ok_or(plain(PushPullError::NonManifoldResult))?;
         let tool = Object::from_extrusion(&profile, distance)
             .map_err(|_| plain(PushPullError::NonManifoldResult))?;
@@ -8792,14 +9541,33 @@ impl Object {
             BooleanOp::Union
         };
         let mut merged = BooleanTidy::default();
-        match Object::boolean_reported(op, self, &tool, &Transform::IDENTITY, &mut merged) {
+        let built = crate::boolean::execute_region(
+            op,
+            self,
+            &tool,
+            &Transform::IDENTITY,
+            crate::boolean::LineContact::Apart,
+            diagonals,
+            &mut merged,
+        );
+        match built.map(|(o, _)| o) {
             Ok(mut result) => {
+                let loose = distance < 0.0
+                    && self.cuts_a_bend_loose(&result, face, -distance, diagonals, bent);
+                if loose && self.bent_at_one_corner(face) {
+                    return Ok(None);
+                }
                 // A swept wall whose profile edge had no circle claim (a rim
                 // chord the face's own edges cut short, or one whose curve
                 // was lost) came out unclaimed; where it lies flush in a
                 // claimed cylinder facet it is part of that facet, so it
                 // takes the claim the merge below needs to join them.
-                result.adopt_flush_cylinder_claims(&tool, &self.faces[face].plane, distance);
+                result.adopt_flush_cylinder_claims(
+                    &tool,
+                    &merged.snapped,
+                    &self.faces[face].plane,
+                    distance,
+                );
                 // Dissolve coplanar seams the boolean introduced (a cut or
                 // grown wall flush with an existing wall must read as ONE
                 // face), but
@@ -8814,7 +9582,7 @@ impl Object {
                     .validate()
                     .map_err(|_| plain(PushPullError::NonManifoldResult))?;
                 tidy.absorb(&merged, &Transform::IDENTITY);
-                Ok(result)
+                Ok(Some((result, loose)))
             }
             Err(e @ BooleanError::EmptyResult) => Err((PushPullError::WouldVanish, Some(e))),
             // The tool is swept from a face of this solid, so it can remove
@@ -8958,15 +9726,22 @@ impl Object {
     /// ([`crate::surface::validate_face_claim`]). Only the claim changes,
     /// and with it the soft mark on the face's joints with same-surface
     /// neighbors; no vertex moves. Repeats until nothing changes, so a wall
-    /// split into several strips claims every one of them.
-    fn adopt_flush_cylinder_claims(&mut self, tool: &Object, base: &Plane, distance: f64) {
+    /// split into several strips claims every one of them. A wall the boolean
+    /// moved (`snapped`) is compared by the plane it was moved to.
+    fn adopt_flush_cylinder_claims(
+        &mut self,
+        tool: &Object,
+        snapped: &crate::boolean::Snapped,
+        base: &Plane,
+        distance: f64,
+    ) {
         use crate::topo::SurfaceRef;
         let sweep = base.normal();
         let walls: Vec<Plane> = tool
             .faces
-            .values()
-            .filter(|f| f.plane.normal().dot(sweep).abs() <= tol::NORMAL_DIRECTION)
-            .map(|f| f.plane)
+            .iter()
+            .filter(|(_, f)| f.plane.normal().dot(sweep).abs() <= tol::NORMAL_DIRECTION)
+            .map(|(id, f)| snapped.plane_of(id).unwrap_or(f.plane))
             .collect();
         let (lo, hi) = (distance.min(0.0), distance.max(0.0));
         let same_plane = |a: &Plane, b: &Plane| {
@@ -13797,6 +14572,128 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::topo::WatertightState;
+
+    /// The solid of `foot` (counterclockwise) from z = 0 up to the heights
+    /// `top` gives its corners, taken in as an imported mesh.
+    fn imported_prism(foot: &[(f64, f64)], top: impl Fn(usize) -> f64) -> Object {
+        let n = foot.len();
+        let low = foot.iter().map(|&(x, y)| Point3::new(x, y, 0.0));
+        let high = (0..n).map(|i| Point3::new(foot[i].0, foot[i].1, top(i)));
+        let mut faces = vec![(0..n).rev().collect::<Vec<_>>(), (n..2 * n).collect()];
+        faces.extend((0..n).map(|i| vec![i, (i + 1) % n, n + (i + 1) % n, n + i]));
+        let count = faces.len();
+        let mesh = crate::import::MeshRecipe {
+            name: "mesh".into(),
+            positions: low.chain(high).collect(),
+            faces,
+            face_materials: vec![crate::serialize::NO_MATERIAL; count],
+            face_uv_frames: vec![None; count],
+            face_holes: vec![vec![]; count],
+            base_material: crate::serialize::NO_MATERIAL,
+            tags: vec![],
+            extra: Default::default(),
+        };
+        let scene = crate::import::ImportScene {
+            materials: vec![],
+            defs: vec![],
+            roots: vec![crate::import::ImportNode::Mesh(mesh)],
+            guides: vec![],
+            tags: vec![],
+            camera: None,
+            scenes: vec![],
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        };
+        let mut doc = crate::Document::new();
+        doc.ingest(scene, vec![]).expect("the mesh is taken in");
+        let id = doc.visible_object_ids()[0];
+        doc.object(id).expect("the solid").clone()
+    }
+
+    /// The side face of [`imported_prism`] on the footprint's edge `i`.
+    fn prism_side(obj: &Object, foot: &[(f64, f64)], i: usize) -> FaceId {
+        let (a, b) = (foot[i], foot[(i + 1) % foot.len()]);
+        let mid = Point3::new((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, 0.5);
+        obj.faces()
+            .keys()
+            .find(|&f| obj.face_contains_point(f, mid))
+            .expect("a side face")
+    }
+
+    /// One corner of the top 1 mm off: over any cut the top is no more than
+    /// 1 mm from flat, or 2 mm where that corner ends the pushed edge and
+    /// tilts the side the push sweeps the other way. On a large block with a
+    /// small tab the triangle at the pushed edge is a sliver whose plane
+    /// stands almost upright, and distances from it run to meters. A slope
+    /// of the whole top is no bend.
+    #[test]
+    fn a_corner_1_mm_off_bends_a_wall_by_millimeters_not_meters() {
+        let foot = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (5.1, 10.0),
+            (5.1, 10.1),
+            (5.0, 10.1),
+            (5.0, 10.0),
+            (0.0, 10.0),
+        ];
+        let mut bent = 0;
+        for slope in [0.0, 0.05] {
+            for corner in 0..foot.len() {
+                for off in [1e-3, -1e-3] {
+                    let top =
+                        |i: usize| 1.0 + slope * foot[i].0 + if i == corner { off } else { 0.0 };
+                    let obj = imported_prism(&foot, top);
+                    for side in 0..foot.len() {
+                        let face = prism_side(&obj, &foot, side);
+                        let at_edge = corner == side || corner == (side + 1) % foot.len();
+                        let most = if at_edge { 2.01e-3 } else { 1.01e-3 };
+                        for choice in 0..foot.len() {
+                            for w in obj.film_walls(face, Diagonals(choice)) {
+                                for depth in [0.05, 0.1, 1.0, 10.0] {
+                                    let bend = w.bend(depth);
+                                    assert!(
+                                        bend <= most,
+                                        "slope {slope} corner {corner} {off:e} side {side} \
+                                         diagonals {choice} depth {depth}: {bend}"
+                                    );
+                                    bent += usize::from(bend > 0.99e-3);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bent > 0, "no cut saw the whole bend");
+    }
+
+    /// The arm of an L with its corner off by 0.02 mm to 1 mm: over the whole
+    /// arm the top is that far from flat, sloped or not; one that only slopes
+    /// is flat.
+    #[test]
+    fn the_bend_of_an_arm_is_what_its_corner_is_off() {
+        let foot = [
+            (0.0, 0.0),
+            (2.0, 0.0),
+            (2.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 2.0),
+            (0.0, 2.0),
+        ];
+        for slope in [0.0, 1e-3, 0.1] {
+            for off in [0.0, 2e-5, 1e-4, 1e-3] {
+                let top = |i: usize| 1.0 + slope * foot[i].1 - if i == 2 { off } else { 0.0 };
+                let obj = imported_prism(&foot, top);
+                let walls = obj.film_walls(prism_side(&obj, &foot, 2), Diagonals::default());
+                let bend = walls.iter().map(|w| w.bend(1.0)).fold(0.0, f64::max);
+                assert!((bend - off).abs() <= 1e-3 * off, "{slope} {off:e}: {bend}");
+            }
+        }
+    }
 
     /// `footprints_overlap` matches its doc on contact: two footprints that
     /// only share an edge, part of one, or a corner are not overlap, while

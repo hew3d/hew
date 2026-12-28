@@ -307,7 +307,7 @@
       }
     },
     {
-      "note": "two boxes meeting only along an edge refuse degenerate_contact by name",
+      "note": "a union of two boxes meeting only along an edge is both, side by side: volume 2",
       "request": {
         "jsonrpc": "2.0",
         "id": 10,
@@ -344,21 +344,8 @@
           "op": "union"
         }
       },
-      "response": {
-        "error": {
-          "code": -32000,
-          "data": {
-            "detail": {},
-            "explanation": "The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.",
-            "failed_index": 0,
-            "failed_method": "hew.compute.boolean",
-            "refusal": "degenerate_contact"
-          },
-          "message": "refused"
-        },
-        "id": 10,
-        "jsonrpc": "2.0"
-      }
+      "compare": "/result/measure/volume",
+      "response": 2.0
     },
     {
       "note": "an id that names nothing refuses unknown_entity",

@@ -13,8 +13,13 @@
 // constants.
 #![allow(clippy::approx_constant)]
 
-use inference::{ApertureMode, InferenceScene, PickRay, Snap, SnapKind, SnapQuery, SnapWeights};
-use kernel::{InstanceId, Object, ObjectId, Plane, Point3, Transform, Vec3, tol, trig};
+use inference::{
+    ApertureMode, InferenceScene, PickRay, SketchRegionFace, Snap, SnapKind, SnapQuery, SnapWeights,
+};
+use kernel::{
+    InstanceId, Object, ObjectId, Plane, Point3, SketchId, SketchRegionId, Transform, Vec3, tol,
+    trig,
+};
 use slotmap::SlotMap;
 
 const BOX_FACES: [[usize; 4]; 6] = [
@@ -1389,5 +1394,58 @@ fn shrunk_instance_placement_does_not_floor_the_constraint_tolerance() {
         !is(&held, SnapKind::Endpoint, corner),
         "a corner 4e-4 m off the plane must be filtered; got {:?}",
         held.map(|r| (r.kind, r.position))
+    );
+}
+
+/// A drawn region that hides many imported candidates in a row is tried
+/// first for the next one, as a solid's face is, rather than after every
+/// other region in the drawing.
+#[test]
+fn a_drawn_region_hiding_many_imported_candidates_is_tried_first() {
+    const ELSEWHERE: usize = 200;
+    let obj = f32_box();
+    let mut ids: SlotMap<ObjectId, ()> = SlotMap::with_key();
+    let mut s = InferenceScene::new();
+    s.set_axes_enabled(false);
+    for k in 0..8 {
+        let step = 0.001 * f64::from(k);
+        s.add_object(
+            ids.insert(()),
+            &obj,
+            &Transform::translation(Vec3::new(step, step, 0.0)),
+        );
+    }
+    let mut regions: SlotMap<SketchRegionId, ()> = SlotMap::with_key();
+    let mut square = |x: f64, y: f64, z: f64, half: f64| {
+        let boundary = vec![
+            Point3::new(x - half, y - half, z),
+            Point3::new(x + half, y - half, z),
+            Point3::new(x + half, y + half, z),
+            Point3::new(x - half, y + half, z),
+        ];
+        SketchRegionFace {
+            region: regions.insert(()),
+            plane: Plane::from_polygon(&boundary).expect("a square"),
+            boundary,
+            holes: Vec::new(),
+        }
+    };
+    let mut faces: Vec<SketchRegionFace> = (0..ELSEWHERE)
+        .map(|i| square(100.0 + i as f64 * 3.0, 100.0, 0.0, 1.0))
+        .collect();
+    // The cover, registered last, between the eye and every copy.
+    let at = centroid(&[obj.vertices().values().next().expect("a corner").position]);
+    faces.push(square(at.x, at.y, 20.0, 50.0));
+    s.add_sketch_faces(SketchId::default(), &faces);
+
+    let q = query(Point3::new(at.x, at.y, 40.0), at, 0.2, None);
+    let before = s.occlusion_face_tests();
+    let hit = s.resolve(&q).expect("the cover");
+    let tests = s.occlusion_face_tests() - before;
+    assert_eq!(hit.kind, SnapKind::OnFace);
+    assert!((hit.position.z - 20.0).abs() < 1e-9);
+    assert!(
+        tests < 10 * ELSEWHERE as u64,
+        "{tests} face tests for one hover"
     );
 }

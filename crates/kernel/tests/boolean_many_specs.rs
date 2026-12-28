@@ -185,24 +185,121 @@ fn the_order_of_touching_operands_and_their_bridge_does_not_matter() {
 }
 
 #[test]
-fn a_union_of_solids_that_only_touch_along_an_edge_is_still_refused() {
-    // Nothing bridges the pair, so no order makes them one solid; the
-    // refusal leaves all three where they were.
-    let mut doc = Document::new();
-    let a = build_box_at(&mut doc, p3(0.0, 0.0, 0.0), p3(1.0, 1.0, 1.0));
-    let b = build_box_at(&mut doc, p3(0.5, 0.0, 0.0), p3(2.0, 1.0, 1.0));
-    let c = build_box_at(&mut doc, p3(2.0, 1.0, 0.0), p3(3.0, 2.0, 1.0));
-    let before = doc.state_hash();
-    for order in [[a, b, c], [a, c, b], [c, a, b]] {
-        let picked: Vec<NodeId> = order.iter().map(|&o| NodeId::Object(o)).collect();
-        let err = doc
+fn a_union_of_solids_that_only_touch_along_an_edge_is_two_pieces_in_a_group() {
+    // Nothing bridges the pair, so no order makes them one solid: the
+    // answer is a group of the two pieces, as for solids that touch at a
+    // corner or stand apart, whatever the order.
+    for order in [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]] {
+        let mut doc = Document::new();
+        let n = [
+            build_box_at(&mut doc, p3(0.0, 0.0, 0.0), p3(1.0, 1.0, 1.0)),
+            build_box_at(&mut doc, p3(0.5, 0.0, 0.0), p3(2.0, 1.0, 1.0)),
+            build_box_at(&mut doc, p3(2.0, 1.0, 0.0), p3(3.0, 2.0, 1.0)),
+        ];
+        let before = doc.state_hash();
+        let depth = doc.undo_depth();
+        let picked: Vec<NodeId> = order.iter().map(|&i| NodeId::Object(n[i])).collect();
+        let (root, _) = doc
             .boolean_nodes_many(BooleanOp::Union, &picked)
-            .unwrap_err();
-        assert!(
-            matches!(err, DocumentError::Boolean(BooleanError::DegenerateContact)),
-            "{err}"
-        );
+            .unwrap_or_else(|e| panic!("order {order:?}: {e}"));
+        let mut volumes = group_of_boxes(&doc, root);
+        volumes.sort_by(f64::total_cmp);
+        assert_eq!(volumes.len(), 2, "order {order:?}");
+        assert!((volumes[0] - 1.0).abs() < 1e-9, "order {order:?}");
+        assert!((volumes[1] - 2.0).abs() < 1e-9, "order {order:?}");
+        assert_eq!(doc.undo_depth(), depth + 1, "one undo step");
+        doc.undo().unwrap();
         assert_eq!(doc.state_hash(), before);
+    }
+}
+
+/// The volumes of the pieces of the group `root`, each a valid solid with
+/// the six faces and eight corners of a box.
+fn group_of_boxes(doc: &Document, root: NodeId) -> Vec<f64> {
+    let NodeId::Group(g) = root else {
+        panic!("a group of pieces: {root:?}")
+    };
+    let members = doc.group_members(g).unwrap().to_vec();
+    members
+        .iter()
+        .map(|&m| {
+            let NodeId::Object(o) = m else {
+                panic!("pieces are solids: {m:?}")
+            };
+            let obj = doc.object(o).unwrap();
+            assert_valid_solid(obj);
+            assert_eq!(obj.faces().len(), 6);
+            assert_eq!(obj.vertices().len(), 8, "no corner left by the other piece");
+            signed_volume(obj)
+        })
+        .collect()
+}
+
+#[test]
+fn edge_contact_of_any_length_leaves_both_boxes_as_they_were() {
+    // The whole edge, part of it, a short edge inside a long one, a long
+    // edge past a short one, and a corner, which always answered so.
+    let a = (p3(0.0, 0.0, 0.0), p3(1.0, 1.0, 1.0));
+    for (lo, hi) in [
+        (p3(1.0, 1.0, 0.0), p3(2.0, 2.0, 1.0)),
+        (p3(1.0, 1.0, 0.5), p3(2.0, 2.0, 1.5)),
+        (p3(1.0, 1.0, 0.25), p3(2.0, 2.0, 0.75)),
+        (p3(1.0, -0.5, 1.0), p3(2.0, 0.5, 2.0)),
+        (p3(-1.0, 1.0, -1.0), p3(0.0, 3.0, 3.0)),
+        (p3(1.0, 1.0, 1.0), p3(2.0, 2.0, 2.0)),
+    ] {
+        for swap in [false, true] {
+            let mut doc = Document::new();
+            let x = build_box_at(&mut doc, a.0, a.1);
+            let y = build_box_at(&mut doc, lo, hi);
+            let picked = if swap { [y, x] } else { [x, y] }.map(NodeId::Object);
+            let (root, _) = doc
+                .boolean_nodes_many(BooleanOp::Union, &picked)
+                .unwrap_or_else(|e| panic!("{lo:?} {hi:?} swap {swap}: {e}"));
+            let volumes = group_of_boxes(&doc, root);
+            let d = hi - lo;
+            let total = 1.0 + d.x * d.y * d.z;
+            assert_eq!(volumes.len(), 2, "{lo:?} {hi:?}");
+            assert!((volumes.iter().sum::<f64>() - total).abs() < 1e-9);
+        }
+    }
+}
+
+#[test]
+fn two_touching_pieces_in_a_group_combine_with_what_overlaps_both() {
+    // The group a Union of touching boxes leaves behind is an ordinary
+    // operand: a bridge across the shared edge joins all three, a cutter
+    // across it takes its part off each.
+    let build = |doc: &mut Document| {
+        let t1 = build_box_at(doc, p3(0.0, 0.0, 0.0), p3(1.0, 1.0, 1.0));
+        let t2 = build_box_at(doc, p3(1.0, 1.0, 0.0), p3(2.0, 2.0, 1.0));
+        let (pair, _) = doc
+            .boolean_nodes_many(BooleanOp::Union, &[NodeId::Object(t1), NodeId::Object(t2)])
+            .unwrap();
+        let bridge = build_box_at(doc, p3(0.75, 0.75, 0.0), p3(1.25, 1.25, 1.0));
+        [pair, NodeId::Object(bridge)]
+    };
+    for (op, swap, expected) in [
+        (BooleanOp::Union, false, 2.125),
+        (BooleanOp::Union, true, 2.125),
+        (BooleanOp::Subtract, false, 1.875),
+    ] {
+        let mut doc = Document::new();
+        let mut picked = build(&mut doc);
+        if swap {
+            picked.reverse();
+        }
+        let (root, _) = doc
+            .boolean_nodes_many(op, &picked)
+            .unwrap_or_else(|e| panic!("{op:?} swap {swap}: {e}"));
+        let v = volume_of(&doc, root);
+        assert!((v - expected).abs() < 1e-9, "{op:?} swap {swap}: {v}");
+        if op == BooleanOp::Union {
+            let NodeId::Object(o) = root else {
+                panic!("one solid: {root:?}")
+            };
+            assert_valid_solid(doc.object(o).unwrap());
+        }
     }
 }
 

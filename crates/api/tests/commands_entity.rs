@@ -1403,6 +1403,52 @@ fn a_member_boolean_by_path_refuses_a_grouped_operand() {
     assert_eq!(doc.save(), bytes);
 }
 
+/// A shallow push beside a wall a little off square commits on a solid in a
+/// group, as it does on one that is not, and the result stays in the group.
+/// One past the far wall refuses.
+#[test]
+fn a_shallow_push_beside_a_wall_off_square_commits_in_a_group() {
+    use kernel::NodeId;
+    let mut doc = Document::new();
+    let s = doc.add_sketch(ground());
+    let ring = [(0.0, 0.0), (2.0, 0.0), (2.001, 2.0), (0.0, 2.0)];
+    let ring = ring.map(|(x, y)| Point3::new(x, y, 0.0));
+    for i in 0..4 {
+        let sk = doc.sketch_mut(s).expect("sketch is live");
+        sk.add_segment(ring[i], ring[(i + 1) % 4]).expect("segment");
+    }
+    let region = doc.extrudable_regions(s).expect("sketch is live")[0];
+    let (a, _) = doc.extrude_region(s, region, 1.0).expect("extrude");
+    let c = build_box(&mut doc, 5.0);
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Object(a), NodeId::Object(c)])
+        .expect("group");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
+    hello_attach(&mut conn, &mut doc);
+    let bytes = doc.save();
+    let front = json!({ "object": obj_id(&doc, a), "at": [1.0, 0.0, 0.5] });
+    let push = |distance: f64| json!({ "face": front.clone(), "distance": distance });
+
+    let data = call_err(&mut conn, &mut doc, 2, "hew.solid.push_pull", push(-5.0));
+    assert_eq!(data["refusal"], "grouped_operand");
+    assert_eq!(doc.save(), bytes);
+
+    let result = call_ok(&mut conn, &mut doc, 3, "hew.solid.push_pull", push(-0.01));
+    let made = result["object_ids"].as_array().expect("the solid it made");
+    assert_eq!(made.len(), 1);
+    let members = doc.group_members(g).expect("live group");
+    let NodeId::Object(first) = members[0] else {
+        panic!("a solid, got {members:?}")
+    };
+    assert_eq!(made[0], obj_id(&doc, first));
+    assert_eq!(members.len(), 2);
+    doc.undo().expect("undo");
+    assert_eq!(
+        doc.group_members(g).expect("live group")[0],
+        NodeId::Object(a)
+    );
+}
+
 // ------------------------------------------------- far from the origin
 
 /// A 48-sided cylinder drawn and extruded 1,000 km from the origin, then

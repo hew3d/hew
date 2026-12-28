@@ -77,6 +77,7 @@ files altogether says so under **Changed**.
 - The Outliner lists a model with many drawn lines quickly, and an edit lists only what it changed. (@mumpelmat)
 - Snapping stays quick in crowded models. A ray through thousands of objects could take seconds to answer, and turning the view waited for it. (@mumpelmat)
 - Large models draw and edit much faster. From 2,000 objects on, objects that look alike are drawn together, and Undo, Redo, and Delete rebuild only what changed. In a model of 10,000 objects, an edit took over three minutes and now takes seconds. (@mumpelmat)
+- Union, Subtract, and Intersect work on solids whose faces are a hair off flush. Two solids whose touching faces are tilted from each other by less than anyone could see or measure, which can happen after rotating one of them, used to be refused after the click. Slice and a Push/Pull through another solid work on them too. Imported solids and faces beside a rounded edge are unchanged.
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 

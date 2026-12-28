@@ -898,8 +898,9 @@ impl Document {
     /// or the through push refuses, that refusal is the answer, as a
     /// [`BlendPush::Fallback`] the callers return without pushing. A blend
     /// that cannot be carried through the cut is removed. The through
-    /// push's own gates (a grouped world object, a frozen definition) are
-    /// an `Err`. Nothing changes unless the push commits.
+    /// push's own gates (a grouped world object pushed past other material
+    /// of its own, a frozen definition) are an `Err`. Nothing changes unless
+    /// the push commits.
     fn push_near_blend_through(
         &mut self,
         site: PushSite,
@@ -925,11 +926,17 @@ impl Document {
             Err(crate::blend::NeighborPushError::Push(e)) => return refused(e),
             Err(crate::blend::NeighborPushError::Blend(e)) => return Err(DocumentError::Blend(e)),
         };
+        // The push of the solid without the blends is what was cut.
+        let in_place = self.objects[object]
+            .object
+            .sharp_for_push(face, distance)
+            .is_some_and(|(sharp, f)| sharp.overshoots_only_beside_a_wall(f, distance));
         // The through push's own gates at the site.
         let component = match site {
             PushSite::World => {
-                // Replacing op: a grouped source would orphan its parent group.
-                if self.objects[object].group_parent().is_some() {
+                // Replacing op: a grouped source would orphan its parent
+                // group, unless the push is one in place.
+                if self.objects[object].group_parent().is_some() && !in_place {
                     return Err(DocumentError::GroupedOperand);
                 }
                 None
@@ -939,7 +946,9 @@ impl Document {
                 Some(component)
             }
         };
-        let (results, change) = self.commit_push_through(object, component, result, &tidy);
+        let in_place = self.plan_push_in_place(object, face, distance, in_place)?;
+        let (results, change) =
+            self.commit_push_through(object, component, result, &tidy, in_place);
         let effects = self.lost_effects(intact_before, &results);
         Ok((BlendPush::Through(results, change), effects))
     }

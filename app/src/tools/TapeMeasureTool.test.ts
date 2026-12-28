@@ -537,6 +537,21 @@ describe('TapeMeasureTool — from-point axis inference', () => {
 // right after measuring between two REAL, already-known points arms a
 // confirmation instead of dropping a guide point immediately.
 describe('TapeMeasureTool — resize-the-model confirmation', () => {
+  it('arms with the kernel\'s reason when it blocks the size', () => {
+    const { scene } = makeWasmScene()
+    const verdict = vi.fn((factor: number) => (factor < 1e-3 ? 'RescaleLeavesComponentUnopenable' : undefined))
+    Object.assign(scene, { rescale_blocked: verdict })
+    for (const [typed, blocked] of [['0.0001', 'RescaleLeavesComponentUnopenable'], ['3', undefined]] as const) {
+      const { tool, onRescaleArmed } = makeTool(scene)
+      tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+      tool.onPointerMove(makeSnap({ x: 2, y: 0, z: 0, kind: 'endpoint' }), RAY)
+      typeAndEnter(tool, typed)
+      expect(onRescaleArmed).toHaveBeenCalledTimes(1)
+      expect(onRescaleArmed.mock.calls[0][0].blocked).toBe(blocked)
+    }
+    expect(scene.rescale_document).not.toHaveBeenCalled()
+  })
+
   it('arms the confirmation when both measured points rest on real geometry', () => {
     const { scene, guidePoints } = makeWasmScene()
     const { tool, onRescaleArmed } = makeTool(scene)

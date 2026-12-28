@@ -325,6 +325,8 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
     msg`That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.`,
   InvalidRescaleFactor:
     msg`That resize factor isn't valid. Pick two points that aren't on top of each other and type a positive distance.`,
+  RescaleLeavesComponentUnopenable:
+    msg`At that size a nested component would be too small to open for editing. Type a longer length.`,
 
   // ------------------------------------------- groups & components
   // App-side refusal (not a kernel code): a selection containing sketch

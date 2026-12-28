@@ -346,6 +346,9 @@ impl Document {
     /// that of a closed one whose closing entry stays on a stack (undoing
     /// it reopens the session at its recorded stack length).
     fn clamp_trim_to_sessions(&mut self, mut k: usize) -> usize {
+        // A redo steps back to where its entry was undone, so the steps
+        // above that point stay.
+        k = self.redo.bases.iter().fold(k, |k, &base| k.min(base));
         // Dropping `k` steps removes indices `0..k`. An opening entry sits
         // at index `u - 1`, so it survives exactly when `k < u`.
         let mut limits: Vec<(usize, usize)> = Vec::new(); // (u, last index that pins it)
@@ -406,6 +409,16 @@ impl Document {
             .chain(self.redo.actions.iter_mut())
         {
             for_each_closed_session(action, &mut shift);
+            if let DocAction::SessionOpened { retired_marks, .. } = action {
+                retired_marks.retain_mut(|(_, f)| {
+                    let names_a_frame = *f > k;
+                    *f = f.saturating_sub(k);
+                    names_a_frame
+                });
+            }
+        }
+        for base in &mut self.redo.bases {
+            *base -= k;
         }
         // An object's undo entries pair with its per-object op steps from
         // the top down, so the entries below the steps still on the stack

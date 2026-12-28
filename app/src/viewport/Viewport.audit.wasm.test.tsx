@@ -384,8 +384,7 @@ describe('the dimension text editor', () => {
 
 describe('looking into a group and leaving it unchanged', () => {
   // A11
-  // Skipped: A11 held, how session entries sit in the history is undecided.
-  it.fails('keeps what can be redone', () => {
+  it('keeps what can be redone', () => {
     const m = mount((s) => {
       box(s, 0, 0, 0.5)
       box(s, 3, 3, 0.5)

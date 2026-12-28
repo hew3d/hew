@@ -32,6 +32,7 @@ import { formatNumber } from '../i18n/format'
 import { formatLength } from '../settings/units'
 import { isComposingKey } from '../input/keyboard'
 import { useLengthDisplay } from '../settings/useLengthDisplay'
+import { kernelErrorMessage } from '../kernelErrors'
 import { useBusyReason } from './busyReason'
 
 interface RescaleConfirmDialogProps {
@@ -48,6 +49,9 @@ interface RescaleConfirmDialogProps {
    *  the caller (App's `handleRescaleArmed`) so this dialog's copy and the
    *  eventual commit call can never disagree about which is happening. */
   scope: { label: string; isComponent: boolean } | null
+  /** The kernel's reason this resize has no result to give (an error code,
+   *  from `RescaleConfirmInfo.blocked`): said in red, with Resize disabled. */
+  blocked?: string
   /** Apply the rescale. */
   onConfirm: () => void
   /** Decline. For a LIVE arm (typed mid-gesture), falls back to the normal
@@ -100,6 +104,13 @@ const FACTOR_STYLE: React.CSSProperties = {
   marginBottom: '16px',
 }
 
+const BLOCKED_STYLE: React.CSSProperties = {
+  fontSize: 'var(--font-size-body, 13px)',
+  color: 'var(--danger-base, #a33)',
+  marginBottom: '16px',
+  lineHeight: '1.5',
+}
+
 const BUTTON_ROW_STYLE: React.CSSProperties = {
   display: 'flex',
   justifyContent: 'flex-end',
@@ -133,6 +144,7 @@ export function RescaleConfirmDialog({
   typedDistance,
   factor,
   scope,
+  blocked,
   onConfirm,
   onCancel,
 }: RescaleConfirmDialogProps) {
@@ -150,6 +162,7 @@ export function RescaleConfirmDialog({
       : scope.isComponent
         ? t`The measured distance is ${measured}. Resize ${scopeLabel} — every copy of it — so it becomes ${typed}? Geometry outside it stays put.`
         : t`The measured distance is ${measured}. Resize ${scopeLabel} so it becomes ${typed}? Geometry outside it stays put.`
+  const blockedReason = blocked === undefined ? undefined : kernelErrorMessage(blocked, blocked)
   const factorText = formatNumber(factor, { fractionDigits: 4 })
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -190,16 +203,25 @@ export function RescaleConfirmDialog({
           {body}
         </div>
         <div style={FACTOR_STYLE}>{t`Scale factor: ${factorText}`}</div>
+        {blockedReason !== undefined && (
+          <div id="rescale-blocked-reason" role="alert" style={BLOCKED_STYLE}>
+            {blockedReason}
+          </div>
+        )}
         <div style={BUTTON_ROW_STYLE}>
-          <button style={CANCEL_BUTTON_STYLE} onClick={onCancel}>
+          <button style={CANCEL_BUTTON_STYLE} onClick={onCancel} autoFocus={blockedReason !== undefined}>
             {t`Cancel`}
           </button>
           <button
-            style={CONFIRM_BUTTON_STYLE}
-            disabled={busyReason !== undefined}
-            title={busyReason}
+            style={{
+              ...CONFIRM_BUTTON_STYLE,
+              ...(blockedReason !== undefined ? { opacity: 0.5, cursor: 'default' } : {}),
+            }}
+            disabled={busyReason !== undefined || blockedReason !== undefined}
+            title={busyReason ?? blockedReason}
+            aria-describedby={blockedReason === undefined ? undefined : 'rescale-blocked-reason'}
             onClick={onConfirm}
-            autoFocus
+            autoFocus={blockedReason === undefined}
           >
             {t`Resize`}
           </button>

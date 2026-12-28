@@ -647,9 +647,8 @@ scaled or inside a group, cannot be entered; the answer is the refusal
 other entry the window declines answers `enter_refused`, with the reason in
 `detail.code`. In both cases the window is where it was: steps of a path
 taken before the declined one are taken back. The limit that stays: the
-window's Redo then holds the step that was taken back, and (when the
-window had opened a frame first) any redo history the person had before the
-call is gone. If the window could not be put back,
+window's Redo then holds the step that was taken back, ahead of any redo
+history the person had before the call. If the window could not be put back,
 `detail.restored` is `false`; call `hew.query.context` to see where it is.
 
 Calls are solitary: a multi-command transaction carrying one is refused

@@ -1101,6 +1101,20 @@ fn transform_plane(p: &Plane, t: &Transform) -> Option<Plane> {
 }
 
 impl BlendRecord {
+    /// Every corner of the rings the record holds.
+    pub(crate) fn ring_points(&self) -> impl Iterator<Item = Point3> + '_ {
+        let trimmed = self.trimmed.iter().flat_map(|e| [&e.after, &e.before]);
+        let consumed = self
+            .consumed
+            .iter()
+            .flat_map(|f| std::iter::once(&f.outer).chain(&f.holes));
+        trimmed
+            .chain(consumed)
+            .chain(self.pieces.iter().flatten())
+            .flatten()
+            .copied()
+    }
+
     /// The record under a similarity of scale `k` (the only maps a blend
     /// tag survives, see [`Object::apply_transform`]).
     pub(crate) fn transformed(&self, t: &Transform, k: f64) -> BlendRecord {

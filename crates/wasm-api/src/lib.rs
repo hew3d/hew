@@ -8423,6 +8423,22 @@ impl Scene {
         Ok(())
     }
 
+    /// Whether a resize by `factor` is blocked before the click: the code
+    /// `RescaleLeavesComponentUnopenable` when it would leave a nested component
+    /// too small to open for editing again, else `undefined`. It answers for
+    /// [`Scene::rescale_session`] while a group or component is open, and
+    /// for [`Scene::rescale_document`] otherwise. A read-only check that
+    /// changes nothing and records nothing; every other refusal is the
+    /// resize's own to report.
+    pub fn rescale_blocked(&self, factor: f64) -> Option<String> {
+        let check = if self.doc.session_stack().is_empty() {
+            self.doc.rescale_document_check(factor)
+        } else {
+            self.doc.rescale_session_check(factor)
+        };
+        check.err().map(|e| format!("{e:?}"))
+    }
+
     /// Uniformly rescale the WHOLE document about the world origin (design
     /// tool-parity §3 — the Tape Measure "resize the model" flow): every
     /// world object, every free-standing sketch, every construction guide,
@@ -8433,7 +8449,8 @@ impl Scene {
     ///
     /// # Errors
     /// `InvalidRescaleFactor` — `factor` is non-finite, zero, or negative;
-    /// the document is untouched.
+    /// `RescaleLeavesComponentUnopenable` — what [`Scene::rescale_blocked`]
+    /// answers beforehand. The document is untouched.
     pub fn rescale_document(&mut self, factor: f64) -> Result<(), ApiError> {
         self.ensure_not_busy()?;
         let change = self.doc.rescale_document(factor).map_err(doc_err)?;
@@ -9272,8 +9289,8 @@ impl Scene {
     /// Measure's in-context resize (docs/design/group-session.md). The
     /// world outside the session is untouched, so unlike
     /// [`Scene::rescale_document`] the app applies no camera/grid
-    /// companion scaling. Refuses typed when no session is open or the
-    /// factor/anchor is non-finite.
+    /// companion scaling. Refuses typed when no session is open, the
+    /// factor/anchor is non-finite, or [`Scene::rescale_blocked`] says so.
     pub fn rescale_session(
         &mut self,
         factor: f64,
@@ -25104,6 +25121,34 @@ mod tests {
             after,
             "redo reproduces the exact original post-scale geometry"
         );
+    }
+
+    /// `rescale_blocked` answers for the resize the app would run next: the
+    /// open edit's while one is open, the whole model's otherwise.
+    #[test]
+    fn rescale_blocked_answers_what_the_resize_would() {
+        let code = Some("RescaleLeavesComponentUnopenable".to_string());
+        let mut scene = Scene::new();
+        let (sketch, region) = ground_unit_square(&mut scene);
+        let part = scene.extrude_region(sketch, region, 1.0).unwrap();
+        let inner = scene.make_component(&[0], &[part]).unwrap();
+        let outer = scene.make_component(&[2], &[inner]).unwrap();
+        for open in [false, true] {
+            if open {
+                scene.open_explode_session(outer).unwrap();
+            }
+            let steps = scene.history_generation();
+            assert_eq!(scene.rescale_blocked(1e-3), None);
+            assert_eq!(scene.rescale_blocked(2.0), None);
+            assert_eq!(scene.rescale_blocked(1e-5), code);
+            assert_eq!(scene.history_generation(), steps, "a check records nothing");
+            let refused = if open {
+                scene.doc.rescale_session(1e-5, Point3::new(0.0, 0.0, 0.0))
+            } else {
+                scene.doc.rescale_document(1e-5)
+            };
+            assert_eq!(refused.err().map(|e| format!("{e:?}")), code);
+        }
     }
 
     #[test]

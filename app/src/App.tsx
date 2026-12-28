@@ -11826,6 +11826,7 @@ export default function App() {
           currentDistance={pendingRescaleConfirm.info.currentDistance}
           typedDistance={pendingRescaleConfirm.info.typedDistance}
           factor={pendingRescaleConfirm.info.factor}
+          blocked={pendingRescaleConfirm.info.blocked}
           scope={pendingRescaleConfirm.scope}
           onConfirm={() => {
             const { scope } = pendingRescaleConfirm

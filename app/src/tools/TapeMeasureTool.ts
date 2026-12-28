@@ -327,6 +327,10 @@ export interface RescaleConfirmInfo {
    *  measured point, not the world origin). Unused by the whole-model path,
    *  which still anchors at the origin via `rescale_document`. */
   anchor: [number, number, number]
+  /** Why this resize has no result to give, as a kernel error code
+   *  (`Scene.rescale_blocked`), or absent when it can go ahead. The dialog
+   *  says so in red and does not offer Resize. */
+  blocked?: string
 }
 
 export type OnRescaleArmed = (info: RescaleConfirmInfo) => void
@@ -2510,7 +2514,7 @@ export class TapeMeasureTool implements Tool {
         // dialog is now asking about (tape-measure-rework part 1.5), rather
         // than blanking it.
         this._pushReadout(formatLength(dist), true)
-        this.onRescaleArmed({ currentDistance: relLen, typedDistance: dist, factor: dist / relLen, anchor: p0 })
+        this._armRescaleDialog({ currentDistance: relLen, typedDistance: dist, factor: dist / relLen, anchor: p0 })
         return
       }
 
@@ -2564,7 +2568,13 @@ export class TapeMeasureTool implements Tool {
     this.typed = ''
     this._clearPreviewLine()
     this._pushReadout(formatLength(dist), true)
-    this.onRescaleArmed({ currentDistance: r.dist, typedDistance: dist, factor, anchor: r.p0 })
+    this._armRescaleDialog({ currentDistance: r.dist, typedDistance: dist, factor, anchor: r.p0 })
+  }
+
+  /** Ask for the confirmation, with the kernel's verdict on this factor. */
+  private _armRescaleDialog(info: RescaleConfirmInfo): void {
+    const blocked = this.wasmScene.rescale_blocked?.(info.factor)
+    this.onRescaleArmed(blocked === undefined ? info : { ...info, blocked })
   }
 
   /**

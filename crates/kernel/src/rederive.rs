@@ -176,6 +176,12 @@ pub(crate) fn rederive_edges_after_boolean(
     rederive_edges(result, edges, &source, prov);
 }
 
+/// Whether both ends of an edge lie on the circle `g`, within `t`.
+pub(crate) fn on_circle(g: &CurveGeom, ends: [Point3; 2], t: f64) -> bool {
+    ends.iter()
+        .all(|&p| ((p - g.center).length() - g.radius).abs() <= t)
+}
+
 fn rederive_edges(
     result: &mut Object,
     edge_ids: &[EdgeId],
@@ -210,14 +216,10 @@ fn rederive_edges(
         let (sa, sb) = (result.faces()[fa].surface, result.faces()[fb].surface);
         let claimed_seam = matches!((sa, sb), (Some(x), Some(y)) if x.same_surface(&y));
         let soft = !crease && (claimed_seam || sources.iter().any(|s| s.soft && along(s)));
-        let on_circle = |g: &CurveGeom, t: f64| {
-            ((p - g.center).length() - g.radius).abs() <= t
-                && ((q - g.center).length() - g.radius).abs() <= t
-        };
         let curve = sources
             .iter()
             .filter(|s| along(s))
-            .find_map(|s| s.curve.filter(|g| on_circle(g, s.planarity_tol)))
+            .find_map(|s| s.curve.filter(|g| on_circle(g, [p, q], s.planarity_tol)))
             .or_else(|| {
                 let rim = |claim: Option<SurfaceRef>, other: FaceId| -> Option<CurveGeom> {
                     let Some(SurfaceRef::Cylinder {

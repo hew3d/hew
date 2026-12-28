@@ -2190,6 +2190,10 @@ msgstr "Спросить снова…"
 msgid "Ask you to pick files, and save files you choose"
 msgstr "Просить вас выбрать файлы и сохранять выбранные вами файлы"
 
+#: src/kernelErrors.ts
+msgid "At that size a nested component would be too small to open for editing. Type a longer length."
+msgstr ""
+
 #: src/settings/ViewPane.tsx
 msgid "At the cursor"
 msgstr "У курсора"

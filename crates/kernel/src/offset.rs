@@ -31,13 +31,18 @@
 //!   arc-interior vertex, a tangent join such as a rounded rectangle's, or
 //!   collinear straight edges) the shared image is used directly — no
 //!   intersection is solved, so tangency survives exactly.
+//! - **An edge that runs out leaves the outline.** Past the distance where
+//!   an edge has shrunk to nothing, the edges beside it join each other, and
+//!   a part of the shape that is gone is left out ([`crate::offset_trim`]).
+//!   There is a result for as long as one outline is left; an offset that
+//!   leaves two or more separate ones is refused.
 //! - **No silent repair, and no silently absurd success** (DEVELOPMENT.md
-//!   rule 4). A distance that collapses a loop (larger than the inradius,
-//!   an arc radius driven to zero or negative, a self-intersecting or
+//!   rule 4). A distance that collapses a loop (larger than the inradius, a
+//!   circle's radius driven to zero or negative, a self-intersecting or
 //!   winding-flipped result, holes colliding with the outer boundary) — or
 //!   a corner too sharp for its miter to stay within the limit above — is a
-//!   typed [`OffsetError`]; nothing is clamped, dropped, or reordered to
-//!   force success, and nothing geometrically unreasonable is emitted just
+//!   typed [`OffsetError`]; nothing is clamped or reordered to force
+//!   success, and nothing geometrically unreasonable is emitted just
 //!   because it happens to validate.
 //!
 //! The output is validated by constructing a [`Profile`] over the offset
@@ -54,6 +59,7 @@
 use crate::geom2d::{plane_axes, point_near_segment};
 use crate::ids::{FaceId, HalfEdgeId};
 use crate::math::{Point3, Vec3};
+use crate::offset_trim::{keeps_its_distance, offset_loop_trimmed};
 use crate::sketch::{CurveGeom, Profile};
 use crate::tol;
 use crate::topo::{Object, SurfaceRef};
@@ -92,9 +98,9 @@ pub enum OffsetError {
     /// offset boundary would coincide with the original.
     OffsetTooSmall,
     /// The offset collapses the profile: the distance exceeds what the shape
-    /// can absorb (an inward offset past the inradius, an arc radius driven
-    /// to zero, a hole shrunk away, adjacent offset primitives that no
-    /// longer intersect), the offset loops cross themselves, each other, or
+    /// can absorb (an inward offset past the inradius, a circle's radius
+    /// driven to zero, a hole shrunk away) or cuts it into separate
+    /// outlines, the offset loops cross themselves, each other, or
     /// flip their winding; a corner is too sharp for its miter join to stay
     /// within [`tol::OFFSET_MITER_LIMIT`](crate::tol::OFFSET_MITER_LIMIT) ×
     /// `|distance|` of its vertex (a needle dart's spike); or a boundary
@@ -155,22 +161,71 @@ pub fn offset_profile(profile: &Profile, distance: f64) -> Result<ProfileOffset,
         distance,
         |k| profile.outer_curve(k),
         |i, k| profile.hole_curve(i, k),
+        offset_loop,
     );
     // A round wall's rim reaches a drafting profile as straight facets, each
     // naming its wall's circle apart. A distance the facets absorb offsets
     // them as they are; past that, the facet beside a straight side shrinks
     // to nothing although the shape has room, and the rim offsets as the
     // circle it is a facet of.
-    if drawn == Err(OffsetError::OffsetCollapsed) && profile.has_wall_circles() {
-        let circles = Circles::of(profile);
-        return offset_profile_with(
+    if drawn != Err(OffsetError::OffsetCollapsed) {
+        return drawn;
+    }
+    let circles = Circles::of(profile);
+    if profile.has_wall_circles() {
+        let round = offset_profile_with(
             profile,
             distance,
             |k| circles.one(profile.outer_curve(k).or(profile.outer_wall_circle(k))),
             |i, k| circles.one(profile.hole_curve(i, k).or(profile.hole_wall_circle(i, k))),
+            offset_loop,
         );
+        if round.is_ok() {
+            return round;
+        }
     }
-    drawn
+    // Some edge has run out at this distance: it leaves the outline.
+    offset_profile_trimmed(profile, distance, &circles)
+}
+
+/// [`offset_profile`] past the distance where an edge runs out (see
+/// [`crate::offset_trim`]).
+fn offset_profile_trimmed(
+    profile: &Profile,
+    distance: f64,
+    circles: &Circles,
+) -> Result<ProfileOffset, OffsetError> {
+    let outer_of = |k| circles.one(profile.outer_curve(k).or(profile.outer_wall_circle(k)));
+    let hole_of = |i, k| circles.one(profile.hole_curve(i, k).or(profile.hole_wall_circle(i, k)));
+    let off = offset_profile_with(profile, distance, outer_of, hole_of, offset_loop_or_trimmed)?;
+    let outer = profile.outer();
+    let holes = profile.holes().iter().enumerate();
+    let source: Vec<(&[Point3], Vec<Option<CurveGeom>>)> =
+        std::iter::once((outer, (0..outer.len()).map(outer_of).collect()))
+            .chain(holes.map(|(i, h)| {
+                let curves = (0..h.len()).map(|k| hole_of(i, k)).collect();
+                (h.as_slice(), curves)
+            }))
+            .collect();
+    let result: Vec<&OffsetLoop> = std::iter::once(&off.outer).chain(&off.holes).collect();
+    if !keeps_its_distance(&source, &result, distance) {
+        return Err(OffsetError::OffsetCollapsed);
+    }
+    Ok(off)
+}
+
+/// [`offset_loop_trimmed`], or [`offset_loop`] for a loop it has nothing to
+/// do for: a circle all round.
+fn offset_loop_or_trimmed(
+    pts: &[Point3],
+    curves: &[Option<CurveGeom>],
+    normal: Vec3,
+    d: f64,
+) -> Result<OffsetLoop, OffsetError> {
+    match offset_loop_trimmed(pts, curves, normal, d) {
+        Some(lp) => Ok(lp),
+        None => offset_loop(pts, curves, normal, d),
+    }
 }
 
 /// A profile's distinct circles, one value each. A rim's facets name their
@@ -216,12 +271,14 @@ impl Circles {
 }
 
 /// [`offset_profile`] with the circle of each boundary edge given: `outer_of`
-/// by outer edge, `hole_of` by hole and edge.
+/// by outer edge, `hole_of` by hole and edge. `one_loop` offsets one loop, as
+/// [`offset_loop`] does.
 fn offset_profile_with(
     profile: &Profile,
     distance: f64,
     outer_of: impl Fn(usize) -> Option<CurveGeom>,
     hole_of: impl Fn(usize, usize) -> Option<CurveGeom>,
+    one_loop: impl Fn(&[Point3], &[Option<CurveGeom>], Vec3, f64) -> Result<OffsetLoop, OffsetError>,
 ) -> Result<ProfileOffset, OffsetError> {
     let normal = profile.plane().normal();
 
@@ -230,12 +287,12 @@ fn offset_profile_with(
     // so one signed offset rule covers every loop: move each boundary point
     // `distance` along the local outward direction `dir × normal`.
     let outer_curves: Vec<Option<CurveGeom>> = (0..profile.outer().len()).map(outer_of).collect();
-    let outer = offset_loop(profile.outer(), &outer_curves, normal, distance)?;
+    let outer = one_loop(profile.outer(), &outer_curves, normal, distance)?;
 
     let mut holes: Vec<OffsetLoop> = Vec::with_capacity(profile.holes().len());
     for (i, hole) in profile.holes().iter().enumerate() {
         let hole_curves: Vec<Option<CurveGeom>> = (0..hole.len()).map(|k| hole_of(i, k)).collect();
-        holes.push(offset_loop(hole, &hole_curves, normal, distance)?);
+        holes.push(one_loop(hole, &hole_curves, normal, distance)?);
     }
 
     // Validate the result as a whole by constructing a Profile over it: this
@@ -290,13 +347,22 @@ pub fn offset_face_boundary(
         .map(|h| rim_circle(object, face, h))
         .collect();
 
-    let lp = offset_loop(&pts, &curves, normal, distance).map_err(FaceOffsetError::Offset)?;
-
     // Loop-local validation (simplicity, winding). Containment in the face
     // is the imprint's own check at commit time.
-    Profile::new(f.plane, lp.points.clone(), Vec::new())
-        .map_err(|_| FaceOffsetError::Offset(OffsetError::OffsetCollapsed))?;
-    Ok(lp)
+    let checked = |lp: OffsetLoop| {
+        Profile::new(f.plane, lp.points.clone(), Vec::new())
+            .map(|_| lp)
+            .map_err(|_| OffsetError::OffsetCollapsed)
+    };
+    match offset_loop(&pts, &curves, normal, distance).and_then(checked) {
+        // Some edge has run out at this distance: it leaves the outline.
+        Err(OffsetError::OffsetCollapsed) => offset_loop_trimmed(&pts, &curves, normal, distance)
+            .filter(|lp| keeps_its_distance(&[(&pts, curves)], &[lp], distance))
+            .ok_or(OffsetError::OffsetCollapsed)
+            .and_then(checked),
+        done => done,
+    }
+    .map_err(FaceOffsetError::Offset)
 }
 
 /// The circle in `face`'s plane that boundary half-edge `h` of `face` is a

@@ -252,10 +252,34 @@ fn boolean_degenerate_contact_refuses_by_name() {
         json!({ "op": "subtract", "a": { "id": "obj_9" }, "b": unit_box() }),
     );
     assert_eq!(name, "unknown_entity");
-    // Two boxes touching only along an edge.
+    // Two boxes touching only along an edge are both, side by side.
+    let r = s.compute(
+        "hew.compute.boolean",
+        json!({ "op": "union", "a": unit_box(), "b": { "box": { "min": [1.0, 1.0, 0.0], "max": [2.0, 2.0, 1.0] } }, "want": ["measure", "shells"] }),
+    );
+    assert_eq!(r["solid"], true);
+    assert_eq!(r["shells"], 2, "{r}");
+    close(&r["measure"]["volume"], 2.0, 1e-12);
+    // One solid that would touch itself along an edge has no answer: a box
+    // on the base of a hook, its far corner on the end of the hook's top bar.
+    let hook = [
+        [0.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+        [3.0, 3.0, 0.0],
+        [1.0, 3.0, 0.0],
+        [1.0, 2.0, 0.0],
+        [2.0, 2.0, 0.0],
+        [2.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ];
     let name = s.refusal(
         "hew.compute.boolean",
-        json!({ "op": "union", "a": unit_box(), "b": { "box": { "min": [1.0, 1.0, 0.0], "max": [2.0, 2.0, 1.0] } } }),
+        json!({ "op": "union",
+            "a": { "prism": {
+                "plane": { "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0] },
+                "loops": [hook],
+                "distance": 1.0 } },
+            "b": { "box": { "min": [0.0, 1.0, 0.0], "max": [1.0, 2.0, 1.0] } } }),
     );
     assert_eq!(name, "degenerate_contact");
     let name = s.refusal(
