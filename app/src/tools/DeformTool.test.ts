@@ -821,3 +821,69 @@ describeEndedWindow({
     }
   },
 })
+
+describe('DeformTool — a click on a drawn grip takes that grip', () => {
+  /** One frame of the render loop, at 1 mm a pixel. */
+  function drawn(mode: DeformMode) {
+    const t = setup(mode)
+    t.tool.updateGripScale(new THREE.OrthographicCamera(), () => 0.001)
+    return t
+  }
+  const front = (x: number, z: number): Ray => ({ origin: [x, -5, z], direction: [0, 1, 0] })
+  const back = (x: number, z: number): Ray => ({ origin: [x, 5, z], direction: [0, -1, 0] })
+  /** From an eye in front of the bar, through (x, y, z). */
+  const perspective = (x: number, y: number, z: number): Ray => {
+    const eye = [0, -3, 0.5]
+    const d = [x - eye[0], y - eye[1], z - eye[2]]
+    const len = Math.hypot(d[0], d[1], d[2])
+    return { origin: [eye[0], eye[1], eye[2]], direction: [d[0] / len, d[1] / len, d[2] / len] }
+  }
+  const taken = (tool: DeformTool) => {
+    const stage = (tool as unknown as { stage: { kind: string; drag?: { face: { axisIndex: number; side: number } } } }).stage
+    return stage.drag === undefined ? stage.kind : [stage.drag.face.axisIndex, stage.drag.face.side]
+  }
+
+  for (const mode of ['taper', 'twist'] as const) {
+    it(`${mode}: parallel view, a side grip drawn over the front face`, () => {
+      const t = drawn(mode)
+      t.tool.onPointerDown(null, front(0.046, 0.5))
+      expect(taken(t.tool)).toEqual([0, 1])
+    })
+
+    it(`${mode}: perspective view, a side grip drawn over the front face`, () => {
+      const t = drawn(mode)
+      t.tool.onPointerDown(null, perspective(0.05, 0, 0.5))
+      expect(taken(t.tool)).toEqual([0, 1])
+    })
+  }
+
+  it('the hover outlines the face the click takes', () => {
+    const t = drawn('taper')
+    const outline = () => {
+      t.preview.updateMatrixWorld(true)
+      const line = t.preview.children.at(-1) as THREE.Line
+      line.geometry.computeBoundingBox()
+      return line.geometry.boundingBox!
+    }
+    t.tool.onPointerMove(null, front(0.046, 0.5))
+    expect(outline().min.x).toBeCloseTo(0.05, 6)
+    expect(outline().max.x).toBeCloseTo(0.05, 6)
+  })
+
+  it('of two grips drawn in one spot the nearer is taken', () => {
+    for (const [ray, side] of [[front(0, 0.5), 0], [back(0, 0.5), 1]] as const) {
+      const t = drawn('taper')
+      t.tool.onPointerDown(null, ray)
+      expect(taken(t.tool)).toEqual([1, side])
+    }
+    const top = drawn('twist')
+    top.tool.onPointerDown(null, down(0, 0))
+    expect(taken(top.tool)).toEqual([2, 1])
+  })
+
+  it('away from every grip the face under the pointer is taken', () => {
+    const t = drawn('taper')
+    t.tool.onPointerDown(null, front(0.02, 0.8))
+    expect(taken(t.tool)).toEqual([1, 0])
+  })
+})

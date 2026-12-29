@@ -143,6 +143,13 @@ pub const MIN_PIECE_REL: f64 = 5e-5;
 /// Projected triangles with less area than (diagonal × this)² are edge-on and
 /// occlude nothing.
 pub const MIN_AREA_REL: f64 = 1e-6;
+/// A segment within this fraction of an occluder's largest coordinate (as
+/// magnified by perspective) of its footprint edge is on that edge, split from it by rounding: the camera's, a
+/// pose's, or `tessellate`'s `f32` positions. A billionth of the diagonal is
+/// the least, for the camera's own rounding about a part at the origin.
+/// Far tighter than [`DEPTH_TOL_REL`], because past a silhouette it decides
+/// what a face hides, and there a fraction of a micrometer is a real offset.
+pub const ON_EDGE_REL: f64 = f32::EPSILON as f64;
 /// Perspective near plane, as a fraction of the eye–target distance.
 pub const NEAR_REL: f64 = 1e-3;
 /// A vertex lies ON the section plane when its distance from it is within
@@ -384,6 +391,10 @@ struct Occ {
     c: f64,
     /// The triangle's corners in world space.
     w: [Point3; 3],
+    /// The metric at each footprint corner.
+    m: [f64; 3],
+    /// The largest absolute world coordinate of the corners.
+    reach: f64,
     /// Winding sign of the 2D footprint (+1 CCW, -1 CW).
     sign: f64,
     /// Per footprint edge (`p[e]` to `p[e + 1]`): whether a coplanar
@@ -726,7 +737,7 @@ fn cell_index(v: f64, min: f64, inv_cell: f64, n: usize) -> usize {
 /// footprint, or `None` if none is.
 ///
 /// Across an edge marked in `slack`, one that another occluder in the same
-/// plane continues, a segment with both ends within `tol` of the edge line,
+/// plane continues or one the segment runs along ([`runs_along`]), a segment with both ends within `tol` of the edge line,
 /// or inside it, satisfies the edge whole: a line projecting onto that edge
 /// is then covered by both despite rounding, while a segment crossing the
 /// edge is still cut at the exact crossing. Any other edge is exact: past a
@@ -770,6 +781,49 @@ fn edge_sides(o: &Occ, e: usize, a: [f64; 2], b: [f64; 2]) -> (f64, f64, f64) {
     let (ex, ey) = (q[0] - p[0], q[1] - p[1]);
     let side = |x: [f64; 2]| o.sign * (ex * (x[1] - p[1]) - ey * (x[0] - p[0]));
     (side(a), side(b), (ex * ex + ey * ey).sqrt())
+}
+
+/// Whether the segment `pa → pb` lies along footprint edge `e`: each end
+/// within its tolerance of the edge's line, so on paper the two are one line.
+/// An edge too short to draw (`min_len`) has no line to lie on.
+///
+/// `rounding` is a world distance, and perspective magnifies it on paper by
+/// `dist / z`: each end allows it at the nearer of its own depth (`mags`, that
+/// factor per end, `None` in a parallel view) and the edge's depth there.
+/// `floor` is the least distance on paper.
+fn runs_along(
+    o: &Occ,
+    e: usize,
+    [pa, pb]: [[f64; 2]; 2],
+    mags: Option<[f64; 2]>,
+    rounding: f64,
+    floor: f64,
+    min_len: f64,
+) -> bool {
+    let (fa, fb, len) = edge_sides(o, e, pa, pb);
+    if len < min_len {
+        return false;
+    }
+    let near = |f: f64, x: [f64; 2], end: usize| {
+        let mag = mags.map_or(1.0, |mags| {
+            // The edge's metric is -dist/z, held to its own corners' range.
+            let (m, n) = (o.m[e], o.m[(e + 1) % 3]);
+            mags[end].max(-edge_metric(o, e, x).clamp(m.min(n), m.max(n)))
+        });
+        f.abs() <= (rounding * mag).max(floor) * len
+    };
+    near(fa, pa, 0) && near(fb, pb, 1)
+}
+
+/// The metric of footprint edge `e` where it passes closest to `x`. Taken
+/// from the edge's own corners: the plane of a face seen nearly edge-on is so
+/// steep that a hair to one side of its edge is a different depth.
+fn edge_metric(o: &Occ, e: usize, x: [f64; 2]) -> f64 {
+    let f = (e + 1) % 3;
+    let (p, q) = (o.p[e], o.p[f]);
+    let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+    let u = ((x[0] - p[0]) * dx + (x[1] - p[1]) * dy) / (dx * dx + dy * dy);
+    o.m[e] + (o.m[f] - o.m[e]) * u
 }
 
 /// The parameter range of the segment `pa → pb`, which runs along footprint
@@ -1329,6 +1383,11 @@ fn line_drawing_impl(
             n,
             c,
             w: pts,
+            m: ms,
+            reach: pts
+                .iter()
+                .flat_map(|p| [p.x, p.y, p.z])
+                .fold(0.0, |r, v| r.max(v.abs())),
             sign: if area2 >= 0.0 { 1.0 } else { -1.0 },
             shared_flat,
         });
@@ -1360,15 +1419,17 @@ fn line_drawing_impl(
         let (pa, pb) = (frame.proj(&va), frame.proj(&vb));
         let len = ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2)).sqrt();
         // A drawn line is as long, and as coarse, as the whole drawing.
-        let (depth_tol, min_piece) = if c.drawn {
-            (all_diag * DEPTH_TOL_REL, all_diag * MIN_PIECE_REL)
+        let (scale, depth_tol, min_piece) = if c.drawn {
+            (all_diag, all_diag * DEPTH_TOL_REL, all_diag * MIN_PIECE_REL)
         } else {
-            (depth_tol, min_piece)
+            (diag, depth_tol, min_piece)
         };
         if len < min_piece {
             continue;
         }
         let (ma, mb) = (frame.metric(va.z), frame.metric(vb.z));
+        // How much perspective magnifies a world distance at each end.
+        let mags = frame.perspective.then_some([-ma, -mb]);
         // Segment plane-distance helper (world space) for the on-plane test.
         let smin = [pa[0].min(pb[0]), pa[1].min(pb[1])];
         let smax = [pa[0].max(pb[0]), pa[1].max(pb[1])];
@@ -1428,12 +1489,16 @@ fn line_drawing_impl(
                     continue;
                 }
             }
-            // Depth comparison on [s0, s1]: g(s) = m_seg(s) - m_plane(s) - thr(s).
-            let g = |s: f64| -> f64 {
+            // Depth comparison on [s0, s1]: g(s) = m_seg(s) - m_occ(s) - thr(s),
+            // where m_occ is the occluder's plane, or its edge `along`.
+            let g = |s: f64, along: Option<usize>| -> f64 {
                 let x = pa[0] + (pb[0] - pa[0]) * s;
                 let y = pa[1] + (pb[1] - pa[1]) * s;
                 let m_seg = ma + (mb - ma) * s;
-                let m_plane = o.k0 + o.kx * x + o.ky * y;
+                let m_occ = match along {
+                    Some(e) => edge_metric(o, e, [x, y]),
+                    None => o.k0 + o.kx * x + o.ky * y,
+                };
                 let thr = if frame.perspective {
                     // m = -dist/z → Δm ≈ dist·Δz/z²; z along the segment via 1/z linear.
                     let inv_z = (1.0 / va.z) + ((1.0 / vb.z) - (1.0 / va.z)) * s;
@@ -1441,10 +1506,10 @@ fn line_drawing_impl(
                 } else {
                     depth_tol
                 };
-                m_seg - m_plane - thr
+                m_seg - m_occ - thr
             };
-            let mut hide = |s0: f64, s1: f64| {
-                let (g0, g1) = (g(s0), g(s1));
+            let mut hide = |s0: f64, s1: f64, along: Option<usize>| {
+                let (g0, g1) = (g(s0, along), g(s1, along));
                 match (g0 > 0.0, g1 > 0.0) {
                     (true, true) => hidden.push((s0, s1)),
                     (false, false) => {}
@@ -1458,10 +1523,37 @@ fn line_drawing_impl(
                     }
                 }
             };
-            if let Some((s0, s1)) = clip_to_footprint(o, o.shared_flat, pa, pb, depth_tol)
-                && s0 < s1
-            {
-                hide(s0, s1);
+            // A segment along an edge of the footprint is one line with it on
+            // paper, so it is behind the face if it is behind that edge,
+            // whichever side of the edge rounding put it.
+            let along = [0, 1, 2].map(|e| {
+                runs_along(
+                    o,
+                    e,
+                    [pa, pb],
+                    mags,
+                    o.reach * ON_EDGE_REL,
+                    scale * 1e-9,
+                    min_piece,
+                )
+            });
+            if along == [false; 3] {
+                if let Some((s0, s1)) = clip_to_footprint(o, o.shared_flat, pa, pb, depth_tol)
+                    && s0 < s1
+                {
+                    hide(s0, s1, None);
+                }
+            } else {
+                // The edges it runs along are satisfied whole; the others
+                // still cut it where it passes them.
+                let slack = [0, 1, 2].map(|e| o.shared_flat[e] || along[e]);
+                if let Some((s0, s1)) = clip_to_footprint(o, slack, pa, pb, depth_tol)
+                    && s0 < s1
+                {
+                    for e in (0..3).filter(|&e| along[e]) {
+                        hide(s0, s1, Some(e));
+                    }
+                }
             }
             // A segment along an edge no triangle shares bit for bit: where
             // another part in this plane continues the surface past it, the
@@ -1487,7 +1579,7 @@ fn line_drawing_impl(
                     if let Some((t0, t1)) = joint_cover(o, e, &occs[j as usize], pa, pb, depth_tol)
                         && s0.max(t0) < s1.min(t1)
                     {
-                        hide(s0.max(t0), s1.min(t1));
+                        hide(s0.max(t0), s1.min(t1), None);
                     }
                 }
                 if let Some(e) = over_budget(pairs, reads.saturating_add(joints)) {
@@ -1590,6 +1682,8 @@ mod tests {
                 n: Vec3::new(0.0, 0.0, 1.0),
                 c: 0.0,
                 w: [Point3::ORIGIN; 3],
+                m: [0.0; 3],
+                reach: 0.0,
                 sign: 1.0,
                 shared_flat: [false; 3],
             })

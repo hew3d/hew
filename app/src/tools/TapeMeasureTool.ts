@@ -218,7 +218,8 @@ import { worldFaceNormal } from './faceDraw'
 import { snapEdgeEndpoints } from './snapEdge'
 import { memberSketchInstance } from './memberSketch'
 import { inHistoryBracket } from './transformSelection'
-import { nodeStamp, type DefStamps } from './targetStamp'
+import type { DefStamps } from './targetStamp'
+import { anchorStamp, attributionOf, isCrossingSnap, watchGuidePoint, watchSource, type GeometryAttribution } from './anchorWatch'
 import {
   AXIS_ALONG_EDGE_SIN,
   AXIS_ALONG_EDGE_COS,
@@ -266,43 +267,6 @@ export interface SessionScopeIds {
   objectIds: ReadonlySet<bigint>
   instanceIds: ReadonlySet<bigint>
   sketchIds: ReadonlySet<bigint>
-}
-
-/** What real geometry a snap landed on, for the scoped-rescale arm gate —
- *  `null` for a snap that isn't `snapOnGeometry` (ground/plane fallback), or
- *  one that reports none of `sketch`/`instance`/`object` (shouldn't happen
- *  for an on-geometry snap in practice, but treated as unattributable —
- *  never assumed in-scope — if it ever does). */
-type GeometryAttribution =
-  | { kind: 'sketch'; sketch: bigint }
-  | { kind: 'instance'; instance: bigint }
-  | { kind: 'object'; object: bigint }
-  | null
-
-/** Read a snap's own geometry attribution (`sketch`/`instance`/`object` —
- *  the same fields `SnapJs` already reports for any real pick), gated on
- *  `snapOnGeometry`. A sketch-edge/region/curve snap attributes to its
- *  sketch; an object snap that also carries an `instance` (geometry reached
- *  through a placed component) attributes to that PLACEMENT, since that is
- *  what a session's `instanceIds` scope tracks — the defining object lives
- *  in the instance's definition, not the world.
- *
- *  An edge crossing (`isCrossingSnap`) is unattributable: the snap carries
- *  only the FIRST crossed edge's provenance (the second edge's never crosses
- *  the wasm boundary), while the point also lies on the other edge, which
- *  may be outside an open session. So a crossing never anchors a scoped
- *  rescale, at either end; with no session open, null still passes. */
-function attributionOf(snap: Snap): GeometryAttribution {
-  if (!snapOnGeometry(snap)) return null
-  if (isCrossingSnap(snap)) return null
-  // The line where two owners' faces meet, and its midpoint, lie on both
-  // faces and carry only the first's provenance: unattributable, exactly
-  // as a crossing.
-  if (snap.meetingLine !== undefined) return null
-  if (snap.sketch !== undefined) return { kind: 'sketch', sketch: snap.sketch }
-  if (snap.instance !== undefined) return { kind: 'instance', instance: snap.instance }
-  if (snap.object !== undefined) return { kind: 'object', object: snap.object }
-  return null
 }
 
 export type OnGuideCreated = () => void
@@ -384,13 +348,6 @@ const crossingHint = (piercesFace: boolean): string =>
   piercesFace
     ? t`Click to measure from where the edge meets the face.`
     : t`Click to measure from the crossing.`
-
-/** Whether `snap` is an edge-crossing snap (`SnapKind::Intersection` —
- *  "intersection" across the wasm boundary): a first click there measures
- *  from the point rather than starting a parallel guide (module doc). */
-function isCrossingSnap(snap: Snap | null): boolean {
-  return snap !== null && snap.kind === 'intersection'
-}
 
 /** Half-length of the previewed parallel-guide line (meters). */
 const GUIDE_HALF_LENGTH = 50
@@ -495,12 +452,14 @@ type Stage =
        *  (design tool-parity §3): resizing to preserve an arbitrary
        *  empty-space-anchored distance has no meaningful "this distance". */
       p0OnGeometry: boolean
-      /** `_anchorStamp` of what `p0` was picked on, to tell whether an undo
+      /** `anchorStamp` of what `p0` was picked on, to tell whether an undo
        *  or redo touched it. */
       p0Stamp?: string | null
       /** The same for a hovered `p1`, which a typed length takes its
        *  direction and its resize factor from. */
       p1Stamp?: string | null
+      /** Whether a guide `p0` is on has moved or gone since. */
+      p0GuidesMoved?: () => boolean
       /** What `p0` landed on (finding 6, group-session.md) — the scoped-
        *  rescale arm gate's other endpoint, alongside `p1Attribution`. */
       p0Attribution: GeometryAttribution
@@ -1362,7 +1321,7 @@ export class TapeMeasureTool implements Tool {
           faceAnchor: this._resolveFaceAnchor(ray, edgePoint, edgeDir),
           lastRay: ray,
           lastCursor: edgePoint,
-          sourceMoved: this._watchSource(snap),
+          sourceMoved: watchSource(this.wasmScene, snap),
         }
         this._updateParallelOrigin(edgePoint)
         this._notifyGesturePoints([edgePoint])
@@ -1381,7 +1340,9 @@ export class TapeMeasureTool implements Tool {
       this.stage = {
         kind: 'measure', p0, p0OnGeometry, p0Attribution,
         // Only an owner is watched, as for the second point.
-        p0Stamp: p0OnGeometry && p0Attribution !== null ? this._anchorStamp(p0Attribution) : null,
+        p0Stamp: p0OnGeometry && p0Attribution !== null ? anchorStamp(this.wasmScene, p0Attribution) : null,
+        // A guide point or guide crossing names no owner.
+        p0GuidesMoved: p0Attribution === null ? watchGuidePoint(this.wasmScene, snap) : undefined,
         p1: p0, onGeometry: p0OnGeometry, p1Attribution: p0Attribution,
       }
       this._updatePreviewLine()
@@ -1844,11 +1805,11 @@ export class TapeMeasureTool implements Tool {
   /** Stamps read for hovered points, good until the document's next change. */
   private _hoverStamps: { at: string; defs: DefStamps; owners: Map<string, string | null> } | null = null
 
-  /** `_anchorStamp` for a pointer move: read once per owner and document
+  /** `anchorStamp` for a pointer move: read once per owner and document
    *  state. */
   private _hoverStamp(attr: NonNullable<GeometryAttribution>): string | null {
     const generation = this._generation()
-    if (generation === undefined) return this._anchorStamp(attr)
+    if (generation === undefined) return anchorStamp(this.wasmScene, attr)
     const epoch = typeof this.wasmScene.document_epoch === 'function' ? this.wasmScene.document_epoch() : 0
     const at = `${generation}/${epoch}`
     if (this._hoverStamps?.at !== at) this._hoverStamps = { at, defs: new Map(), owners: new Map() }
@@ -1856,7 +1817,7 @@ export class TapeMeasureTool implements Tool {
     const key = `${attr.kind}:${attr.kind === 'object' ? attr.object : attr.kind === 'instance' ? attr.instance : attr.sketch}`
     let stamp = owners.get(key)
     if (stamp === undefined) {
-      stamp = this._anchorStamp(attr, defs)
+      stamp = anchorStamp(this.wasmScene, attr, defs)
       owners.set(key, stamp)
     }
     return stamp
@@ -1866,7 +1827,7 @@ export class TapeMeasureTool implements Tool {
   private _watchAnchors(a: GeometryAttribution, b: GeometryAttribution): () => boolean {
     const read = (): string => {
       const defs: DefStamps = new Map()
-      return `${this._anchorStamp(a, defs)}/${this._anchorStamp(b, defs)}`
+      return `${anchorStamp(this.wasmScene, a, defs)}/${anchorStamp(this.wasmScene, b, defs)}`
     }
     const was = read()
     return () => read() !== was
@@ -1874,59 +1835,6 @@ export class TapeMeasureTool implements Tool {
 
   private _generation(): bigint | undefined {
     return typeof this.wasmScene.history_generation === 'function' ? this.wasmScene.history_generation() : undefined
-  }
-
-  /** The state of whatever an on-geometry point was picked on: its owner when
-   *  the snap names one, else the whole model. `null` when it cannot be read. */
-  private _anchorStamp(attr: GeometryAttribution, defs: DefStamps = new Map()): string | null {
-    const scene = this.wasmScene
-    const object = (id: bigint): string => (scene.node_is_live(0, id) ? nodeStamp(scene, { kind: 'object', id }, defs) : 'gone')
-    const instance = (id: bigint): string => (scene.node_is_live(2, id) ? nodeStamp(scene, { kind: 'instance', id }, defs) : 'gone')
-    const sketch = (id: bigint): string => {
-      try {
-        return String(scene.sketch_lines(id))
-      } catch {
-        return 'gone'
-      }
-    }
-    try {
-      if (attr?.kind === 'object') return object(attr.object)
-      if (attr?.kind === 'instance') return instance(attr.instance)
-      if (attr?.kind === 'sketch') return sketch(attr.sketch)
-      return [
-        ...Array.from(scene.object_ids(), object),
-        ...Array.from(scene.instance_ids(), instance),
-        ...Array.from(scene.sketch_ids(), sketch),
-      ].join(';')
-    } catch {
-      return null
-    }
-  }
-
-  /** Watches what the line a parallel guide is offset from was picked on. A
-   *  drawing axis never moves. */
-  private _watchSource(snap: Snap): () => boolean {
-    if (snap.kind === 'on-axis') return () => false
-    const attr = attributionOf(snap)
-    if (snap.kind === 'on-guide') {
-      // The snap names no guide, so any guide moved or gone counts; one added
-      // does not.
-      const read = (): string[] | null => {
-        try {
-          return Array.from(this.wasmScene.guide_ids(), (id) => `${id}:${String(this.wasmScene.guide_geometry(id))}`)
-        } catch {
-          return null
-        }
-      }
-      const was = read()
-      return () => {
-        if (was === null) return false
-        const now = new Set(read() ?? [])
-        return was.some((guide) => !now.has(guide))
-      }
-    }
-    const was = this._anchorStamp(attr)
-    return () => was !== null && this._anchorStamp(attr) !== was
   }
 
   /** Undo or redo mid-gesture: when what a point or the source line was
@@ -1943,8 +1851,8 @@ export class TapeMeasureTool implements Tool {
     const { p0Stamp, p0Attribution, p1Stamp, p1Attribution } = this.stage
     const defs: DefStamps = new Map()
     const moved = (attr: GeometryAttribution, was: string | null | undefined): boolean =>
-      was != null && this._anchorStamp(attr, defs) !== was
-    if (!moved(p0Attribution, p0Stamp) && !moved(p1Attribution, p1Stamp)) return
+      was != null && anchorStamp(this.wasmScene, attr, defs) !== was
+    if (!moved(p0Attribution, p0Stamp) && !moved(p1Attribution, p1Stamp) && !this.stage.p0GuidesMoved?.()) return
     this._resetToIdle('clear')
     this._notifyGesturePoints([])
   }

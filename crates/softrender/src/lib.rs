@@ -1913,7 +1913,8 @@ pub fn document_bbox_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> (P
 }
 
 /// Renders `doc` to a square PNG thumbnail from a fitted isometric view —
-/// the library's offline thumbnail recipe. `None` when the document has
+/// the library's offline thumbnail recipe. See-through materials let what is
+/// behind them show, as in the viewport ([`render_section`]). `None` when the document has
 /// nothing visible to render (an honest "no thumbnail", never a
 /// background-only image passed off as one) or when the scene exceeds the
 /// renderer's item budget.
@@ -1927,7 +1928,16 @@ pub fn render_document_thumbnail(doc: &kernel::Document, size: u32) -> Option<Ve
     }
     let render_items: Vec<RenderItem> = items.iter().map(DocumentItem::as_render_item).collect();
     let camera = Camera::standard_view(StandardView::Iso, document_bbox(doc));
-    let rendered = render(&render_items, &camera, size, size).ok()?;
+    let rendered = render_section(
+        &render_items,
+        &camera,
+        size,
+        size,
+        BACKGROUND,
+        None,
+        Some(doc.materials()),
+    )
+    .ok()?;
     Some(png::encode(&rendered.rgba, rendered.width, rendered.height))
 }
 

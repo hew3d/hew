@@ -4188,10 +4188,11 @@ One binary, two modes, chosen per invocation:
   cannot be attached, `close`, `save`, `revert`, and `attach` that name no
   document name it, so none of them reaches the front window instead.
   After an `attach`, `new`, or `open` that got no answer, which document is
-  meant is not known, so the new connection attaches none: an `attach` that
-  names a document, a `new`, or an `open` puts the session to work again,
-  and until then `close`, `save`, `revert`, and `attach` that name no
-  document are refused `unknown_document` without being sent. An app
+  meant is not known, so a new connection attaches none, and whether or not
+  the old one was lost, an `attach` that names a document, a `new`, or an
+  `open` puts the session to work again, and until then `close`, `save`,
+  `revert`, and `attach` that name no document are refused
+  `unknown_document` without being sent. An app
   restarted since is not reconnected to. Several live instances at once are an error
   listing the candidates, unless `--instance <id>` disambiguates. Live
   connections are granted the `app` profile by the application.

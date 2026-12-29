@@ -28,10 +28,9 @@
  *     TapeMeasureTool/ProtractorTool).
  *   - Click (or Enter with a typed offset) commits: the **target solid** is
  *     whichever live world Object `pick_face` resolves under the same
- *     pointer event (tracked continuously on every move/down — world
- *     Objects only; a pick landing on instanced geometry is ignored,
- *     mirroring PushPullTool/TapeMeasureTool's instanced-geometry
- *     deferral). `scene.slice_object(target, plane)` is called; on success
+ *     pointer event (tracked continuously on every move/down): a plain
+ *     Object through `scene.slice_object(target, plane)`, a part of a
+ *     placement through `scene.slice_def_member`. On success
  *     the **positive** piece (the first of the two returned handles) is
  *     selected via `onSliceCommitted`, mirroring how PushPullTool/runBoolean
  *     select their result so the scene reconciles/redraws/selects
@@ -41,6 +40,10 @@
  *     `parseKernelErrorCode`, mirroring `PushPullTool._commit`.
  *   - Esc cancels (no multi-stage gesture to unwind — just clears the
  *     preview and typed buffer).
+ *   - A solid that cannot be cut from here (locked, outside what is being
+ *     edited, inside a group or a component inside a component, not solid)
+ *     draws the plane in the blocked color with the reason beside the
+ *     cursor; a click or Enter repeats that reason and changes nothing.
  *   - A plane that would cut nothing on the solid under the cursor (the
  *     kernel's own verdict, `scene.slice_misses`) is drawn in the blocked
  *     color with a hint to type a distance; a click or Enter does nothing.
@@ -54,10 +57,9 @@
  * instance's own members are in scope — a plain world object or a member of
  * some OTHER instance is not a target while editing this one (`_pickWorldObject`).
  *
- * A face reached through a placement of a LINKED set (a copy made by Move,
- * Paste, ...) is a target at the top level too: it slices the shared shape
- * with `slice_def_member`, so every copy follows. Other components keep the
- * rule above.
+ * A face reached through a placement (a component, linked copy or not) is a
+ * target without entering it: it slices the shared shape with
+ * `slice_def_member`, so every copy follows.
  *
  * Explicitly OUT of scope for this slice (deferrals):
  *   - Free (non-axis-aligned, non-face) plane orientation: / only
@@ -87,9 +89,11 @@ import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import { extendsEntry, noteTypedAttempt, refusalFor, typeInto } from './typedEntry'
 import { parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
+import { lockHintForPick, type LockHint } from '../lock/lockModel'
+import { transformNormalThroughPose } from '../viewport/geoHelpers'
 import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
-import type { FaceEligible } from './faceDraw'
+import { EDIT_CONTEXT_HINT_CODE, ineligibleFaceHint, sessionIsOpen, type FaceEligible } from './faceDraw'
 import { cueColors } from './FollowMeTool'
 
 /** `placement` is set when the slice went through a linked copy: select that copy, not the shared part. */
@@ -123,6 +127,15 @@ const AXIS_NORMAL: Record<Axis, [number, number, number]> = {
   0: [1, 0, 0],
   1: [0, 1, 0],
   2: [0, 0, 1],
+}
+
+/** The solid under the cursor. `instance` is set when it was picked through
+ *  a placement; `blocked` says why it cannot be cut from here. */
+interface SliceTarget {
+  object: bigint
+  isMember: boolean
+  instance: bigint | null
+  blocked: LockHint | null
 }
 
 /** Why the preview plane is in the blocked color. */
@@ -171,6 +184,8 @@ export class SliceTool implements Tool {
 
   /** Live status-bar guidance (see Tool.statusHint). */
   statusHint(): string {
+    const blocked = this.lastPickObject?.blocked
+    if (blocked) return blocked.message
     if (this.misses) return missHint()
     return t`Click a solid to cut it along the plane — arrow keys aim the plane along an axis, hovering a face aligns to it, or type an offset.`
   }
@@ -204,7 +219,7 @@ export class SliceTool implements Tool {
   /** World Object (or, inside an instance context, a def member) under the
    *  cursor via pick_face, or null if none/out-of-scope. Refreshed on every
    *  move/down. */
-  private lastPickObject: { object: bigint; isMember: boolean; instance: bigint | null } | null = null
+  private lastPickObject: SliceTarget | null = null
   /** The ray of the last pointer event, to pick again after a change. */
   private lastRay: Ray | null = null
   /** Whether the plane on show would cut nothing on `lastPickObject`. */
@@ -236,9 +251,10 @@ export class SliceTool implements Tool {
     this._faceEligible = pred
   }
 
-  /** Whether a face reached through a linked copy may be sliced (the
-   *  Viewport's rule: the copy must be directly selectable, not buried in a
-   *  closed group). Null = any linked copy. */
+  /** Whether a face reached through a placement may be sliced (the
+   *  Viewport's rule: the placement must be directly selectable, not buried
+   *  in a closed group or outside what is being edited). Null = any
+   *  placement at the top level. */
   private _placementEligible: FaceEligible | null = null
   setPlacementEligibility(pred: FaceEligible | null): void {
     this._placementEligible = pred
@@ -288,6 +304,8 @@ export class SliceTool implements Tool {
 
   /** The cursor-side line while the plane would cut nothing. */
   hoverHint(): string | null {
+    const blocked = this.lastPickObject?.blocked
+    if (blocked && this.previewPlane !== null) return blocked.message
     return this.misses ? missHint() : null
   }
 
@@ -433,7 +451,12 @@ export class SliceTool implements Tool {
     if (snap.elementKind === 'face' && snap.object !== undefined && snap.element !== undefined) {
       try {
         const plane = this.wasmScene.face_plane(snap.object, snap.element)
-        const normal = normalize([plane[3], plane[4], plane[5]])
+        let normal = normalize([plane[3], plane[4], plane[5]])
+        // A face of a placement answers in the shape's own frame.
+        if (normal !== null && snap.instance !== undefined) {
+          const pose = this.wasmScene.instance_pose(snap.instance)
+          normal = pose === undefined ? null : transformNormalThroughPose(pose, normal)
+        }
         if (normal !== null) return normal
       } catch {
         // Not a live world-Object face (e.g. instanced geometry) — fall through.
@@ -442,45 +465,141 @@ export class SliceTool implements Tool {
     return AXIS_NORMAL[this.lockedAxis]
   }
 
-  /** Resolve the slice target under the cursor via pick_face. At the top
-   *  level (or inside an object/group context), only a plain world object
-   *  qualifies — instanced geometry stays out of scope. Editing INSIDE a
-   *  component instance's own definition (component-edit-parity.md phase
-   *  A2), only THAT instance's own members qualify instead (a plain world
-   *  object or a different instance's member is out of scope there). */
-  private _pickWorldObject(ray: Ray): { object: bigint; isMember: boolean; instance: bigint | null } | null {
+  /** Resolve the slice target under the cursor via pick_face, with why it
+   *  cannot be cut when it cannot. */
+  private _pickWorldObject(ray: Ray): SliceTarget | null {
     const pick = this.wasmScene.pick_face(
       ray.origin[0], ray.origin[1], ray.origin[2],
       ray.direction[0], ray.direction[1], ray.direction[2],
     )
     if (pick === undefined) return null
     try {
+      const object = pick.object()
       const instance = pick.instance()
-      const activeInstance = this._activeInstance
-      if (activeInstance !== null) {
-        return instance === activeInstance ? { object: pick.object(), isMember: true, instance: activeInstance } : null
+      return {
+        object,
+        isMember: instance !== undefined,
+        instance: instance ?? null,
+        blocked: this._blocked(object, instance),
       }
-      // A face reached through a placement of a linked set (a copy) slices
-      // through the shared shape, so every copy follows — no context to
-      // enter first. Not while a group or component is open for editing:
-      // the kernel refuses that (ExplodeSessionScope).
-      if (
-        instance !== undefined &&
-        this._editContext.kind === 'top' &&
-        this.wasmScene.is_linked(instance) &&
-        this.wasmScene.session_stack().length === 0 &&
-        (this._placementEligible === null || this._placementEligible(pick.object(), instance))
-      ) {
-        return { object: pick.object(), isMember: true, instance }
-      }
-      // An injected predicate (an open explode session's object scope) can
-      // reject a plain top-level object the tool-local policy below would
-      // otherwise accept — outside geometry must not become a slice target.
-      if (this._faceEligible !== null && !this._faceEligible(pick.object(), instance)) return null
-      if (instance !== undefined) return null // instanced geometry — out of scope
-      return { object: pick.object(), isMember: false, instance: null }
     } finally {
       pick.free()
+    }
+  }
+
+  /** Why the picked solid cannot be cut from here, or null when it can.
+   *  Said before the click: the kernel is never left to refuse these. */
+  private _blocked(object: bigint, instance: bigint | undefined): LockHint | null {
+    // The lock on the placement or its shape, then the part's own.
+    const locked =
+      lockHintForPick(this.wasmScene, object, instance, { shape: true })
+      ?? (instance !== undefined ? lockHintForPick(this.wasmScene, object, undefined) : null)
+    if (locked !== null) return locked
+
+    const activeInstance = this._activeInstance
+    const scoped = this._editContext.kind !== 'top'
+    const hint = (contextScoped: boolean, asInstance: bigint | undefined): LockHint => ({
+      message: ineligibleFaceHint(t`Slice`, contextScoped, asInstance, this._sessionOpen()),
+      code: EDIT_CONTEXT_HINT_CODE,
+    })
+    const refused = (code: 'GroupedOperand' | 'NotSolid'): LockHint => ({ message: kernelErrorMessage(code, ''), code })
+
+    // What sits in a closed group inside the open one is in scope: the way in
+    // is that group, not Esc.
+    const inGroup = (): LockHint => ({
+      message: ineligibleFaceHint(t`Slice`, false, undefined),
+      code: EDIT_CONTEXT_HINT_CODE,
+    })
+
+    if (activeInstance !== null) {
+      if (instance !== activeInstance) return hint(true, instance)
+    } else if (instance !== undefined) {
+      if (!this._placementSliceable(object, instance)) {
+        if (scoped) return hint(true, instance)
+        if (this._inGroupOfSession(2, instance)) return inGroup()
+        // Buried in a closed group, the way in starts with the group.
+        const grouped = !this._sessionOpen() && this._grouped(2, instance)
+        return hint(false, grouped ? undefined : instance)
+      }
+    } else {
+      // An injected predicate (an entered object, or an open session's
+      // object scope) can reject a plain object — outside geometry must not
+      // become a slice target.
+      if (this._faceEligible !== null && !this._faceEligible(object, undefined)) {
+        return !scoped && this._inGroupOfSession(0, object) ? inGroup() : hint(scoped, undefined)
+      }
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- a kernel error code, not copy
+      if (this._grouped(0, object)) return refused('GroupedOperand')
+    }
+    // A part of a component nested inside the placed one is not this shape's
+    // to cut.
+    if (instance !== undefined && this._isNested(object, instance)) {
+      return {
+        message: ineligibleFaceHint(t`Slice`, false, instance),
+        code: EDIT_CONTEXT_HINT_CODE,
+      }
+    }
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- a kernel error code, not copy
+    return this._leaky(object) ? refused('NotSolid') : null
+  }
+
+  private _placementSliceable(object: bigint, instance: bigint): boolean {
+    if (this._placementEligible !== null) return this._placementEligible(object, instance)
+    if (this._editContext.kind !== 'top') return false
+    if (this.wasmScene.session_stack().length === 0) return true
+    // With a group or component open, only what is in it.
+    try {
+      return this.wasmScene.session_members()?.some((m) => m.kind === 'instance' && m.id === instance) ?? false
+    } catch {
+      return false
+    }
+  }
+
+  private _sessionOpen(): boolean {
+    try {
+      return sessionIsOpen(this.wasmScene)
+    } catch {
+      return false
+    }
+  }
+
+  /** Whether the node is inside a group that is a member of the open group or
+   *  component. */
+  private _inGroupOfSession(kind: number, id: bigint): boolean {
+    try {
+      const members = this.wasmScene.session_members() ?? []
+      for (let g = this.wasmScene.node_parent(kind, id); g !== undefined; g = this.wasmScene.node_parent(1, g)) {
+        const group = g
+        if (members.some((m) => m.kind === 'group' && m.id === group)) return true
+      }
+    } catch {
+      return false
+    }
+    return false
+  }
+
+  private _grouped(kind: number, id: bigint): boolean {
+    try {
+      return this.wasmScene.node_parent(kind, id) !== undefined
+    } catch {
+      return false
+    }
+  }
+
+  private _isNested(object: bigint, instance: bigint): boolean {
+    try {
+      const owner = this.wasmScene.owner_definition(0, object)
+      return owner !== undefined && owner !== this.wasmScene.instance_def(instance)
+    } catch {
+      return false
+    }
+  }
+
+  private _leaky(object: bigint): boolean {
+    try {
+      return !this.wasmScene.object_solid(object)
+    } catch {
+      return false
     }
   }
 
@@ -520,6 +639,13 @@ export class SliceTool implements Tool {
       return
     }
 
+    // Shown blocked already: say why again, change nothing.
+    if (target.blocked !== null) {
+      noteTypedAttempt()
+      this.onToast(target.blocked.message, target.blocked.code)
+      return
+    }
+
     // Shown blocked already: nothing happens, and the next digit replaces
     // the typed value.
     if (this._misses(target, point, normal)) {
@@ -550,7 +676,7 @@ export class SliceTool implements Tool {
 
   /** The kernel's verdict: would slicing `target` by this plane cut nothing? */
   private _misses(
-    target: { object: bigint; isMember: boolean; instance: bigint | null },
+    target: SliceTarget,
     point: [number, number, number],
     normal: [number, number, number],
   ): boolean {
@@ -578,13 +704,16 @@ export class SliceTool implements Tool {
       this._clearPreview()
       return
     }
-    this.misses = this.lastPickObject !== null && this._misses(this.lastPickObject, point, this.lastNormal)
+    const target = this.lastPickObject
+    this.misses = target !== null && target.blocked === null && this._misses(target, point, this.lastNormal)
     this._buildPreviewPlane(point, this.lastNormal)
     this._reportOffsetOrTyped()
   }
 
   private _reportOffsetOrTyped(): void {
+    const blocked = this.lastPickObject?.blocked
     if (this.typed === '') this.onMeasurementCb('')
+    else if (blocked) this.onMeasurementCb(this._typedReadout(), { blocked: { code: 'SliceBlocked', reason: blocked.message } })
     else if (!this.misses) this.onMeasurementCb(this._typedReadout())
     else this.onMeasurementCb(this._typedReadout(), { blocked: { code: 'PlaneMissesSolid', reason: missHint() } })
   }
@@ -599,7 +728,7 @@ export class SliceTool implements Tool {
     const { u, v } = planeBasis(unitNormal)
     const match = axisColorForDirection(unitNormal, AXIS_COLOR_TOL_DOT, axisColorsForTheme(getResolvedTheme()))
     const axisColor = match !== null ? match.color : NEUTRAL_PREVIEW_COLOR
-    const color = this.misses ? cueColors().blocked : axisColor
+    const color = this.misses || this.lastPickObject?.blocked ? cueColors().blocked : axisColor
 
     // Quad corners in LOCAL space (offsets from the group origin along u/v); the
     // group is positioned at `center` and uniformly scaled per frame, so the

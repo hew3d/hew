@@ -118,6 +118,36 @@ export interface LinkNode {
    *  translation to the bottom center of an Object or Group. A linked paste
    *  places from here, whatever has moved since. */
   at?: number[]
+  /** For an Object or Group: the middle of each of its edges at Copy (for a
+   *  component in a group, the corners of its box), in the world. A paste finds from these how the node was turned or scaled. */
+  marks?: number[]
+  /** For the same nodes: the unit directions of their edges and faces at
+   *  Copy, `x, y, z` each, along which a later stretch keeps the link. */
+  axes?: number[]
+  /** For the same nodes: the way their faces look on the whole, which tells
+   *  the front of a flat one from its back. */
+  facing?: [number, number, number]
+  /** For the same nodes: parts of them known by handle, which tell which of
+   *  the `marks` is which once the node has moved or been edited. */
+  parts?: LinkPart[]
+}
+
+/** An edge or a face of an Object, or a point fixed to a component's
+ *  placement, and where it stood at Copy. */
+export interface LinkPart {
+  kind: 'edge' | 'face' | 'instance'
+  /** The Object, or the placement. */
+  owner: bigint
+  /** The edge's or face's handle. */
+  id?: bigint
+  /** The point in the component's own coordinates. */
+  local?: [number, number, number]
+  /** The way what is inside the component looked on the whole at Copy, in the
+   *  same coordinates. */
+  front?: [number, number, number]
+  /** In the world: an edge's middle, the middle of a face's area, or the
+   *  placement's point. */
+  at: [number, number, number]
 }
 
 let current: ClipboardContent | null = null

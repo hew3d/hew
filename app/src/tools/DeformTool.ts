@@ -764,11 +764,13 @@ export class DeformTool implements Tool {
   private _faceAt(ray: Ray): BoxFace | null {
     if (this.stage.kind !== 'pick-face') return null
     const { min, max } = this.stage.box
-    const hit = rayBoxFace(ray, min, max)
+    // Grips draw on top of the solid, so one under the pointer wins over the
+    // face behind it. Before the first frame has sized them, only a click
+    // that misses the box falls to a grip.
+    const hit = this.gizmo.sized ? null : rayBoxFace(ray, min, max)
     if (hit !== null) return hit
-    // A grip can sit just outside the box silhouette; accept it too.
-    const grip = this.grips === null ? null : this.gizmo.pick(ray, this.grips)
-    if (grip === null) return null
+    const grip = this.grips === null ? null : this.gizmo.pick(ray, this.grips, true)
+    if (grip === null) return rayBoxFace(ray, min, max)
     return boxFaces(min, max).find((f) => f.center.every((c, i) => Math.abs(c - grip.pos[i]) < 1e-9)) ?? null
   }
 

@@ -162,7 +162,7 @@ describe('SliceTool — commit routing', () => {
     expect(onSliceCommitted).toHaveBeenCalledWith(10n)
   })
 
-  it('an instanced object is out of scope at the top level (unchanged)', () => {
+  it('a component that is not a linked copy slices through its definition too', () => {
     const preview = new THREE.Group()
     const onSliceCommitted = vi.fn()
     const onToast = vi.fn()
@@ -170,17 +170,18 @@ describe('SliceTool — commit routing', () => {
       face_plane: vi.fn(() => { throw new Error('not a face') }),
       pick_face: vi.fn(() => makeFacePick(3n, 4n, 99n)),
       slice_object: vi.fn(),
-      slice_def_member: vi.fn(),
+      slice_def_member: vi.fn(() => new BigUint64Array([55n, 56n])),
       is_linked: vi.fn(() => false),
+      session_stack: vi.fn(() => []),
     } as unknown as WasmScene
     const tool = new SliceTool(wasmScene, preview, onSliceCommitted, onToast)
 
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
 
     expect(wasmScene.slice_object).not.toHaveBeenCalled()
-    expect(wasmScene.slice_def_member).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledTimes(1)
-    expect(onSliceCommitted).not.toHaveBeenCalled()
+    expect(wasmScene.slice_def_member).toHaveBeenCalledTimes(1)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onSliceCommitted).toHaveBeenCalledWith(55n, 99n)
   })
 
   it('slicing_a_placement_slices_the_definition (a linked copy, no context to enter)', () => {
@@ -204,6 +205,24 @@ describe('SliceTool — commit routing', () => {
     expect((wasmScene.slice_def_member as ReturnType<typeof vi.fn>).mock.calls[0].slice(0, 2)).toEqual([99n, 3n])
     // The copy that was picked is what gets selected, not the shared part.
     expect(onSliceCommitted).toHaveBeenCalledWith(55n, 99n)
+  })
+
+  it('a placement whose own part is locked is blocked before the click', () => {
+    const wasmScene = {
+      face_plane: vi.fn(() => { throw new Error('not a face') }),
+      pick_face: vi.fn(() => makeFacePick(3n, 4n, 99n)),
+      slice_def_member: vi.fn(),
+      // The placement is free; the part inside its shape is locked.
+      node_frozen: vi.fn((kind: number, id: bigint) => (kind === 0 && id === 3n ? { kind: 'object', id } : undefined)),
+      session_stack: vi.fn(() => []),
+    } as unknown as WasmScene
+    const onToast = vi.fn()
+    const tool = new SliceTool(wasmScene, new THREE.Group(), vi.fn(), onToast)
+    tool.onPointerMove(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    expect(tool.hoverHint()).toBe('Locked')
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    expect(wasmScene.slice_def_member).not.toHaveBeenCalled()
+    expect(onToast.mock.calls.map((c) => c[0])).toEqual(['Locked'])
   })
 
   it('a linked copy is out of scope while a group or component is open for editing', () => {

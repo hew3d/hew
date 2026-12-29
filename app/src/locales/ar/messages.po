@@ -2914,8 +2914,8 @@ msgid "Click a face to push or pull it — double-click repeats the last distanc
 msgstr "انقر وجها لدفعه أو سحبه — النقر المزدوج يكرر المسافة الأخيرة."
 
 #: src/tools/PushPullTool.ts
-msgid "Click a face to push or pull it — double-click repeats the last distance. Ctrl is on — extrudes a new object."
-msgstr "انقر وجها لدفعه أو سحبه — النقر المزدوج يكرر المسافة الأخيرة. Ctrl مفعل — يبثق كائنا جديدا."
+msgid "Click a face to push or pull it — double-click repeats the last distance. {key} is on — extrudes a new object."
+msgstr "انقر وجها لدفعه أو سحبه — النقر المزدوج يكرر المسافة الأخيرة. {key} مفعل — يبثق كائنا جديدا."
 
 #: src/tools/SectionPlaneTool.ts
 msgid "Click a face to section it there, or click the ground for a horizontal cut."
@@ -8166,12 +8166,12 @@ msgid "Move the cursor to the side the guide should go, then type the distance."
 msgstr "حرّك المؤشر إلى الجهة التي يذهب إليها الخط الإرشادي، ثم اكتب المسافة."
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap Ctrl to push/pull instead."
-msgstr "حرّك المؤشر لسحب كائن جديد، وانقر للتثبيت — أو اكتب مسافة دقيقة. اضغط Ctrl للدفع/السحب بدلًا من ذلك."
+msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap {key} to push/pull instead."
+msgstr "حرّك المؤشر لسحب كائن جديد، وانقر للتثبيت — أو اكتب مسافة دقيقة. اضغط {key} للدفع/السحب بدلًا من ذلك."
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude, click to commit — or type an exact distance. Tap Ctrl to extrude a new object instead."
-msgstr "حرّك المؤشر للسحب، وانقر للتثبيت — أو اكتب مسافة دقيقة. اضغط Ctrl لسحب كائن جديد بدلًا من ذلك."
+msgid "Move to extrude, click to commit — or type an exact distance. Tap {key} to extrude a new object instead."
+msgstr "حرّك المؤشر للسحب، وانقر للتثبيت — أو اكتب مسافة دقيقة. اضغط {key} لسحب كائن جديد بدلًا من ذلك."
 
 #: src/tools/ScaleTool.ts
 msgid "Move to scale, click to commit, or type an exact factor/dimension — Ctrl anchors at the center."
@@ -12145,6 +12145,7 @@ msgstr "تخطي هذا الإصدار"
 
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
+#: src/tools/SliceTool.ts
 msgid "Slice"
 msgstr "تشريح"
 

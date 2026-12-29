@@ -128,6 +128,10 @@ export function gripsFromBox(min: Vec3, max: Vec3, includeEdgeGrips: boolean): G
 export const INCLUDE_EDGE_GRIPS = true
 
 
+/** Two grips whose distances from the pointer differ by less than this share
+ *  of the pick tolerance are drawn in one spot. */
+const SAME_SPOT_RATIO = 0.05
+
 /** The drawn gizmo and its pick math. One per tool instance. */
 export class BoxGizmo {
   /** The drawn group, or null when the gizmo isn't showing. */
@@ -140,6 +144,11 @@ export class BoxGizmo {
    *  size for its tolerance. Null before the first tick (unit tests never
    *  drive a real render loop). */
   private worldPerPixel: ((dist: number) => number) | null = null
+
+  /** Whether a frame has sized the grips, so `pick` matches what is drawn. */
+  get sized(): boolean {
+    return this.worldPerPixel !== null
+  }
 
   /** Draw the outline and one marker per grip into `preview`. */
   draw(preview: THREE.Group, min: Vec3, max: Vec3, grips: Grip[], name: string): void {
@@ -242,21 +251,28 @@ export class BoxGizmo {
   /** Nearest grip to `ray` in units of each grip's OWN pick tolerance, or
    *  null when even the best is outside its tolerance. Distance measured in
    *  tolerances is (up to the shared multiplier) distance in screen pixels,
-   *  which is the contest the user is actually playing. */
-  pick(ray: Ray, grips: Grip[]): Grip | null {
-    let best: Grip | null = null
-    let bestRatioSq = Infinity
-    for (const grip of grips) {
-      const d2 = distSqToRay(ray, grip.pos)
-      const tol = this.pickToleranceAt(ray, grip.pos)
-      const ratioSq = d2 / (tol * tol)
-      if (ratioSq < bestRatioSq) {
-        bestRatioSq = ratioSq
-        best = grip
+   *  which is the contest the user is actually playing. With `nearerWins`,
+   *  grips drawn in the same spot go to the one nearer the eye. */
+  pick(ray: Ray, grips: Grip[], nearerWins = false): Grip | null {
+    const measured = grips.map((grip) => ({
+      grip,
+      ratio: Math.sqrt(distSqToRay(ray, grip.pos)) / this.pickToleranceAt(ray, grip.pos),
+      depth:
+        (grip.pos[0] - ray.origin[0]) * ray.direction[0] +
+        (grip.pos[1] - ray.origin[1]) * ray.direction[1] +
+        (grip.pos[2] - ray.origin[2]) * ray.direction[2],
+    }))
+    let best: (typeof measured)[number] | null = null
+    for (const m of measured) if (m.ratio <= 1 && (best === null || m.ratio < best.ratio)) best = m
+    if (best === null) return null
+    if (nearerWins) {
+      // Judged against the closest grip alone, so the spot cannot drift.
+      const closest = best.ratio
+      for (const m of measured) {
+        if (m.ratio <= 1 && m.ratio - closest < SAME_SPOT_RATIO && m.depth < best.depth) best = m
       }
     }
-    if (best === null || bestRatioSq > 1) return null
-    return best
+    return best.grip
   }
 }
 

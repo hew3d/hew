@@ -806,8 +806,10 @@ impl McpServer {
             (params, None)
         };
         let (mut params, mut document) = (params, document);
+        // Unknown without detached: the request got no answer and the
+        // connection stayed open, on a document this session cannot name.
         if live
-            && self.link.detached
+            && (self.link.detached || self.link.unknown)
             && let Some(command) = on_front_window(method, &mut params, document.as_deref())
         {
             match &self.link.document {

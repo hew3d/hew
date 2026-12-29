@@ -684,3 +684,103 @@ describe('SectionPlaneTool — sweep hint seen straight on', () => {
     expect(tool.statusHint()).toContain('Move to sweep')
   })
 })
+
+describe('SectionPlaneTool — the pointer cannot move a sweep seen straight on', () => {
+  const plane: SectionPlane = { origin: [0, 0, 0], normal: [0, 0, 1], active: true }
+
+  /** A Top view ray over (x, 0), tilted off the normal by less than the
+   * end-on tolerance, as a camera matrix leaves it: the axis projection
+   * along it is far from zero. */
+  const topRay = (x: number): Ray => {
+    const len = Math.hypot(0.001, 1)
+    return { origin: [x, 0, 5], direction: [0.001 / len, 0, -1 / len] }
+  }
+
+  const key = (k: string) => ({ key: k, preventDefault: () => { /* no-op */ } }) as unknown as KeyboardEvent
+  const offsets = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.map((c) => (c[0] as SectionPlane).origin[2])
+
+  it('a move leaves the cut where it was', () => {
+    const { tool, onOffsetPreview } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, topRay(1))
+    tool.onPointerMove(null, topRay(1.2))
+    tool.onPointerMove(null, topRay(-2))
+    for (const z of offsets(onOffsetPreview)) expect(z).toBeCloseTo(0, 9)
+  })
+
+  it('a second click commits no pointer-derived offset', () => {
+    const { tool, onOffsetCommit, onToggle } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, topRay(1))
+    tool.onPointerMove(null, topRay(2))
+    tool.onPointerDown(null, topRay(2))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+    expect(onToggle).toHaveBeenCalledTimes(1)
+  })
+
+  it('a second click commits the typed distance', () => {
+    const { tool, onOffsetCommit, onToggle } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, topRay(1))
+    for (const k of ['-', '0', '.', '4']) tool.onKey(key(k))
+    tool.onPointerDown(null, topRay(2))
+    expect(onToggle).not.toHaveBeenCalled()
+    expect(onOffsetCommit).toHaveBeenCalledTimes(1)
+    expect((onOffsetCommit.mock.calls[0][0] as SectionPlane).origin[2]).toBeCloseTo(-0.4, 9)
+  })
+
+  it('a second click with an unreadable distance says so and keeps the sweep', () => {
+    const { tool, onOffsetCommit, onToggle, onToast } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, topRay(1))
+    for (const k of ['2', ',', '5', ',', '3']) tool.onKey(key(k))
+    tool.onPointerDown(null, topRay(2))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+    expect(onToggle).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(tool.capturingInput()).toBe(true)
+  })
+
+  it.each(['-', '.', ','])('a second click with only "%s" typed is refused as Enter refuses it', (entry) => {
+    const outcome = (end: (tool: ReturnType<typeof makeTool>['tool']) => void) => {
+      const t = makeTool({ currentPlane: plane })
+      t.tool.onPointerDown(null, topRay(1))
+      t.tool.onKey(key(entry))
+      end(t.tool)
+      return [t.onOffsetCommit.mock.calls, t.onToggle.mock.calls, t.onToast.mock.calls, t.tool.capturingInput()]
+    }
+    const entered = outcome((tool) => tool.onKey(key('Enter')))
+    expect(outcome((tool) => tool.onPointerDown(null, topRay(2)))).toEqual(entered)
+    expect(entered[1]).toEqual([])
+    expect(entered[3]).toBe(true)
+  })
+
+  it('orbiting out of an end-on grab does not jump the cut', () => {
+    const { tool, onOffsetPreview } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, topRay(1))
+    tool.onPointerMove(null, topRay(1))
+    tool.onViewChanged()
+    tool.onPointerMove(null, rayThroughZ(2))
+    expect(offsets(onOffsetPreview).at(-1)).toBeCloseTo(0, 9)
+    tool.onPointerMove(null, rayThroughZ(2.5))
+    expect(offsets(onOffsetPreview).at(-1)).toBeCloseTo(0.5, 9)
+  })
+
+  it('orbiting into end-on and out again keeps the swept offset', () => {
+    const { tool, onOffsetPreview, onOffsetCommit } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, rayThroughZ(0))
+    tool.onPointerMove(null, rayThroughZ(1))
+    tool.onViewChanged()
+    tool.onPointerMove(null, topRay(1))
+    expect(offsets(onOffsetPreview).at(-1)).toBeCloseTo(1, 9)
+    tool.onViewChanged()
+    // Orbited out, and clicked before the pointer moved again.
+    tool.onPointerDown(null, rayThroughZ(3))
+    expect((onOffsetCommit.mock.calls[0][0] as SectionPlane).origin[2]).toBeCloseTo(1, 9)
+  })
+
+  it('in one view, a pointer passing through the end-on spot keeps following it', () => {
+    const { tool, onOffsetPreview } = makeTool({ currentPlane: plane })
+    tool.onPointerDown(null, rayThroughZ(0))
+    tool.onPointerMove(null, rayThroughZ(1))
+    tool.onPointerMove(null, topRay(1))
+    tool.onPointerMove(null, rayThroughZ(2))
+    expect(offsets(onOffsetPreview).at(-1)).toBeCloseTo(2, 9)
+  })
+})

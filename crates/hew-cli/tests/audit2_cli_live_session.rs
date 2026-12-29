@@ -465,3 +465,75 @@ const ON_THE_FRONT_WINDOW: [&str; 4] = [
     "hew.doc.revert",
     "hew.doc.attach",
 ];
+
+/// An open that got no answer leaves the connection open when the app answers
+/// that it timed out. Which document the session is on is as unknown as after
+/// a lost connection, so the unnamed `close`, `save`, `revert`, and `attach`
+/// are refused without being sent, until a document is named.
+#[test]
+fn an_unanswered_open_on_an_open_connection_refuses_the_unnamed_commands() {
+    let sb = Sandbox::new("noanswer");
+    let app = fake_app(&sb, kernel::Document::new(), |frame| {
+        unanswered_open(frame, Action::Reply)
+    });
+    refuses_until_a_document_is_named(&sb, &app);
+}
+
+/// The same when the client is the one that stops waiting: the app is still
+/// working, and the connection stays open.
+#[test]
+#[ignore = "slow: waits out the 120 s client reply deadline"]
+fn a_client_side_timeout_of_an_open_refuses_the_unnamed_commands() {
+    let sb = Sandbox::new("silent");
+    let app = fake_app(&sb, kernel::Document::new(), |frame| {
+        unanswered_open(frame, |_| Action::Hold(json!({ "result": {} })))
+    });
+    refuses_until_a_document_is_named(&sb, &app);
+}
+
+/// A fake app's answers: `/m/slow.hew` gets what `no_answer` makes of a
+/// timed-out error, and the host commands succeed.
+fn unanswered_open(frame: &Value, no_answer: impl Fn(Value) -> Action) -> Option<Action> {
+    let command = &frame["params"]["commands"][0];
+    match command["method"].as_str().unwrap_or("") {
+        "hew.doc.open" if command["params"]["path"] == "/m/slow.hew" => Some(no_answer(
+            json!({ "error": { "code": -32003, "message": "timed out" } }),
+        )),
+        "hew.doc.attach" => Some(Action::Reply(json!({ "result": {
+            "results": [{ "document": { "id": "doc_2" } }], "label": null } }))),
+        "hew.doc.close" | "hew.doc.save" | "hew.doc.revert" => {
+            Some(Action::Reply(json!({ "result": {} })))
+        }
+        _ => None,
+    }
+}
+
+fn refuses_until_a_document_is_named(sb: &Sandbox, app: &FakeApp) {
+    let mut mcp = Mcp::start(sb);
+    let (tool, args) = transact("hew.doc.open", json!({ "path": "/m/slow.hew" }));
+    mcp.call(tool, args);
+    let sent = app.seen.lock().unwrap().len();
+
+    for method in [
+        "hew.doc.close",
+        "hew.doc.save",
+        "hew.doc.revert",
+        "hew.doc.attach",
+    ] {
+        let (tool, args) = transact(method, json!({}));
+        let reply = mcp.call(tool, args);
+        assert!(
+            reply.to_string().contains("unknown_document"),
+            "{method}: {reply}"
+        );
+    }
+    let seen = app.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), sent, "a command was sent: {seen:#?}");
+
+    let (tool, args) = transact("hew.doc.attach", json!({ "document": "doc_2" }));
+    let reply = mcp.call(tool, args);
+    assert!(worked(&reply), "attach: {reply}");
+    let (tool, args) = transact("hew.doc.save", json!({}));
+    let reply = mcp.call(tool, args);
+    assert!(worked(&reply), "save after attach: {reply}");
+}

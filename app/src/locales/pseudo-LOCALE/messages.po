@@ -2953,7 +2953,7 @@ msgid "Click a face to push or pull it — double-click repeats the last distanc
 msgstr ""
 
 #: src/tools/PushPullTool.ts
-msgid "Click a face to push or pull it — double-click repeats the last distance. Ctrl is on — extrudes a new object."
+msgid "Click a face to push or pull it — double-click repeats the last distance. {key} is on — extrudes a new object."
 msgstr ""
 
 #: src/tools/SectionPlaneTool.ts
@@ -8233,11 +8233,11 @@ msgid "Move the cursor to the side the guide should go, then type the distance."
 msgstr ""
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap Ctrl to push/pull instead."
+msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap {key} to push/pull instead."
 msgstr ""
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude, click to commit — or type an exact distance. Tap Ctrl to extrude a new object instead."
+msgid "Move to extrude, click to commit — or type an exact distance. Tap {key} to extrude a new object instead."
 msgstr ""
 
 #: src/tools/ScaleTool.ts
@@ -12278,6 +12278,7 @@ msgstr ""
 
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
+#: src/tools/SliceTool.ts
 msgid "Slice"
 msgstr ""
 

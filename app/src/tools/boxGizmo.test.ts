@@ -74,6 +74,24 @@ describe('BoxGizmo', () => {
     expect(() => new BoxGizmo().hide(parent)).not.toThrow()
   })
 
+  it('takes the nearest of three grips drawn in one spot, whatever order they come in', () => {
+    const gizmo = new BoxGizmo()
+    const down = ray([0, 0, 10], [0, 0, -1])
+    // Off the pointer by these shares of the tolerance, at these depths.
+    const at = (ratio: number, depth: number) => ({
+      pos: [ratio * gizmo.pickToleranceAt(down, [0, 0, 0]), 0, 10 - depth] as [number, number, number],
+      opposite: [0, 0, 0] as [number, number, number],
+      axisIndex: 0 as const,
+      axisIndex2: null,
+    })
+    const [a, b, c] = [at(0.5, 10), at(0.52, 5), at(0.49, 20)]
+    const d = at(0.545, 5)
+    for (const grips of [[a, d, c], [c, a, d], [d, c, a], [a, b, c]]) {
+      // 0.545 is not in one spot with 0.49; 0.52 is.
+      expect(gizmo.pick(down, grips, true)).toBe(grips.includes(b) ? b : a)
+    }
+  })
+
   it('picks the grip the ray points at, and nothing from far away', () => {
     const grips = gripsFromBox(MIN, MAX, false)
     const gizmo = new BoxGizmo()

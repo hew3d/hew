@@ -58,6 +58,15 @@ files altogether says so under **Changed**.
 
 ### Fixed
 
+- Slice cuts a component that has only one copy. It showed a blue plane and then answered the click with a message. Where a cut cannot happen, such as on a locked part, the plane is now red before the click.
+- A solid or group that was turned after Copy pastes the way it was copied, as a component does. Where Hew cannot tell how it was turned, it pastes an independent copy and says so.
+- A click on a Taper or Twist grip drawn over the box takes that grip, not the face behind it.
+- From a view that looks straight down a section cut, moving the pointer no longer moves the cut.
+- Undo and Redo leave a Protractor gesture running when what it was measuring from did not change.
+- A Library thumbnail shows glass and other see-through materials as see-through.
+- Line drawings exported or printed from the current camera no longer write an edge twice.
+- After an attach, new, or open request gets no answer, `hew-cli mcp --live` refuses the next request that names no document, instead of running it on whichever one is attached.
+- The Push/Pull hints name the Command key on a Mac.
 - A length typed while `Shift` holds a direction is entered. The number row, decimal point, and minus used to arrive as shifted characters, such as `@` for 2, and nothing happened. The fraction slash, the foot mark from the US quote key, and the French comma are read too.
 - `Shift` holds the direction shown toward whatever the cursor has snapped to (a point, edge, guide, or tangent) instead of jumping to the nearest axis. Rectangle, Circle, Polygon, and Arc hold it too, and Rotate and Protractor hold the angle.
 - Importing a glTF or GLB file keeps its colors. They came in much darker than the file said, including from a GLB Hew had exported itself. A model already saved with the darker colors keeps them; import the file again to get the right ones.

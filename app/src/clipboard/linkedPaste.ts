@@ -5,17 +5,19 @@
  * Copy records where the bytes came from (`LinkSource`). A paste links only
  * while the document and window still match and every copied node is still a
  * live node; after a delete (Cut) or a different document it is the ordinary
- * independent paste. A loose Object or Group is wrapped as a set first; an
+ * independent paste. So it is when a copied Object or group changed in a way
+ * that hides how it was turned (see `moveBackBetween`). A loose Object or Group is wrapped as a set first; an
  * Instance simply gets another placement of its own shape.
  */
 
 import { t } from '@lingui/core/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
-import type { LinkNode, LinkSource } from './modelClipboard'
+import type { LinkNode, LinkPart, LinkSource } from './modelClipboard'
 import type { LibraryInsertResult } from '../tools/LibraryPlaceTool'
 import { inHistoryBracket } from '../tools/transformSelection'
 import { composeAffine } from '../tools/transformMath'
-import { invertAffine3x4 } from '../viewport/geoHelpers'
+import { applyAffine3x4, invertAffine3x4 } from '../viewport/geoHelpers'
+import { moveBackBetween, pairedPoints } from './shapeMove'
 
 type PasteScene = Pick<
   WasmScene,
@@ -34,8 +36,19 @@ type PasteScene = Pick<
   | 'copy_node_data'
   | 'can_wrap_linked'
   | 'object_bounds'
+  | 'object_mesh'
+  | 'object_sharp_edges'
+  | 'edge_endpoints'
+  | 'edge_faces'
+  | 'face_boundary'
+  | 'pick_face_geometry'
+  | 'pick_solid_edge'
+  | 'snap'
+  | 'history_generation'
+  | 'document_epoch'
   | 'group_members'
   | 'instance_expanded_members'
+  | 'instance_expanded_local_poses'
   | 'node_locked'
   | 'node_parent'
   | 'reparent_nodes'
@@ -75,8 +88,281 @@ export function resolveLinkSource(
 /** Whether the kernel would link these nodes right now. An instance takes
  *  another placement; an Object or Group has to be wrapped first, which a
  *  lock on what holds it, or an open group it is outside of, rules out. */
-export function canLinkNow(scene: PasteScene, nodes: LinkSource['nodes']): boolean {
+function canWrap(scene: PasteScene, nodes: LinkSource['nodes']): boolean {
   return nodes.every((n) => n.kind === 'instance' || scene.can_wrap_linked(KIND_NUMBER[n.kind], n.id))
+}
+
+/** Whether a paste of these nodes can be linked right now: the kernel would
+ *  link them, and each can still be put back where it was copied from. */
+export function canLinkNow(scene: PasteScene, nodes: LinkSource['nodes']): boolean {
+  return canWrap(scene, nodes) && nodes.every((n) => n.marks === undefined || moveBack(scene, n) !== null)
+}
+
+type V3 = [number, number, number]
+
+/** The drawn edges of a solid as end pairs, in no order that means anything:
+ *  creasing an edge moves it from one line buffer to another, and other edits
+ *  renumber them. A Smooth object draws its cage. */
+function drawnEdges(mesh: ReturnType<PasteScene['object_mesh']>): [V3, V3][] {
+  const pairs = (lines: Float32Array): [V3, V3][] =>
+    Array.from({ length: Math.floor(lines.length / 6) }, (_, i) => [
+      [lines[6 * i], lines[6 * i + 1], lines[6 * i + 2]],
+      [lines[6 * i + 3], lines[6 * i + 4], lines[6 * i + 5]],
+    ])
+  const cage = mesh.cage_edge_positions()
+  if (cage.length > 0) return pairs(cage)
+  return [mesh.edge_positions(), mesh.tangent_edge_positions(), mesh.soft_edge_positions()].flatMap(pairs)
+}
+
+/** The corners of a solid's drawn triangles (not of its painted backs). */
+function drawnTriangles(mesh: ReturnType<PasteScene['object_mesh']>): V3[][] {
+  const positions = mesh.positions()
+  const indices = mesh.indices()
+  const corner = (v: number): V3 => [positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]]
+  const out: V3[][] = []
+  const [starts, counts, backs] = [mesh.group_starts(), mesh.group_counts(), mesh.group_backs()]
+  starts.forEach((start, group) => {
+    if (backs[group] !== 0) return
+    for (let i = start; i + 2 < start + counts[group]; i += 3) {
+      out.push([corner(indices[i]), corner(indices[i + 1]), corner(indices[i + 2])])
+    }
+  })
+  return out
+}
+
+const minus = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const across = (u: V3, v: V3): V3 => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+
+/** At most `most` of `list`, spread over the whole of it. */
+const spread = <T>(list: ArrayLike<T>, most: number): T[] =>
+  Array.from({ length: Math.min(list.length, most) }, (_, i) => list[Math.floor((i * list.length) / Math.min(list.length, most))])
+
+/** The middle of the area inside a face's outline: the same point of the face
+ *  however it is moved or stretched, and whichever corners are cut into it. */
+function middleOfArea(ring: ArrayLike<number>): V3 | undefined {
+  const at = (i: number): V3 => [ring[3 * i], ring[3 * i + 1], ring[3 * i + 2]]
+  const first = at(0)
+  const fan = Array.from({ length: Math.max(0, ring.length / 3 - 2) }, (_, i) => {
+    const [u, v] = [minus(at(i + 1), first), minus(at(i + 2), first)]
+    return { area: across(u, v), middle: [0, 1, 2].map((k) => (u[k] + v[k]) / 3) }
+  })
+  const sum = [0, 1, 2].map((k) => fan.reduce((n, f) => n + f.area[k], 0))
+  const square = sum[0] ** 2 + sum[1] ** 2 + sum[2] ** 2
+  if (!(square > 0)) return undefined
+  const share = fan.map((f) => (f.area[0] * sum[0] + f.area[1] * sum[1] + f.area[2] * sum[2]) / square)
+  return [0, 1, 2].map((k) => first[k] + fan.reduce((n, f, i) => n + share[i] * f.middle[k], 0)) as V3
+}
+
+/** Where a recorded part stands now; `undefined` when it is gone. */
+function partNow(scene: PasteScene, part: Omit<LinkPart, 'at'>): V3 | undefined {
+  try {
+    if (part.kind === 'instance') {
+      const pose = scene.instance_pose(part.owner)
+      return pose === undefined ? undefined : applyAffine3x4(pose, part.local!)
+    }
+    if (part.kind === 'face') return middleOfArea(scene.face_boundary(part.owner, part.id!))
+    const e = scene.edge_endpoints(part.owner, part.id!)
+    return e === undefined ? undefined : [(e[0] + e[3]) / 2, (e[1] + e[4]) / 2, (e[2] + e[5]) / 2]
+  } catch {
+    return undefined
+  }
+}
+
+/** Parts of a solid recorded at most, of each kind: enough to tell a move
+ *  after most of them changed, few enough for a dense scan. */
+const MOST_PARTS = 64
+
+/**
+ * Edges and faces of an Object by their handles, which the kernel never gives
+ * to another edge: a handle keeps to its edge through moves, mirrors, paint,
+ * creases, pushes and undo, and dies when the edge is cut.
+ */
+function partsOf(scene: PasteScene, object: bigint): LinkPart[] {
+  const edges = new Set(spread(scene.object_sharp_edges(object), MOST_PARTS))
+  const faces = new Set([...edges].flatMap((e) => [...scene.edge_faces(object, e)]).slice(0, MOST_PARTS))
+  // A solid with soft or open edges lists few or none: point at its drawn
+  // triangles, each from just outside its middle and its sides.
+  if (edges.size < 12) {
+    const mesh = scene.object_mesh(object)
+    let triangles: V3[][]
+    try {
+      triangles = spread(drawnTriangles(mesh), MOST_PARTS)
+    } finally {
+      mesh.free()
+    }
+    for (const [a, b, c] of triangles) {
+      const n = across(minus(b, a), minus(c, a))
+      const length = Math.hypot(...n)
+      if (!(length > 0)) continue
+      const d = n.map((v) => -v / length)
+      const middle = [0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3)
+      const off = Math.max(1e-4, 4e-6 * Math.max(...middle.map(Math.abs)))
+      const from = (p: number[]): V3 => [p[0] - off * d[0], p[1] - off * d[1], p[2] - off * d[2]]
+      const eye = from(middle)
+      const face = scene.pick_face_geometry(eye[0], eye[1], eye[2], d[0], d[1], d[2])
+      if (face !== undefined && face.object() === object && face.instance() === undefined) faces.add(face.face())
+      face?.free()
+      for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+        const side = [0, 1, 2].map((k) => 0.45 * (p[k] + q[k]) + 0.1 * middle[k])
+        const at = from(side)
+        const reach = 0.12 * Math.hypot(...middle.map((v, k) => v - (p[k] + q[k]) / 2))
+        const edge = scene.pick_solid_edge(at[0], at[1], at[2], d[0], d[1], d[2], reach)
+        if (edge !== undefined && edge.object() === object && edge.instance() === undefined) edges.add(edge.edge())
+        edge?.free()
+        if (edge !== undefined) continue
+        // That pick passes over an open edge; the snap names it. Off the
+        // middle, where a longer edge's own corner or middle would not do.
+        const on = from([0, 1, 2].map((k) => 0.6 * p[k] + 0.4 * q[k]))
+        const snap = scene.snap(...on, d[0], d[1], d[2], reach / 10, null, null, null, true, true, null, null, true)
+        const id = snap?.element()
+        if (snap?.object() === object && snap.instance() === undefined && snap.element_kind() === 'edge' && id !== undefined) edges.add(id)
+        snap?.free()
+      }
+    }
+  }
+  return [
+    ...[...edges].map((id) => ({ kind: 'edge' as const, owner: object, id })),
+    ...[...faces].map((id) => ({ kind: 'face' as const, owner: object, id })),
+  ].flatMap((part) => {
+    const at = partNow(scene, part)
+    return at === undefined ? [] : [{ ...part, at }]
+  })
+}
+
+/** The way triangles that look along `front` look once `pose` has placed them
+ *  (their area times their normal; a mirror keeps the front the front). */
+function placedFront(front: V3, pose: ArrayLike<number>): V3 {
+  const [x, y, z]: V3[] = [0, 4, 8].map((r) => [pose[r], pose[r + 1], pose[r + 2]])
+  const rows = [across(y, z), across(z, x), across(x, y)]
+  const sign = dot3(x, rows[0]) < 0 ? -1 : 1
+  return rows.map((row) => sign * dot3(row, front)) as V3
+}
+
+/** The way what is inside a component looks on the whole, in the component's
+ *  own coordinates. */
+function frontInside(scene: PasteScene, instance: bigint): V3 {
+  const front: V3 = [0, 0, 0]
+  const locals = scene.instance_expanded_local_poses(instance)
+  scene.instance_expanded_members(instance).forEach((o, i) => {
+    const own: V3 = [0, 0, 0]
+    const mesh = scene.object_mesh(o)
+    try {
+      for (const [a, b, c] of drawnTriangles(mesh)) across(minus(b, a), minus(c, a)).forEach((v, k) => (own[k] += v))
+    } finally {
+      mesh.free()
+    }
+    placedFront(own, locals.slice(12 * i, 12 * i + 12)).forEach((v, k) => (front[k] += v))
+  })
+  return front
+}
+
+/** The corners of a component's box as parts of its placement: the placement
+ *  has a pose of its own, whatever becomes of what is inside. */
+function placementParts(scene: PasteScene, instance: bigint): LinkPart[] {
+  const lo = [Infinity, Infinity, Infinity]
+  const hi = [-Infinity, -Infinity, -Infinity]
+  const locals = scene.instance_expanded_local_poses(instance)
+  scene.instance_expanded_members(instance).forEach((o, i) => {
+    const b = scene.object_bounds(o, locals.slice(12 * i, 12 * i + 12))
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k], b[k])
+      hi[k] = Math.max(hi[k], b[k + 3])
+    }
+  })
+  if (!Number.isFinite(lo[0])) return []
+  const front = frontInside(scene, instance)
+  return Array.from({ length: 8 }, (_, i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? hi[k] : lo[k])) as V3).flatMap((local) => {
+    const part = { kind: 'instance' as const, owner: instance, local, front }
+    const at = partNow(scene, part)
+    return at === undefined ? [] : [{ ...part, at }]
+  })
+}
+
+/** The parts Copy records of an Object or group (see `LinkNode.parts`). */
+function recordParts(scene: PasteScene, node: LinkNode): LinkPart[] {
+  const walk = (kind: string, id: bigint): LinkPart[] => {
+    if (kind === 'object') return partsOf(scene, id)
+    if (kind === 'instance') return placementParts(scene, id)
+    return scene.group_members(id).flatMap((m) => walk(m.kind, m.id))
+  }
+  try {
+    return walk(node.kind, node.id)
+  } catch {
+    return []
+  }
+}
+
+/** What Copy records of an Object or group, in the world: the middle of every
+ *  drawn edge of its solids and the recorded corners (`parts`) of its
+ *  components' placements, so that an edit inside a component, which reaches
+ *  the copies, changes nothing here; the way its faces look on the whole (nothing
+ *  much for a closed solid), and (asked for) the unit directions of its edges
+ *  and faces. `undefined` when they cannot be read. */
+function readShape(
+  scene: PasteScene,
+  node: LinkNode,
+  wantAxes: boolean,
+  parts: readonly LinkPart[],
+): { marks: number[]; axes: number[]; facing: V3 } | undefined {
+  const marks: number[] = []
+  const facing: V3 = [0, 0, 0]
+  const axes = new Map<string, V3>()
+  const addAxis = (x: number, y: number, z: number) => {
+    const length = Math.hypot(x, y, z)
+    if (!(length > 1e-9)) return
+    // One sign for a direction and its opposite.
+    const lead = [x, y, z].find((v) => Math.abs(v) > 1e-3 * length) ?? x
+    const s = (lead < 0 ? -1 : 1) / length
+    const axis: V3 = [x * s, y * s, z * s]
+    axes.set(String(axis.map((v) => Math.round(v * 1e3))), axis)
+  }
+  const add = (object: bigint, poses: number[][]) => {
+    const place = (p: V3): V3 => poses.reduce<V3>((v, pose) => applyAffine3x4(pose, v), p)
+    const mesh = scene.object_mesh(object)
+    try {
+      for (const edge of drawnEdges(mesh)) {
+        const [a, b] = edge.map(place)
+        if (poses.length === 0) marks.push((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
+        if (wantAxes) addAxis(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+      }
+      // A cage's own faces are not in the mesh, which draws the smooth ones.
+      const cage = mesh.cage_edge_positions().length > 0
+      for (const triangle of drawnTriangles(mesh)) {
+        const [a, b, c] = triangle.map(place)
+        const n = across(minus(b, a), minus(c, a))
+        if (poses.length === 0) for (let k = 0; k < 3; k++) facing[k] += n[k]
+        if (wantAxes && !cage) addAxis(...n)
+      }
+    } finally {
+      mesh.free()
+    }
+  }
+  const walk = (kind: string, id: bigint) => {
+    if (kind === 'object') add(id, [])
+    else if (kind === 'group') for (const m of scene.group_members(id)) walk(m.kind, m.id)
+    else {
+      const pose = scene.instance_pose(id)
+      if (pose === undefined) return
+      const recorded = parts.filter((p) => p.kind === 'instance' && p.owner === id)
+      // One that joined the group since Copy counts too: it is another group.
+      const corners = recorded.length > 0 ? recorded : placementParts(scene, id)
+      for (const corner of corners) marks.push(...applyAffine3x4(pose, corner.local!))
+      if (corners.length > 0) placedFront(corners[0].front!, pose).forEach((v, k) => (facing[k] += v))
+      if (!wantAxes) return
+      // Parts of components inside the component sit by their own poses too.
+      const locals = scene.instance_expanded_local_poses(id)
+      scene.instance_expanded_members(id).forEach((o, i) => {
+        add(o, [Array.from(locals.slice(12 * i, 12 * i + 12)), Array.from(pose)])
+      })
+    }
+  }
+  try {
+    walk(node.kind, node.id)
+  } catch {
+    return undefined
+  }
+  return { marks, axes: [...axes.values()].flat(), facing }
 }
 
 /** The bottom center of an Object's or Group's solids, in the world; `null`
@@ -115,12 +401,53 @@ function whereNow(scene: PasteScene, node: LinkNode): number[] | undefined {
 
 /** `nodes` with where each one stands, for Copy to record. */
 export function recordLinkNodes(scene: PasteScene, nodes: LinkSource['nodes']): LinkSource['nodes'] {
-  return nodes.map((n) => ({ ...n, at: whereNow(scene, n) }))
+  return nodes.map((n) => {
+    const parts = n.kind === 'instance' ? undefined : recordParts(scene, n)
+    const shape = parts === undefined ? undefined : readShape(scene, n, true, parts)
+    return { ...n, at: whereNow(scene, n), marks: shape?.marks, axes: shape?.axes, facing: shape?.facing, parts }
+  })
+}
+
+/** The last move back found for a recorded node, and the document state it
+ *  was found in: one paste asks several times, and each answer reads every
+ *  solid of the node. */
+const movesBack = new WeakMap<LinkNode, { scene: PasteScene; state: string; move: Affine12 | null }>()
+
+/** `moveBack`, read again only after the document changed. */
+function moveBack(scene: PasteScene, node: LinkNode): Affine12 | null {
+  if (typeof scene.history_generation !== 'function' || typeof scene.document_epoch !== 'function') {
+    return findMoveBack(scene, node)
+  }
+  const state = `${scene.document_epoch()}:${scene.history_generation()}`
+  const last = movesBack.get(node)
+  if (last !== undefined && last.scene === scene && last.state === state) return last.move
+  const move = findMoveBack(scene, node)
+  movesBack.set(node, { scene, state, move })
+  return move
 }
 
 /** The move that takes `node` as it stands back to where it stood at Copy;
- *  `null` when that is not known. */
-function moveBack(scene: PasteScene, node: LinkNode): Affine12 | null {
+ *  `null` when that is not known, or no move does it. */
+function findMoveBack(scene: PasteScene, node: LinkNode): Affine12 | null {
+  if (node.marks !== undefined) {
+    const shape = readShape(scene, node, false, node.parts ?? [])
+    if (shape === undefined) return null
+    const parts = (node.parts ?? []).flatMap((part) => {
+      const now = partNow(scene, part)
+      return now === undefined ? [] : [{ kind: part.kind, then: part.at, now }]
+    })
+    // Undoing a merge can hand a face's handle to its other half; an edge's
+    // it never does. So the faces are asked only when the edges fall short.
+    const marks =
+      pairedPoints(shape.marks, node.marks, parts.filter((p) => p.kind !== 'face')) ??
+      pairedPoints(shape.marks, node.marks, parts)
+    const facing = node.facing && { now: shape.facing, then: node.facing }
+    if (marks !== null) return moveBackBetween(marks, node.marks, node.axes, facing)
+    // Nothing could be told apart at Copy: linked only while the shape reads
+    // exactly as it did.
+    const still = node.parts === undefined || node.parts.length < 3
+    return still && near(shape.marks, node.marks) && shape.marks.length === node.marks.length ? asAffine(IDENTITY) : null
+  }
   const now = node.at === undefined ? undefined : whereNow(scene, node)
   const undo = now === undefined ? null : invertAffine3x4(now)
   return node.at === undefined || undo === null ? null : asAffine(composeAffine(asAffine(undo), asAffine(node.at)))
@@ -142,8 +469,8 @@ export function linkedGhostParts(
   const whole = linkedPastePreview(scene, nodes, nonce)
   if (whole === null) return null
   const still = nodes.every((n) => {
-    const now = n.at === undefined ? undefined : whereNow(scene, n)
-    return n.at === undefined || (now !== undefined && near(now, n.at))
+    const moved = n.at === undefined ? undefined : moveBack(scene, n)
+    return n.at === undefined || (moved !== null && near(moved!, IDENTITY))
   })
   const back = copyAffine === null ? null : invertAffine3x4(Array.from(copyAffine))
   if (back === null || (still && near(whole.placement, copyAffine!))) return [{ bytes: whole.bytes, move: null }]
@@ -181,7 +508,10 @@ export function canPasteLinkedNow(
   generation: number,
 ): boolean {
   const nodes = resolveLinkSource(scene, source, nonce, generation)
-  return nodes !== null && canLinkNow(scene, nodes)
+  // The kernel's answer only: this is asked after every change, and reading
+  // the copied shapes again would be too dear. A paste of a changed shape
+  // says it came out independent.
+  return nodes !== null && canWrap(scene, nodes)
 }
 
 type Affine12 = [number, number, number, number, number, number, number, number, number, number, number, number]
@@ -210,6 +540,10 @@ export function pasteLinked(
   pasteAffine: ArrayLike<number>,
 ): { result: LibraryInsertResult; sources: LinkSource['nodes'] } {
   const recorded = copyAffine !== null && nodes.every((n) => n.at !== undefined)
+  // Never paste turned or reshaped in silence.
+  if (nodes.some((n) => n.marks !== undefined && moveBack(scene, n) === null)) {
+    throw new Error('the copied shape can no longer be linked')
+  }
   const live = recorded
     ? undefined
     : scene.extract_item_placement(

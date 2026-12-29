@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as THREE from 'three'
 import { PushPullTool } from './PushPullTool'
+import { DETACH_MODIFIER_LABEL } from '../platform'
 import { cueColors } from './FollowMeTool'
 import type { Snap } from './types'
 import { setLengthUnit, getLengthUnit, setPrecision, DEFAULT_PRECISION } from '../settings/units'
@@ -994,9 +995,11 @@ describe('PushPullTool — Ctrl/Cmd extrude-as-new-object modifier', () => {
     const scene = makeWasmScene({ facePick: makeFacePick(3n, 4n) })
     const { tool } = makeTool(scene)
 
-    expect(tool.statusHint()).not.toContain('Ctrl is on')
+    // The hint names the platform's own key (⌘ on a Mac).
+    const on = `${DETACH_MODIFIER_LABEL} is on`
+    expect(tool.statusHint()).not.toContain(on)
     tool.toggleExtrudeAsNew()
-    expect(tool.statusHint()).toContain('Ctrl is on')
+    expect(tool.statusHint()).toContain(on)
   })
 })
 

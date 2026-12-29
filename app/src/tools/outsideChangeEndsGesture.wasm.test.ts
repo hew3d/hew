@@ -172,6 +172,154 @@ describe('Protractor and a history step', () => {
   }
 })
 
+describe('Protractor and a history step that leaves what it held', () => {
+  const protractor = (scene: Scene) => new ProtractorTool(scene as never, new THREE.Group(), () => {}, () => {})
+
+  for (const clicks of [1, 2]) {
+    it(`Undo and Redo of another solid keep ${clicks} point(s), and the guide still lands`, () => {
+      const { scene, slab } = setup()
+      scene.transform_object(slab, shift(0, 1))
+      const tool = protractor(scene)
+      click(scene, tool, 0.5, 0.5)
+      if (clicks === 2) click(scene, tool, 1.5, 0.5)
+      scene.scene_undo().free()
+      tool.onHistoryChanged()
+      expect(tool.capturingInput()).toBe(true)
+      scene.scene_redo().free()
+      tool.onHistoryChanged()
+      expect(tool.capturingInput()).toBe(true)
+      if (clicks === 1) click(scene, tool, 1.5, 0.5)
+      click(scene, tool, 0.5, 0.9)
+      expect(Array.from(scene.guide_ids()).length).toBe(1)
+      scene.free()
+    })
+  }
+
+  it('Undo that moves what only the baseline point is on ends the gesture', () => {
+    const { scene, box } = setup()
+    const other = makeBox(scene, 0, 0, 2, 1, 1)
+    scene.transform_object(other, shift(3, 0))
+    const tool = protractor(scene)
+    click(scene, tool, 0.5, 0.5)
+    click(scene, tool, 3.5, 0.5)
+    expect(box).not.toBe(other)
+    scene.scene_undo().free()
+    tool.onHistoryChanged()
+    expect(tool.capturingInput()).toBe(false)
+    scene.free()
+  })
+
+  it('points on empty ground hold nothing, so no step ends the gesture', () => {
+    const { scene, box } = setup()
+    scene.transform_object(box, shift(0, 1))
+    const tool = protractor(scene)
+    const ray: Ray = { origin: [8, 0, 10], direction: [0, 0, -1] }
+    tool.onPointerDown({ x: 8, y: 0, z: 0, kind: 'ground' }, ray)
+    scene.scene_undo().free()
+    tool.onHistoryChanged()
+    expect(tool.capturingInput()).toBe(true)
+    scene.free()
+  })
+
+  it('Undo that removes the guide the apex is on ends the gesture', () => {
+    const { scene } = setup()
+    scene.add_guide_line(8, 0, 0, 1, 0, 0)
+    const tool = protractor(scene)
+    tool.onPointerDown({ x: 8, y: 0, z: 0, kind: 'on-guide' }, { origin: [8, 0, 10], direction: [0, 0, -1] })
+    scene.scene_undo().free()
+    tool.onHistoryChanged()
+    expect(tool.capturingInput()).toBe(false)
+    scene.free()
+  })
+
+  it('a corner of a drawing is held by that drawing alone', () => {
+    const { scene, box } = setup()
+    const sketch = scene.begin_sketch_on_plane(0, 0, 0, 0, 0, 1)
+    scene.sketch_add_segment(sketch, 8, 0, 0, 9, 0, 0).free()
+    scene.transform_sketch(sketch, shift(0, 1))
+    scene.transform_object(box, shift(0, 1))
+    const tool = protractor(scene)
+    tool.onPointerDown({ x: 8, y: 1, z: 0, kind: 'endpoint' }, { origin: [8, 1, 10], direction: [0, 0, -1] })
+    scene.scene_undo().free() // the box move
+    tool.onHistoryChanged()
+    expect(tool.capturingInput()).toBe(true)
+    scene.scene_undo().free() // the move of the drawing the apex is on
+    tool.onHistoryChanged()
+    expect(tool.capturingInput()).toBe(false)
+    scene.free()
+  })
+})
+
+describe('Protractor and Tape Measure on a guide point or a guide crossing', () => {
+  const protractor = (scene: Scene) => new ProtractorTool(scene as never, new THREE.Group(), () => {}, () => {})
+  const tape = (scene: Scene) => new TapeMeasureTool(scene as never, new THREE.Group(), () => {}, () => {})
+  const down: Ray = { origin: [8, 0, 10], direction: [0, 0, -1] }
+  const point: Snap = { x: 8, y: 0, z: 0, kind: 'endpoint' }
+  const crossing: Snap = { x: 8, y: 0, z: 0, kind: 'intersection' }
+
+  const cases: [string, (scene: Scene) => void, Snap][] = [
+    ['a guide point', (s) => { s.add_guide_point(8, 0, 0) }, point],
+    ['a crossing of two guides', (s) => { s.add_guide_line(8, 0, 0, 0, 1, 0); s.add_guide_line(8, 0, 0, 1, 0, 0) }, crossing],
+  ]
+
+  for (const [name, make, snap] of cases) {
+    for (const [tool, start] of [['Protractor', protractor], ['Tape Measure', tape]] as const) {
+      it(`${tool}: Undo that removes ${name} ends the gesture`, () => {
+        const { scene } = setup()
+        make(scene)
+        const t = start(scene)
+        t.onPointerDown(snap, down)
+        expect(t.capturingInput()).toBe(true)
+        scene.scene_undo().free()
+        t.onHistoryChanged()
+        expect(t.capturingInput()).toBe(false)
+        scene.free()
+      })
+
+      it(`${tool}: a write elsewhere leaves a gesture from ${name} going`, () => {
+        const { scene, slab } = setup()
+        make(scene)
+        const t = start(scene)
+        t.onPointerDown(snap, down)
+        write(t, () => scene.add_guide_point(0, 9, 0))
+        if (tool === 'Tape Measure' || name === 'a crossing of two guides') {
+          write(t, () => scene.transform_object(slab, shift(0, 1)))
+        }
+        expect(t.capturingInput()).toBe(true)
+        scene.free()
+      })
+    }
+  }
+})
+
+describe('Protractor and a write from outside', () => {
+  const protractor = (scene: Scene) => new ProtractorTool(scene as never, new THREE.Group(), () => {}, () => {})
+
+  it('ends when the write moves what a point is on, one point or two down', () => {
+    for (const clicks of [1, 2]) {
+      const { scene, box } = setup()
+      const tool = protractor(scene)
+      click(scene, tool, 0.5, 0.5)
+      if (clicks === 2) click(scene, tool, 1.5, 0.5)
+      write(tool, () => scene.transform_object(box, shift(3, 0)))
+      expect(tool.capturingInput()).toBe(false)
+      scene.free()
+    }
+  })
+
+  it('goes on after a write elsewhere, and its own guide lands', () => {
+    const { scene, slab } = setup()
+    const tool: ProtractorTool = new ProtractorTool(scene as never, new THREE.Group(), () => tool.onDocumentChanged(), () => {})
+    click(scene, tool, 0.5, 0.5)
+    write(tool, () => scene.transform_object(slab, shift(0, 1)))
+    expect(tool.capturingInput()).toBe(true)
+    click(scene, tool, 1.5, 0.5)
+    click(scene, tool, 0.5, 0.9)
+    expect(Array.from(scene.guide_ids()).length).toBe(1)
+    scene.free()
+  })
+})
+
 describe('Tape Measure and a history step during a parallel guide', () => {
   it('Undo that moves the source edge ends the gesture', () => {
     const { scene, box } = setup()

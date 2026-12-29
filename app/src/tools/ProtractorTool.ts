@@ -115,6 +115,7 @@ import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColor
 import { getResolvedTheme } from '../settings/theme'
 import { planeFromSketch, SketchPickCache } from './drawPlane'
 import { getDrawingAxes } from './drawingAxes'
+import { watchPoint } from './anchorWatch'
 
 export type OnGuideCreated = () => void
 export type OnToast = (message: string, code?: string) => void
@@ -158,6 +159,8 @@ type Stage =
       kind: 'awaiting-baseline'
       apex: [number, number, number]
       planeNormal: [number, number, number]
+      /** Whether what the apex was picked on has moved or gone since. */
+      apexMoved: () => boolean
     }
   | {
       kind: 'sweeping'
@@ -171,6 +174,9 @@ type Stage =
       quantize: boolean
       /** Last swept direction (post axis-snap if applicable) — what commit uses. */
       sweptDir: [number, number, number]
+      apexMoved: () => boolean
+      /** The same for the point that set the baseline. */
+      baselineMoved: () => boolean
     }
 
 export class ProtractorTool implements Tool {
@@ -340,10 +346,15 @@ export class ProtractorTool implements Tool {
     this.onMeasurementCb('')
   }
 
-  /** The document changed: a window another write made stale ends now, with
-   *  no key needed, and its measurement clears (D37 b). */
+  /** The document changed. A write from outside ends a gesture as Undo does:
+   *  only when what it holds moved or went. A window another write made stale
+   *  ends now, with no key needed, and its measurement clears (D37 b). */
   onDocumentChanged(): void {
-    if (this.stage.kind !== 'idle' || !this._window.check()) return
+    if (this.stage.kind !== 'idle') {
+      this.onHistoryChanged()
+      return
+    }
+    if (!this._window.check()) return
     this._recall = null
     this.typed = ''
     this._endedText = ''
@@ -377,10 +388,12 @@ export class ProtractorTool implements Tool {
     this.onMeasurementCb(angleReadout(text), { blocked })
   }
 
-  /** Undo or redo ends a live gesture: the apex and baseline it holds may no
-   *  longer be where they were picked. The plane lock stays. */
+  /** Undo or redo mid-gesture: when what the apex or the baseline point was
+   *  picked on changed or went, the gesture ends rather than work from
+   *  nothing. The plane lock stays. */
   onHistoryChanged(): void {
-    if (this.stage.kind !== 'idle') this._resetToIdle()
+    if (this.stage.kind === 'idle') return
+    if (this.stage.apexMoved() || (this.stage.kind === 'sweeping' && this.stage.baselineMoved())) this._resetToIdle()
   }
 
   /** A new or loaded document replaced the Scene: rewind completely. */
@@ -508,7 +521,7 @@ export class ProtractorTool implements Tool {
       this.onMeasurementCb('')
       const apex: [number, number, number] = [snap.x, snap.y, snap.z]
       const planeNormal = this.lockedNormal ?? this.candidateNormal ?? WORLD_UP
-      this.stage = { kind: 'awaiting-baseline', apex, planeNormal }
+      this.stage = { kind: 'awaiting-baseline', apex, planeNormal, apexMoved: watchPoint(this.wasmScene, snap) }
       this._updatePreviewDisk(apex, planeNormal, this.lockedNormal !== null)
       return
     }
@@ -532,6 +545,8 @@ export class ProtractorTool implements Tool {
         lastAngle: 0,
         quantize: false,
         sweptDir: baselineDir,
+        apexMoved: this.stage.apexMoved,
+        baselineMoved: watchPoint(this.wasmScene, snap),
       }
       this.sweepReadout = 0
       return

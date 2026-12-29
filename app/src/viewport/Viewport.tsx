@@ -4976,6 +4976,18 @@ export default function Viewport({
       return resolvePickToSelectable(wasmScene, objectId, ctx, instanceId, sessionScopeFor(ctx)) !== null
     }
 
+    /**
+     * Slice's placements: any component or linked copy that is directly
+     * selectable here (at the top level, in the entered group, or in the open
+     * editing session). The cut goes to the shared shape.
+     */
+    function slicePlacementEligible(objectId: bigint, instanceId: bigint | undefined): boolean {
+      if (instanceId === undefined) return false
+      const ctx = activeContextRef.current
+      const resolved = resolvePickToSelectable(wasmScene, objectId, ctx, instanceId, sessionScopeFor(ctx))
+      return resolved !== null && resolved.kind === 'instance' && resolved.id === instanceId
+    }
+
     function pushPullEligible(objectId: bigint, instanceId: bigint | undefined): boolean {
       return faceDrawEligible(objectId, instanceId) || linkedPlacementEligible(objectId, instanceId)
     }
@@ -9608,7 +9620,7 @@ export default function Viewport({
       )
       applyEditContext(tool, computeEditContext(wasmScene, activeContextRef.current))
       tool.setFaceEligibility(faceDrawEligible)
-      tool.setPlacementEligibility(linkedPlacementEligible)
+      tool.setPlacementEligibility(slicePlacementEligible)
       return tool
     }
 

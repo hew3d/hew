@@ -31,7 +31,9 @@
  *      math `PushPullTool` uses for its extrude drag) to get a live delta
  *      from the grab point, previewed via `onOffsetPreview` (cheap,
  *      renderer-side, no material rebuild — see `SceneRenderer.
- *      updateSectionPlaneOffset`). The gesture resolves on the SECOND
+ *      updateSectionPlaneOffset`). Seen straight along the normal the
+ *      pointer cannot move the plane: the offset holds, and a typed
+ *      distance slides it. The gesture resolves on the SECOND
  *      click or Enter (typed exact offset, reusing the VCB machinery). A
  *      SECOND click that still lands on the (moved) widget commits the sweep
  *      past `OFFSET_DRAG_THRESHOLD_M` (`onOffsetCommit`) or, within
@@ -164,6 +166,10 @@ type Stage =
       baseDistance: number
       /** Latest net signed offset from the grab point, meters. */
       delta: number
+      /** `baseDistance` or the last pointer position no longer says where
+       * `delta` sits: the grab was seen straight on, or the view turned
+       * while the sweep was. The next angled ray re-anchors it. */
+      reanchor: boolean
     }
 
 export class SectionPlaneTool implements Tool {
@@ -345,11 +351,8 @@ export class SectionPlaneTool implements Tool {
   onPointerMove(snap: Snap | null, ray: Ray): void {
     this._settleSweep()
     if (this.stage.kind === 'offsetting') {
-      const { basePlane, baseDistance } = this.stage
-      this.sweepEndOn = isEndOn(ray, basePlane.normal)
-      const cursorDistance = projectRayOntoAxis(ray.origin, ray.direction, basePlane.origin, basePlane.normal)
-      const delta = cursorDistance - baseDistance
-      this.stage = { ...this.stage, delta }
+      const { basePlane } = this.stage
+      const delta = this._followPointer(ray)
       this.onOffsetPreview(offsetSectionPlane(basePlane, delta))
       this._reportOffset(delta)
       return
@@ -395,7 +398,7 @@ export class SectionPlaneTool implements Tool {
     if (hit !== null) {
       this.typed = ''
       this.sweepEndOn = isEndOn(ray, hit.plane.normal)
-      this.stage = { kind: 'offsetting', basePlane: hit.plane, baseDistance: hit.distanceAlongNormal, delta: 0 }
+      this.stage = { kind: 'offsetting', basePlane: hit.plane, baseDistance: hit.distanceAlongNormal, delta: 0, reanchor: this.sweepEndOn }
       this._clearPreview()
       return
     }
@@ -405,6 +408,28 @@ export class SectionPlaneTool implements Tool {
     const normal = this._resolveNormal(snap)
     this._clearPreview()
     this.onPlace(origin, normal)
+  }
+
+  /** The camera moved. A sweep seen straight on holds its offset, so the
+   *  pointer is measured afresh once the view is angled again. */
+  onViewChanged(): void {
+    if (this.stage.kind === 'offsetting' && this.sweepEndOn) this.stage = { ...this.stage, reanchor: true }
+  }
+
+  /** The offset a live sweep has with the pointer on `ray`. Seen straight
+   *  along its normal the plane cannot follow the pointer, so it holds. */
+  private _followPointer(ray: Ray): number {
+    if (this.stage.kind !== 'offsetting') return 0
+    const { basePlane, baseDistance, delta, reanchor } = this.stage
+    this.sweepEndOn = isEndOn(ray, basePlane.normal)
+    if (this.sweepEndOn) return delta
+    const cursorDistance = projectRayOntoAxis(ray.origin, ray.direction, basePlane.origin, basePlane.normal)
+    if (reanchor) {
+      this.stage = { ...this.stage, baseDistance: cursorDistance - delta, reanchor: false }
+      return delta
+    }
+    this.stage = { ...this.stage, delta: cursorDistance - baseDistance }
+    return cursorDistance - baseDistance
   }
 
   /** Say why an entry holding a number could not be committed. */
@@ -513,9 +538,11 @@ export class SectionPlaneTool implements Tool {
   }
 
   /**
-   * Resolve the SECOND click of the offset-drag. Recomputes the delta fresh
-   * from THIS click's own ray (mirroring `PushPullTool._commit`'s re-derive
-   * at commit) rather than trusting the last hover move's stored value, so a
+   * Resolve the SECOND click of the offset-drag. Seen straight on, the
+   * pointer says nothing about depth: a typed distance commits as Enter
+   * would, and with none typed the held offset stands. Otherwise recomputes
+   * the delta fresh from THIS click's own ray (mirroring
+   * `PushPullTool._commit`'s re-derive at commit) rather than trusting the last hover move's stored value, so a
    * click that lands a frame after the last move still reflects exactly
    * where the pointer went down. Past the world-space threshold it's a
    * genuine sweep; under it, it's a plain click on the widget — toggle
@@ -523,9 +550,15 @@ export class SectionPlaneTool implements Tool {
    */
   private _commitOffsetOrToggle(ray: Ray): void {
     if (this.stage.kind !== 'offsetting') return
-    const { basePlane, baseDistance } = this.stage
-    const cursorDistance = projectRayOntoAxis(ray.origin, ray.direction, basePlane.origin, basePlane.normal)
-    const delta = cursorDistance - baseDistance
+    const { basePlane } = this.stage
+    const delta = this._followPointer(ray)
+    if (this.sweepEndOn && this.typed !== '') {
+      const meters = parseLengthToMeters(this.typed)
+      // What does not read is refused and the sweep stays, as on Enter.
+      if (meters !== null) this._commitOffsetFromTyped(meters)
+      else this._refuse(this.typed)
+      return
+    }
     this.stage = { kind: 'idle' }
     this.typed = ''
     this.onMeasurementCb('')

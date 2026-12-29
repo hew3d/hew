@@ -2957,8 +2957,8 @@ msgid "Click a face to push or pull it — double-click repeats the last distanc
 msgstr "Click a face to push or pull it — double-click repeats the last distance."
 
 #: src/tools/PushPullTool.ts
-msgid "Click a face to push or pull it — double-click repeats the last distance. Ctrl is on — extrudes a new object."
-msgstr "Click a face to push or pull it — double-click repeats the last distance. Ctrl is on — extrudes a new object."
+msgid "Click a face to push or pull it — double-click repeats the last distance. {key} is on — extrudes a new object."
+msgstr "Click a face to push or pull it — double-click repeats the last distance. {key} is on — extrudes a new object."
 
 #: src/tools/SectionPlaneTool.ts
 msgid "Click a face to section it there, or click the ground for a horizontal cut."
@@ -8246,12 +8246,12 @@ msgid "Move the cursor to the side the guide should go, then type the distance."
 msgstr "Move the cursor to the side the guide should go, then type the distance."
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap Ctrl to push/pull instead."
-msgstr "Move to extrude a NEW object, click to commit — or type an exact distance. Tap Ctrl to push/pull instead."
+msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap {key} to push/pull instead."
+msgstr "Move to extrude a NEW object, click to commit — or type an exact distance. Tap {key} to push/pull instead."
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude, click to commit — or type an exact distance. Tap Ctrl to extrude a new object instead."
-msgstr "Move to extrude, click to commit — or type an exact distance. Tap Ctrl to extrude a new object instead."
+msgid "Move to extrude, click to commit — or type an exact distance. Tap {key} to extrude a new object instead."
+msgstr "Move to extrude, click to commit — or type an exact distance. Tap {key} to extrude a new object instead."
 
 #: src/tools/ScaleTool.ts
 msgid "Move to scale, click to commit, or type an exact factor/dimension — Ctrl anchors at the center."
@@ -12293,6 +12293,7 @@ msgstr "Skip This Version"
 
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
+#: src/tools/SliceTool.ts
 msgid "Slice"
 msgstr "Slice"
 

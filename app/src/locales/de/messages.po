@@ -2912,8 +2912,8 @@ msgid "Click a face to push or pull it — double-click repeats the last distanc
 msgstr "Klicken Sie auf eine Fläche, um sie zu drücken oder zu ziehen – Doppelklick wiederholt den letzten Abstand."
 
 #: src/tools/PushPullTool.ts
-msgid "Click a face to push or pull it — double-click repeats the last distance. Ctrl is on — extrudes a new object."
-msgstr "Klicken Sie auf eine Fläche, um sie zu drücken oder zu ziehen – Doppelklick wiederholt den letzten Abstand. Strg ist aktiv – extrudiert ein neues Objekt."
+msgid "Click a face to push or pull it — double-click repeats the last distance. {key} is on — extrudes a new object."
+msgstr "Klicken Sie auf eine Fläche, um sie zu drücken oder zu ziehen – Doppelklick wiederholt den letzten Abstand. {key} ist aktiv – extrudiert ein neues Objekt."
 
 #: src/tools/SectionPlaneTool.ts
 msgid "Click a face to section it there, or click the ground for a horizontal cut."
@@ -8154,12 +8154,12 @@ msgid "Move the cursor to the side the guide should go, then type the distance."
 msgstr "Bewegen Sie den Cursor auf die Seite, auf der die Hilfslinie liegen soll, und geben Sie dann den Abstand ein."
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap Ctrl to push/pull instead."
-msgstr "Bewegen, um ein NEUES Objekt zu extrudieren, klicken zum Übernehmen – oder einen genauen Abstand eingeben. Strg drücken, um stattdessen zu drücken/ziehen."
+msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap {key} to push/pull instead."
+msgstr "Bewegen, um ein NEUES Objekt zu extrudieren, klicken zum Übernehmen – oder einen genauen Abstand eingeben. {key} drücken, um stattdessen zu drücken/ziehen."
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude, click to commit — or type an exact distance. Tap Ctrl to extrude a new object instead."
-msgstr "Bewegen zum Extrudieren, klicken zum Übernehmen – oder einen genauen Abstand eingeben. Strg drücken, um stattdessen ein neues Objekt zu extrudieren."
+msgid "Move to extrude, click to commit — or type an exact distance. Tap {key} to extrude a new object instead."
+msgstr "Bewegen zum Extrudieren, klicken zum Übernehmen – oder einen genauen Abstand eingeben. {key} drücken, um stattdessen ein neues Objekt zu extrudieren."
 
 #: src/tools/ScaleTool.ts
 msgid "Move to scale, click to commit, or type an exact factor/dimension — Ctrl anchors at the center."
@@ -12101,6 +12101,7 @@ msgstr "Diese Version überspringen"
 
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
+#: src/tools/SliceTool.ts
 msgid "Slice"
 msgstr "Schneiden"
 

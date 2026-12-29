@@ -18,6 +18,7 @@ import type { Tool, Snap, EditContext, SnapConstraint, HoverFace, OnMeasurement,
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
+import { DETACH_MODIFIER_LABEL } from '../platform'
 import { projectRayOntoAxis, applyAffine3x4, transformNormalThroughPose } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { pushPullBlendMessage } from './pushPullBlendErrors'
@@ -278,6 +279,8 @@ export class PushPullTool implements Tool {
 
   /** Live status-bar guidance for the current stage (see Tool.statusHint). */
   statusHint(): string {
+    // The tap takes Ctrl or ⌘; the hint names the platform's own.
+    const key = DETACH_MODIFIER_LABEL
     if (this.stage.kind === 'idle') {
       // A face the tool cannot push explains itself while hovered — the
       // same line the refused click toasts, shown BEFORE the click, in the
@@ -292,7 +295,7 @@ export class PushPullTool implements Tool {
       }
       // Not inside a component, where Ctrl/Cmd still pushes the face.
       return this._makesNewObject()
-        ? t`Click a face to push or pull it — double-click repeats the last distance. Ctrl is on — extrudes a new object.`
+        ? t`Click a face to push or pull it — double-click repeats the last distance. ${key} is on — extrudes a new object.`
         : t`Click a face to push or pull it — double-click repeats the last distance.`
     }
     // A depth the kernel says cannot be built says why, in words as well as
@@ -307,8 +310,8 @@ export class PushPullTool implements Tool {
       return t`Drag inward or outward, click to commit — or type an exact distance.`
     }
     return this.extrudeAsNewMode
-      ? t`Move to extrude a NEW object, click to commit — or type an exact distance. Tap Ctrl to push/pull instead.`
-      : t`Move to extrude, click to commit — or type an exact distance. Tap Ctrl to extrude a new object instead.`
+      ? t`Move to extrude a NEW object, click to commit — or type an exact distance. Tap ${key} to push/pull instead.`
+      : t`Move to extrude, click to commit — or type an exact distance. Tap ${key} to extrude a new object instead.`
   }
 
   private stage: Stage = { kind: 'idle' }

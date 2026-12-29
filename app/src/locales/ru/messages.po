@@ -2878,8 +2878,8 @@ msgid "Click a face to push or pull it — double-click repeats the last distanc
 msgstr "Щёлкните грань, чтобы выдавить её — двойной щелчок повторяет последнее расстояние."
 
 #: src/tools/PushPullTool.ts
-msgid "Click a face to push or pull it — double-click repeats the last distance. Ctrl is on — extrudes a new object."
-msgstr "Щёлкните грань, чтобы выдавить её — двойной щелчок повторяет последнее расстояние. Ctrl включён — выдавливается новый объект."
+msgid "Click a face to push or pull it — double-click repeats the last distance. {key} is on — extrudes a new object."
+msgstr "Щёлкните грань, чтобы выдавить её — двойной щелчок повторяет последнее расстояние. {key} включён — выдавливается новый объект."
 
 #: src/tools/SectionPlaneTool.ts
 msgid "Click a face to section it there, or click the ground for a horizontal cut."
@@ -8039,12 +8039,12 @@ msgid "Move the cursor to the side the guide should go, then type the distance."
 msgstr "Ведите курсор в сторону, куда должна идти направляющая, затем введите расстояние."
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap Ctrl to push/pull instead."
-msgstr "Двигайте, чтобы выдавить НОВЫЙ объект, щёлкните для фиксации — или введите точное расстояние. Нажмите Ctrl, чтобы вместо этого выполнить выдавливание."
+msgid "Move to extrude a NEW object, click to commit — or type an exact distance. Tap {key} to push/pull instead."
+msgstr "Двигайте, чтобы выдавить НОВЫЙ объект, щёлкните для фиксации — или введите точное расстояние. Нажмите {key}, чтобы вместо этого выполнить выдавливание."
 
 #: src/tools/PushPullTool.ts
-msgid "Move to extrude, click to commit — or type an exact distance. Tap Ctrl to extrude a new object instead."
-msgstr "Двигайте, чтобы выдавить, щёлкните для фиксации — или введите точное расстояние. Нажмите Ctrl, чтобы вместо этого выдавить новый объект."
+msgid "Move to extrude, click to commit — or type an exact distance. Tap {key} to extrude a new object instead."
+msgstr "Двигайте, чтобы выдавить, щёлкните для фиксации — или введите точное расстояние. Нажмите {key}, чтобы вместо этого выдавить новый объект."
 
 #: src/tools/ScaleTool.ts
 msgid "Move to scale, click to commit, or type an exact factor/dimension — Ctrl anchors at the center."
@@ -11957,6 +11957,7 @@ msgstr "Пропустить эту версию"
 
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
+#: src/tools/SliceTool.ts
 msgid "Slice"
 msgstr "Срез"
 
