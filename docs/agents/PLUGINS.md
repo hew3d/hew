@@ -1525,13 +1525,16 @@ The known limits:
   (`plugins/examples/route-check`) a listener heard its control and no
   connection from a window, by any route the plugin tries. Name lookups
   were not checked.
-- Windows app: no route above has been measured.
+- Windows app: with the route check plugin, in a virtual machine, a
+  listener heard a connection from a window that navigated itself to a
+  remote address, and nothing by any other route the plugin tries
+  ("What a window can still reach"). Name lookups were not observed.
 - Neither WKWebView nor WebView2 documents a switch for link hints.
 
 ### What a window can still reach
 
-**On the web app in Chromium, a window's script can still open connections to
-a host of its choosing.** `location.href = 'https://<any name>/'`, `assign`
+**On the web app in Chromium, and in the Windows app, a window's script can
+still open connections to a host of its choosing.** `location.href = 'https://<any name>/'`, `assign`
 and `replace` are refused by the policy of Hew's own page, but Chromium
 connects to the host before it refuses. No request is sent: no path, query or
 body leaves. What does leave is the host name, in the name lookup and, for an
@@ -1551,8 +1554,15 @@ tightening the host page's `frame-src` (measured with `'none'` and `'self'`)
 does not stop the connection. Firefox, measured in the web app, and WebKit and
 the Linux desktop, measured in the probe with a single navigation, connect to
 nothing. In the macOS app and in Safari a listener heard no connection from
-the same navigation, and name lookups were not checked. The Windows app has
-not been measured.
+the same navigation, and name lookups were not checked.
+
+The Windows app allows what Chromium allows. In a virtual machine, a window
+that navigated itself to an address given by IP reached the listener: a TLS
+hello for `https`, a TCP connection for `http`. An address given by host name
+was tried once, and without a packet capture that attempt cannot be judged.
+Name lookups were not observed for the same reason. The counts above (500
+addresses, 40 openings) were measured on Chromium in the web app and were
+not repeated on Windows.
 
 **On a Linux desktop with a WebKitGTK older than 2.42, a window's page can
 open a connection with link preconnect.** A `<link rel="preconnect">` that
@@ -4331,7 +4341,8 @@ that need those are skipped or recorded as not exercised there.
 
 **macOS and Windows runs.** The first two below were made on builds from
 before the window guard, with plugin windows forced on, and neither
-included a network listener. The third was made with the guard.
+included a network listener. The third and fourth were made with the
+guard.
 
 - macOS WKWebView: the engine probe finished 10 pass, 11 recorded, 2
   skipped. Six hostile fixtures passed: the surface bridge test 20 of
@@ -4355,6 +4366,18 @@ included a network listener. The third was made with the guard.
   from a plugin window, the allow-changes, wider-permission and
   roll-back confirmations, and Save As with Cancel from a plugin window
   were driven and passed.
+- Windows app, with the window guard: the app built from commit
+  935af4b7 was run in a virtual machine with no GPU (Windows 11 Pro
+  10.0.26100.1742, WebView2 159.0.4402.78) and driven over the
+  webview's debug port. The route check plugin was run against its
+  listener. A window that navigated itself to a remote address given by
+  IP reached the listener: a TLS hello for `https` and a TCP connection
+  for `http`. The same navigation by host name was tried once and
+  cannot be judged without a packet capture. Every other route the
+  plugin tries was silent. Name lookups were not observed, because
+  nothing captured them. The install sheet showed its warning for a
+  plugin with a window. The bridge rows ran no command. A gray
+  rectangle showed under a plugin window. One machine; no real PC.
 
 ### Network routes from a plugin window
 
@@ -4385,6 +4408,12 @@ same route from an unguarded page, so "closed" as defined here does not
 apply. No connection was heard on either, and name lookups were not
 checked.
 
+The Windows app (WebView2) has no column for the same reason. Its one
+run, in a virtual machine, also used the route check plugin. The window
+navigating itself to a remote address is open there as on Chromium: the
+listener heard a TLS hello and a TCP connection at an address given by
+IP. No other route was heard. Name lookups were not observed.
+
 Before the guard, every link-hint route was open on all three web
 engines and on WebKitGTK with the switch on, `prerender` sent a full
 request on Chromium, and a run-time frame or meta refresh connected on
@@ -4407,9 +4436,9 @@ A row here was not run. It turns nothing off.
   WebRTC-constructor, Worker and keyboard-focus fixtures, which passed
   before it; the route check heard no connection from WebRTC or from a
   Worker. Copy, Cut and Undo in a plugin's text field after their fix.
-- Windows app (WebView2): every network route above; a real PC;
-  installing from a file and the update, roll-back and turn-on
-  confirmations; the frame-to-shell rows with the current boot script.
+- Windows app (WebView2): a real PC; name lookups; a window navigating
+  itself to a remote address by host name, tried once with no packet
+  capture.
 - Safari: name lookups.
 - A phone browser: every network route above.
 - Linux app on WebKitGTK older than 2.42: not run. Windows open there
@@ -4440,7 +4469,7 @@ A row here was not run. It turns nothing off.
 - All engines, surface-spin: a spinning surface script freezes the host page on both Playwright engines (the driver's evaluate gets no answer and the row never finishes). A surface cannot be assumed to run off the host's thread; the realm design must not rely on a frozen surface leaving the host responsive (kill by removing the frame is only possible when the host itself still runs).
 - WebKit (Playwright), surface-click-activation: `navigator.clipboard.readText()` is refused (no permission API on this engine), so the read half is recorded, not passed.
 - Linux WebKitGTK, ipc-surface and ipc-background: the engine's raw message channel (`window.webkit.messageHandlers.ipc`) exists inside a sandboxed realm frame and accepts a message. The frame has none of the shell's bridge (`__TAURI_INTERNALS__`, the invoke key) and cannot read the host page, and the shell dropped an invoke-shaped message that lacked its key. What keeps a realm frame from the shell's commands on this engine is therefore the key alone, so every desktop command a plugin feature adds checks the calling window's label and the plugin id on the host side, and consent is confirmed outside the webview. A realm Worker has no channel at all. On macOS WKWebView a realm frame has no bridge either, and a keyless post to the raw channel is ignored.
-- Windows WebView2, ipc-surface and ipc-background: the shell's bridge (`__TAURI_INTERNALS__`, `window.ipc`, `chrome.webview`) is injected into every frame, sandboxed plugin frames included, and five of its names cannot be removed. The invoke key is not what protects the shell's commands there: reading the source, a frame could capture it. What stands between a frame and a command, by the same reading, is that a sandboxed frame's requests carry no usable origin, that only local pages are allowed any command, and that WebView2 delivers a frame's messages to a channel nothing listens on. In a virtual machine, a frame holding the real key was refused by origin once and ran no command in two more attempts. Hew adds two guards on every platform: its boot script, and a script the shell runs first in every frame, make the names the bridge depends on inert before any plugin code runs, in frames a plugin creates itself too. Both are built and pass on Chromium and on the Linux desktop. Not run: a real PC, and these rows with the current boot script (see Untested). Plugin windows are on.
+- Windows WebView2, ipc-surface and ipc-background: the shell's bridge (`__TAURI_INTERNALS__`, `window.ipc`, `chrome.webview`) is injected into every frame, sandboxed plugin frames included, and five of its names cannot be removed. The invoke key is not what protects the shell's commands there: reading the source, a frame could capture it. What stands between a frame and a command, by the same reading, is that a sandboxed frame's requests carry no usable origin, that only local pages are allowed any command, and that WebView2 delivers a frame's messages to a channel nothing listens on. In a virtual machine, a frame holding the real key was refused by origin once and ran no command in two more attempts. Hew adds two guards on every platform: its boot script, and a script the shell runs first in every frame, make the names the bridge depends on inert before any plugin code runs, in frames a plugin creates itself too. Both are built and pass on Chromium and on the Linux desktop. With the current boot script, in a virtual machine, the bridge rows ran no command. Not run: a real PC (see Untested). Plugin windows are on.
 - Chromium, a plugin window's page: the frame policy's `webrtc 'block'` is ignored, and before Hew's lock a page could send text of its choosing to any address in WebRTC's connection checks. With `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` and `RTCIceCandidate` locked by the boot script, a listener received nothing, from the page, from a frame the page made, or from a Worker. The lock is the only barrier on this engine. WebKitGTK exposes no WebRTC to the page.
 - Linux WebKitGTK, a plugin window's page: a Worker started by the page had a working Cache API that was shared between plugins and outlived an uninstall, so a page starts no Workers on any engine (`worker-src 'none'` in the window's frame policy). A `<link rel="preconnect">` added by script opened a connection to a
 host of the page's choosing, sending nothing, on this engine and on
@@ -4450,7 +4479,7 @@ app also turns link preconnect off in its webviews. Where it cannot
 (WebKitGTK older than 2.42) only the guard stands in the way: plugin
 windows still open, with a warning.
 - Chromium and Linux WebKitGTK, keyboard focus: `inert` on a frame does not stop the page's own `focus()`. Hew's boot script makes the focus calls do nothing while the window is not in use, returns any focus a page still takes, and stops the plugin the third time it takes it from the person's typing. Typing 30 characters into a Hew field against a page taking the focus every 20 ms: on the Linux desktop none reached the page in any run and 1 to 4 were lost to both; on Chromium at most 1 reached the page in 110 runs. The limit Hew holds to is 3 keys before the plugin is stopped.
-- A plugin window's script-made navigation to a remote address: Chromium (web) opens a TCP connection, with a TLS hello for `https`, and sends no request. Firefox (web), WebKit and the Linux desktop (probe) open none. A link hint, a frame and a `<meta http-equiv>` added by script, which before the window's guard reached the network (preconnect on Chromium, Firefox, WebKit and unguarded WebKitGTK; `prerender`, `<iframe>`, `<frame>` and meta refresh on Chromium), no longer do in the runs recorded. See "What a window can still reach" under "Windows".
+- A plugin window's script-made navigation to a remote address: Chromium (web) opens a TCP connection, with a TLS hello for `https`, and sends no request. The Windows app, in a virtual machine, connects the same way to an address given by IP. Firefox (web), WebKit and the Linux desktop (probe) open none. A link hint, a frame and a `<meta http-equiv>` added by script, which before the window's guard reached the network (preconnect on Chromium, Firefox, WebKit and unguarded WebKitGTK; `prerender`, `<iframe>`, `<frame>` and meta refresh on Chromium), no longer do in the runs recorded. See "What a window can still reach" under "Windows".
 - macOS WKWebView: the three checks above (WebRTC, Workers and storage,
   keyboard focus) passed on a build from before the window guard and
   have not been repeated with it (see Untested). With the guard, a

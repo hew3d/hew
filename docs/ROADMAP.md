@@ -61,9 +61,10 @@ before you insert it, with part sizes and X-ray.
 plugin list or from a file. A plugin adds commands, menu items, toolbar
 buttons, windows, print pages, Shop Mode lists, and file formats, and
 can do only what you allowed when you installed it. No plugin gets a
-permission for the internet. In Chromium browsers a plugin's window can
-still send data out, and Hew warns you before you install one. The
-plugin API is 0.x and still changes between releases.
+permission for the internet. In Chromium browsers and in the Windows
+app a plugin's window can still send data out, and Hew warns you before
+you install one. The plugin API is 0.x and still changes between
+releases.
 
 **Models on your own website.** Each release includes a small viewer
 you upload to your own site next to a `.hew` file. One HTML tag shows

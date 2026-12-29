@@ -30,7 +30,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('tool rail: the Library row opens the browser dialog', async ({ page }) => {
-  const row = page.getByRole('button', { name: 'Library' })
+  // By title: the dialog's side switch has a "Library" button of its own.
+  const row = page.getByTitle(/^Library \(/)
   await row.click()
   const dialog = page.getByRole('dialog', { name: 'Library' })
   await expect(dialog).toBeVisible()

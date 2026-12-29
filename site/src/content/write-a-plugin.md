@@ -158,7 +158,7 @@ The page is stricter than a web page:
 
 When Hew removes a frame, a link, or a `<meta http-equiv>`, or ignores `document.write`, it writes a line to the page's console that says so.
 
-In Chrome, Edge, and other Chromium browsers, script in a window can still make the browser contact a host, and Hew cannot stop it. Because of that, every version of a plugin that has a window is read by a maintainer before the Hew plugin list offers it, and the install sheet warns the person. A plugin that does its job with menu items and commands is listed sooner than one with a window.
+In Chrome, Edge, and other Chromium browsers, and in the Windows app, script in a window can still make the browser contact a host, and Hew cannot stop it. Because of that, every version of a plugin that has a window is read by a maintainer before the Hew plugin list offers it, and the install sheet warns the person. A plugin that does its job with menu items and commands is listed sooner than one with a window.
 
 Windows don't open in Shop Mode. An action that opens one is hidden there.
 

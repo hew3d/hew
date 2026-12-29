@@ -1708,14 +1708,16 @@ below.
   kinds `tools`, `hud`, `panels`, `viewportSurfaces`, `dialogSlots`,
   `settings` and `presave`, each refused in a manifest; a plugin window
   that runs none of the plugin's script; publishing `@hew3d/plugin` to
-  npm. Known open: on Chromium in the web app a plugin window can make
-  the browser connect to hosts it names, with no closure found, so the
+  npm. Known open: on Chromium in the web app and in the Windows app a
+  plugin window can make the engine connect to hosts it names, with no
+  closure found, so the
   install sheet warns and every listed version with a window is held
   for a maintainer's read. The engine record in docs/agents/PLUGINS.md
   says what was measured on each engine and lists what was not under
   "Untested". In the macOS app and Safari a listener heard no
-  connection from a plugin window, and name lookups were not checked;
-  the Windows app has no network-route run.
+  connection from a plugin window, and name lookups were not checked.
+  The Windows app was run in a virtual machine only, and no real PC
+  has been tried.
 
 ### Annotations
 
