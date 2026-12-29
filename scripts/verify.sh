@@ -303,8 +303,7 @@ if lane web; then
 
   # The kernel here is the unoptimized test module, which is larger than
   # the shipped one: HEW_UNOPTIMIZED_WASM=1 tells app/scripts/build-wasm.mjs
-  # to build on it as it is, and raises the precache ceiling in
-  # app/vite.config.ts, for this build only.
+  # to build on it as it is, for this build only.
   echo "=== pnpm --dir app build (production) ==="
   HEW_UNOPTIMIZED_WASM=1 pnpm --dir app build
 

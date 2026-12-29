@@ -6,6 +6,6 @@ cd "$(dirname "$0")/../../.."
 
 pnpm install --frozen-lockfile
 
-# This lane builds against the unoptimized test kernel; see the precache
-# ceiling in app/vite.config.ts.
+# This lane builds against the unoptimized test kernel; see
+# app/scripts/build-wasm.mjs.
 HEW_UNOPTIMIZED_WASM=1 scripts/verify.sh web
