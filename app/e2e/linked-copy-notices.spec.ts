@@ -392,6 +392,7 @@ test.describe('paint notice', () => {
     expect(await faceAt(page, top(1))).toBeNull()
     expect(await faceAt(page, top(2))).toBeNull()
     await expectNoNotice(page)
+    expect((await counts(page)).paint).toBe(0)
     expect(await depth(page)).toBe(d + 1)
     await undoKey(page)
     expect(await hash(page)).toBe(before)
@@ -411,7 +412,8 @@ test.describe('paint notice', () => {
     expect(await hash(page)).toBe(before)
   })
 
-  test('ctrl_shift_on_copies_of_a_two_solid_group_offers_undo', async ({ page }) => {
+  /** Four linked copies of a group of two solids. */
+  async function fourPairs(page: Page): Promise<Legs> {
     await boot(page)
     await page.evaluate(() => {
       const h = window.__hew_test!
@@ -423,7 +425,11 @@ test.describe('paint notice', () => {
       ])
       h.selectNodes([{ kind: 'group', id: g }])
     })
-    await copyThrice(page)
+    return copyThrice(page)
+  }
+
+  test('ctrl_shift_on_copies_of_a_two_solid_group_offers_undo', async ({ page }) => {
+    await fourPairs(page)
     await material(page)
     await colorTheCopies(page)
     await paintWith(page)
@@ -433,6 +439,19 @@ test.describe('paint notice', () => {
     await expect(action(page, PAINTED, 'Undo')).toBeVisible()
     await expect(action(page, PAINTED, 'Only this one')).toHaveCount(0)
     await action(page, PAINTED, 'Undo').click()
+    expect(await hash(page)).toBe(before)
+  })
+
+  test('ctrl_shift_on_an_unpainted_copy_of_a_two_solid_group_colors_only_that_copy', async ({ page }) => {
+    const { ids } = await fourPairs(page)
+    const red = await material(page)
+    await paintWith(page)
+    const before = await hash(page)
+    await clickWorld(page, top(1), 'Control', 'Shift')
+    await expect.poll(() => ownMaterials(page, ids)).toEqual([null, red, null, null])
+    expect(await faceAt(page, top(2))).toBeNull()
+    await expectNoNotice(page)
+    await undoKey(page)
     expect(await hash(page)).toBe(before)
   })
 

@@ -123,15 +123,30 @@ test('hiding_the_selected_component_removes_its_triad', async ({ page }) => {
   await togglePartAxes(page)
   await expect.poll(() => page.evaluate(() => window.__hew_test!.getPartAxesInfo().origins.length)).toBe(1)
   await page.evaluate((id) => window.__hew_test!.toggleNodeHidden({ kind: 'instance', id }), instance)
-  await expect.poll(() => page.evaluate(() => window.__hew_test!.getPartAxesInfo().origins.length)).toBe(0)
-  await page.evaluate((id) => window.__hew_test!.toggleNodeHidden({ kind: 'instance', id }), instance)
-  // Hiding deselected it; selected again, it has its triad again.
+  await expect.poll(() => selectedTriadCount(page)).toBe(0)
+  // Hiding a selected component deselects it.
+  await expect.poll(() => selectionSize(page)).toBe(0)
+  // Picked again on purpose while hidden, it is selected but still has none.
   await page.evaluate((id) => window.__hew_test!.selectNodes([{ kind: 'instance', id }]), instance)
-  await expect.poll(() => page.evaluate(() => window.__hew_test!.getPartAxesInfo().origins.length)).toBe(1)
+  await expect.poll(() => selectionSize(page)).toBe(1)
+  expect(await selectedTriadCount(page)).toBe(0)
+  await page.evaluate((id) => window.__hew_test!.toggleNodeHidden({ kind: 'instance', id }), instance)
+  await expect.poll(() => selectedTriadCount(page)).toBe(1)
 })
 
 async function selectedTriadCount(page: Page): Promise<number> {
   return page.evaluate(() => window.__hew_test!.getPartAxesInfo().origins.length)
+}
+
+async function selectionSize(page: Page): Promise<number> {
+  return page.evaluate(() => window.__hew_test!.getSelection().length)
+}
+
+/** Hiding deselected it: pick it again on purpose, hidden or not. */
+async function reselect(page: Page, instance: string): Promise<void> {
+  await expect.poll(() => selectionSize(page)).toBe(0)
+  await page.evaluate((id) => window.__hew_test!.selectNodes([{ kind: 'instance', id }]), instance)
+  await expect.poll(() => selectionSize(page)).toBe(1)
 }
 
 test('a_component_hidden_through_its_group_or_a_tag_has_no_triad', async ({ page }) => {
@@ -151,8 +166,9 @@ test('a_component_hidden_through_its_group_or_a_tag_has_no_triad', async ({ page
   await page.evaluate((id) => window.__hew_test!.toggleNodeHidden({ kind: 'group', id }), group)
   expect(await page.evaluate((id) => window.__hew_test!.isNodeHidden({ kind: 'instance', id }), instance)).toBe(false)
   await expect.poll(() => selectedTriadCount(page)).toBe(0)
+  await reselect(page, instance)
+  expect(await selectedTriadCount(page)).toBe(0)
   await page.evaluate((id) => window.__hew_test!.toggleNodeHidden({ kind: 'group', id }), group)
-  await page.evaluate((id) => window.__hew_test!.selectNodes([{ kind: 'instance', id }]), instance)
   await expect.poll(() => selectedTriadCount(page)).toBe(1)
 
   // A hidden tag on the board hides it too.
@@ -162,8 +178,9 @@ test('a_component_hidden_through_its_group_or_a_tag_has_no_triad', async ({ page
     h.toggleTagHidden(['Hardware'])
   }, instance)
   await expect.poll(() => selectedTriadCount(page)).toBe(0)
+  await reselect(page, instance)
+  expect(await selectedTriadCount(page)).toBe(0)
   await page.evaluate(() => window.__hew_test!.toggleTagHidden(['Hardware']))
-  await page.evaluate((id) => window.__hew_test!.selectNodes([{ kind: 'instance', id }]), instance)
   await expect.poll(() => selectedTriadCount(page)).toBe(1)
 
   // Isolating another object leaves the board undrawn, so its triad goes

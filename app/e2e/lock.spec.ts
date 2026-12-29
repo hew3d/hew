@@ -370,6 +370,36 @@ test.describe('lock', () => {
     await expect(page.getByTestId('inference-tip-hint')).toHaveText('Locked')
   })
 
+  test('a_camera_tool_shows_no_locked_line_over_a_locked_box', async ({ page }) => {
+    await setup(page)
+    const id = await box(page, 0, 2)
+    await select(page, [id])
+    await chooseMenu(page, /^edit$/i, 'Lock')
+    await expect.poll(() => isLocked(page, 'object', id)).toBe(true)
+    // Select itself says Locked there: the camera cases start from a live line.
+    await page.keyboard.press('Space')
+    await moveToWorld(page, [1, 1, 1])
+    await expect(page.getByTestId('inference-tip-hint')).toHaveText(LOCKED_LINE)
+
+    for (const tool of ['Orbit', 'Pan', 'Zoom', 'Zoom Window']) {
+      await chooseMenu(page, /^camera$/i, tool)
+      await moveToWorld(page, [1, 1, 1])
+      await moveToWorld(page, [1.1, 1, 1])
+      await page.waitForTimeout(150)
+      await expect.soft(page.getByTestId('inference-tip-hint'), `${tool}, pointer move`).toHaveCount(0)
+      await page.keyboard.press('Shift')
+      await page.waitForTimeout(150)
+      await expect.soft(page.getByTestId('inference-tip-hint'), `${tool}, key press`).toHaveCount(0)
+      // The precision chord replays the snap under a still pointer.
+      await page.keyboard.down('Control')
+      await page.keyboard.down('Alt')
+      await page.waitForTimeout(150)
+      await expect.soft(page.getByTestId('inference-tip-hint'), `${tool}, precision replay`).toHaveCount(0)
+      await page.keyboard.up('Alt')
+      await page.keyboard.up('Control')
+    }
+  })
+
   test('cut_with_a_locked_and_a_free_box_takes_only_the_free_one_to_the_clipboard', async ({ page }) => {
     await setup(page)
     const locked = await box(page, 0, 2)
@@ -403,6 +433,9 @@ test.describe('lock', () => {
     const row = page.getByRole('option').filter({ hasText: /^Lock/ }).first()
     await expect(row).toBeDisabled()
     await expect(row).toContainText('close the component first')
+    // Enter on the greyed row runs nothing.
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(150)
     expect(await isLocked(page, 'object', free)).toBe(false)
   })
 
