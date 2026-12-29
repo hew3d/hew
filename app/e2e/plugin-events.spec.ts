@@ -1,5 +1,4 @@
 import { expect, test } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, examplePackage, installPackage, methodOf, observe, states, waitForState } from './helpers/pluginRealm'
 import { hooksOf, variantPackage } from './helpers/pluginStage'
 
@@ -16,7 +15,6 @@ import { hooksOf, variantPackage } from './helpers/pluginStage'
  * fake clock does not.
  */
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 declare global {

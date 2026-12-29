@@ -7,7 +7,6 @@ import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { activateLocale } from '../i18n/activate'
-import { requiresPreview } from '../test/requiresPreview'
 import { DevRequestNotice } from './DevRequestNotice'
 import { requestGrant } from './grantSheet'
 import type { GrantCapable } from './installer'
@@ -18,7 +17,6 @@ import { ShopPluginManager } from './ShopPluginManager'
 import type { ConsentPayload, IndexView, Installed, Listed, PendingView, PluginInstaller } from './types'
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 configure({ asyncUtilTimeout: 5000 })
 afterEach(() => {

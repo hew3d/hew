@@ -5,7 +5,6 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { indexView, installedRow, listedPlugin, offer } from './indexViewKit'
 import type { HostEntry, PaneData } from './paneData'
 import { PluginError } from './pluginError'
@@ -31,7 +30,6 @@ import {
 } from './pluginsSideKit'
 import type { ConsentPayload, IndexView, Installed, Listed, PendingView, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => {
   cleanup()

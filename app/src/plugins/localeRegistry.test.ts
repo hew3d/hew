@@ -12,20 +12,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8')
 
 describe('the language rows', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
-
-  it('lists hew.i18n.set_locale among the plugins feature apiCommands', () => {
-    const features = (JSON.parse(read('preview-features.json')) as { features: { id: string; apiCommands: string[] }[] }).features
-    const plugins = features.find((f) => f.id === 'plugins')
-    expect(plugins?.apiCommands).toContain('hew.i18n.set_locale')
-  })
 
   it('has the command in the generated client and in the registry source', () => {
     expect(read('app/src/api/hewApi.gen.ts').includes("'hew.i18n.set_locale'")).toBe(true)

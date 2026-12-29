@@ -858,8 +858,7 @@ nothing to switch on in a production build.
 build. Any other value, or none, makes a production build. It reaches:
 
 - `crates/api` (its `build.rs` sets `cfg(hew_preview)`), and through it
-  `hew-cli`, the MCP server, the WASM module's live API, and the plugin
-  host's dispatch;
+  `hew-cli`, the MCP server and the WASM module's live API;
 - `crates/wasm-api` and `crates/hew-cli`, each with a `build.rs` of its
   own that sets the same cfg, so an export or a subcommand of a feature
   that loads code can be left out of a production build. Each crate fails
@@ -881,9 +880,10 @@ policy overlay can never disagree, even when the caller's variable was
 unset. `--print-args` prints what the wrapper would run, which
 `scripts/check-production-artifacts.mjs` and the wall tests read. Use the
 shell's package scripts only: the Tauri CLI run directly (`pnpm tauri`,
-`cargo tauri`) applies neither the overlay nor the flag. A preview shell
-started with a policy that does not allow the realm's boot script logs an
-error and refuses every plugin command.
+`cargo tauri`) applies neither the overlay nor the flag. A shell of either
+build started with a policy that does not allow the plugin realm's boot
+script logs an error and refuses every plugin command with
+`plugins_disabled`.
 
 A `vX.Y.Z-pre.N` tag builds every package with the flag on, publishes a
 pre-release with no update feed, and deploys the web app to the `preview`
@@ -909,18 +909,19 @@ handler writes that would name a Preview feature lives in
 `GATED_API_COPY`, with the production wording beside it; the wall test
 fails on any other handler string that names one.
 
-**Code loading.** A feature that loads and runs code (plugins are the
-first) has entry points no table holds, so its entry carries a `loader`
-object and `"defaultOn": false`. Its switch in Settings ▸ Preview starts
-off, and with the switch off a preview build behaves like a production
-one for that feature. The lists in `loader`, and how each is kept out of
-a production build:
+**Code loading.** A Preview feature that loads and runs code has entry
+points no table holds, so its entry carries a `loader` object and
+`"defaultOn": false`. Its switch in Settings ▸ Preview starts off, and
+with the switch off a preview build behaves like a production one for
+that feature. No entry has a `loader` now: plugins were the first, and
+they graduated. The rules stay for the next one. The lists in `loader`,
+and how each is kept out of a production build:
 
 | List | What it names | Production build |
 |---|---|---|
-| `roots` | window roots picked by location hash in `app/src/main.tsx` | `previewBuild && rootAllowed('<id>')` ahead of the hash test; the root's lazy import is in `app/src/preview/loaderRoots.ts` behind the build literal, so the bundle has neither |
+| `roots` | window roots picked by location hash in `app/src/main.tsx` | `previewBuild && rootAllowed('<id>')` ahead of the hash test; the root's lazy import sits behind the build literal in the importing module, so the bundle has neither |
 | `panes` | Settings panes | `paneAllowed('<id>')` at the one tab table |
-| `shellCommands` | desktop commands | defined under `src/preview_only/`, a module compiled only with `cfg(hew_preview)`, and absent from the handler list every build registers |
+| `shellCommands` | desktop commands | defined in a module compiled only with `cfg(hew_preview)`, and absent from the handler list every build registers |
 | `kernelExports` | exports of the WASM module | `#[cfg(hew_preview)]` in `crates/wasm-api` |
 | `cliCommands` | `hew-cli` subcommands | `#[cfg(hew_preview)]` on the match arm, the usage text, the "did you mean" list and the module behind it, so `hew-cli <word> --help` is answered as for any unknown word |
 | `storage` | folders, databases and settings-key prefixes | touched only by code in the gated modules |
@@ -936,30 +937,33 @@ loads code asks `loaderEnabled('<feature>')` before it starts anything.
 The switch gates the app's side only. In a preview build the desktop
 commands a `shellCommands` list names answer whether the switch is on or
 off; what the switch decides is whether the app's UI and loader call
-them.
-An event name a loader feature adds is a `GATED_VALUES` row, as for any
-other feature. A bus command the desktop shell answers itself instead of
-forwarding it to the app (`hew.plugin.list`, `hew.plugin.dev`) is named
-in `PREVIEW_HOST_METHODS` in `shells/tauri/src-tauri/src/live_router.rs`,
-which is empty in a production build; there it is forwarded like any
-other method, and the app's dispatcher answers it from the registry.
-A production `hew-cli` does not rely on that: in `--live` mode
-(`dispatch`, `run`, `mcp`) `LiveSession::dispatch`, the one place every
-live request passes, refuses with `preview_only` any method the registry
-marks as a Preview command, bare or inside `hew.doc.transact`, before
-anything is sent. A method the registry does not know is forwarded, since
-a newer app may serve it. The MCP server of `hew-cli` also refuses every
-`hew.plugin.*` method but `hew.plugin.list` to an agent in every build; a
-production build leaves a name the registry marks to that `preview_only`
-answer and refuses any other with wording that names no feature.
-`crates/hew-cli/tests/live_preview_wall.rs` pairs each build of the CLI
-with a fake app socket that records what it is sent.
+them. An event name a loader feature adds is a `GATED_VALUES` row, as for
+any other feature. A production `hew-cli` in `--live` mode (`dispatch`,
+`run`, `mcp`) refuses with `preview_only`, before anything is sent, any
+method the registry marks as a Preview command, bare or inside
+`hew.doc.transact` (`LiveSession::dispatch`, the one place every live
+request passes). A method the registry does not know is forwarded, since
+a newer app may serve it. `crates/hew-cli/tests/live_preview_wall.rs`
+pairs each build of the CLI with a fake app socket that records what it is
+sent.
+
+Plugins are in every build and have no switch: nothing runs until a
+person installs one, and each plugin has its own. The plugin host starts
+in each document window once its document exists. The desktop shell answers
+`hew.plugin.list`, `hew.plugin.dev`, `hew.plugin.activity`,
+`hew.plugin.console` and `hew.plugin.reload` itself
+(`PLUGIN_HOST_METHODS` in `shells/tauri/src-tauri/src/live_router.rs`).
+With no document window open it answers `hew.plugin.dev` and
+`hew.plugin.reload` with `-32002`. The MCP server of `hew-cli` refuses
+every `hew.plugin.*` method but `hew.plugin.list` to an agent.
 
 Both shells' content security policies live in
 `shells/csp/policies.json`: a `production` and a `preview` policy for
 each shell, a `web.strict` policy, and the `probe` policy the realm
-probe is measured under, which no release serves. The web `production`
-and `preview` policies have `connect-src 'self' blob: https:`, because
+probe is measured under, which no release serves. Every shipped policy
+allows the plugin realm's boot script by its hash, and `blob:` scripts;
+`preview` equals `production` until a Preview feature needs more. The web
+`production` and `preview` policies have `connect-src 'self' blob: https:`, because
 the Library reads sources from any `https:` host; `web.strict` is the
 web production policy with `connect-src 'self' blob:`.
 `HEW_WEB_SOURCES=off` (exactly that value) builds the web page with
@@ -976,19 +980,20 @@ through `shells/tauri/scripts/tauri-policy.mjs`, which adds the
 the app it builds is a preview build (the rule above). The release
 workflow passes the same overlay for a `-pre.` tag and no other, and
 after the build `scripts/check-desktop-binary.mjs` checks that the
-shell binary allows the boot script for a `-pre.` tag and does not for
-any other; the check below holds the wiring to that. The
-production and strict policies and the desktop capability files are pinned to copies
-under `shells/csp/baseline/`, so changing one takes an edit in both
-places. Hew sets no cross-origin isolation header on any tier.
+shell binary holds the whole desktop policy of the tag's flavor and none
+of the hashes only `desktop.probe` allows; the check below holds the
+wiring to that. The production and strict policies and the desktop
+capability files are pinned to copies under `shells/csp/baseline/`, so
+changing one takes an edit in both places. Hew sets no cross-origin
+isolation header on any tier.
 
-Two features make outside requests: Library sources and, in a preview
-build, the Hew plugin list (`docs/agents/PLUGINS.md`, "The Hew plugin
+Two features make outside requests: Library sources and the Hew plugin
+list (`docs/agents/PLUGINS.md`, "The Hew plugin
 list"). On the web the plugin list is fetched by the page
 (`app/src/plugins/pluginIndex.ts`) with the Library's fetcher and its
 rule for Off; on the desktop the shell fetches it
-(`shells/tauri/src-tauri/src/preview_only/plugin_index.rs`) and the page
-passes only a plugin id and a version. A preview build asks for the
+(`shells/tauri/src-tauri/src/plugins/plugin_index.rs`) and the page
+passes only a plugin id and a version. The app asks for the
 list when it starts, but only while a plugin installed from the list is
 present and the check-sources setting is on. The app never reads `HEW_WEB_SOURCES`: at run time
 `webSourcesOff` in `app/src/library/remoteFetcher.ts` reads the page's
@@ -1005,11 +1010,8 @@ view. `crates/sources` is on the `CRATES` list of
 `crates/wasm-api/tests/no_wasm_panics.rs`. The `hew-cli` subcommands
 `library index`, `catalog check` and `catalog build` (production, not
 Preview) live in `crates/hew-cli/src/library_index.rs` and `catalog.rs`.
-Their plugin halves are Preview: only a preview `hew-cli` writes
-`plugins` entries, runs the plugin checks and builds `plugin-list.json`
-(`crates/hew-cli/src/catalog/plugins.rs`). A production one keeps an
-index's `plugins` entries as it found them, and its `catalog` commands
-skip plugin entries and say so on stderr. The
+Their plugin halves write `plugins` entries, run the plugin checks and
+build `plugin-list.json` (`crates/hew-cli/src/catalog/plugins.rs`). The
 tests run against a loopback server, and the loopback allowance
 sits behind the `test-loopback` feature, which only the crate's own
 tests enable.
@@ -1024,21 +1026,22 @@ variable.
 
 The plugin realm's boot script is built from `sdk/plugin` (the
 `@hew3d/plugin` workspace package) and committed as
-`app/src/plugins/boot/boot-1.js` with its hash in `boot-1.hash`. The
-preview policies pin that hash in `script-src`, and the Plugins registry
-entry lists it as a marker. Both files are byte-exact (`.gitattributes`
-sets `-text` on them), so no checkout rewrites their line endings. After a change to `sdk/plugin/src/`, run
-`pnpm --dir sdk/plugin build` and paste the printed hash into
-`shells/csp/policies.json` (`web.preview`, `desktop.preview`) and the
-entry's `markers`; `app/src/plugins/boot/bootArtifacts.test.ts` fails
-until all of them agree with a fresh build.
+`app/src/plugins/boot/boot-1.js` with its hash in `boot-1.hash`. Every
+policy pins that hash in `script-src`. Both files are byte-exact
+(`.gitattributes` sets `-text` on them), so no checkout rewrites their
+line endings. After a change to `sdk/plugin/src/`, run
+`pnpm --dir sdk/plugin build`, which replaces the old hash in
+`shells/csp/policies.json`, then edit the baselines and `tauri.conf.json`
+to match; `app/src/plugins/boot/bootArtifacts.test.ts` fails until all of
+them agree with a fresh build.
 
 `scripts/check-production-artifacts.mjs` runs after the production app
 build in `scripts/verify.sh`, and in the release workflow for a production
-tag. It fails on a production policy or capability file that left its
-baseline, an isolation header, a `markers` string or a feature's state
-line anywhere in the app build, and a `kernelExports` name in the
-production kernel's types. The kernel `.wasm` and the native binaries
+tag. It fails on a production or strict policy or capability file that
+left its baseline, an isolation header, a `markers` string or a feature's
+state line anywhere in the app build, a `kernelExports` name in the
+production kernel's types, a missing plugin export there, and the realm
+probe in any build it is given. The kernel `.wasm` and the native binaries
 embed the registry's text, so they are checked by export and command
 name, not by scanning for markers.
 
@@ -1065,6 +1068,78 @@ deletion, with its code. Every entry ends one of those two ways. The
 registry is read through at each release, and an entry nobody is
 working toward releasing is removed.
 
+**Graduating a feature that loads code.** A `loader` entry is held out of
+production by more than the tables, so deleting it is the first step of
+several. These are the steps plugins took, in the order that kept each
+one checkable.
+
+1. Write the tests first, as one commit that changes no product code.
+   Every wall test that says the feature is absent from a production
+   build is rewritten to say it is present, and each test of the feature
+   loses its `requiresPreview` mark or its `PREVIEW_BUILD` branch. A test
+   that a per-person switch turns the feature off is deleted. The failures
+   that commit leaves are the work list.
+2. Delete the entry. Then delete every call of `loaderEnabled`,
+   `rootAllowed` and `paneAllowed` for its id, and every `previewBuild`
+   or `__HEW_PREVIEW__` test that stood beside one. Search for the build
+   literal as well as the three functions: a gate written as a bare
+   `previewBuild` has no feature id to search for.
+3. Move the feature's lazy roots and shared types out of
+   `app/src/preview/` into the feature's own folder. What stays in
+   `app/src/preview/` is the machinery and the features still behind it.
+4. Remove the Settings ▸ Preview switch for it, and decide what each state
+   the switch covered means now. A refusal or a message that tells a
+   person to turn the switch on has to go, and the condition behind it
+   may outlive the switch. For plugins it did: "no window runs a host"
+   was also true for a moment at startup, so the request now waits for
+   the host, and no refusal took the old one's place.
+5. Remove `cfg(hew_preview)` from the feature's code in every crate, and
+   the `not(hew_preview)` arms with it. Delete a `build.rs` whose only
+   job was the flag. Keep each crate's assertion that its flag agrees
+   with the API crate's: the other Preview features still need it.
+6. In the desktop shell, move the feature's module out of the folder
+   compiled only for preview, add its commands to the handler list every
+   build registers, and take its menu ids out of the gated set in
+   `src/preview_menu.rs`.
+7. Move what the preview policies allowed for the feature into
+   `web.production`, `web.strict` and `desktop.production` in
+   `shells/csp/policies.json`, then into the three baselines and
+   `tauri.conf.json`. A build script that pinned only the preview
+   policies pins all of them.
+8. Give any root that must still never ship its own build flag. The
+   build literal hid the realm probe as a side effect; once plugin code
+   was in every build the probe needed `HEW_PROBE=1`, a refusal of that
+   flag in release and beta builds, and a scan for the probe in every
+   build the artifact check is given.
+9. Invert the artifact checks. In `scripts/check-production-artifacts.mjs`
+   the feature's paths leave `PREVIEW_ONLY`, its `kernelExports` become
+   exports the production kernel must have, and its markers stop being
+   scanned for. `scripts/check-desktop-binary.mjs` requires in both
+   flavors what it required only in preview. Give each inverted check a
+   case that fails, or it passes on an empty directory.
+10. Regenerate the API artifacts, as for any feature. Remove the ledger
+    rows of refusals that went, and lower the count in
+    `corpus/refusals/BUDGET.tsv` to match.
+11. Leave storage where it is. Folder names, database names and settings
+    keys do not move, so what a person installed or set under a preview
+    build is still there in the release. A setting that only the removed
+    switch read is ignored from then on.
+12. Run both builds' unit tests in full. Two kinds of failure appear only
+    now: a test of some other part of the app whose mocks never expected
+    the feature to start, and a suite that skipped its setup outside a
+    preview build and so had never run in production.
+13. Take the `requiresPreview` marks off the browser specs; the helper
+    rejects an id the registry no longer holds. A spec that imports
+    dev-server modules or depends on a probe build cannot run against a
+    production build, so it stays on the preview-shape server, and a
+    production smoke set that needs neither covers the feature there.
+14. Publish the docs in the same change: the guide chapter, the changelog
+    entry, and the agent references that called the feature Preview.
+    `app/src/preview/guidePages.test.ts` fails until the names it knew as
+    Preview are either public or gone.
+15. Drive the feature in a production build before the commit lands. The
+    switch had hidden every production path until this point.
+
 **Commits and the changelog.** A commit whose work can only be reached
 in a preview build takes the type `preview` in place of `feat`, with the
 usual scope: `preview(kernel): …`, `preview(app): …`. `feat` is kept for
@@ -1076,15 +1151,17 @@ it graduates; `app/src/preview/guidePages.test.ts` checks the unreleased
 changelog, the README, the roadmap and the published guide for the
 names it knows.
 
-**The realm probe.** `/#plugin-probe` in a preview build with the Plugins
-switch on runs the sandbox measurements the plugin design rests on.
-`pnpm --dir app exec playwright test e2e/plugin-realm` runs them in a
-browser under the `web.probe` policy; `pnpm --dir shells/tauri
+**The realm probe.** `/#plugin-probe` runs the sandbox measurements the
+plugin design rests on, in a probe build only: `HEW_PROBE=1` at build
+time, which the web probe's E2E server and the two desktop probe scripts
+set, and which a build given `HEW_RELEASE_VERSION` or `HEW_BETA_SHA`
+refuses. `pnpm --dir app exec playwright test e2e/plugin-realm` runs them
+in a browser under the `web.probe` policy; `pnpm --dir shells/tauri
 e2e:build:probe` then `e2e:probe` runs them in the desktop webview under
 `desktop.probe`.
 
-**The plugin frame guard.** A preview desktop build registers a Hew-owned
-Tauri plugin (`shells/tauri/src-tauri/src/preview_only/frame_guard.rs`)
+**The plugin frame guard.** The desktop shell registers a Hew-owned
+Tauri plugin (`shells/tauri/src-tauri/src/plugins/frame_guard.rs`)
 whose init script makes the shell's bridge inert in every frame that is
 not a top document; the realm boot script does the same first in the
 frames Hew makes. Both come from `sdk/plugin/src/frameLock.ts`, and
@@ -1092,7 +1169,7 @@ frames Hew makes. Both come from `sdk/plugin/src/frameLock.ts`, and
 (`plugins/examples/hostile/surface-bridge/README.md`) needs one build
 without it: `pnpm --dir shells/tauri e2e:build:probe-unguarded` sets
 `HEW_PROBE_NO_FRAME_GUARD=1`, which `build.rs` accepts only in a debug,
-test-mode preview build.
+test-mode probe build.
 
 **Running both builds.** `scripts/verify.sh` and `scripts/verify-full.sh`
 run both on their own; nothing in them skips the production half (the

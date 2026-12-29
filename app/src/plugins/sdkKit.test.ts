@@ -13,7 +13,6 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { defineKit } from '../../../sdk/plugin/src/kit'
 
 // ------------------------------------------------------------- fake units
@@ -107,7 +106,6 @@ function heard(target: Element, name: string, read: (target: any) => unknown = (
 // ------------------------------------------------------------ hew-button
 
 describe('<hew-button>', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('is a custom element with an open shadow root, a button part and its label in the default slot', () => {
     const { el } = make('<hew-button>Export</hew-button>')
@@ -206,7 +204,6 @@ describe('<hew-button>', () => {
 // ------------------------------------------------------------ hew-field
 
 describe('<hew-field>', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('rule 1: a real text input in the shadow root, labeled by the label part, with label, message and placeholder shown', () => {
     const { el } = make('<hew-field label="Name" message="A hint" placeholder="e.g. Door"></hew-field>')
@@ -356,7 +353,6 @@ describe('<hew-field>', () => {
 // ------------------------------------------------------------ hew-length-field
 
 describe('<hew-length-field>', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const length = (attributes = ''): { el: El; outer: HTMLElement; changes: ReturnType<typeof heard> } => {
     const { el, outer } = make(`<hew-length-field ${attributes}></hew-length-field>`)

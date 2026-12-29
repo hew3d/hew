@@ -1,7 +1,5 @@
 import { expect, test, type Page } from './helpers/test'
-import { isProductionShape, requiresPreview } from './helpers/preview'
 import {
-  boot,
   bootWithPlugins,
   call,
   crashInfo,
@@ -17,7 +15,6 @@ import {
   responsive,
   stateHash,
   states,
-  switchOn,
   waitForState,
 } from './helpers/pluginRealm'
 
@@ -37,9 +34,6 @@ declare global {
 }
 
 const hasFrame = (page: Page): Promise<boolean> => page.evaluate(() => document.querySelector('iframe[sandbox]') !== null)
-const hasHook = (page: Page): Promise<boolean> =>
-  page.evaluate(() => (window as unknown as { __hew_test?: { plugins?: unknown } }).__hew_test?.plugins !== undefined)
-
 const idsOnDisk = (page: Page): Promise<string[]> =>
   page.evaluate(async () => {
     try {
@@ -69,43 +63,8 @@ const reload = async (page: Page): Promise<void> => {
   await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
 }
 
-// The switch decides whether anything starts; the same assertions hold in
-// both builds, so this block never skips.
-test.describe('the wall', () => {
-  test('with the switch off nothing boots: no frame and no hook', async ({ page }) => {
-    await boot(page)
-    expect(await hasFrame(page)).toBe(false)
-    expect(await hasHook(page)).toBe(false)
-  })
-
-  test('the host is there only when both the build and the switch allow it', async ({ page }) => {
-    await switchOn(page)
-    await boot(page)
-    await expect.poll(() => hasHook(page), { timeout: 20_000 }).toBe(!isProductionShape)
-    // No plugin is installed, so no realm has been made either way.
-    expect(await hasFrame(page)).toBe(false)
-  })
-})
-
 test.describe('the realm', () => {
-  requiresPreview('plugins')
   test.setTimeout(90_000)
-
-  test('the switch off leaves an installed, enabled plugin inert', async ({ page }) => {
-    await bootWithPlugins(page)
-    const startup = examplePackage('startup')
-    const hello = examplePackage('hello')
-    await installPackage(page, hello)
-    await installPackage(page, startup)
-    expect(await idsOnDisk(page)).toEqual([hello.id, startup.id].sort())
-    // Switch off, reload: the packages are still on disk, nothing runs.
-    await page.addInitScript(() => localStorage.setItem('hew.settings.preview', JSON.stringify({ off: ['plugins'], on: [] })))
-    await reload(page)
-    expect(await hasHook(page)).toBe(false)
-    expect(await hasFrame(page)).toBe(false)
-    expect(await idsOnDisk(page)).toEqual([hello.id, startup.id].sort())
-    await drawBox(page)
-  })
 
   test('hello: install with consent, answer, turn off and on, survive a reload, uninstall', async ({ page }) => {
     await bootWithPlugins(page)

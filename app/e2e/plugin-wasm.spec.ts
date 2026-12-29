@@ -1,5 +1,4 @@
 import { expect, test, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, examplePackage, installPackage, methodOf, observe, type Pkg } from './helpers/pluginRealm'
 import { callIn, openShop, statesIn, waitStateIn, type Where } from './helpers/pluginStage'
 
@@ -11,7 +10,6 @@ import { callIn, openShop, statesIn, waitStateIn, type Where } from './helpers/p
  * Workers that are all handed one compiled module.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 declare global {

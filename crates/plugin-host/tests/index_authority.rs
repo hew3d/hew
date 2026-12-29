@@ -1,8 +1,6 @@
 //! `authority_of`, `authority_gained` and `shop_of` (INDEX-PLAN I13, I21).
 //! Written before the implementation.
 
-#![cfg(hew_preview)]
-
 mod common;
 
 use std::collections::BTreeMap;

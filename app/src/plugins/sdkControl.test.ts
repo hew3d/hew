@@ -6,7 +6,6 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { controls, focusStates } from '../../../sdk/plugin/src/control'
 import { textTaker } from '../../../sdk/plugin/src/pressFocus'
 
@@ -71,7 +70,6 @@ const make = (html: string): Element => {
 }
 
 describe('what counts as a control of a plugin window (R55)', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it.each(CONTROLS)('a control: %s', (html) => expect(isControl(make(html))).toBe(true))
   it.each(NOT_CONTROLS)('not a control: %s', (html) => expect(isControl(make(html))).toBe(false))
@@ -88,7 +86,6 @@ describe('what counts as a control of a plugin window (R55)', () => {
 })
 
 describe('what counts as a text field of a plugin window (R56)', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const takesText = textTaker(window, editable)
   const stateOf = focusStates(window, editable)

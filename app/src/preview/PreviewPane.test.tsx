@@ -48,21 +48,13 @@ describe('Settings > Preview (preview builds)', () => {
     expect(previewSwitches?.get()).toEqual({ off: [], on: [] })
   })
 
-  it('turns a default-off feature on by storing it under "on", and off again by removing it', () => {
-    const gated = FEATURES.find((f) => f.defaultOn === false)
-    expect(gated, 'the registry has a default-off feature').toBeDefined()
+  it('has no switch for Plugins, and a value stored for it does nothing', () => {
+    localStorage.setItem('hew.settings.preview', JSON.stringify({ off: ['plugins'] }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'hew.settings.preview', newValue: JSON.stringify({ off: ['plugins'] }) }))
     render(<SettingsWindow />)
     fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
-    const sw = document.querySelector(`[data-preview-switch="${gated!.id}"]`) as HTMLInputElement
-    expect(sw.checked).toBe(false)
-    fireEvent.click(sw)
-    expect(sw.checked).toBe(true)
-    expect(localStorage.getItem('hew.settings.preview')).toBe(JSON.stringify({ off: [], on: [gated!.id] }))
-    // This one applies at once, so there is nothing to say about a restart.
-    expect(screen.queryByText(PREVIEW_SETTINGS.pending(true), { exact: false })).toBeNull()
-    fireEvent.click(sw)
-    expect(previewSwitches?.get()).toEqual({ off: [], on: [] })
-    expect(localStorage.getItem('hew.settings.preview')).toBe(JSON.stringify({ off: [] }))
+    expect(document.querySelector('[data-preview-switch="plugins"]')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Plugins' })).toBeInTheDocument()
   })
 
   it("has the Loft tool's outline switch, on until switched off, under its own key", () => {

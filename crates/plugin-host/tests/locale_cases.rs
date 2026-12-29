@@ -16,8 +16,6 @@
 //! ) -> String
 //! ```
 
-#![cfg(hew_preview)]
-
 use plugin_host::consent::english;
 use plugin_manifest::LocalizableString;
 use serde_json::Value;

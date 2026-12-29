@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 
 const start = vi.fn(() => () => undefined)
-vi.mock('../preview/loaderRoots', () => ({ loadPluginHost: () => Promise.resolve(start) }))
-vi.mock('../preview', () => ({ loaderEnabled: () => true }))
+vi.mock('../plugins/loaderRoots', () => ({ loadPluginHost: () => Promise.resolve(start) }))
 vi.mock('../api/eventPump', () => ({ pumpEvents: vi.fn() }))
 
 import { useShopPluginHost } from './usePluginHost'
@@ -27,7 +25,6 @@ const pagehide = (persisted: boolean): void => {
 }
 
 describe('the Shop plugin host lifecycle', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => vi.clearAllMocks())
 
   async function mounted() {

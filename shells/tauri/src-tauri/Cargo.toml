@@ -24,16 +24,12 @@ build-version = { path = "../../../crates/build-version" }
 # (+ its own `kernel`/`serde_json`/`sha2`), never the wasm boundary or
 # anything UI-facing.
 library = { path = "../../../crates/library" }
-# The plugin install store (src/preview_only/plugins.rs): reading packages,
+# The plugin install store (src/plugins/plugins.rs): reading packages,
 # the consent text, and the on-disk store under the app's data folder.
-# Plugins are a Preview feature and this crate compiles to nothing in a
-# production build, so a production shell carries none of it; the shell
-# uses it only under `cfg(hew_preview)`. `plugin-manifest` supplies the
-# plugin id grammar every command checks first.
+# `plugin-manifest` supplies the plugin id grammar every command checks first.
 plugin-host = { path = "../../../crates/plugin-host", features = ["fs"] }
 plugin-manifest = { path = "../../../crates/plugin-manifest" }
-# The plugin list's source references and file URLs (preview only, like
-# plugin-host).
+# The plugin list's source references and file URLs (used with plugin-host).
 sources = { path = "../../../crates/sources" }
 tauri = { version = "~2.12.7", features = [] }
 tauri-plugin-dialog = "~2.8.4"
@@ -133,7 +129,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
-    # The plugin commands' native confirmation (src/preview_only/confirm.rs):
+    # The plugin commands' native confirmation (src/plugins/confirm.rs):
     # `TaskDialogIndirect` with Cancel as the default button.
     "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",

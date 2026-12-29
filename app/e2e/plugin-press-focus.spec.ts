@@ -1,5 +1,4 @@
 import { expect, test, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import {
   bootWithPlugins,
   closeLibrary,
@@ -20,7 +19,6 @@ import {
  * takes text under it, and over and over.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 const PAGE = `

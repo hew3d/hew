@@ -1,10 +1,8 @@
 /**
- * Shop Mode's plugin host (a Preview feature), running only while the plugin
- * loader is enabled. Shop never names plugin code: the host is reached only
- * through `preview/loaderRoots.ts` (`loadPluginHost`, `null` in a production
- * build), so a production Shop bundle holds none of it, and this file has no
- * words a person reads: whatever plugins show in Shop comes from the host's
- * own preview-only code.
+ * Shop Mode's plugin host. Shop never names plugin code: the host is reached
+ * only through `plugins/loaderRoots.ts` (`loadPluginHost`), and this file has
+ * no words a person reads: whatever plugins show in Shop comes from the
+ * host's own code.
  *
  * Shop loads each document into the SAME Scene in place, and nothing else
  * pumps the Scene's events here, so the document lifecycle the host follows
@@ -19,10 +17,8 @@ import { useCallback, useEffect, useRef } from 'react'
 import { pumpEvents } from '../api/eventPump'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import * as LogStore from '../log/LogStore'
-import { loaderEnabled } from '../preview'
-import { usePluginsSwitch } from '../preview/usePluginsSwitch'
-import { loadPluginHost } from '../preview/loaderRoots'
-import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, WhenAppState } from '../preview/loaderRoots'
+import { loadPluginHost } from '../plugins/loaderRoots'
+import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, WhenAppState } from '../plugins/loaderRoots'
 import type { Scene } from '../wasm/loader'
 
 export interface ShopPluginHostOptions {
@@ -66,10 +62,9 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
   const optsRef = useRef(opts)
   optsRef.current = opts
   const { scene } = opts
-  const pluginsOn = usePluginsSwitch()
 
   useEffect(() => {
-    if (scene === null || loadPluginHost === null || !loaderEnabled('plugins')) return
+    if (scene === null || loadPluginHost === null) return
     let stop: (() => void) | null = null
     let cancelled = false
     loadPluginHost()
@@ -99,7 +94,7 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
       openName.current = null
       stop?.()
     }
-  }, [scene, pluginsOn])
+  }, [scene])
 
   const noteOpened = useCallback((liveScene: Scene, name: string, format?: string): void => {
     if (!running.current) return

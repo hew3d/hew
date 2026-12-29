@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryDialog, loadColWidths, persistColWidths, type LibraryDialogProps } from './LibraryDialog'
 import type { SourcesBinding } from '../library/sourcesDeps'
 import { makeEnv } from '../library/sourcesTestKit'
-import { requiresPreview } from '../test/requiresPreview'
 
 /** What `LibraryDialog` hands the root. */
 interface SideProps {
@@ -24,8 +23,6 @@ interface SideProps {
 }
 
 const seam = vi.hoisted(() => ({
-  /** The plugins switch (`loaderEnabled('plugins')`). */
-  on: true,
   /** Whether the loader root exists (it is null in a production build). */
   present: true,
   Side: null as unknown,
@@ -35,11 +32,7 @@ const seam = vi.hoisted(() => ({
   claimEscape: false,
 }))
 
-vi.mock('../preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../preview')>()
-  return { ...actual, loaderEnabled: (id: string) => (id === 'plugins' ? seam.on : actual.loaderEnabled(id)) }
-})
-vi.mock('../preview/loaderRoots', async (importOriginal) => {
+vi.mock('../plugins/loaderRoots', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
@@ -163,7 +156,6 @@ function pointer(el: EventTarget, type: string, clientX: number) {
 beforeEach(() => {
   files.clear()
   for (const n of ['Chair', 'Hinge', 'Table']) files.set(`${n}.hew`, new TextEncoder().encode(n))
-  seam.on = true
   seam.present = true
   seam.Side = StubSide as ComponentType<SideProps>
   seam.props = null
@@ -176,11 +168,8 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('with the Plugins side unavailable', () => {
-  it.each([
-    ['the switch off', () => { seam.on = false }],
-    ['no loader root', () => { seam.present = false }],
-  ])('draws no switch and stays on Library, even when Plugins is asked for (%s)', async (_n, arrange) => {
-    arrange()
+  it('draws no switch and stays on Library, even when Plugins is asked for (no loader root)', async () => {
+    seam.present = false
     await ready(request('plugins', 1))
     expect(switchEl()).toBeNull()
     expect(stub()).toBeNull()
@@ -190,7 +179,6 @@ describe('with the Plugins side unavailable', () => {
 })
 
 describe('the Library | Plugins switch', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('sits in the header after the label in the modal variant, with Library pressed', async () => {
     await ready()
@@ -256,7 +244,6 @@ describe('the Library | Plugins switch', () => {
 })
 
 describe('the shared search box', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it.each(['modal', 'window'] as const)('is one input, holding a separate text for plugins, with focus on arrival (%s)', async (variant) => {
     await ready({ variant })
@@ -285,7 +272,6 @@ describe('the shared search box', () => {
 })
 
 describe('side requests', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('starts on Plugins when mounted with a request for it', async () => {
     render(<LibraryDialog {...baseProps(request('plugins', 1))} />)
@@ -336,7 +322,6 @@ describe('side requests', () => {
 })
 
 describe('the switch is inert', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('while the root reports itself locked', async () => {
     await ready()
@@ -394,7 +379,6 @@ describe('the switch is inert', () => {
 })
 
 describe('an armed delete confirmation and closing the dialog', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const closers: [string, () => void][] = [
     ['the close button', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
@@ -429,7 +413,6 @@ describe('an armed delete confirmation and closing the dialog', () => {
 })
 
 describe('keys on the Plugins side', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('runs none of the Library’s actions', async () => {
     const { p } = await ready()
@@ -492,13 +475,7 @@ describe('Escape on the Library side, claimed by an earlier listener', () => {
     expect(p.onClose).toHaveBeenCalledTimes(1)
   }
 
-  it.each(['modal', 'window'] as const)('still closes the dialog with the Plugins feature off (%s)', async (variant) => {
-    seam.on = false
-    await escapeCloses({ variant })
-  })
-
   it.for(['modal', 'window'] as const)('still closes the dialog on Library with the feature on, also after Plugins (%s)', async (variant, ctx) => {
-    requiresPreview(ctx, 'plugins')
     const { p } = await ready({ variant })
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(p.onClose).toHaveBeenCalledTimes(1)
@@ -513,7 +490,6 @@ describe('Escape on the Library side, claimed by an earlier listener', () => {
 })
 
 describe('the column widths on the Plugins side', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('are the Library’s stored widths, and resizing them changes both sides', async () => {
     persistColWidths({ sidebar: 200, detail: 260 })

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The Windows (Fluent) Settings page is the only Settings surface there: it
- * carries the Preview switches, which are how Plugins is turned on, the slim
+ * carries the Preview switches, of which Plugins is none, the slim
  * Plugins section (docs/design/plugins/LIBRARY-PLUGINS-SIDE.md D20), and
  * every sheet Hew draws for a plugin stands above it.
  */
@@ -9,16 +9,17 @@
 import { i18n } from '@lingui/core'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { CHECK_SOURCES_HELP } from '../settings/checkSources'
 import { FluentSettingsPage } from '../settings/FluentSettingsPage'
 import { setBusy } from '../api/busyState'
 import { BusyNotice } from '../panels/BusyNotice'
 import { AskSheet } from './AskSheet'
 import { ConsentSheet } from './ConsentSheet'
+import { DevRequestNotice } from './DevRequestNotice'
 import { OpenUrlSheet } from './OpenUrlSheet'
 import { CHECK_LABEL, DEV_NOTE, INTRO, listed, settingsInstaller, type FakeOptions } from './settingsPluginsKit'
-import type { ConsentPayload } from './types'
+import type { ConsentPayload, PluginInstaller } from './types'
+import { previewBuild } from '../preview/build'
 
 const seam = vi.hoisted(() => ({ inst: null as unknown }))
 vi.mock('./installer', async (importOriginal) => {
@@ -42,23 +43,19 @@ const consent: ConsentPayload = {
   update: null,
 }
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 afterEach(() => {
   cleanup()
   document.body.innerHTML = ''
 })
 
 describe('the Fluent Settings page', () => {
-  it('has the Preview switches, the Plugins one among them', () => {
+  it('has no Plugins switch among the Preview ones, and the Plugins section', async () => {
     render(<FluentSettingsPage onBack={() => {}} />)
     const page = screen.getByRole('dialog', { name: 'Settings' })
-    const plugins = page.querySelector<HTMLInputElement>('[data-preview-switch="plugins"]')
-    expect(plugins).not.toBeNull()
-    const before = plugins!.checked
-    fireEvent.click(plugins!)
-    expect(plugins!.checked).toBe(!before)
-    fireEvent.click(plugins!)
-    expect(within(page).getByText('Preview')).toBeInTheDocument()
+    // A production build has no Preview section at all.
+    expect(within(page).queryByText('Preview') !== null).toBe(previewBuild)
+    expect(page.querySelector('[data-preview-switch="plugins"]')).toBeNull()
+    await waitFor(() => expect(page.querySelector('[data-plugins-settings]')).not.toBeNull(), { timeout: 5000 })
   })
 
   const sheets: [string, () => React.ReactElement][] = [
@@ -100,6 +97,29 @@ describe('the Fluent Settings page', () => {
     expect(sheetZ()).toBeGreaterThan(pageZ())
   })
 
+  it('stands under the card for a request to load a plugin from a folder (hew-cli plugin dev --live)', async () => {
+    const installer = {
+      tier: 'desktop',
+      devRequest: async () => ({ id: 'a'.repeat(32), path: '/home/me/asked' }),
+      onChanged: () => () => {},
+    } as unknown as PluginInstaller
+    const cardZ = (): number => layerOf(document.querySelector('[data-plugin-dev-request]')!)
+    // Settings is open when the request arrives.
+    const page = render(<FluentSettingsPage onBack={() => {}} />)
+    const card = render(<DevRequestNotice installer={installer} placement="window" />)
+    await screen.findByRole('region', { name: 'Request to load a plugin' })
+    expect(cardZ()).toBeGreaterThan(pageZ())
+    page.unmount()
+    card.unmount()
+    // The card is up already when Settings opens.
+    render(<DevRequestNotice installer={installer} placement="window" />)
+    await screen.findByRole('region', { name: 'Request to load a plugin' })
+    await act(async () => {
+      render(<FluentSettingsPage onBack={() => {}} />)
+    })
+    expect(cardZ()).toBeGreaterThan(pageZ())
+  })
+
   it('keeps the busy notice above a sheet over the page, so a running command can still be cancelled (R38)', async () => {
     const cancel = vi.fn()
     render(<FluentSettingsPage onBack={() => {}} />)
@@ -127,12 +147,11 @@ describe('the Plugins section of the Fluent Settings page', () => {
     localStorage.clear()
   })
 
-  /** The page loaded with the switch on: the wall reads it once, at load. */
+  /** The page loaded fresh. */
   async function open(options: FakeOptions) {
     const fake = settingsInstaller(options)
     seam.inst = fake.inst
     vi.resetModules()
-    localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
     const { FluentSettingsPage: Page } = await import('../settings/FluentSettingsPage')
     // The section is a lazy chunk; its first evaluation is not part of the wait.
     await import('./PluginsSettings')

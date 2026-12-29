@@ -63,11 +63,4 @@ describe('plugin UI state', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'hew.pluginui.com.example/toolbar/main' }))
     expect(changed).toHaveBeenCalledTimes(2)
   })
-
-  it('has its prefix among the storage rows of the plugins feature', () => {
-    const registry = JSON.parse(readFileSync(join(ROOT, 'preview-features.json'), 'utf8')) as {
-      features: { id: string; loader?: { storage: string[] } }[]
-    }
-    expect(registry.features.find((f) => f.id === 'plugins')!.loader!.storage).toContain('localStorage keys: hew.pluginui.')
-  })
 })

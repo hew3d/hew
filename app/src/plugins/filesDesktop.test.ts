@@ -8,7 +8,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { desktopPluginClipboard, desktopPluginFiles } from './filesDesktop'
 import { toPluginError } from './pluginError'
 
@@ -39,7 +38,6 @@ function framed(header: unknown, bodies: string[] = []): ArrayBuffer {
 }
 
 describe("a plugin's files on the desktop", () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('asks the shell for a pick, and is given an id and a name', async () => {
     const invoke = vi.fn(async () => ({ pickId: 'pick-1', format: 'csv', name: 'mine.csv' }))
@@ -117,12 +115,13 @@ describe("a plugin's files on the desktop", () => {
     ])
   })
 
-  it('is walled: every command it calls is a preview shell command', () => {
-    const registry = JSON.parse(readFileSync(join(ROOT, 'preview-features.json'), 'utf8')) as {
-      features: { id: string; loader?: { shellCommands: string[] } }[]
+  it('calls only commands every shell registers', () => {
+    const main = readFileSync(join(ROOT, 'shells/tauri/src-tauri/src/main.rs'), 'utf8').split('\n').map((l) => l.trim())
+    for (const cmd of SHELL_COMMANDS) {
+      const at = main.findIndex((l) => l.startsWith('plugins::') && l.endsWith(`::${cmd},`))
+      expect(at, cmd).toBeGreaterThan(0)
+      expect(main[at - 1], cmd).not.toContain('cfg(')
     }
-    const listed = registry.features.find((f) => f.id === 'plugins')?.loader?.shellCommands ?? []
-    for (const cmd of SHELL_COMMANDS) expect(listed, cmd).toContain(cmd)
   })
 
   it("leaves the webview's capabilities as they are (P3-6)", () => {
@@ -142,7 +141,6 @@ describe("a plugin's files on the desktop", () => {
 // toast that tells the person where the file is. The plugin is never
 // given the path: in that case it is refused `save_failed`.
 describe("a plugin's PDF on the desktop", () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const VIEW = { plugin: ID, name: 'plan.pdf', bytes: new TextEncoder().encode('%PDF-1.7\nbody').buffer as ArrayBuffer }
   type Viewer = { viewPdf(request: typeof VIEW, signal: AbortSignal): Promise<{ cancelled: boolean }> }

@@ -9,14 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import * as LogStore from '../log/LogStore'
 import { center, mountSide, openDetails, pane, releaseKeys, rowOf, selectPlugin, sidebar } from './pluginsSideKit'
-import { requiresPreview } from '../test/requiresPreview'
 import type { ActivityEntry, ConsoleLine, HostEntry, PaneData } from './paneData'
 import { PluginError } from './pluginError'
 import { requestGrant } from './grantSheet'
 import type { ConsentPayload, Installed, Listed, PendingView, PluginInstaller } from './types'
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => {
   LogStore.clear()
   localStorage.clear()

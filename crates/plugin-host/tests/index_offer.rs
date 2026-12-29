@@ -2,8 +2,6 @@
 //! `verify_entry` (INDEX-PLAN I4, I5, I28 to I31). Written before the
 //! implementation.
 
-#![cfg(hew_preview)]
-
 mod common;
 #[path = "common/index_list.rs"]
 mod index_list;

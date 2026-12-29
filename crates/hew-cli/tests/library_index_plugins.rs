@@ -1,17 +1,10 @@
 //! `hew-cli library index` writes the `plugins` array of `hew.json` from the
-//! `.hewplugin` packages in the folder (INDEX-PLAN I26). Written before the
-//! change: every `cfg(hew_preview)` spec here fails at runtime with
-//! `HEW_PREVIEW=1`, because the subcommand does not yet read packages.
-//!
-//! A production `hew-cli` (no `HEW_PREVIEW`) leaves `plugins` exactly as it
-//! was: the one spec outside `cfg(hew_preview)` pins that.
+//! `.hewplugin` packages in the folder (INDEX-PLAN I26), in every build.
 //!
 //! Fixtures are real store-only packages built here with the `zip` crate:
 //! a manifest (`hew-plugin.json`) and one `dist/background.js`, the shape
 //! `crates/plugin-host/tests/common` builds. Items (`.hew`) are not needed:
 //! the plugin entries do not depend on them.
-
-#![cfg_attr(not(hew_preview), allow(dead_code))]
 
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -137,7 +130,6 @@ fn index_json(folder: &Path) -> serde_json::Value {
 }
 
 /// The `plugins` entry whose `package` is `package`.
-#[cfg(hew_preview)]
 fn entry<'a>(doc: &'a serde_json::Value, package: &str) -> &'a serde_json::Value {
     doc["plugins"]
         .as_array()
@@ -147,7 +139,6 @@ fn entry<'a>(doc: &'a serde_json::Value, package: &str) -> &'a serde_json::Value
         .unwrap_or_else(|| panic!("no plugins entry for {package}: {doc}"))
 }
 
-#[cfg(hew_preview)]
 fn packages(doc: &serde_json::Value) -> Vec<String> {
     let mut v: Vec<String> = doc["plugins"]
         .as_array()
@@ -161,7 +152,6 @@ fn packages(doc: &serde_json::Value) -> Vec<String> {
 
 // ------------------------------------------------- preview specs (I26)
 
-#[cfg(hew_preview)]
 #[test]
 fn each_package_gets_one_entry_with_manifest_id_version_and_hash() {
     let dir = folder();
@@ -200,7 +190,6 @@ fn each_package_gets_one_entry_with_manifest_id_version_and_hash() {
     assert_eq!(d["hew"], 1, "{d}");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn a_png_with_the_package_base_name_beside_it_becomes_the_icon() {
     let dir = folder();
@@ -215,7 +204,6 @@ fn a_png_with_the_package_base_name_beside_it_becomes_the_icon() {
     assert!(beta.get("icon").is_none_or(|v| v.is_null()), "{beta}");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn a_png_without_a_package_of_its_base_name_is_not_an_entry_or_icon() {
     let dir = folder();
@@ -237,7 +225,6 @@ fn a_png_without_a_package_of_its_base_name_is_not_an_entry_or_icon() {
     );
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn a_dotfile_package_is_not_indexed() {
     let dir = folder();
@@ -252,7 +239,6 @@ fn a_dotfile_package_is_not_indexed() {
     );
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn a_package_removed_from_the_folder_is_dropped_on_rerun() {
     let dir = folder();
@@ -267,7 +253,6 @@ fn a_package_removed_from_the_folder_is_dropped_on_rerun() {
     );
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn an_existing_entry_for_a_package_not_in_the_folder_is_dropped() {
     let dir = folder();
@@ -301,7 +286,6 @@ fn an_existing_entry_for_a_package_not_in_the_folder_is_dropped() {
     );
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn a_changed_package_gets_its_new_version_and_hash_on_rerun() {
     let dir = folder();
@@ -315,7 +299,6 @@ fn a_changed_package_gets_its_new_version_and_hash_on_rerun() {
     assert_eq!(a["bytes"], new_bytes.len() as u64, "{a}");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn two_packages_with_one_id_are_an_error_and_hew_json_is_not_written_over() {
     let dir = folder();
@@ -334,7 +317,6 @@ fn two_packages_with_one_id_are_an_error_and_hew_json_is_not_written_over() {
     );
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn a_folder_of_packages_and_no_items_indexes_its_plugins() {
     let dir = scratch_dir("plugins-only");
@@ -346,7 +328,6 @@ fn a_folder_of_packages_and_no_items_indexes_its_plugins() {
     assert_eq!(entry(&doc, "solo.hewplugin")["id"], "com.example.solo");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn rerunning_on_an_unchanged_folder_with_packages_is_byte_identical() {
     let dir = folder();
@@ -361,7 +342,6 @@ fn rerunning_on_an_unchanged_folder_with_packages_is_byte_identical() {
     assert_eq!(std::fs::read(dir.join("hew.json")).unwrap(), first);
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn the_written_plugins_reparse_with_the_sources_crate() {
     let dir = folder();
@@ -386,7 +366,6 @@ fn the_written_plugins_reparse_with_the_sources_crate() {
 
 /// `--check` after an index was written: passes while the folder and the
 /// index agree, which is the baseline every refusal below starts from.
-#[cfg(hew_preview)]
 #[test]
 fn check_passes_on_a_folder_the_index_matches() {
     let dir = folder();
@@ -395,7 +374,6 @@ fn check_passes_on_a_folder_the_index_matches() {
 }
 
 /// Asserts `--check` refuses, and that its output names `needle`.
-#[cfg(hew_preview)]
 fn assert_check_refuses(dir: &Path, needle: &str) {
     let out = index(dir, &["--check"]);
     let t = text(&out);
@@ -404,7 +382,6 @@ fn assert_check_refuses(dir: &Path, needle: &str) {
     assert!(t.contains("out of date"), "{t}");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn check_refuses_a_package_added_to_the_folder() {
     let dir = folder();
@@ -413,7 +390,6 @@ fn check_refuses_a_package_added_to_the_folder() {
     assert_check_refuses(&dir, "gamma.hewplugin");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn check_refuses_a_package_whose_version_changed() {
     let dir = folder();
@@ -422,7 +398,6 @@ fn check_refuses_a_package_whose_version_changed() {
     assert_check_refuses(&dir, "alpha.hewplugin");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn check_refuses_a_package_removed_from_the_folder() {
     let dir = folder();
@@ -431,7 +406,6 @@ fn check_refuses_a_package_removed_from_the_folder() {
     assert_check_refuses(&dir, "beta.hewplugin");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn check_refuses_a_stale_plugin_entry_in_the_index() {
     let dir = folder();
@@ -446,7 +420,6 @@ fn check_refuses_a_stale_plugin_entry_in_the_index() {
     assert_check_refuses(&dir, "alpha.hewplugin");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn check_refuses_an_icon_removed_from_beside_its_package() {
     let dir = folder();
@@ -455,48 +428,10 @@ fn check_refuses_an_icon_removed_from_beside_its_package() {
     assert_check_refuses(&dir, "alpha.png");
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn check_refuses_an_icon_that_is_no_longer_a_png() {
     let dir = folder();
     ok(&index(&dir, &["--name", "Test"]));
     std::fs::write(dir.join("alpha.png"), b"not a png").unwrap();
     assert_check_refuses(&dir, "alpha.png");
-}
-
-/// Without `HEW_PREVIEW=1` the subcommand does not read packages, so an
-/// existing `plugins` array is carried over untouched and no entry is added
-/// for a package in the folder.
-#[cfg(not(hew_preview))]
-#[test]
-fn a_production_index_leaves_plugins_as_they_were() {
-    let dir = scratch_dir("production");
-    write_package(&dir, "alpha.hewplugin", "com.example.alpha", "1.2.0");
-    let kept = serde_json::json!({
-        "id": "com.example.kept", "version": "0.1.0", "package": "kept.hewplugin",
-        "sha256": "ab".repeat(32), "bytes": 7, "hew": 1,
-    });
-    std::fs::write(
-        dir.join("hew.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "hew": 1, "name": "Test", "items": [], "plugins": [kept.clone()],
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    ok(&index(&dir, &[]));
-    let doc = index_json(&dir);
-    // The reader writes absent optional keys as null; the entry is the same
-    // entry once those are dropped.
-    let got: Vec<serde_json::Value> = doc["plugins"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| {
-            let mut e = e.clone();
-            e.as_object_mut().unwrap().retain(|_, v| !v.is_null());
-            e
-        })
-        .collect();
-    assert_eq!(got, vec![kept], "{doc}");
 }

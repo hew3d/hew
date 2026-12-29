@@ -4,11 +4,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 import { BOOT_PROBE_SOURCE } from '../../src/plugins/probe/bootProbe'
-import { requiresPreview } from '../helpers/preview'
 
 // The probe is the first thing behind the Preview feature "plugins": it
 // exists only in a preview build and renders only with that switch on.
-requiresPreview('plugins')
 
 /**
  * The realm probe on Playwright's engines. One test per row, in table order.

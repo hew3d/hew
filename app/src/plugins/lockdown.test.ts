@@ -6,7 +6,6 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { lockdown } from '../../../sdk/plugin/src/lockdown'
 
 /** A fake dedicated Worker global: interfaces on the global itself, members
@@ -78,7 +77,6 @@ function fakeGlobal() {
 const REMOVED = ['caches', 'indexedDB', 'fetch', 'importScripts', 'BroadcastChannel', 'CacheStorage', 'IDBFactory', 'XMLHttpRequest', 'WebSocket']
 
 describe('the realm Worker lockdown', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('removes each API from the global and its prototype chain, and leaves a hole that cannot be filled', () => {
     const f = fakeGlobal()

@@ -20,11 +20,10 @@
  *    hostile fixtures and the typing protection passed on WKWebView, which
  *    ignores the `webrtc` policy rule as Chromium does, so the boot lock is
  *    the barrier there too.
- *  - Windows desktop: on, for the preview (R43, R52). The surface-bridge
- *    and hostile rows passed in WebView2 on a virtual machine; a gray
- *    rectangle was drawn over part of the model while a window was open
- *    there, and no real PC has been tried. Plugin windows must be checked on
- *    a real Windows PC before the feature leaves Preview.
+ *  - Windows desktop: on (R43, R52). The surface-bridge and hostile rows
+ *    passed in WebView2 on a virtual machine; a gray rectangle was drawn
+ *    over part of the model while a window was open there, and no real PC
+ *    has been tried. docs/agents/PLUGINS.md lists that run as untested.
  *
  * On the Linux desktop the shell also says whether WebKitGTK's link
  * preconnect is off in this webview (`plugin_link_preconnect_off`; R49).
@@ -48,7 +47,7 @@ export const PLUGIN_WINDOWS_ON_WEB: boolean = true
 export const PLUGIN_WINDOWS_ON_LINUX_DESKTOP: boolean = true
 /** The macOS desktop (WKWebView). */
 export const PLUGIN_WINDOWS_ON_MACOS_DESKTOP: boolean = true
-/** The Windows desktop (WebView2). On for the preview; see the note above. */
+/** The Windows desktop (WebView2). On; see the note above. */
 export const PLUGIN_WINDOWS_ON_WINDOWS_DESKTOP: boolean = true
 
 /** Each tier's constant. */

@@ -12,19 +12,16 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import init, { Scene, version } from '../wasm/pkg/wasm_api.js'
 import { getBusy, getBusyPulse } from '../api/busyState'
-import type { ActionOutcome } from '../preview/pluginUiTypes'
+import type { ActionOutcome } from '../plugins/pluginUiTypes'
 import { setShowWelcome } from '../settings/welcomeScreen'
-import { requiresPreview } from '../test/requiresPreview'
 
 const REASON = 'Waiting for Hold to finish'
 const runAction = vi.hoisted(() => {
-  // The Plugins switch is read once, as the app's modules load.
-  localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
   return vi.fn(async (): Promise<ActionOutcome> => 'ran')
 })
 
-vi.mock('../preview/loaderRoots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../preview/loaderRoots')>()
+vi.mock('../plugins/loaderRoots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../plugins/loaderRoots')>()
   const { createContributionStore } = await import('./contributionStore')
   const { createPluginUi } = await import('./pluginUi')
   const id = 'com.example.parts'
@@ -110,7 +107,6 @@ beforeAll(async () => {
 })
 
 beforeEach((ctx) => {
-  requiresPreview(ctx, 'plugins')
   setShowWelcome(false)
   runAction.mockClear()
 })

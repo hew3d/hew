@@ -14,7 +14,6 @@
 
 import { i18n } from '@lingui/core'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { setLanguageSetting, SYSTEM_LANGUAGE } from '../i18n/language'
 import type { HostEnv } from './hostCore'
 
@@ -41,7 +40,6 @@ describe('startPluginHost and the language', () => {
     ;({ startPluginHost } = await import('./host'))
   }, 60_000)
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     // Two sources the old code read, set to something the app is not in.
     document.documentElement.lang = 'fr'
   })

@@ -2,13 +2,11 @@
 // (LIBRARY-PLUGINS-SIDE.md D15, D18), and `folderState` in its own module (D7).
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { folderState } from './folderState'
 import { indexView, installedRow, offer } from './indexViewKit'
 import { filterInstalled, installedCounts, needsAttention, type InstalledFacts } from './installedFilter'
 import type { Installed, IndexView, Listed } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const facts = (id: string, over: Partial<InstalledFacts> = {}): InstalledFacts => ({
   id,

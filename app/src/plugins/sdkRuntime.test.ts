@@ -4,7 +4,6 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { createRuntime, HewRefusal } from '../../../sdk/plugin/src/core'
 import { RUNTIME_LIMITS, type HostToRealm, type RealmToHost } from '../../../sdk/plugin/src/protocol'
 import { checkRealmMessage } from './realm/validate'
@@ -54,7 +53,6 @@ function setup() {
 }
 
 describe('the SDK runtime', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   // D27 (PLG-1): a failed command is not a failed plugin.
   it.each([
@@ -563,7 +561,6 @@ interface Sent {
 }
 
 describe('the SDK runtime, files and the clipboard', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   /** A runtime whose port moves what it is told to transfer, as a real one. */
   function start() {

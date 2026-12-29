@@ -1,5 +1,4 @@
 import { CLIPBOARD_ACCESS, expect, test, type Frame, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, drawBox, installPackage, objectCount, openSurface, surfacePackage, surfaceSelector, type SurfacePkg } from './helpers/pluginRealm'
 
 /**
@@ -11,7 +10,6 @@ import { bootWithPlugins, closeLibrary, drawBox, installPackage, objectCount, op
  * `true` means the window took it.
  */
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 test.use(CLIPBOARD_ACCESS)
 

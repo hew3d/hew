@@ -9,7 +9,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import * as LogStore from '../log/LogStore'
-import { requiresPreview } from '../test/requiresPreview'
 import { i18n } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import { activateLocale } from '../i18n/activate'
@@ -37,7 +36,6 @@ import {
 } from './pluginsSideKit'
 import type { ConsentPayload, IndexOffer, IndexPlugin, IndexView, Installed, Listed, PendingView, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => LogStore.clear())
 beforeEach(() => localStorage.clear())
 afterEach(() => {

@@ -15,13 +15,14 @@
  * install: the consent sheet, then the shell's own confirmation. Dismiss
  * tells the shell, which forgets the request in every window and turns the
  * socket away for a while. In a document window it sits in a corner over
- * the model; on the Library's Plugins side it is a line at the top. Desktop
- * only, and only while the Plugins switch is on (the host and that side
- * exist only then).
+ * the model (over Settings where that is a page in the window); on the
+ * Library's Plugins side it is a line at the top. Desktop
+ * only.
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { t } from '@lingui/core/macro'
+import { useSheetZ, Z_SHEET } from '../panels/sheetZ'
 import { ConsentSheet } from './ConsentSheet'
 import { PathText } from './pathText'
 import { errorText, toPluginError } from './pluginError'
@@ -70,9 +71,8 @@ export interface DevRequestNoticeProps {
 // oxlint-disable-next-line lingui/no-unlocalized-strings -- English copy for the tests; the page renders the Trans line below
 export const REQUEST_LINE = 'A program on this computer asked to load a plugin from this folder:'
 
-/** Pane notices mounted in this document. Where Settings is a page inside
- *  the document window (Windows), the pane shows the request, and the
- *  corner notice of that window stands aside so it is shown once. */
+/** Pane notices mounted in this document. The corner notice of a window
+ *  that also shows one stands aside, so the request is shown once. */
 let panesShown = 0
 const paneListeners = new Set<() => void>()
 function panesChanged(by: number): void {
@@ -97,6 +97,9 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
   // Requests whose time ran out here, so no later look brings one back.
   const expired = useRef(new Set<string>())
   const held = useHeldPending(installer, pending?.token)
+  // Under Hew's dialogs, except while something that covers the window (the
+  // Settings page on Windows) has raised the sheet layer: then on it.
+  const sheetZ = useSheetZ()
 
   const look = useCallback(async (): Promise<void> => {
     if (installer.devRequest === undefined) return
@@ -240,7 +243,7 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
   if (request === null && message === null) return null
   if (placement === 'window' && panes > 0) return null
   return (
-    <div role="region" aria-label={t`Request to load a plugin`} data-plugin-dev-request="" style={placement === 'window' ? cornerStyle : inlineStyle}>
+    <div role="region" aria-label={t`Request to load a plugin`} data-plugin-dev-request="" style={placement === 'window' ? { ...cornerStyle, zIndex: sheetZ > Z_SHEET ? sheetZ : cornerStyle.zIndex } : inlineStyle}>
       {request !== null && (
         <>
           <div style={{ color: 'var(--text-primary, #eee)', marginBottom: '4px' }}>

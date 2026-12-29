@@ -35,7 +35,7 @@ describe('SettingsWindow', () => {
     const tabs = screen.getAllByRole('tab')
     // The Preview tab exists in a preview build only (unit tests run as one).
     expect(tabs.map((t) => t.textContent)).toEqual([
-      'Units', 'View', 'Controls', 'Editing', 'Theme', 'Language', 'Folders', 'Advanced', 'Debug',
+      'Units', 'View', 'Controls', 'Editing', 'Theme', 'Language', 'Folders', 'Plugins', 'Advanced', 'Debug',
       ...(previewBuild ? ['Preview'] : []),
     ])
   })

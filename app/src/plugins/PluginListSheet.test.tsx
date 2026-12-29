@@ -33,7 +33,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import type { NodeRef } from '../panels/treeModel'
 import { nodeKey } from '../panels/treeModel'
 import { LONG_PRESS_MS } from '../shop/ShopApp'
@@ -83,7 +82,6 @@ const tap = (el: HTMLElement) => {
   fireEvent.pointerUp(el, { clientX: 10, clientY: 10 })
 }
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 afterEach(() => vi.useRealTimers())
 
 describe('the header (D44)', () => {

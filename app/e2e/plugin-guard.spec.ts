@@ -20,11 +20,9 @@ import {
   surfaceSelector,
   type SurfacePkg,
 } from './helpers/pluginRealm'
-import { requiresPreview } from './helpers/preview'
 import { PRELUDE } from './plugin-realm/guardDriver'
 import { listen } from './plugin-realm/listener'
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 async function windowOf(page: Page, pkg: SurfacePkg): Promise<Frame> {

@@ -6,6 +6,7 @@
 //
 //   node scripts/check-production-artifacts.mjs [--dist <dir>] [--dts <file>] [--web-dist <dir>]
 //        [--viewer-dist <dir>] [--viewer-dts <file>] [--viewer-skp-dts <file>] [--wasm <file>] [--cli <file>]
+//        [--preview-dist <dir>]
 //
 //   --dist   a production app build. Default app/dist, as `pnpm --dir app
 //            build` leaves it with HEW_PREVIEW unset.
@@ -32,11 +33,14 @@
 //   --cli    a built hew-cli binary, scanned by the probe check when given
 //            (a release job passes it; a plain `cargo build -p hew-cli`
 //            leaves one at target/debug/hew-cli).
+//   --preview-dist  a plain preview app build (HEW_PREVIEW=1, no HEW_PROBE),
+//             scanned by the probe-build check alone.
 //
 // Checks, each of which fails the run:
 //
 //   policy        Both shells' production content security policies equal
-//                 their committed baselines; tauri.conf.json carries the
+//                 their committed baselines and allow exactly the plugin
+//                 realm's script sources; tauri.conf.json carries the
 //                 desktop one and no platform overlay replaces it; only a
 //                 preview desktop build is given the desktop.preview
 //                 overlay (the shell's scripts, the release workflow); the web
@@ -57,8 +61,11 @@
 //                 checked by name instead.
 //   (bundle also fails a file that holds the site handoff's local-origin
 //                 allowance, which only a test build may carry.)
-//   exports       The production kernel module exports no
-//                 `loader.kernelExports` name.
+//   exports       The production kernel module exports every plugin name and
+//                 no `loader.kernelExports` name.
+//   probe-build   Neither the app build, the web shell, a plain preview
+//                 build nor the viewer holds the plugin realm probe
+//                 (HEW_PROBE=1 only).
 //   probe         The production kernel module (and hew-cli, and the viewer
 //                 module, when given) holds no format probe: the kernel's
 //                 `format-probe` feature (future-proof-files D28) puts
@@ -81,7 +88,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const at = (...p) => join(ROOT, ...p)
 
 const args = process.argv.slice(2)
-const OPTIONS = ['--dist', '--dts', '--web-dist', '--viewer-dist', '--viewer-dts', '--viewer-skp-dts', '--wasm', '--cli']
+const OPTIONS = ['--dist', '--dts', '--web-dist', '--viewer-dist', '--viewer-dts', '--viewer-skp-dts', '--wasm', '--cli', '--preview-dist']
 function option(name, fallback) {
   const i = args.indexOf(name)
   if (i === -1) return fallback
@@ -112,6 +119,21 @@ const registry = JSON.parse(read(at('preview-features.json'))).features
 const loaders = registry.filter((f) => f.loader)
 
 // ---------------------------------------------------------------- policy
+/** A shipped policy allows the app's own scripts, its WebAssembly, the
+ *  plugin realm's blob: workers and frames and the realm's boot script by
+ *  hash, and nothing else. */
+function checkScriptSources(name, csp) {
+  const bootHash = read(at('app/src/plugins/boot/boot-1.hash')).trim()
+  const wanted = ["'self'", "'wasm-unsafe-eval'", 'blob:', `'sha256-${bootHash}'`]
+  const script = csp.split('; ').find((d) => d.startsWith('script-src '))?.split(' ').slice(1) ?? []
+  for (const source of script) {
+    if (!wanted.includes(source)) problem('policy', `${name} script-src allows ${source}`)
+  }
+  for (const source of wanted) {
+    if (!script.includes(source)) problem('policy', `${name} script-src does not allow ${source}`)
+  }
+}
+
 {
   const baseline = (name) => read(at(`shells/csp/baseline/${name}.csp`)).replace(/\n$/, '')
   // web.strict (HEW_WEB_SOURCES=off) is a second pinned web tier, against its own baseline.
@@ -123,12 +145,9 @@ const loaders = registry.filter((f) => f.loader)
     if (current !== baseline(`${shell}.production`)) {
       problem('policy', `${shell}.production in shells/csp/policies.json differs from shells/csp/baseline/${shell}.production.csp. A production policy change edits both, on purpose.`)
     }
-    const script = current.split('; ').find((d) => d.startsWith('script-src ')) ?? ''
-    for (const source of ['blob:', "'unsafe-eval'", "'unsafe-inline'", "'sha256-", 'data:', 'https:', 'http:']) {
-      if (script.includes(source)) problem('policy', `${shell}.production script-src allows ${source}`)
-    }
-    if (!script.includes("'self'")) problem('policy', `${shell}.production has no script-src 'self' (the check read nothing)`)
+    checkScriptSources(`${shell}.production`, current)
   }
+  checkScriptSources('web.strict', policy('web', 'strict'))
 
   const conf = JSON.parse(read(at('shells/tauri/src-tauri/tauri.conf.json')))
   if (conf.app?.security?.csp !== policy('desktop', 'production')) {
@@ -215,8 +234,7 @@ const loaders = registry.filter((f) => f.loader)
       } finally {
         rmSync(dir, { recursive: true, force: true })
       }
-      if (policy('desktop', 'production').includes(bootHash)) problem('policy', 'desktop.production allows the realm boot script')
-      if (JSON.stringify(JSON.parse(read(at('shells/tauri/src-tauri/tauri.conf.json')))).includes(bootHash)) problem('policy', 'tauri.conf.json (what a build with no overlay ships) allows the realm boot script')
+      if (!String(conf.app?.security?.csp).includes(`'sha256-${bootHash}'`)) problem('policy', 'tauri.conf.json (what a build with no overlay ships) does not allow the realm boot script')
     }
     const release = read(at('.github/workflows/release.yml'))
     const overlayStep =
@@ -305,22 +323,10 @@ const loaders = registry.filter((f) => f.loader)
 // looks for text no build holds. Every loader marker and shell command must
 // occur in the code of the feature it names (not in a test, not in the
 // registry itself, not in the kernel's embedded copy of it), and in
-// preview-only code: the plugin modules the loader roots import
-// (app/src/plugins), the realm's SDK (sdk/plugin, which every-build code
-// takes only types from), the desktop shell's preview_only module, and the
-// kernel's gated plugin exports. A marker found only in every-build code
-// would mark code every build carries, so the bundle scan could never pass
-// honestly. One marker cannot be placed there: the Settings window's tab
-// icon attribute lives in the every-build Settings window, in a branch the
-// build literal removes; it keeps the older rule (anywhere in the code).
+// preview-only code. No path is preview-only now that no registry entry
+// loads code; a feature that does adds its own paths to PREVIEW_ONLY.
 {
-  const PREVIEW_ONLY = [
-    'app/src/plugins/',
-    'sdk/plugin/',
-    'shells/tauri/src-tauri/src/preview_only/',
-    'crates/wasm-api/src/plugins_api.rs',
-  ]
-  const ANYWHERE = new Set(['data-plugins-tab-icon'])
+  const PREVIEW_ONLY = []
   const roots = ['app/src', 'app/index.html', 'sdk/plugin', 'shells/csp', 'shells/tauri/src-tauri/src', 'crates']
   const skipDirs = new Set(['node_modules', 'target', 'dist', 'pkg', 'e2e', 'tests'])
   const sources = []
@@ -341,10 +347,10 @@ const loaders = registry.filter((f) => f.loader)
     .filter((f) => PREVIEW_ONLY.some((root) => relative(ROOT, f).split(sep).join('/').startsWith(root)))
     .map((f) => readFileSync(f, 'utf8'))
     .join('\n')
-  if (previewText === '') problem('markers', 'the source scan read no preview-only code')
+  if (named.length > 0 && previewText === '') problem('markers', 'the source scan read no preview-only code')
   for (const needle of named) {
     if (!text.includes(needle)) problem('markers', `the registry names "${needle}", which occurs in no code of the feature it marks; rename it in preview-features.json too, or the production scan checks for nothing`)
-    else if (!ANYWHERE.has(needle) && !previewText.includes(needle)) {
+    else if (!previewText.includes(needle)) {
       problem('markers', `the registry names "${needle}", which occurs only in code every build carries (not under ${PREVIEW_ONLY.join(', ')}); a marker there marks nothing a production build drops`)
     }
   }
@@ -381,7 +387,6 @@ function msgids(po) {
 {
   const markers = [...new Set(loaders.flatMap((f) => f.loader.markers))]
   const states = registry.map((f) => f.state)
-  if (markers.length === 0) problem('bundle', 'no loader marker in the registry: nothing to scan for')
   if (!existsSync(join(dist, 'index.html'))) fail(`${relative(ROOT, dist)} holds no app build; run \`pnpm --dir app build\` (HEW_PREVIEW unset) first`)
   const files = []
   const walk = (dir) => {
@@ -420,6 +425,31 @@ function msgids(po) {
   console.log(`check-production-artifacts: bundle: ${files.length} files, ${markers.length} markers, ${states.length} state lines`)
 }
 
+// ----------------------------------------------------------------- names
+// The kernel names the plugin host calls. Every build's module has them.
+const PLUGIN_EXPORTS = [
+  'plugin_package_from_zip',
+  'plugin_consent',
+  'plugin_manifest_parse',
+  'plugin_hew_version_ok',
+  'plugin_install_check',
+  'plugin_grant_json',
+  'note_plugin_state',
+  'api_connection_set_grant',
+  'api_connection_begin_read_scope',
+  'api_connection_end_read_scope',
+  'plugin_grant_lines',
+  'note_ui_event',
+  'node_for_public_id',
+  'plugin_list_view',
+  'plugin_list_stage',
+]
+// The probe policy's own boot script hashes.
+const probeHashes = [...new Set(['web', 'desktop'].flatMap((shell) => {
+  const shipped = policy(shell, 'production')
+  return (policy(shell, 'probe').match(/sha256-[A-Za-z0-9+/=]+/g) ?? []).filter((h) => !shipped.includes(h))
+}))]
+const probeNames = ['plugin-probe', 'ProbeRoot', 'hewProbeReport']
 // ---------------------------------------------------------------- viewer
 // The model viewer's bundle, by the same two rules. Its file list and sizes
 // are app/scripts/check-viewer-bundle.mjs's to judge. Its .wasm is left out
@@ -434,6 +464,9 @@ if (viewerDist !== null) {
   for (const name of files) {
     const path = join(viewerDist, name)
     const text = readFileSync(path, 'latin1')
+    for (const needle of [...probeNames, ...probeHashes]) {
+      if (text.includes(needle)) problem('viewer', `${relative(ROOT, path)} holds "${needle}", which only a probe build may carry`)
+    }
     for (const needle of markers) {
       if (text.includes(needle)) problem('viewer', `${relative(ROOT, path)} holds the loader marker "${needle}"`)
     }
@@ -453,7 +486,8 @@ if (viewerDist !== null) {
     const text = read(types)
     const exported = (name) => new RegExp(`\\b${name}\\s*\\(`).test(text)
     if (!exported('load')) problem('viewer', `${relative(ROOT, types)} does not declare load (the check read nothing)`)
-    for (const name of new Set(loaders.flatMap((f) => f.loader.kernelExports))) {
+    // The viewer runs no plugins, whatever the registry lists.
+    for (const name of new Set([...PLUGIN_EXPORTS, ...loaders.flatMap((f) => f.loader.kernelExports)])) {
       if (exported(name)) problem('viewer', `the viewer kernel module ${relative(ROOT, types)} exports ${name}`)
     }
   }
@@ -472,6 +506,9 @@ if (viewerDist !== null) {
   for (const name of names) {
     if (exported(name)) problem('exports', `the production kernel module exports ${name}`)
   }
+  for (const name of PLUGIN_EXPORTS) {
+    if (!exported(name)) problem('exports', `the production kernel module does not export ${name}`)
+  }
   // Every name is real: the preview module, when it is built, has each one.
   const previewDts = at('target/wasm-flavors/preview/web/wasm_api.d.ts')
   if (existsSync(previewDts)) {
@@ -480,7 +517,59 @@ if (viewerDist !== null) {
       if (!new RegExp(`\\b${name}\\s*\\(`).test(preview)) problem('exports', `loader.kernelExports names ${name}, which the preview kernel module does not export`)
     }
   }
-  console.log(`check-production-artifacts: exports: ${names.length} gated names`)
+  console.log(`check-production-artifacts: exports: ${PLUGIN_EXPORTS.length} plugin names, ${names.length} gated names`)
+}
+
+// ----------------------------------------------------------- probe-build
+// The plugin realm probe is compiled in only with HEW_PROBE=1 and runs under
+// its own wider policy, so no build a person is served may hold it.
+{
+  // Positive control: each name is still in the source, so the scan looks for something.
+  const source = ['app/src/main.tsx', 'app/src/plugins/probe/ProbeRoot.tsx', 'app/src/plugins/probe/surfaceScripts.ts'].map((f) => read(at(f))).join('\n')
+  for (const name of probeNames) {
+    if (!source.includes(name)) problem('probe-build', `the probe's source no longer holds ${name}; update the probe list in scripts/check-production-artifacts.mjs`)
+  }
+  if (probeHashes.length === 0) problem('probe-build', 'the probe policies hold no script hash of their own (the check read nothing)')
+  const builds = [dist, option('--web-dist', null), option('--preview-dist', null)].filter((d) => d !== null)
+  for (const build of builds) {
+    if (!existsSync(join(build, 'index.html'))) fail(`${relative(ROOT, build)} holds no built app`)
+    const walk = (dir) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name)
+        if (statSync(path).isDirectory()) walk(path)
+        else if (!name.endsWith('.wasm')) {
+          const text = readFileSync(path, 'latin1')
+          for (const needle of [...probeNames, ...probeHashes]) {
+            if (text.includes(needle)) problem('probe-build', `${relative(ROOT, path)} holds "${needle}", which only a probe build may carry`)
+          }
+        }
+      }
+    }
+    walk(build)
+  }
+  // Positive control for the plain preview build: nothing else reads it, so it
+  // must be an app (a script holding the settings keys) built as a preview
+  // (a Preview feature's state line, which no production build carries).
+  const previewDist = option('--preview-dist', null)
+  if (previewDist !== null) {
+    let settings = false
+    let state = false
+    const scan = (dir) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name)
+        if (statSync(path).isDirectory()) scan(path)
+        else if (name.endsWith('.js')) {
+          const text = readFileSync(path, 'utf8')
+          settings ||= text.includes('hew.settings.')
+          state ||= registry.some((f) => text.includes(f.state))
+        }
+      }
+    }
+    scan(previewDist)
+    if (!settings) problem('probe-build', `${relative(ROOT, previewDist)} holds no app script (none has "hew.settings."), so the scan read no app`)
+    if (registry.length > 0 && !state) problem('probe-build', `${relative(ROOT, previewDist)} holds no Preview feature's state line, so it is not a preview build`)
+  }
+  console.log(`check-production-artifacts: probe-build: ${builds.length} builds, ${probeNames.length + probeHashes.length} needles`)
 }
 
 // ----------------------------------------------------------------- probe

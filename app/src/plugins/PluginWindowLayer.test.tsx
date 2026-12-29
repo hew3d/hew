@@ -15,8 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PluginWindowView } from '../preview/pluginUiTypes'
-import { requiresPreview } from '../test/requiresPreview'
+import type { PluginWindowView } from '../plugins/pluginUiTypes'
 import { PluginWindowLayer, type PluginWindowLayerProps } from './PluginWindowLayer'
 import { removePluginUiState, sweepPluginUiState } from './pluginUiState'
 import { createContributionStore } from './contributionStore'
@@ -29,7 +28,6 @@ const TWO = 'com.example.two'
 const ICON = 'data:image/svg+xml;base64,PHN2Zy8+'
 
 beforeEach((ctx) => {
-  requiresPreview(ctx, 'plugins')
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(BOX.width)
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(BOX.height)
   localStorage.clear()
@@ -105,11 +103,12 @@ const plant = (node: HTMLElement): HTMLElement => {
 }
 
 describe('the loader slot', () => {
-  it('the layer is reached through loaderRoots, behind the build literal on its own line', async () => {
-    const roots = await import('../preview/loaderRoots')
+  it('the layer is reached through loaderRoots, lazily, in every build', async () => {
+    const roots = await import('./loaderRoots')
     expect(roots.PluginWindowLayer).toBeTruthy()
-    const source = readFileSync(join(HERE, '../preview/loaderRoots.ts'), 'utf8')
-    expect(source).toMatch(/PluginWindowLayer[^=]*=\s*__HEW_PREVIEW__\s*\?\s*lazy\(\(\) => import\('\.\.\/plugins\/PluginWindowLayer/)
+    const source = readFileSync(join(HERE, 'loaderRoots.ts'), 'utf8')
+    expect(source).toMatch(/PluginWindowLayer[\s\S]{0,200}?lazy\(\(\) => import\('\.\/PluginWindowLayer/)
+    expect(source).not.toContain('__HEW_PREVIEW__')
   })
 })
 

@@ -1,18 +1,16 @@
 /**
  * Starts the plugin host for one document window. Reached only through
- * `preview/loaderRoots.ts` (`loadPluginHost`), which a production build
- * compiles to `null`, and started by `App.tsx` only while the Plugins
- * Preview switch is on.
+ * `plugins/loaderRoots.ts` (`loadPluginHost`) by `App.tsx` and Shop Mode.
  *
- * It fills the forward router (so the live bridge, where the registry turns
- * that on, asks this host for a plugin's answer), and, when the test
+ * It fills the forward router (so the live bridge asks this host for a
+ * plugin's answer), and, when the test
  * harness exists, adds `__hew_test.plugins`. A plugin's request for more
  * permissions is put to the person through the store's `setGrant` (on the
  * desktop, the shell's native confirmation). On the desktop it also shows
  * the live API's request to load a plugin from a folder
  * (`DevRequestNotice`) in a corner of this window, and tells the shell
  * that this window runs a host (`plugin_host_present`) from start to stop,
- * so the live API refuses `plugins_off` while no window does.
+ * so a waiting request is dropped when the last one goes.
  *
  * A plugin's windows are drawn by the window's own layer (`PluginWindowLayer`,
  * mounted by `App.tsx` from what `windowStore.ts` publishes), and each frame
@@ -24,7 +22,7 @@ import { i18n } from '@lingui/core'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { setForwardRouter } from '../api/forwardRouter'
-import type { ActionOutcome, ContributionsView, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, PluginWindows, SurfaceEdit, WhenAppState } from '../preview/pluginUiTypes'
+import type { ActionOutcome, ContributionsView, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, PluginWindows, SurfaceEdit, WhenAppState } from './pluginUiTypes'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { ExtraPagesStore, ExtraPagesView } from '../print/extraRows'
 import { isTauri } from '../io/fileHost'

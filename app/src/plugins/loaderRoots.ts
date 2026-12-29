@@ -1,19 +1,8 @@
 /**
- * The window roots of code-loading Preview features (`loader.roots` in
- * `preview-features.json`), as lazy components, or `null` in a production
- * build.
- *
- * This is the second file that reads the build literal itself, and the
- * reason is the bundler: a dynamic `import()` behind a constant imported
- * from another module (`previewBuild`) still gets its chunk emitted, so the
- * code would ship in a production build even though nothing could reach it.
- * Behind the literal in the same module, the import is removed before
- * chunks are made, and `scripts/check-production-artifacts.mjs` fails the
- * gate if it ever is not. Every dynamic import of preview-only code goes
- * here, each on its own `__HEW_PREVIEW__ ?` line.
- *
- * Whether a root may RENDER is still the wall's answer (`rootAllowed`),
- * asked in `main.tsx`.
+ * The lazy roots of the plugin code: what every-build code (the app window,
+ * Settings, the Library, Shop Mode) mounts or starts, each behind a dynamic
+ * `import()` so it stays in its own chunk. Their types are in
+ * `./pluginUiTypes.ts`.
  */
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
@@ -48,17 +37,9 @@ export type {
   WhenAppState,
 } from './pluginUiTypes'
 
-type Root = LazyExoticComponent<ComponentType> | null
-
-export const ProbeRoot: Root = __HEW_PREVIEW__
-  ? lazy(() => import('../plugins/probe/ProbeRoot.tsx').then((m) => ({ default: m.ProbeRoot })))
-  : null
-
 /** Settings > Plugins. `onManage` is given where Settings is drawn inside a
  *  document window. */
-export const PluginsSettings: LazyExoticComponent<ComponentType<{ onManage?: () => void; checkSwitch?: boolean }>> | null = __HEW_PREVIEW__
-  ? lazy(() => import('../plugins/PluginsSettings.tsx').then((m) => ({ default: m.PluginsSettings })))
-  : null
+export const PluginsSettings: LazyExoticComponent<ComponentType<{ onManage?: () => void; checkSwitch?: boolean }>> | null = lazy(() => import('./PluginsSettings.tsx').then((m) => ({ default: m.PluginsSettings })))
 
 /** The Plugins side of the Library window: the switch segment's text, the
  *  search box's text while that side shows, and everything below the switch. */
@@ -66,24 +47,22 @@ export const pluginsSide: {
   label: string
   searchPlaceholder: string
   Side: LazyExoticComponent<ComponentType<PluginsSideProps>>
-} | null = __HEW_PREVIEW__
-  ? {
-      // Read when asked, so the words follow Hew's language at display time.
-      get label() {
-        return i18n._(msg`Plugins`)
-      },
-      get searchPlaceholder() {
-        return i18n._(msg`Search plugins…`)
-      },
-      Side: lazy(() => import('../plugins/PluginsSide.tsx').then((m) => ({ default: m.PluginsSide }))),
-    }
-  : null
+} | null = {
+  // Read when asked, so the words follow Hew's language at display time.
+  get label() {
+    return i18n._(msg`Plugins`)
+  },
+  get searchPlaceholder() {
+    return i18n._(msg`Search plugins…`)
+  },
+  Side: lazy(() => import('./PluginsSide.tsx').then((m) => ({ default: m.PluginsSide }))),
+}
 
-/** How many installed plugins have an update; 0 in a production build. */
-export const useUpdateCount: () => number = __HEW_PREVIEW__ ? useStoredUpdateCount : () => 0
+/** How many installed plugins have an update. */
+export const useUpdateCount: () => number = useStoredUpdateCount
 
 /** The dot that says an update waits. */
-export const UpdateDot: typeof StoredUpdateDot | null = __HEW_PREVIEW__ ? StoredUpdateDot : null
+export const UpdateDot: typeof StoredUpdateDot | null = StoredUpdateDot
 
 /** Shop Mode's Plugins row and sheet: the row's label, the component behind
  *  it, and the update mark that the Shop menu button and the row carry. */
@@ -92,21 +71,17 @@ export const shopPluginManager: {
   Manager: LazyExoticComponent<ComponentType<ShopPluginManagerProps>>
   useUpdateCount: () => number
   UpdateDot: typeof StoredUpdateDot
-} | null = __HEW_PREVIEW__
-  ? {
-      get label() {
-        return i18n._(msg`Plugins`)
-      },
-      Manager: lazy(() => import('../plugins/ShopPluginManager.tsx').then((m) => ({ default: m.ShopPluginManager }))),
-      useUpdateCount: useStoredUpdateCount,
-      UpdateDot: StoredUpdateDot,
-    }
-  : null
+} | null = {
+  get label() {
+    return i18n._(msg`Plugins`)
+  },
+  Manager: lazy(() => import('./ShopPluginManager.tsx').then((m) => ({ default: m.ShopPluginManager }))),
+  useUpdateCount: useStoredUpdateCount,
+  UpdateDot: StoredUpdateDot,
+}
 
 /** The plugin windows over the viewport. */
-export const PluginWindowLayer: LazyExoticComponent<ComponentType<PluginWindowLayerProps>> | null = __HEW_PREVIEW__
-  ? lazy(() => import('../plugins/PluginWindowLayer.tsx').then((m) => ({ default: m.PluginWindowLayer })))
-  : null
+export const PluginWindowLayer: LazyExoticComponent<ComponentType<PluginWindowLayerProps>> | null = lazy(() => import('./PluginWindowLayer.tsx').then((m) => ({ default: m.PluginWindowLayer })))
 
 /** What `App.tsx` gives the plugin host. */
 export interface PluginHostStart {
@@ -148,12 +123,8 @@ export interface PluginHostStart {
 
 /** Loads the push of plugin contributions to the native macOS menu; its
  *  export starts one for this window (inert anywhere but macOS desktop). */
-export const loadNativeMenuPush: (() => Promise<(opts: NativeMenuPushStart) => NativeMenuPush>) | null = __HEW_PREVIEW__
-  ? () => import('../plugins/nativeMenuPush.ts').then((m) => m.startNativeMenuPush)
-  : null
+export const loadNativeMenuPush: (() => Promise<(opts: NativeMenuPushStart) => NativeMenuPush>) | null = () => import('./nativeMenuPush.ts').then((m) => m.startNativeMenuPush)
 
 /** Loads the plugin host; its export starts one for this window and returns
- *  the function that stops it. Started only while `loaderEnabled('plugins')`. */
-export const loadPluginHost: (() => Promise<(opts: PluginHostStart) => () => void>) | null = __HEW_PREVIEW__
-  ? () => import('../plugins/host.ts').then((m) => m.startPluginHost)
-  : null
+ *  the function that stops it. */
+export const loadPluginHost: (() => Promise<(opts: PluginHostStart) => () => void>) | null = () => import('./host.ts').then((m) => m.startPluginHost)

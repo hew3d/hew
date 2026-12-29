@@ -153,29 +153,17 @@ const mockScene = {
 }
 
 /** What the plugin-host tests steer: the loader root `ShopApp` reaches the
- *  host through, and whether the Plugins switch is on. */
+ *  host through. */
 const pluginHostControl = vi.hoisted(() => ({
   load: null as (() => Promise<(opts: unknown) => () => void>) | null,
-  enabled: false,
-  gateOff: false,
 }))
-vi.mock('../preview/loaderRoots', () => ({
+vi.mock('../plugins/loaderRoots', () => ({
   get loadPluginHost() {
     return pluginHostControl.load
   },
   ProbeRoot: null,
   shopPluginManager: null,
 }))
-vi.mock('../preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../preview')>()
-  return {
-    ...actual,
-    loaderEnabled: () => pluginHostControl.enabled,
-    // Asked when Shop takes the contributions, not once at import.
-    behaviorEnabled: (id: string) =>
-      id === 'plugin-contributions' ? pluginHostControl.enabled && !pluginHostControl.gateOff : actual.behaviorEnabled(id),
-  }
-})
 vi.mock('../api/eventPump', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/eventPump')>()),
   pumpEvents: vi.fn(),

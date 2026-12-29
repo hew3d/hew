@@ -6,13 +6,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { indexView, installedRow, listedPlugin, MINUTE, offer } from './indexViewKit'
 import { PluginError } from './pluginError'
 import { mountSide, releaseKeys, selectPlugin, sideRow } from './pluginsSideKit'
 import type { IndexView, Listed, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => {
   cleanup()

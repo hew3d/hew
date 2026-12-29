@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig, devices } from '@playwright/test'
 import { isProductionShape } from './e2e/helpers/preview'
 
@@ -27,6 +28,12 @@ const isCI = !!process.env.CI
 // diff across machines where a real GPU is not. Harmless locally.
 const SWIFTSHADER_ARGS = ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']
 
+// The specs that only the preview build can run; the production-shape run
+// leaves them out.
+const PREVIEW_ONLY_SPECS = (
+  JSON.parse(readFileSync(new URL('./e2e/preview-only-specs.json', import.meta.url), 'utf8')) as { patterns: string[] }
+).patterns.map((p) => new RegExp(p))
+
 export default defineConfig({
   testDir: './e2e',
   // Vitest owns *.test.ts; Playwright owns *.spec.ts — disjoint by extension so
@@ -35,7 +42,7 @@ export default defineConfig({
   // The visual-goldens suite lives under e2e/visual/ and runs ONLY in
   // the pinned `visual` project below — the functional browser projects skip it
   // (goldens are GPU/runner-specific; see that project + e2e/visual/README.md).
-  testIgnore: '**/visual/**',
+  testIgnore: ['**/visual/**', ...(isProductionShape ? PREVIEW_ONLY_SPECS : [])],
   // Serial: the harness specs drive a stateful kernel + a software-GL (SwiftShader)
   // WebGL context; multiple parallel contexts contend and flake (docs/dev/DEVELOPMENT.md).
   // The E2E suite is intentionally thin, so one worker is plenty.
@@ -169,7 +176,8 @@ export default defineConfig({
     : {
         command: `pnpm exec vite --host ${HOST} --port ${PORT} --strictPort`,
         // The flag-on run is the dev server with the flag on, whatever the shell says.
-        env: { HEW_PREVIEW: '1' },
+        // It also serves the plugin realm probe's specs (e2e/plugin-realm).
+        env: { HEW_PREVIEW: '1', HEW_PROBE: '1' },
         url: baseURL,
         reuseExistingServer: !isCI,
         timeout: 180_000,

@@ -6,13 +6,11 @@
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { indexView, installedRecord, installedRow, listedPlugin } from './indexViewKit'
 import { center, mountSide, openDetails, releaseKeys } from './pluginsSideKit'
 import { ShopPluginManager } from './ShopPluginManager'
 import type { Installed, Listed, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => {
   releaseKeys()

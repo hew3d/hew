@@ -7,11 +7,9 @@
  */
 
 import { expect, test, type Frame, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePackage, waitForState, type SurfacePkg } from './helpers/pluginRealm'
 
 test.setTimeout(120_000)
-test.beforeEach(() => requiresPreview('plugins'))
 
 const PAGE = `<!doctype html>
 <html>

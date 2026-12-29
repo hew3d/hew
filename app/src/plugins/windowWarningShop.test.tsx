@@ -6,13 +6,11 @@
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { indexView, installedRecord, installedRow, listedPlugin, offer } from './indexViewKit'
 import { ShopPluginManager } from './ShopPluginManager'
 import type { ConsentPayload, Listed, PluginInstaller } from './types'
 import { ANY_WARNING } from './windowWarningTestKit'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal('chrome', {})

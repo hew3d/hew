@@ -17,3 +17,6 @@ declare module '*.po' {
 // The Preview wall's build flag: a literal true/false defined at build time by
 // vite.config.ts (and vitest.config.ts). Read only in src/preview/build.ts.
 declare const __HEW_PREVIEW__: boolean
+
+// The plugin realm probe's build flag (`HEW_PROBE=1`, vite.config.ts).
+declare const __HEW_PROBE__: boolean

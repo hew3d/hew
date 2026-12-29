@@ -36,12 +36,11 @@ mod menu_labels;
 // The Preview wall in the native menu: a production build prunes every
 // Preview feature's item (preview-features.json) before attaching it.
 mod preview_menu;
-// Shell code compiled only in a preview build: the plugin install commands.
-#[cfg(hew_preview)]
-mod preview_only;
+// The plugin commands: the install store, the menus, the files, the index and
+// the developer-folder watcher.
+mod plugins;
 /// Tells a window a plugin package was handed to the shell
-/// (preview_only/package_notice.rs).
-#[cfg(hew_preview)]
+/// (plugins/package_notice.rs).
 const PACKAGE_OPENED_EVENT: &str = "plugin-package-opened";
 mod version;
 /// Shared with `hew-cli`, which replaces the user's files the same way.
@@ -648,7 +647,6 @@ enum WriteKind {
     /// is never written in place. It always gets the permissions a new
     /// file gets, never those of a file it replaces, so writing over an
     /// executable leaves a file that is not.
-    #[cfg(hew_preview)]
     Export,
 }
 
@@ -703,10 +701,7 @@ fn write_atomic_with(
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-    #[cfg(hew_preview)]
     let fresh_mode = kind == WriteKind::Export;
-    #[cfg(not(hew_preview))]
-    let fresh_mode = false;
     let permissions = match std::fs::metadata(path) {
         Ok(meta) => {
             if !meta.is_file() {
@@ -2054,7 +2049,6 @@ fn sync_menu_state(
         &enabled,
     );
     // "More plugin commands…" is greyed with Window > Plugins.
-    #[cfg(hew_preview)]
     if let (Some(&on), Some(more)) = (
         enabled.get("win-plugins"),
         guard.items.get("win-more-plugin-commands"),
@@ -3310,9 +3304,8 @@ fn handle_second_launch<R: tauri::Runtime>(
     cwd: &Path,
     open_rest: impl FnOnce(Vec<String>),
 ) {
-    #[cfg(hew_preview)]
     if args.iter().skip(1).any(|a| is_package_name(a)) {
-        preview_only::package_notice::announce(app);
+        plugins::package_notice::announce(app);
     }
     let paths = launch_document_paths(args, cwd);
     let buffered = buffer_if_setup_pending(
@@ -4190,7 +4183,6 @@ fn print_cli_output(text: &str) {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ColdStartArgs {
     documents: Vec<String>,
-    #[cfg_attr(not(hew_preview), allow(dead_code))]
     package: bool,
 }
 
@@ -4288,21 +4280,21 @@ fn main() {
 
     // A package on the command line is said by the first window, on every
     // desktop.
-    #[cfg(hew_preview)]
-    let builder = builder
-        .manage(preview_only::package_notice::PendingPackageNotice::for_launch(cold_start.package));
+    let builder = builder.manage(plugins::package_notice::PendingPackageNotice::for_launch(
+        cold_start.package,
+    ));
 
     // The updater plugin ships only in updater-enabled builds (the `updater`
     // feature); package-manager builds compile it out.
     #[cfg(hew_updater)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
-    // The all-frames guard (preview_only/frame_guard.rs): the shell's bridge
+    // The all-frames guard (plugins/frame_guard.rs): the shell's bridge
     // made inert in every plugin frame, frames a plugin makes included. Left
     // out only by the B2 probe build (build.rs, HEW_PROBE_NO_FRAME_GUARD).
-    #[cfg(all(hew_preview, not(hew_no_frame_guard)))]
-    let builder = builder.plugin(preview_only::frame_guard::init());
-    #[cfg(all(hew_preview, hew_no_frame_guard))]
+    #[cfg(not(hew_no_frame_guard))]
+    let builder = builder.plugin(plugins::frame_guard::init());
+    #[cfg(hew_no_frame_guard)]
     eprintln!(
         "hew: this is the bridge test's B2 probe build: the all-frames guard is left out (HEW_PROBE_NO_FRAME_GUARD=1)"
     );
@@ -4424,100 +4416,53 @@ fn main() {
             follow::follow_seen,
             follow::follow_attach,
             follow::follow_forget,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_list,
-            #[cfg(hew_preview)]
-            preview_only::package_notice::take_pending_package_notice,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_pick_package,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_pick_dir,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_stage_file,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_stage_dir,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_commit,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_hold_pending,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_set_enabled,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_set_grant,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_cancel_confirm,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_uninstall,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_rollback,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_read_file,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_storage_get,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_storage_set,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_storage_delete,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_storage_list,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_dev_mode,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_set_dev_mode,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_dev_review,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_dev_request,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_dev_request_dismiss,
-            #[cfg(hew_preview)]
-            preview_only::plugins::plugin_host_present,
-            #[cfg(hew_preview)]
-            preview_only::frame_guard::plugin_link_preconnect_off,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_doc_storage_get,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_doc_storage_set,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_doc_storage_delete,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_doc_storage_list,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_report_state,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_activity_read,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_report_failures,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_failures_read,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_console_append,
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::plugin_console_read,
-            #[cfg(hew_preview)]
-            preview_only::plugin_menus::plugin_set_menus,
-            #[cfg(hew_preview)]
-            preview_only::plugin_files::plugin_pick_save,
-            #[cfg(hew_preview)]
-            preview_only::plugin_files::plugin_write_picked,
-            #[cfg(hew_preview)]
-            preview_only::plugin_files::plugin_pick_open,
-            #[cfg(hew_preview)]
-            preview_only::plugin_files::plugin_clipboard_read,
-            #[cfg(hew_preview)]
-            preview_only::plugin_files::plugin_clipboard_write,
-            #[cfg(hew_preview)]
-            preview_only::plugin_pdf::plugin_view_pdf,
-            #[cfg(hew_preview)]
-            preview_only::plugin_index::plugin_index_view,
-            #[cfg(hew_preview)]
-            preview_only::plugin_index::plugin_index_refresh,
-            #[cfg(hew_preview)]
-            preview_only::plugin_index::plugin_index_start_check,
-            #[cfg(hew_preview)]
-            preview_only::plugin_index::plugin_index_icon,
-            #[cfg(hew_preview)]
-            preview_only::plugin_index::plugin_stage_index,
+            plugins::plugins::plugin_list,
+            plugins::package_notice::take_pending_package_notice,
+            plugins::plugins::plugin_pick_package,
+            plugins::plugins::plugin_pick_dir,
+            plugins::plugins::plugin_stage_file,
+            plugins::plugins::plugin_stage_dir,
+            plugins::plugins::plugin_commit,
+            plugins::plugins::plugin_hold_pending,
+            plugins::plugins::plugin_set_enabled,
+            plugins::plugins::plugin_set_grant,
+            plugins::plugins::plugin_cancel_confirm,
+            plugins::plugins::plugin_uninstall,
+            plugins::plugins::plugin_rollback,
+            plugins::plugins::plugin_read_file,
+            plugins::plugins::plugin_storage_get,
+            plugins::plugins::plugin_storage_set,
+            plugins::plugins::plugin_storage_delete,
+            plugins::plugins::plugin_storage_list,
+            plugins::plugins::plugin_dev_mode,
+            plugins::plugins::plugin_set_dev_mode,
+            plugins::plugins::plugin_dev_review,
+            plugins::plugins::plugin_dev_request,
+            plugins::plugins::plugin_dev_request_dismiss,
+            plugins::plugins::plugin_host_present,
+            plugins::frame_guard::plugin_link_preconnect_off,
+            plugins::plugin_data::plugin_doc_storage_get,
+            plugins::plugin_data::plugin_doc_storage_set,
+            plugins::plugin_data::plugin_doc_storage_delete,
+            plugins::plugin_data::plugin_doc_storage_list,
+            plugins::plugin_data::plugin_report_state,
+            plugins::plugin_data::plugin_activity_read,
+            plugins::plugin_data::plugin_report_failures,
+            plugins::plugin_data::plugin_failures_read,
+            plugins::plugin_data::plugin_console_append,
+            plugins::plugin_data::plugin_console_read,
+            plugins::plugin_menus::plugin_set_menus,
+            plugins::plugin_files::plugin_pick_save,
+            plugins::plugin_files::plugin_write_picked,
+            plugins::plugin_files::plugin_pick_open,
+            plugins::plugin_files::plugin_clipboard_read,
+            plugins::plugin_files::plugin_clipboard_write,
+            plugins::plugin_pdf::plugin_view_pdf,
+            plugins::plugin_index::plugin_index_view,
+            plugins::plugin_index::plugin_index_refresh,
+            plugins::plugin_index::plugin_index_start_check,
+            plugins::plugin_index::plugin_index_icon,
+            plugins::plugin_index::plugin_stage_index,
         ])
         // Build and attach the native menu bar; wire menu-item clicks to
         // `menu-action` events emitted to the webview.
@@ -6255,13 +6200,12 @@ fn main() {
                 None,
                 None,
             )?;
-            // Not clickable until the document window's first menu push says
-            // the Plugins switch is on: the command would be dropped.
+            // Not clickable until the document window's first menu push: the
+            // command would be dropped.
             win_plugins.set_enabled(false)?;
             // Preview: stands for the plugins a menu push left out. Built
             // here, with a handle like every item, and placed after Plugins
-            // by preview_only/plugin_menus.rs only while a push needs it.
-            #[cfg(hew_preview)]
+            // by plugins/plugin_menus.rs only while a push needs it.
             gated_item(
                 handle,
                 &mut gated,
@@ -6397,12 +6341,10 @@ fn main() {
             // security role.
             app.manage(fonts::SystemFontState::default());
             // The paths picked for plugins to write (preview builds only).
-            #[cfg(hew_preview)]
-            app.manage(Mutex::new(preview_only::plugin_files::SavePicks::default()));
+            app.manage(Mutex::new(plugins::plugin_files::SavePicks::default()));
             // The plugin install commands' picks, waiting installs and store
             // folder (preview builds only, like the commands themselves).
-            #[cfg(hew_preview)]
-            app.manage(preview_only::plugins::PluginState::resolve(
+            app.manage(plugins::plugins::PluginState::resolve(
                 handle
                     .config()
                     .app
@@ -6415,19 +6357,13 @@ fn main() {
                 handle.path().app_config_dir().ok().as_deref(),
             ));
             // Each window's plugin items for the native menu bar.
-            #[cfg(hew_preview)]
-            app.manage(Mutex::new(
-                preview_only::plugin_menus::PluginMenus::default(),
-            ));
+            app.manage(Mutex::new(plugins::plugin_menus::PluginMenus::default()));
             // The plugin list: its address and what this launch has done.
-            #[cfg(hew_preview)]
-            app.manage(preview_only::plugin_index::PluginIndex::for_app());
+            app.manage(plugins::plugin_index::PluginIndex::for_app());
             // The developer-folder watcher, once the state is there.
-            #[cfg(hew_preview)]
-            preview_only::plugins::start_watching(handle);
+            plugins::plugins::start_watching(handle);
             // The writer of each plugin's activity log, once a second at most.
-            #[cfg(hew_preview)]
-            preview_only::plugin_data::start_activity_writer(handle);
+            plugins::plugin_data::start_activity_writer(handle);
             // "Open on Phone" server setting + HTTP client — loaded once from
             // server.json; only `set_server_setting` ever changes it.
             app.manage(relay_client::RelayState::new(relay_client::load_setting(
@@ -6549,6 +6485,15 @@ fn main() {
 
             Ok(())
         })
+        // A reload (F5 or Ctrl+R on Windows) closes no window, so the
+        // installs its sheets held are released here.
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(state) = webview.try_state::<plugins::plugins::PluginState>() {
+                    plugins::plugins::page_started(&state, webview.label());
+                }
+            }
+        })
         // Per-window bookkeeping: focus tracking for menu/open routing,
         // drag-drop path approval, readiness cleanup, and main-window
         // geometry persistence (extra "main-N" document windows are
@@ -6570,8 +6515,7 @@ fn main() {
                         active.0 = Some(window.label().to_string());
                     }
                     // The shared menu bar shows this window's plugin items.
-                    #[cfg(hew_preview)]
-                    preview_only::plugin_menus::window_focused(app, window.label());
+                    plugins::plugin_menus::window_focused(app, window.label());
                     refresh_window_list(app);
                 }
                 // An auxiliary window's text fields get Cmd+X only from Edit >
@@ -6607,8 +6551,7 @@ fn main() {
                     app.state::<LibraryEditRegistry>()
                         .drop_window(window.label());
                     // The window's plugin host is gone with it.
-                    #[cfg(hew_preview)]
-                    preview_only::plugins::window_gone(app, window.label());
+                    plugins::plugins::window_gone(app, window.label());
                     if let Ok(mut ready) = app.state::<Mutex<ReadyWindows>>().lock() {
                         ready.0.remove(window.label());
                     }
@@ -6626,8 +6569,7 @@ fn main() {
                     }
                     // Its plugin items leave the menu bar; with no document
                     // window left, every plugin item does.
-                    #[cfg(hew_preview)]
-                    preview_only::plugin_menus::window_gone(app, window.label());
+                    plugins::plugin_menus::window_gone(app, window.label());
                     // The Library window may be holding the destroyed
                     // document's placements — ask the surviving active
                     // window to re-push (the gate in
@@ -6713,17 +6655,12 @@ fn main() {
                 let _ = app.emit_to("library", "library-menu", action);
                 return;
             }
-            // A plugin's item (preview builds add them at run time) goes,
-            // id unchanged, to the last-focused document window whatever
-            // has focus; the app checks it against that window's plugins.
-            // A production build has none, and drops one that arrives.
-            match preview_menu::plugin_event(id, preview_menu::WALL_ON) {
-                preview_menu::PluginEvent::NotPlugin => {}
-                preview_menu::PluginEvent::Dropped => return,
-                preview_menu::PluginEvent::Forward => {
-                    emit_to_active(app, "menu-action", id);
-                    return;
-                }
+            // A plugin's item (added at run time) goes, id unchanged, to the
+            // last-focused document window whatever has focus; the app checks
+            // it against that window's plugins.
+            if preview_menu::is_plugin_menu_id(id) {
+                emit_to_active(app, "menu-action", id);
+                return;
             }
             // macOS's menu bar is APP-wide: its accelerators fire whichever
             // window is key. With an AUXILIARY window focused (Library,
@@ -6844,11 +6781,9 @@ fn main() {
                 live::cleanup();
                 // The developer-folder watcher's thread is stopped and
                 // joined, so nothing is left polling.
-                #[cfg(hew_preview)]
-                preview_only::plugins::stop_watching(app);
+                plugins::plugins::stop_watching(app);
                 // What the plugin activity writer still holds is written.
-                #[cfg(hew_preview)]
-                preview_only::plugin_data::stop_activity_writer(app);
+                plugins::plugin_data::stop_activity_writer(app);
             }
             // macOS: intercept "open document" Apple events (warm + cold
             // start). deliver_open emits to the active document window once
@@ -6874,9 +6809,8 @@ fn main() {
                             continue;
                         };
                         let path_str = path.to_string_lossy().to_string();
-                        #[cfg(hew_preview)]
                         if is_package_name(&path_str) {
-                            preview_only::package_notice::announce(app);
+                            plugins::package_notice::announce(app);
                             continue;
                         }
                         if !is_document_name(&path_str) {
@@ -7369,6 +7303,22 @@ mod tests {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .expect("mock app");
         assert!(active_document_window(app.handle()).is_none());
+    }
+
+    /// Settings, the Library and the update window are never the window a
+    /// request is brought forward in.
+    #[test]
+    fn active_document_window_skips_the_auxiliary_windows() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        for label in ["settings", "library", "update", "main-2"] {
+            tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .expect("mock window");
+        }
+        let picked = active_document_window(app.handle()).expect("a document window");
+        assert_eq!(picked.label(), "main-2");
     }
 
     #[test]

@@ -2,7 +2,6 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { expect, test, type Page } from './helpers/test'
 import { storedZipOf } from '../src/plugins/storedZip'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, closeLibrary, HOSTILE_DIR, installPackage, openWindows, observe, states, type Pkg } from './helpers/pluginRealm'
 
 /**
@@ -12,7 +11,6 @@ import { bootWithPlugins, call, closeLibrary, HOSTILE_DIR, installPackage, openW
  * is needed.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 /** A fixture folder as a `.hewplugin`; with `id`, a second copy of it. */

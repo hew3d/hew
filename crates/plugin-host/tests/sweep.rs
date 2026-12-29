@@ -7,7 +7,7 @@
 //! again, where the stranded tree does go: so none of them passes because
 //! there was never anything to sweep.
 
-#![cfg(all(hew_preview, feature = "fs"))]
+#![cfg(feature = "fs")]
 
 mod common;
 

@@ -3,7 +3,7 @@
 //! is the file checked), the watcher's listing, developer mode, the review
 //! marker, and a review accepted in place.
 
-#![cfg(all(hew_preview, feature = "fs"))]
+#![cfg(feature = "fs")]
 
 mod common;
 

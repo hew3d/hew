@@ -4,20 +4,20 @@
 //
 //   node scripts/check-desktop-binary.mjs --want <preview|production> [--target <dir>]
 //
-// A preview desktop build serves the desktop.preview policy, which allows
-// the plugin realm's boot script by its hash; a production build must not
-// allow it. A build that was meant to be one and got the other (the policy
-// overlay dropped or mangled on its way to the Tauri CLI) would otherwise
-// leave the realm blocked, or the production wall open, with every other
-// check green. The policy is configuration the Tauri build compiles into
-// the binary, so the allowed-source text `'sha256-<hash>'` is looked for in
-// the release binaries under --target (default shells/tauri/src-tauri/target).
+// The policy is configuration the Tauri build compiles into the binary. A
+// build whose policy was dropped or mangled on its way to the Tauri CLI would
+// otherwise leave the plugin realm blocked with every other check green, and
+// one given the probe's overlay would ship the wider policy. So the release
+// binaries under --target (default shells/tauri/src-tauri/target) must hold
+// the whole desktop policy of the wanted flavor, and none of the hashes only
+// desktop.probe allows.
 //
 // Fails when no binary is found: a scan of nothing proves nothing.
 
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { policy } from '../shells/csp/policy.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -36,8 +36,12 @@ if (!existsSync(target)) {
   process.exit(2)
 }
 
-const hash = readFileSync(join(ROOT, 'app/src/plugins/boot/boot-1.hash'), 'utf8').trim()
-const allowed = `'sha256-${hash}'`
+const wanted = policy('desktop', want)
+const probeOnly = (policy('desktop', 'probe').match(/sha256-[A-Za-z0-9+/=]+/g) ?? []).filter((h) => !wanted.includes(h))
+if (probeOnly.length === 0) {
+  console.error('check-desktop-binary: desktop.probe holds no script hash of its own; nothing would tell it apart')
+  process.exit(1)
+}
 
 // The shell's own executable: `hew` (`hew.exe`) in a `release` folder, at
 // any depth (a --target subfolder, or the macOS universal output).
@@ -61,9 +65,11 @@ if (binaries.length === 0) {
 }
 let bad = 0
 for (const file of binaries) {
-  const has = readFileSync(file).includes(Buffer.from(allowed, 'utf8'))
-  const ok = has === (want === 'preview')
-  console.log(`check-desktop-binary: ${relative(ROOT, file)}: ${has ? 'allows' : 'does not allow'} the realm boot script (${want} build: ${ok ? 'ok' : 'WRONG'})`)
-  if (!ok) bad++
+  const content = readFileSync(file)
+  const wrong = []
+  if (!content.includes(Buffer.from(wanted, 'utf8'))) wrong.push(`does not hold the desktop.${want} policy`)
+  if (probeOnly.some((h) => content.includes(Buffer.from(h, 'utf8')))) wrong.push('holds the probe policy\'s script hash')
+  console.log(`check-desktop-binary: ${relative(ROOT, file)}: ${wrong.length === 0 ? 'ok' : `WRONG: ${wrong.join('; ')}`} (${want} build)`)
+  if (wrong.length > 0) bad++
 }
 process.exit(bad === 0 ? 0 : 1)

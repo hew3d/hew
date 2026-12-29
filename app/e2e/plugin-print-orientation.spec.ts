@@ -2,7 +2,6 @@ import { expect, test, type BrowserContext, type Locator, type Page, type TestIn
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, EXAMPLES_DIR, installPackage, observe, type Pkg } from './helpers/pluginRealm'
 import {
   PART_NAMES,
@@ -98,7 +97,6 @@ async function paperWords(dialog: Locator): Promise<string> {
 
 /** Rows 1 to 9: one dialog, opened and closed as the playtest does, the lock, the drawing pages box and the paper debug. */
 test('rows 1-9: the orientation lock, the drawing pages box and the paper debug follow the checked sets', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
 
   let dialog!: Locator
@@ -190,7 +188,6 @@ test('rows 1-9: the orientation lock, the drawing pages box and the paper debug 
 
 /** Row 10: a third set on landscape after Labels; the first checked set governs and the other row says so. */
 test('row 10: Labels governs portrait over Wide labels, and the Wide row carries the note; unchecking Labels hands landscape to Wide labels', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const manifest = exampleManifest()
   const labels = manifest.contributes.printPages[0]!
   manifest.contributes.printPages.push({
@@ -232,7 +229,6 @@ test('row 10: Labels governs portrait over Wide labels, and the Wide row carries
 
 /** Rows 11 to 14: Debug "bad" keeps the lock; the Start field follows the Columns limit and is clamped. */
 test('rows 11-14: Debug "bad" keeps the lock; Start position follows Columns 2 (max 16) and stays clamped', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   const row = rowOf(dialog, PAGE_LABELS)
@@ -281,7 +277,6 @@ test('rows 11-14: Debug "bad" keeps the lock; Start position follows Columns 2 (
 
 /** Row 16: Save PDF with Labels checked and Drawing pages on: every MediaBox is portrait. */
 test('row 16: Save PDF with Labels and Drawing pages on writes every page portrait', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await dialog.getByTestId('print-orientation').getByRole('button', { name: 'Auto', exact: true }).click()
@@ -305,7 +300,6 @@ test('row 16: Save PDF with Labels and Drawing pages on writes every page portra
 // ----------------------------------------------------------- Shop Mode
 
 test.describe('Shop Mode', () => {
-  requiresPreview('plugins')
   test.use({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -320,7 +314,6 @@ test.describe('Shop Mode', () => {
    * one its select keeps that width and the whole label is in its `title`.
    */
   test('row 15: long Columns labels in the dialog and in Shop\'s print sheet', async ({ profileContext, page, context }, info) => {
-    test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
     await page.setViewportSize({ width: 1280, height: 800 })
     const thirty = '2 Wide Columns (A4 Warehouses)'
     const long = 'Two columns, for the longest part names.'
@@ -414,7 +407,6 @@ test.describe('Shop Mode', () => {
 
   /** Row 18: Shop's print sheet with Labels checked: the one line above the rows, Drawing pages off, portrait PDF. */
   test('row 18: Shop print sheet says Portrait, set by Labels; Drawing pages off; the saved pages are portrait', async ({ page, context }, info) => {
-    test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
     await page.setViewportSize({ width: 1280, height: 800 })
     const store = await setUp(page)
     await saveAsViaMenu(page, 'Cabinet.hew')
@@ -443,7 +435,6 @@ test.describe('Shop Mode', () => {
 
 /** Row 19: a paper set declared without orientation never locks, never notes, and Auto is portrait by D24. */
 test('row 19: a paper set without orientation takes no lock and no note; Drawing pages off; Auto is portrait', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const manifest = exampleManifest()
   delete manifest.contributes.printPages[0]!.orientation
   await setUp(page, partLabelsPackage({ 'hew-plugin.json': JSON.stringify(manifest, null, 2) }))
@@ -479,7 +470,6 @@ test('row 23: with no plugin, the Print dialog has no plugin rows or note, Orien
 
 /** Row 24: a labels set with orientation and area "drawing" is refused in the Install dialog's status; code and class from the ledger row. */
 test('row 24: a set with orientation on a drawing area is refused in the Install dialog status; manifest_malformed (environment)', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch`)
   await bootWithPlugins(page)
   const manifest = exampleManifest()
   manifest.contributes.printPages[0]!.area = 'drawing'

@@ -7,9 +7,7 @@
 //! `plugin-host`); building a running plugin's grant from its stored
 //! record; and reporting a plugin's state to the bus.
 //!
-//! Compiled only in a preview build (`lib.rs` declares this module under
-//! `cfg(hew_preview)`); each export is listed in the "plugins" entry's
-//! `loader.kernelExports`, and a production kernel has none of them.
+//! Compiled in every build, so every kernel has these exports.
 //!
 //! An export throws a plain object `{name, args, detail}`
 //! ([`PluginThrow`]): the refusal name the page sees, the values its message

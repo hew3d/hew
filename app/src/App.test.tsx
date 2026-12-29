@@ -405,34 +405,24 @@ vi.mock('./io/recents', () => ({
 // The plugin host's loader root, and the walls in front of it. Off by
 // default (every other test here sees the app's own); the plugin menus block
 // at the end stands in a host that hands the window a real contributions
-// store. `behaviorEnabled` is asked when the app takes the contributions, not
-// once at import.
+// store.
 const pluginSeam = vi.hoisted(() => ({
   load: null as null | (() => Promise<(opts: unknown) => () => void>),
-  gateOff: false,
   /** A stand-in for the Library's Plugins side (see the last block). */
   side: null as unknown,
 }))
-vi.mock('./preview/loaderRoots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview/loaderRoots')>()
+vi.mock('./plugins/loaderRoots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./plugins/loaderRoots')>()
   return {
     ...actual,
     get loadPluginHost() {
-      return pluginSeam.load ?? actual.loadPluginHost
+      // A host that does nothing unless a test hands one in: the real one
+      // would run against the bare Tauri mock.
+      return pluginSeam.load ?? (actual.loadPluginHost && (async () => () => () => {}))
     },
     get pluginsSide() {
       return pluginSeam.side ?? (actual as { pluginsSide?: unknown }).pluginsSide ?? null
     },
-  }
-})
-vi.mock('./preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview')>()
-  return {
-    ...actual,
-    loaderEnabled: (id: string) => (pluginSeam.load !== null && id === 'plugins') || actual.loaderEnabled(id),
-    actionAllowed: (id: string) => (pluginSeam.load !== null && id === 'open-plugins') || actual.actionAllowed(id),
-    behaviorEnabled: (id: string) =>
-      id === 'plugin-contributions' && pluginSeam.load !== null ? !pluginSeam.gateOff : actual.behaviorEnabled(id),
   }
 })
 
@@ -7769,7 +7759,6 @@ describe('App — plugin menus and toolbars', () => {
   }
 
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     vi.clearAllMocks()
     localStorage.clear()
     clearRecent()
@@ -7778,7 +7767,6 @@ describe('App — plugin menus and toolbars', () => {
     store = createContributionStore()
     runAction = vi.fn(async (_p: string, _a: string, _w: unknown) => 'ran' as const)
     handOver = null
-    pluginSeam.gateOff = false
     pluginSeam.load = async () => (opts: unknown) => {
       const o = opts as { onPluginUi?(ui: unknown): void }
       handOver = (ui) => o.onPluginUi?.(ui as never)
@@ -7923,16 +7911,6 @@ describe('App — plugin menus and toolbars', () => {
     expect(menubar().queryByRole('button', { name: 'Example Menus' })).toBeNull()
   })
 
-  it('draws nothing while the plugin-contributions behavior is off', async () => {
-    pluginSeam.gateOff = true
-    await started()
-    expect(railButton(/wombat/i)).toBeNull()
-    expect(menubar().queryByRole('button', { name: 'Example Menus' })).toBeNull()
-    expect(dockChip(TELL)).toBeNull()
-    openMenu('Edit')
-    expect(menubar().queryByText('Wombat tell')).toBeNull()
-  })
-
   it('drops a click while a plugin command holds the document, like any menu command', async () => {
     await started()
     mockScene.busy = () => true
@@ -8050,15 +8028,6 @@ describe('App — plugin menus and toolbars', () => {
       expect(pushes()).toHaveLength(count)
     })
 
-    it('pushes nothing while the plugin-contributions behavior is off', async () => {
-      nativeMenu.on = true
-      pluginSeam.gateOff = true
-      await started()
-      selectObject()
-      await settled()
-      expect(pushes()).toEqual([])
-    })
-
     it.each([
       ['the web', false],
       ['a desktop that is not a Mac', true],
@@ -8097,13 +8066,11 @@ describe('App — the plugin host’s windows and toasts', () => {
   let options: Options | null
 
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     vi.clearAllMocks()
     localStorage.clear()
     setTrayLayout(DEFAULT_TRAY_LAYOUT)
     setShowWelcome(false)
     options = null
-    pluginSeam.gateOff = false
     pluginSeam.load = async () => (opts: unknown) => {
       options = opts as Options
       return () => {}
@@ -8234,16 +8201,7 @@ describe('App — open-plugins', () => {
     tauriMode.on = false
   })
 
-  it('is in neither the palette nor the Window menu while the feature is off', async () => {
-    await renderAndLoad()
-    expect(openPalette().queryByRole('option', { name: /^Plugins/ })).toBeNull()
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search' }), { key: 'Escape' })
-    openWindowMenu()
-    expect(menubar().queryByText('Plugins')).toBeNull()
-  })
-
   it('from the palette opens the Library dialog on Plugins', async (ctx) => {
-    requiresPreview(ctx, 'plugins')
     on()
     await renderAndLoad()
     fromPalette()
@@ -8252,7 +8210,6 @@ describe('App — open-plugins', () => {
   })
 
   it('switches an open dialog to Plugins and never closes it', async (ctx) => {
-    requiresPreview(ctx, 'plugins')
     on()
     await renderAndLoad()
     fromMenu('Library')
@@ -8266,7 +8223,6 @@ describe('App — open-plugins', () => {
   })
 
   it('a dialog closed on Plugins reopens on Library, and on Plugins when asked again', async (ctx) => {
-    requiresPreview(ctx, 'plugins')
     on()
     await renderAndLoad()
     fromMenu('Plugins')
@@ -8282,7 +8238,6 @@ describe('App — open-plugins', () => {
   })
 
   it('on desktop asks the shell for the Plugins side; open-library names no side', async (ctx) => {
-    requiresPreview(ctx, 'plugins')
     on()
     tauriMode.on = true
     await renderAndLoad()

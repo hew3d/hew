@@ -14,7 +14,7 @@
 
 import { errorForLog } from './pluginError'
 import type { PlaceRequest } from '../panels/FloatingWindow'
-import type { PluginWindowLayerProps, PluginWindows, PluginWindowView } from '../preview/pluginUiTypes'
+import type { PluginWindowLayerProps, PluginWindows, PluginWindowView } from './pluginUiTypes'
 import { iconDataUrl, localText, MAX_ICON_BYTES, NO_LANG } from './contributionView'
 import type { ContributionStore } from './contributionStore'
 import { packagePath, type PluginWindowLayer, type PluginWindowRow, type SurfaceChannel, type SurfaceInfo, type WindowChange } from './hostCore'

@@ -10,7 +10,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { KEYLESS_INPUTS, pressFocus } from '../../../sdk/plugin/src/pressFocus'
 
 let hit: Element | null = null
@@ -38,7 +37,6 @@ const make = (html: string): HTMLElement => {
 
 describe('the press Hew took, in a plugin window’s frame', () => {
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     open = true
     shadowHit = null
   })

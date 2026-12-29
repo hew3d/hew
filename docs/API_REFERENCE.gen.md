@@ -482,8 +482,6 @@ Write one attribute key.
 
 Read the clipboard's text, at most 1 MiB. Only right after the person acted in this plugin's menu item, button or window. Any caller but a running plugin is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -529,8 +527,6 @@ Read the clipboard's text, at most 1 MiB. Only right after the person acted in t
 - **Permission:** clipboard
 
 Replace the clipboard's text, at most 1 MiB. The text travels beside the call, never in its params, so use the SDK's hew.clipboard.writeText(text). Any caller but a running plugin is refused host_capability_missing.
-
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
 
 **Params schema:**
 
@@ -6808,8 +6804,6 @@ Stop receiving the named events on this connection.
 
 Ask the person to choose files for this plugin to read, in the named formats from its manifest. At most 16 files, 64 MiB each and 128 MiB together, within the 256 MiB of file and clipboard data one plugin may have in flight. The plugin never sees a path: each file comes back as its name, the first named format that lists its extension, and its bytes. The bytes travel beside the reply, so use the SDK's hew.files.open, which gives each file its bytes. Only right after the person acted in this plugin's menu item, button or window; one save or open dialog at a time per plugin. Any caller but a running plugin is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -6928,8 +6922,6 @@ Ask the person to choose files for this plugin to read, in the named formats fro
 
 Ask the person where to save a file this plugin makes, in one of the named formats from its manifest. The plugin never sees a path: the answer is a token for hew.files.write and the chosen format, or cancelled. A token works once, expires after 5 minutes, and does not survive the plugin stopping or the document being replaced or saved under a new identity. Only right after the person acted in this plugin's menu item, button or window; one save or open dialog at a time per plugin. Executable file names are refused. Any caller but a running plugin is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -7028,8 +7020,6 @@ Ask the person where to save a file this plugin makes, in one of the named forma
 
 Hand a PDF this plugin made to the person: on the desktop Hew saves it to a private temporary file and opens it in the person's own PDF viewer; on the web Hew shows a save panel with the PDF format and the name filled in, and opens no tab. The bytes travel beside the call, never in its params, so use the SDK's hew.files.viewPdf({ bytes, name }). At most 64 MiB, and at most 256 MiB of one plugin's file and clipboard data in flight; bytes that do not start with %PDF- are refused. The name is cleaned and given the .pdf extension. Only right after the person acted in this plugin's menu item, button or window. The click counts for a few seconds, not the 5 minutes a hew.files.save_target token lasts. One save or PDF panel at a time per plugin. Any caller but a running plugin is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -7099,8 +7089,6 @@ Hand a PDF this plugin made to the person: on the desktop Hew saves it to a priv
 - **Permission:** files
 
 Write a file where the person chose with hew.files.save_target. The bytes travel beside the call, never in its params, so use the SDK's hew.files.write(token, data). At most 64 MiB a file, and at most 256 MiB of one plugin's file and clipboard data in flight. On the desktop a failed write leaves an existing file as it was. Any caller but a running plugin is refused host_capability_missing.
-
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
 
 **Params schema:**
 
@@ -7933,8 +7921,6 @@ Undo the top history entry (optionally guarded by expected_label).
 - **Permission:** always
 
 Choose this plugin's own language, a well-formed language tag of at most 35 characters, or null to follow Hew's language again. Stored in the plugin's own storage and kept across restarts. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.
-
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
 
 **Params schema:**
 
@@ -9872,8 +9858,6 @@ Set an object's Smooth level (0 = Off, 1–3): its faces become the cage of a su
 
 Ask the person using Hew to grant this plugin some of the optional permissions its manifest declares (optionalPermissions). Only a plugin can ask, from its own connection, and only right after the person used one of that plugin's actions or acted in one of its windows; Hew shows what the plugin would be able to do and the person decides. Names the plugin already holds are granted without asking. The grant applies at once to the running plugin, which receives a grant message and keeps running. After a no, the same plugin is refused for a minute. Not available in Shop Mode. Any other caller is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -9944,8 +9928,6 @@ Ask the person using Hew to grant this plugin some of the optional permissions i
 - **Permission:** first_party
 
 What a plugin did in the app, newest first, at most 500 entries: each state a window reported for it (enabled, activating, activated, crashed, blocked, idle, unloaded), when, in which window, and why. Reads only; the log is kept by the app and goes with the plugin when it is uninstalled.
-
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
 
 **Params schema:**
 
@@ -10043,8 +10025,6 @@ What a plugin did in the app, newest first, at most 500 entries: each state a wi
 
 What a plugin logged to the app's console, newest first: each line's time, level (log, info, warn, error) and text, at most `limit` lines (default 200, at most 500). Reads only; the lines are kept by the app and go with the plugin when it is uninstalled.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -10137,8 +10117,6 @@ What a plugin logged to the app's console, newest first: each line's time, level
 
 Ask the app to show the person a request to load a plugin from a folder. Nothing is loaded, staged or read: the person picks the folder in the app's own folder picker, which opens at `path`, and reads what the plugin asks for before anything runs. The answer only says the request is waiting. Refused while developer mode is off, while another request waits, and for a while after the person dismisses one.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -10182,7 +10160,6 @@ Ask the app to show the person a request to load a plugin from a folder. Nothing
 - `host_capability_missing`
 - `plugins_disabled`
 - `no_plugin_dir`
-- `plugins_off`
 - `developer_mode_off`
 - `confirmation_open`
 - `request_waiting`
@@ -10198,9 +10175,7 @@ Ask the app to show the person a request to load a plugin from a folder. Nothing
 - **Served:** host
 - **Permission:** first_party
 
-List the plugins installed in the app: id, display name, version, where each came from (file, dir, index, git or url), whether it is turned on, and its state. A folder plugin is needs_developer_mode while developer mode is off, needs_review while the person has not yet read a change to what it asks for, checking until its folder has been compared since it started being watched (nothing of it is read before), plugins_off for the same while no window runs a plugin host (nothing will compare it), unreadable when its record cannot be read, and blocked when the plugin list has blocked it. The list says whether a request to load a folder (hew.plugin.dev) is still waiting for the person, including while they are reading what the plugin asks for, and carries no folder path and does not say whether a plugin is running. Reads only.
-
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+List the plugins installed in the app: id, display name, version, where each came from (file, dir, index, git or url), whether it is turned on, and its state. A folder plugin is needs_developer_mode while developer mode is off, needs_review while the person has not yet read a change to what it asks for, checking until its folder has been compared since it started being watched (nothing of it is read before), unreadable when its record cannot be read, and blocked when the plugin list has blocked it. The list says whether a request to load a folder (hew.plugin.dev) is still waiting for the person, including while they are reading what the plugin asks for, and carries no folder path and does not say whether a plugin is running. Reads only.
 
 **Params schema:**
 
@@ -10253,7 +10228,6 @@ List the plugins installed in the app: id, display name, version, where each cam
               "needs_developer_mode",
               "needs_review",
               "checking",
-              "plugins_off",
               "unreadable",
               "blocked"
             ],
@@ -10310,8 +10284,6 @@ List the plugins installed in the app: id, display name, version, where each cam
 
 Ask every window running plugins to reload a plugin loaded from a developer folder, as when its files change: its running copy stops and starts again from the folder. Only while developer mode is on, never for a plugin installed from a package, one waiting for the person to review a change, or one that stopped (that one starts again only when the person turns it off and on). At most once every two seconds per plugin. The answer only says the reload was asked for.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -10357,7 +10329,6 @@ Ask every window running plugins to reload a plugin loaded from a developer fold
 - `plugins_disabled`
 - `no_plugin_dir`
 - `invalid_params`
-- `plugins_off`
 - `developer_mode_off`
 - `not_installed`
 - `installed_unreadable`
@@ -20045,8 +20016,6 @@ Toggle a tag's visibility. Registry-state: records no undo entry (§6.4).
 
 Ask the person to fill in a short form, shown by Hew under the plugin's name. The answer is the values by field id, or cancelled. Needs no permission and no open window. One form at a time per plugin. Any other caller is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -20203,8 +20172,6 @@ Ask the person to fill in a short form, shown by Hew under the plugin's name. Th
 
 Close one of this plugin's windows. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -20260,8 +20227,6 @@ Close one of this plugin's windows. Needs no permission. Not available in Shop M
 
 Open one of this plugin's windows. A window that is already open is brought to the front and given the new params. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -20311,8 +20276,6 @@ Open one of this plugin's windows. A window that is already open is brought to t
 - **Permission:** always
 
 Ask the person to open a web page in their browser. Hew shows the whole address and the person confirms each time, so no permission is needed. Only right after the person used one of this plugin's actions or acted in one of its windows, only http and https addresses, at most 2048 characters. Not available in Shop Mode. Any other caller is refused host_capability_missing.
-
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
 
 **Params schema:**
 
@@ -20371,8 +20334,6 @@ Ask the person to open a web page in their browser. Hew shows the whole address 
 
 Ask Hew to read one of this plugin's Shop Mode lists (contributes.sheets) again. The list's rows command is asked after a short pause, and only when that list is open; several calls close together make one ask. Answers {} for a sheet the manifest declares, whether or not it is open, and in the editor, which draws no sheets. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -20418,8 +20379,6 @@ Ask Hew to read one of this plugin's Shop Mode lists (contributes.sheets) again.
 - **Permission:** always
 
 Show a short message from this plugin, under the plugin's name. Needs no permission. A plugin may show at most 5 in 10 seconds; repeats are combined. Any other caller is refused host_capability_missing.
-
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
 
 **Params schema:**
 
@@ -20474,8 +20433,6 @@ Show a short message from this plugin, under the plugin's name. Needs no permiss
 
 Bring one of this plugin's open windows to the front. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
 
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
-
 **Params schema:**
 
 ```json
@@ -20523,8 +20480,6 @@ Bring one of this plugin's open windows to the front. Needs no permission. Not a
 - **Permission:** always
 
 Resize, move or retitle one of this plugin's open windows. Hew keeps the window inside its own window and no smaller than its minimum, and the title bar always shows the plugin's name. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
-
-> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
 
 **Params schema:**
 

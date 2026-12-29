@@ -2,8 +2,6 @@
 //! diff, the unsigned and replacement lines, how plugin text is cleaned,
 //! and the checks an install makes against what is installed.
 
-#![cfg(hew_preview)]
-
 use plugin_host::{
     ConsentPayload, InstallError, InstallSource, Installed, MAX_NAME_CHARS, MAX_REASON_CHARS,
     UNSIGNED_LINE, check_requires, check_source_id, clean_text, consent, consent_summary,

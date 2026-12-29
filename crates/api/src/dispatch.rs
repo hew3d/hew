@@ -2882,26 +2882,21 @@ mod tests {
             .as_ref()
             .and_then(|d| d.get("refusal"))
             .and_then(|v| v.as_str());
-        if crate::preview::PREVIEW_BUILD {
-            assert_eq!(e.code, codes::REFUSED, "{e:?}");
-            assert_eq!(refusal, Some("host_capability_missing"), "{e:?}");
-            for bad in [
-                serde_json::json!({}),
-                serde_json::json!({ "permissions": [] }),
-                serde_json::json!({ "permissions": ["view"], "extra": 1 }),
-                serde_json::json!({ "permissions": [1] }),
-                serde_json::json!({ "permissions": ["view"], "reason": "x".repeat(201) }),
-            ] {
-                let e = ask(&mut conn, &mut doc, bad.clone())
-                    .error
-                    .expect("refused");
-                assert_eq!(e.code, codes::INVALID_PARAMS, "{bad}: {e:?}");
-            }
-            assert!(registry.get("hew.permissions.request").is_some());
-        } else {
-            assert_eq!(refusal, Some(crate::preview::PREVIEW_ONLY), "{e:?}");
-            assert!(registry.get("hew.permissions.request").is_none());
+        assert_eq!(e.code, codes::REFUSED, "{e:?}");
+        assert_eq!(refusal, Some("host_capability_missing"), "{e:?}");
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({ "permissions": [] }),
+            serde_json::json!({ "permissions": ["view"], "extra": 1 }),
+            serde_json::json!({ "permissions": [1] }),
+            serde_json::json!({ "permissions": ["view"], "reason": "x".repeat(201) }),
+        ] {
+            let e = ask(&mut conn, &mut doc, bad.clone())
+                .error
+                .expect("refused");
+            assert_eq!(e.code, codes::INVALID_PARAMS, "{bad}: {e:?}");
         }
+        assert!(registry.get("hew.permissions.request").is_some());
     }
 
     /// `hew.plugin.activity`, `hew.plugin.console` and `hew.plugin.reload` are the desktop app's
@@ -2939,32 +2934,23 @@ mod tests {
                 .as_ref()
                 .and_then(|d| d.get("refusal"))
                 .and_then(|v| v.as_str());
-            if crate::preview::PREVIEW_BUILD {
-                assert_eq!(refusal, Some("host_capability_missing"), "{method}: {e:?}");
-                for bad in [
-                    serde_json::json!({}),
-                    serde_json::json!({ "id": "" }),
-                    serde_json::json!({ "id": 1 }),
-                    serde_json::json!({ "id": "com.example.p", "more": 1 }),
-                ] {
-                    let e = call(&mut first, &mut doc, method, bad.clone());
-                    assert_eq!(e.code, codes::INVALID_PARAMS, "{method} {bad}: {e:?}");
-                }
-                let e = call(
-                    &mut plugin,
-                    &mut doc,
-                    method,
-                    serde_json::json!({ "id": "com.example.p" }),
-                );
-                assert_eq!(e.code, codes::NOT_PERMITTED, "{method}: {e:?}");
-            } else {
-                assert_eq!(
-                    refusal,
-                    Some(crate::preview::PREVIEW_ONLY),
-                    "{method}: {e:?}"
-                );
-                assert!(registry.get(method).is_none());
+            assert_eq!(refusal, Some("host_capability_missing"), "{method}: {e:?}");
+            for bad in [
+                serde_json::json!({}),
+                serde_json::json!({ "id": "" }),
+                serde_json::json!({ "id": 1 }),
+                serde_json::json!({ "id": "com.example.p", "more": 1 }),
+            ] {
+                let e = call(&mut first, &mut doc, method, bad.clone());
+                assert_eq!(e.code, codes::INVALID_PARAMS, "{method} {bad}: {e:?}");
             }
+            let e = call(
+                &mut plugin,
+                &mut doc,
+                method,
+                serde_json::json!({ "id": "com.example.p" }),
+            );
+            assert_eq!(e.code, codes::NOT_PERMITTED, "{method}: {e:?}");
         }
     }
 

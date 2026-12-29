@@ -14,8 +14,7 @@ coalescing and compare-and-swap (below, and HEW_API.md §6.1, §6.5) are
 implemented. A person can install, switch off, roll back, and remove a
 plugin in Library > Plugins, from a file or from the Hew plugin list (see
 "Installing"). A plugin that is turned on runs
-in a sandbox in each document window, in a preview build with the
-Plugins switch on (see "How a plugin runs"). A command forwarded to a
+in a sandbox in each document window (see "How a plugin runs"). A command forwarded to a
 plugin that is not running is answered `plugin_unavailable`, and the
 compound opened for a mutating one is aborted at once.
 
@@ -88,12 +87,18 @@ so.
 A plugin is a package with one manifest at its root, `hew-plugin.json`:
 JSON, UTF-8, no comments. Every host reads it through the same function,
 `plugin_manifest::parse`, in `crates/plugin-manifest` (pure: `serde` and
-`semver`, no I/O). Unknown keys are refused anywhere in the typed parts
-of the manifest, so a typo cannot silently drop a field; the
-`contributes` members `tools`, `hud`, `panels`, `viewportSurfaces`,
-`dialogSlots` and `settings` are read as opaque JSON until the parts
-that use them land. Hew accepts whatever `dialogSlots` and `settings`
-hold and does nothing with it.
+`semver`, no I/O). Unknown keys are refused anywhere in the manifest, so a typo cannot
+silently drop a field. Keys that name something Hew has not built are
+refused too, as `manifest_unknown_field`, when a package or a changed
+developer folder is checked (`check_acted_on` in
+`crates/plugin-host/src/package.rs`): `contributes.tools`, `hud`,
+`panels`, `viewportSurfaces`, `dialogSlots`, `settings` and `presave`,
+`data.migrate`, and the activation `on_document_has_namespace`. An
+empty value (`null`, `false`, `[]`, `{}`) passes. A name that parsed
+and did nothing could not later be given a meaning without changing
+what old packages do. A plugin installed by an earlier build whose
+manifest holds one of these stays installed, runs, and can roll back;
+the line is ignored, and its next update goes through the check.
 
 ```json
 {
@@ -112,12 +117,12 @@ hold and does nothing with it.
   "icon": "icon.svg",
   "requires": [],
   "permissions": ["model.read", "model.write", "attributes.write", "view", "files", "clipboard"],
-  "optionalPermissions": ["network:www.lairdubois.fr"],
-  "activation": ["on_command", "on_tool", "on_surface_open", "on_document_has_namespace"],
-  "data": { "version": 2, "migrate": "data.migrate" },
+  "optionalPermissions": ["documents.save"],
+  "activation": ["on_command", "on_surface_open"],
+  "data": { "version": 2 },
   "locales": { "default": "en", "catalogs": "locales/" },
   "agent": { "notes": "agent-notes.md" },
-  "contributes": { "commands": [], "presave": false }
+  "contributes": { "commands": [] }
 }
 ```
 
@@ -137,12 +142,12 @@ hold and does nothing with it.
 | `requires` | optional `[{ id, range }]`: other plugins, each id following the plugin id grammar, and the semver range of each |
 | `permissions` | optional array of permission strings (below), granted at install |
 | `optionalPermissions` | optional array, same vocabulary, granted later at the user's say; never pre-granted |
-| `activation` | optional; when the background starts: any of `on_command`, `on_tool`, `on_surface_open`, `on_event`, `on_document_has_namespace`, `on_startup`. Default: every one but `on_startup`. `on_startup` requires `activationReason` |
+| `activation` | optional; when the background starts: any of `on_command`, `on_tool`, `on_surface_open`, `on_event`, `on_startup`. Default: every one but `on_startup`. `on_startup` requires `activationReason`. `on_tool` is accepted and starts nothing: there are no plugin tools yet |
 | `activationReason` | optional localizable string shown on the consent sheet |
-| `data` | optional `{ version, migrate? }`: `version` (default 1) stamps the documents the plugin writes into; `migrate` names the command that upgrades older data |
+| `data` | optional `{ version }`: `version` (default 1) is recorded with the install. Hew does not migrate data, and `migrate` is refused |
 | `locales` | optional `{ default, catalogs }`: `default` is a language tag and `catalogs` is a package path to a directory (it may end in `/`) that holds one `<tag>.json` per language. See "Languages" |
 | `agent` | optional `{ notes }`: a package path to a markdown file of at most 4 KiB, shown to agents as untrusted plugin text |
-| `contributes` | optional; `commands`, `presave`, `events`, `actions`, `toolbars`, `menus`, `windows`, `exportFormats`, `importFormats`, `printPages` and `sheets` are validated now, every other member is opaque for now |
+| `contributes` | optional; `commands`, `events`, `actions`, `toolbars`, `menus`, `windows`, `exportFormats`, `importFormats`, `printPages` and `sheets` are validated now. `presave: true` and every other member are refused; `presave: false` passes and does nothing |
 | `contributes.events` | optional; 1 to 32 distinct event names from the table in "Events" (`document_changed`, `selection_changed`, ...): the events that start the plugin when `activation` includes `on_event` (see "How a plugin runs"). An unknown, repeated or surplus name makes the file `manifest_malformed`, as an unknown activation value does |
 
 **The `hew` range and preview builds.** The range is checked against the
@@ -1341,7 +1346,7 @@ permission; the consent sheet says "Shows its own windows and panels" for a
 manifest that declares one. Shop Mode has no plugin windows: every window
 command there answers `not_available_in_shop`.
 
-**Where plugin windows are on in this preview.**
+**Where plugin windows are on.**
 
 | Where Hew runs | Plugin windows |
 |---|---|
@@ -1350,16 +1355,15 @@ command there answers `not_available_in_shop`.
 | macOS desktop | on |
 | Windows desktop | on, not yet checked on a real PC |
 
-A window runs a plugin's page inside Hew, and Hew turns windows on for a
-system only after its tests of what such a page can reach have passed
-there. They have passed for the web app and the macOS and Linux desktops,
-and on Windows in a virtual machine; a real Windows PC has not been tried,
-and on the virtual machine a gray rectangle covered part of the model while a
-window was open. Where windows are off, `hew.ui.open`
-answers `host_capability_missing` with the reason ("Plugin windows are not
-available on macOS yet."), actions that open a window are hidden as in Shop
-Mode, and the other window commands find nothing open. Everything else a
-plugin does works there.
+Plugin windows are on everywhere but Shop Mode. They are on where their
+tests passed and also where a test has not been run: an unrun test is
+recorded under "Untested" in the engine record and turns nothing off
+(`app/src/plugins/windowsGate.ts`). On Windows the runs were made in a
+virtual machine, where a gray rectangle covered part of the model while
+a window was open; a real Windows PC has not been tried. Where a
+window's page may be able to reach the network, the person is warned
+before the plugin is installed or turned on ("What the consent sheet
+shows").
 
 On a Linux desktop whose WebKitGTK is older than 2.42 windows open too, but
 that version cannot turn off link preconnect, which a page could use to reach
@@ -1368,11 +1372,6 @@ the plugin's cards and page, and the shell's own confirmations carry the
 warning that its window may be able to send what the plugin reads to the
 internet. The same warning shows until the shell has answered that link
 preconnect is off.
-
-To try windows where they are off, use a test build (`VITE_HEW_TEST=1`
-with `HEW_PREVIEW=1`) and call `__hew_test.plugins.allowPluginWindows()` in
-the page's console. It lasts for that session. An ordinary build has no
-such call.
 
 Opening a window starts the plugin if it is enabled and not running. There
 is one instance of each window id. Nothing is reopened when Hew starts.
@@ -1522,8 +1521,12 @@ The known limits:
   `prerender`, a frame and a remote self-navigation each caused a
   lookup, before the guard existed. It has not been repeated with the
   guard.
-- macOS and Windows: no route above has been measured in the desktop
-  app, and neither engine documents a switch for link hints.
+- macOS app and Safari: with the route check plugin
+  (`plugins/examples/route-check`) a listener heard its control and no
+  connection from a window, by any route the plugin tries. Name lookups
+  were not checked.
+- Windows app: no route above has been measured.
+- Neither WKWebView nor WebView2 documents a switch for link hints.
 
 ### What a window can still reach
 
@@ -1547,7 +1550,9 @@ Nothing in the page can prevent it: `location` cannot be replaced, the
 tightening the host page's `frame-src` (measured with `'none'` and `'self'`)
 does not stop the connection. Firefox, measured in the web app, and WebKit and
 the Linux desktop, measured in the probe with a single navigation, connect to
-nothing. macOS, Windows and Safari have not been measured.
+nothing. In the macOS app and in Safari a listener heard no connection from
+the same navigation, and name lookups were not checked. The Windows app has
+not been measured.
 
 **On a Linux desktop with a WebKitGTK older than 2.42, a window's page can
 open a connection with link preconnect.** A `<link rel="preconnect">` that
@@ -1817,7 +1822,7 @@ person can cancel it from the busy notice at any time.
 | The plugin crashes or is stopped | shows a "Stopped" overlay with a Reload button. The page under it takes no input, and pending `hew.background.call`s reject `background_stopped`. A plugin stopped for taking the keyboard has its page removed as well |
 | The plugin is blocked | shows the overlay with the reason and no Reload |
 | The plugin reloads (Reload, a permission taken back, a changed folder in developer mode) | is rebuilt with the params it last had, once the background is ready |
-| The plugin is turned off or uninstalled, or the Plugins switch is turned off | closes |
+| The plugin is turned off or uninstalled | closes |
 | An update removes the window from the manifest | closes |
 
 A plugin with an open window, or a dialog waiting, is not unloaded for
@@ -2246,6 +2251,8 @@ a sheet row's label, is whatever the plugin returns. The `count`, `page`
 and `rows` commands receive `locale`, the first tag of the chain, or
 Hew's language when the chain is empty.
 
+How Hew's own plugin screens are translated is in `docs/LOCALIZATION.md`, "Plugin text".
+
 ## Print pages
 
 A plugin adds pages to the Print dialog by declaring a page set in
@@ -2602,8 +2609,7 @@ summary line and a close button. One plugin sheet is open at a time.
 Closing it, or opening another document, brings the Parts sheet back as
 it was. The editor draws nothing for `contributes.sheets`.
 
-A phone has no way to receive a plugin yet, so a sheet can be tried
-only in a browser that also installed the plugin in the editor.
+Shop Mode's Plugins sheet installs from the list and from a file.
 
 ### The rows command
 
@@ -2699,7 +2705,14 @@ bus, never a UI-only gate.
 | `files` | the file pickers (with the commands that add them) |
 | `clipboard` | the clipboard (with the commands that add it) |
 | `library` | insert into, save to, and edit the Hew Library |
-| `network:<host>` | talk to one host through the host's network proxy; `<host>` is a lowercase hostname with no port, scheme, or `*` (`network:*` is `permission_too_broad`) |
+
+There is no network permission. A `network:` line, required or
+optional, is refused as `unknown_permission` when a package is staged
+(`network:*` is `permission_too_broad`; the catalog check reports
+`plugin_network`). The parser alone still accepts the name, so that an
+install made by an earlier build reads. A stored `network:` grant is
+dropped when its record is read, with the log line "plugin <id>:
+dropped a stored network permission grant", and nothing grants one.
 
 `all` is not a manifest permission; it marks first-party connections.
 
@@ -2713,7 +2726,7 @@ one permission it needs; the full list is the `Permission` line of each
 entry in [API_REFERENCE.gen.md](../API_REFERENCE.gen.md), and HEW_API.md
 §10 summarizes it. `always` marks the handshake, attaching to the bound
 document, `hew.meta.capabilities`, the transaction container, the event
-subscriptions, and (a Preview command) `hew.permissions.request`, which
+subscriptions, and `hew.permissions.request`, which
 every grant reaches.
 
 **Also enforced for every plugin:** the plugin's grant is bound to one
@@ -2726,7 +2739,7 @@ the exact shapes.
 
 ### Optional permissions
 
-A Preview feature. `optionalPermissions` are granted later, at the
+`optionalPermissions` are granted later, at the
 person's say, two ways:
 
 - **In Library > Plugins.** The person grants one, or takes one back,
@@ -2797,11 +2810,7 @@ again.
 ## Installing
 
 Installing is a person's job, done in the Library window on its Plugins
-side (Library > Plugins). It is a Preview feature: it exists only in a
-preview build and only while the Plugins switch in Settings ▸ Preview is
-on. With the switch off, or in a production build, the Library has no
-Plugins side, Settings has no Plugins tab, and the stores below are never
-read, written, or listed. A plugin that is turned on runs in a sandbox in
+side (Library > Plugins). A plugin that is turned on runs in a sandbox in
 each document window ("How a plugin runs" below).
 
 ### Where plugins are managed
@@ -2816,15 +2825,11 @@ ask for Plugins, all through the command `open-plugins`:
 - "Plugins" in the command palette;
 - the "Manage plugins…" button in Settings > Plugins.
 
-The command has no keyboard shortcut. With the Plugins switch off, the
-palette and the in-app menu have no "Plugins" entry. The desktop's native
-Window menu is built once for the build, so in a preview build with the
-switch off it shows "Plugins" greyed; a production build has no such item.
+The command has no keyboard shortcut.
 
 Settings > Plugins manages nothing itself. It shows how many plugins are
 installed, how many are turned on and how many have an update, the "Manage
-plugins…" button, the switch "Check the plugin list when Hew starts and
-when you open Plugins" and, on the desktop, the "Developer mode" switch.
+plugins…" button, the switch "Check for new and changed items" and, on the desktop, the "Developer mode" switch.
 
 **Which windows may call the shell.** On the desktop every plugin command
 first checks the label of the window that called it:
@@ -2847,16 +2852,15 @@ PDFs and host presence. A refusal is `window_not_allowed`, "Plugins can be
 managed only from a model window, Settings or the Library."
 
 **An agent cannot install or manage plugins.** No bus command, `hew-cli`
-subcommand or MCP tool installs, changes or removes one. In a preview
-desktop build the shell answers five bus commands itself, and none
+subcommand or MCP tool installs, changes or removes one. In a desktop
+build the shell answers five bus commands itself, and none
 completes anything that manages a plugin: `hew.plugin.list`,
 `hew.plugin.activity` and `hew.plugin.console` read, `hew.plugin.dev` only
 asks the app to show a
 request ("Developer mode and folder plugins" below), and
 `hew.plugin.reload` only asks the windows to reload a developer-folder
 plugin that is already running ("Plugin data" below). A plugin package is never opened by File ▸ Open or by dropping
-it on the window, and Hew registers no `.hewplugin` file type or link
-handler. The doors are Library > Plugins and, in Shop Mode, the Plugins
+it on the window, and Hew registers no `.hewplugin` file type or link handler. A dropped package, one passed on the command line, one handed to a running instance and one opened from the Finder show the notice "Plugins are installed from the Library." with an Open Plugins action, and stage nothing (`shells/tauri/src-tauri/src/plugins/package_notice.rs`). The doors are Library > Plugins and, in Shop Mode, the Plugins
 sheet, both through `app/src/plugins/installer.ts`.
 
 ### What can be installed
@@ -2999,9 +3003,7 @@ block and update notices one after another). Picking the `.hewplugin` file of a 
 refused `install_blocked` too. A plugin that requires a blocked one
 keeps running.
 
-**When Hew asks for the list.** The setting is the check-sources switch
-the Library uses, shown in Settings > Plugins as "Check the plugin list
-when Hew starts and when you open Plugins".
+**When Hew asks for the list.** The setting is the check-sources switch the Library uses, shown in Settings > Plugins, Settings > Folders and the Library's Get plugins card under the one label "Check for new and changed items" (`app/src/settings/checkSources.ts`). On the Windows Settings page the Plugins section does not repeat the switch; the Library card has it.
 
 | When | Request |
 |---|---|
@@ -3045,7 +3047,7 @@ said.
 
 **The desktop page passes an id and a version, never an address.** The
 shell fetches, verifies and stages through five commands in
-`preview_only/plugin_index.rs`, each checking the calling window:
+`plugins/plugin_index.rs`, each checking the calling window:
 `plugin_index_view` (the view from the cached list, no request),
 `plugin_index_refresh`, `plugin_index_start_check {allowed}`,
 `plugin_index_icon {id, fetch}` and `plugin_stage_index {id, version}`.
@@ -3227,11 +3229,10 @@ answers `{plugins: [{id, name, version, source, enabled, state}],
 developer_mode, request_waiting}`: `name` is the cleaned display name, `source` the
 source kind, and `state` one of `needs_developer_mode` (a folder plugin
 while developer mode is off), `needs_review`, `checking` (an enabled
-folder plugin whose folder has not been compared yet), `plugins_off`
-(the same while no window runs a plugin host), `unreadable`, `blocked`
+folder plugin whose folder has not been compared yet), `unreadable`, `blocked`
 (the Hew plugin list blocked it) or `installed`; `request_waiting` is whether a live API request still waits. The list is read from the store, so
-it names every installed plugin whether or not any window has its Plugins
-switch on. Whether a plugin is running is the page's to know and is
+it names every installed plugin whether or not a window's plugin host has
+started. Whether a plugin is running is the page's to know and is
 not in it, nor is any path. `hew.plugin.dev {path}` keeps at most one
 request, with a random id, for ten minutes. It is refused, recording
 nothing:
@@ -3239,12 +3240,16 @@ nothing:
 | Refusal | When |
 |---|---|
 | `invalid_params` (`-32602`) | no string path, empty, over 4096 bytes, or nothing left once cleaned |
-| `plugins_off` | no open window runs a plugin host now (the page reports it with `plugin_host_present` as its Plugins switch turns the host on and off) |
 | `developer_mode_off` | developer mode is off |
 | `confirmation_open` | a native dialog (a confirmation or a picker) is showing |
 | `request_dismissed` | the person dismissed a request less than 60 seconds ago |
 | `request_waiting` | a request for another path is waiting |
 | `dry_run_host_command` | sent inside a `hew.doc.transact` with `dry_run: true`; checked before every other refusal here |
+
+With no document window open (a connection made while one was), the answer
+is the protocol's error `-32002`, "no document attached", not a refusal.
+A request is accepted before any window's plugin host has started: the
+card that mounts later finds it.
 
 The same path while its request waits answers `awaiting_user` again and
 shows nothing new, so a client that asks in a loop cannot bring a
@@ -3300,8 +3305,7 @@ connection opened with its grant, which refuses them, and the shell's
 router serves only the live API socket.
 
 **The command line asks the same way.** `hew-cli plugin dev <folder>
---live` (a preview build of `hew-cli` only; a production binary does not
-list it and answers `plugin` as an unknown word) resolves the
+--live` resolves the
 folder to its canonical absolute path (it must exist and be a folder; no
 `.` or `..` segments, no trailing slash), sends `hew.plugin.dev` with
 that path, and prints the path it sent and "Waiting for you in Hew: choose
@@ -3314,9 +3318,7 @@ prints a line when a folder plugin appears or changes after the request:
 for you to review a change in Hew (<name> <version>).", "Turn on developer
 mode in Hew: Settings > Plugins." or a note that the app cannot read a
 plugin's record. A refusal is said in plain words and exits 1 (developer
-mode off, a dialog open, another request already waiting, a request the
-person dismissed a moment ago, Plugins turned off, plugins not
-available, or a production app that answers `preview_only`); a refusal
+mode off, a dialog open, another request already waiting, a request the person dismissed a moment ago, plugins not available, or an app older than 1.6 that answers `preview_only`); a refusal
 name the CLI does not know is printed as "Hew answered: <name>". The app
 closing before it answered the request also exits 1; closing during the
 later watching ends the command with 0. `--once`
@@ -3333,14 +3335,12 @@ was given, cannot tell that a plugin is running, and cannot see a reload
 that leaves the version unchanged; it reports every folder plugin that is
 new or different since it began, and says once that the list does not
 show whether a plugin is running. Library > Plugins in Hew shows that.
-A `hew-cli` in `--live` mode that is a production build refuses
-`hew.plugin.*` itself and never sends it, and the MCP server refuses
-`hew.plugin.dev` to an agent in every build; neither is a boundary, since
-a program that can reach the socket can send the frames itself. The
-boundary is that the request completes nothing without the person.
+The MCP server refuses `hew.plugin.dev` to an agent in every build; that
+is not a boundary, since a program that can reach the socket can send the
+frames itself. The boundary is that the request completes nothing without
+the person.
 
-**What the person sees.** In each document window, while the Plugins
-switch is on, the plugin host shows the request as a small notice in the
+**What the person sees.** In each document window the plugin host shows the request as a small notice in the
 bottom right corner, over the model and under any sheet: the line "A
 program on this computer asked to load a plugin from this folder:", then
 the path on its own in a fixed-width block (cleaned again in the page,
@@ -3356,7 +3356,7 @@ person does in the picker uses the request up, and every window's notice
 goes. A request that came while a pick or sheet was open is shown when
 it ends. "Dismiss" calls `plugin_dev_request_dismiss`: the request goes
 in every window, and the socket is turned away for a minute. If Hew
-could not dismiss it, the card stays and says so.
+could not dismiss it, the card stays and says so. A request that arrives before a window's host has started waits, and the window shows it when the host starts. With no document window open, `hew.plugin.dev` and `hew.plugin.reload` answer `-32002`.
 
 **The switch and the rows.** On the desktop Settings > Plugins has a
 "Developer mode" switch, changed with `plugin_set_dev_mode` (a no in the
@@ -3416,7 +3416,7 @@ Library > Plugins was open). This data is read through `app/src/plugins/paneData
 
 ### Finding out why a plugin stopped
 
-From outside the app (a preview desktop build, with the app running):
+From outside the app (the desktop app running):
 
 ```text
 hew-cli dispatch hew.plugin.activity '{"id":"com.example.hello"}' --live
@@ -3455,8 +3455,8 @@ hew-cli events --live --filter plugin_state
 
 ### Where it is kept
 
-Desktop: `plugins/` in the app's data folder (`com.hew3d.Hew`), which a
-preview build can move with `HEW_PLUGIN_DIR`. Web: the same layout under
+Desktop: `plugins/` in the app's data folder (`com.hew3d.Hew`), which
+`HEW_PLUGIN_DIR` can move. Web: the same layout under
 `plugins/` in the browser's origin-private file system.
 
 ```text
@@ -3645,8 +3645,9 @@ plugin, through the same `plugins-dev-changed` event (with
 `manifest_changed: false`) a change in its folder sends, and answers
 `{status: "reloading"}`. It is refused, changing nothing, unless the
 plugin was installed from a folder (`not_a_developer_folder`), developer
-mode is on (`developer_mode_off`), a window runs a plugin host
-(`plugins_off`) and it is installed (`not_installed`). It is refused for a
+mode is on (`developer_mode_off`) and it is installed (`not_installed`).
+With no document window open it answers the protocol's error `-32002`
+instead. It is refused for a
 plugin a window reports crashed (`plugin_stopped`), or blocked or waiting
 for a review (`plugin_blocked`), and for one the person has turned off
 (`plugin_turned_off`): a plugin that stopped stays stopped until a person
@@ -3770,12 +3771,13 @@ in the web sheets.
 Only one such dialog shows at a time; another command that needs one is
 refused `confirmation_open` meanwhile. A no is `enable_declined`,
 `uninstall_declined` or `rollback_declined` (an install answers `null`,
-a grant change the record unchanged). Turning a plugin on and rolling
-back are refused `plugin_changed`, on both tiers, when the record (or,
-for a rollback, the previous version) is no longer the one the person
-was shown: someone changed it in another window meanwhile. Nothing
-changes, and Library > Plugins shows a plain notice, not an error: "This plugin
-changed while you were deciding. Check it, then try again." A preview
+a grant change the record unchanged). When the record (or, for a rollback, the previous version) is no longer
+the one the person was shown, because another window changed it
+meanwhile, the question is asked again with the current facts. The
+desktop shell raises `plugin_changed` nowhere; the web store raises it,
+and the page reads the row again and asks again. A second action while
+a native confirmation is open is refused `confirmation_open`, and the
+open question's window comes to the front. A
 desktop build whose content security policy lacks the realm boot
 script's hash (the Tauri CLI run directly instead of through
 `shells/tauri`'s scripts) refuses every plugin command
@@ -3784,8 +3786,7 @@ build of Hew was not given the policy plugins need, so plugins are
 turned off." as an error, and the shell logs how to build it properly.
 In that dialog Cancel is the
 default button: Enter on a fresh dialog, Escape, and closing it all
-answer no (Linux and Windows; macOS still shows the dialog plugin's box,
-where Enter accepts).
+answer no (on every desktop; macOS uses an `NSAlert` in which Return and Escape answer no).
 
 ### What the consent sheet shows
 
@@ -3811,10 +3812,22 @@ in order:
 - for an update, "Replaces <name> v<version>. Hew cannot check it is the
   same author."; for the installed version again, "Replaces the installed
   copy of v<version>." under the title "Install this plugin again?";
-- Hew's warnings, in a highlighted box: "Can send what it reads from your
-  model to <hosts>." when `model.read` and any `network:` permission are
-  both declared (required or optional), and "Can send files you choose to
-  <hosts>." for `files` with `network:`;
+- Hew's warning, in a highlighted box, for a manifest that declares a
+  window, whatever its permissions (`window_can_send` in
+  `crates/plugin-host/src/consent.rs`): "This plugin opens a window. A
+  plugin's window may be able to send what the plugin reads to the
+  internet without asking you. Go ahead only if you trust who made it."
+  On Chromium in the web app the second sentence is "In this browser,
+  a plugin's window can send what the plugin reads to the internet
+  without asking you." The plugin's cards and page keep one line of
+  it. Which form shows is decided in `app/src/plugins/windowWarning.ts`:
+  the firm one on Chromium web; none on Firefox web, in Shop Mode, and
+  in the Linux app once the shell has answered that link preconnect is
+  off; the soft one everywhere else, which is the other web engines,
+  the macOS and Windows apps, and the Linux app on WebKitGTK older than
+  2.42 or before the shell has answered. The desktop's native
+  confirmation carries the warning under the same rule. A folder
+  review warns only when the change brings the plugin's first window;
 - the permission lines, then those the plugin "May ask for later";
 - for an update, "New since <version>" with the added lines highlighted,
   and "No longer asks for" with the removed ones (`update.removed`,
@@ -3847,22 +3860,24 @@ The permission lines, exactly:
 | `files` | Ask you to pick files, and save files you choose |
 | `clipboard` | Read and write the clipboard |
 | `library` | Add to and change your Library |
-| `network:<host>` | Connect to <host> (checked by Hew) |
 
-The app keeps the same words in `app/src/plugins/permissionCopy.ts`; a
-test fails if the two tables differ.
+The page's words are in `app/src/plugins/permissionCopy.ts`. Rust
+reports each line to the page as a code and its arguments, and
+`app/src/plugins/messageCoverage.test.ts` fails on a code that has no
+message. The native confirmations take their words from the per-locale
+dialog files (`docs/LOCALIZATION.md`, "Plugin text"), and
+`crates/plugin-host/src/consent.rs` keeps the English lines.
 
 ## How a plugin runs
 
-A Preview feature, started only in a preview build with the Plugins
-switch on, by `App.tsx` through `app/src/preview/loaderRoots.ts`
+Started in every build, by `App.tsx` through `app/src/plugins/loaderRoots.ts`
 (`loadPluginHost`). Each document window has its own host
 (`app/src/plugins/host.ts`, `hostCore.ts`). Shop Mode has one too, with
 `platform: 'shop'` (below); it has no plugin management.
 
 **Shop Mode.** `ShopApp` starts the host through the same loader root
 (`useShopPluginHost` in `app/src/shop/usePluginHost.ts`) once its Scene
-exists, only in a preview build with the Plugins switch on; Shop names no
+exists; Shop names no
 plugin module and has no words of its own about plugins. Its bridge is
 small: the Scene, the viewport, `reconcile` (the renderer's hidden set
 pushed again), `reseedViewState` and `reconcileVisibility` (the hidden
@@ -4266,8 +4281,9 @@ WebKitGTK column comes from `pnpm --dir shells/tauri e2e:build:probe` then
 tree. Each run writes `results/<project>.json`; the cells below are copied
 from those files, shortened. The Firefox column is produced on demand with
 `HEW_PROBE_FIREFOX=1 pnpm --dir app exec playwright test e2e/plugin-realm --project firefox`.
-macOS WKWebView and Windows WebView2 have not been run; those cells are
-open and the stage is not done until they are filled.
+The macOS WKWebView and Windows WebView2 cells of the table below still
+say "not run": the runs made on those two systems are recorded in the
+paragraph after the table and have not been copied into it row by row.
 
 Deviations from the proposed parent policy in the web runs: Vite's dev
 server inlines a React-refresh preamble, so the Playwright spec adds the
@@ -4313,6 +4329,107 @@ that need those are skipped or recorded as not exercised there.
 | worker-under-coep | recorded: with the host isolated, the realm Worker and surface still start; frame and Worker are not isolated, no SharedArrayBuffer | not run | not run | not run | not run | not run (browser-only row) |
 | surface-spin | recorded: HOST FROZEN: the page stopped answering while the spinning surface was alive (see fallbacks) | recorded: HOST FROZEN: the page stopped answering while the spinning surface was alive (see fallbacks) | not run | not run | not run | not run (explicit-only) |
 
+**macOS and Windows runs.** The first two below were made on builds from
+before the window guard, with plugin windows forced on, and neither
+included a network listener. The third was made with the guard.
+
+- macOS WKWebView: the engine probe finished 10 pass, 11 recorded, 2
+  skipped. Six hostile fixtures passed: the surface bridge test 20 of
+  20, the WebRTC constructors throw, a Worker from the page, from a
+  blob and from a `data:` address throws, and `serviceWorker` throws.
+  Typing 30 characters into a Hew field against a page taking the
+  focus held in 30 of 30 runs.
+- Windows WebView2, in a virtual machine: the engine probe failed the
+  two ipc rows, because the bridge is injected into frames. The surface
+  bridge test passed 20 of 20. A frame that captured the invoke key on
+  the unguarded probe build was refused its command by origin, and two
+  further attempts with the real key ran no command. The typing test
+  leaked in 0 of 30 runs.
+- macOS app and Safari, with the window guard: the route check plugin
+  (`plugins/examples/route-check`) was run against its listener, which
+  counts connections. The listener heard its control and nothing from
+  a window. The plugin tries fetch from the window and from a Worker, a
+  nested Worker, the link, frame and meta-refresh routes, navigation to
+  a remote address, and WebRTC from the window, a Worker and a child
+  frame. Name lookups were not checked. In the macOS app the orbit key
+  from a plugin window, the allow-changes, wider-permission and
+  roll-back confirmations, and Save As with Cancel from a plugin window
+  were driven and passed.
+
+### Network routes from a plugin window
+
+"Closed" means a listener heard nothing from the window and did hear
+the same route from an unguarded page. "Unobserved" means the control
+was silent too, so nothing is known. "Untested" means not run.
+
+| Route | Chromium | Firefox | WebKit (Playwright) | Linux app, WebKitGTK 2.54 |
+|---|---|---|---|---|
+| fetch, XHR, WebSocket, EventSource, beacon | closed | closed | closed | closed |
+| images, scripts, stylesheets, fonts, media, `object` | closed | closed | closed | closed |
+| a Worker's requests | closed | closed | closed | closed |
+| a Worker started from a remote address | unobserved | unobserved | unobserved | unobserved |
+| WebRTC | closed by Hew's lock alone | closed | closed | the engine has none |
+| link hints (`preconnect` by 17 routes, `prerender`) | closed by the guard | closed by the guard | closed by the guard | closed by the shell's switch; with the switch on, the guard's rows are unobserved |
+| `prefetch` | closed | closed | unobserved | unobserved |
+| `preload`, `modulepreload` | closed | closed | closed | closed |
+| a frame added at run time | closed by the guard | closed by the guard | closed by the guard | closed by the guard |
+| `<meta http-equiv=refresh>` at run time | closed by the guard | closed by the guard | closed by the guard | closed by the guard |
+| the window navigating itself to a remote address | OPEN: the engine looks the name up and connects, and sends no request | closed | closed | closed |
+| the window navigating itself to `data:` or `blob:` | closed by the host page's policy | closed by the host page's policy | untested | untested |
+| the window navigating itself to Hew's own origin | open by design, web build only: one request to Hew's server | untested | open by design | no network: the origin is a custom protocol |
+| name lookups | open by remote self-navigation: 500 of 500 names were looked up; the other routes' lookups are closed with the routes | untested | untested | untested |
+
+The macOS app (WKWebView) and Safari have no column. Their one run used
+the route check plugin, whose control is a plain request and not the
+same route from an unguarded page, so "closed" as defined here does not
+apply. No connection was heard on either, and name lookups were not
+checked.
+
+Before the guard, every link-hint route was open on all three web
+engines and on WebKitGTK with the switch on, `prerender` sent a full
+request on Chromium, and a run-time frame or meta refresh connected on
+Chromium.
+
+The open Chromium row has no closure. One window connected to 500
+addresses from one loop, and 40 reopenings in 20 seconds all connected,
+with no click. A name is the plugin's to compose, up to 253 characters.
+`location` cannot be replaced, no `navigate` event fires, and
+`frame-src 'none'` or `'self'` on the host page, a `csp` attribute, a
+holder frame and a fenced frame do not stop the connection. A resolver
+switch closes it only where a shell can pass one to the engine, which
+was measured on Linux Chromium and not on WebView2.
+
+### Untested
+
+A row here was not run. It turns nothing off.
+
+- macOS app (WKWebView): name lookups. With the current guard: the
+  WebRTC-constructor, Worker and keyboard-focus fixtures, which passed
+  before it; the route check heard no connection from WebRTC or from a
+  Worker. Copy, Cut and Undo in a plugin's text field after their fix.
+- Windows app (WebView2): every network route above; a real PC;
+  installing from a file and the update, roll-back and turn-on
+  confirmations; the frame-to-shell rows with the current boot script.
+- Safari: name lookups.
+- A phone browser: every network route above.
+- Linux app on WebKitGTK older than 2.42: not run. Windows open there
+  with the warning.
+- Linux app with link preconnect left on and the current guard: the
+  guard's 31 rows passed in the system's WebKitGTK MiniBrowser, where
+  the engine does not fire speculative preconnect under automation. Not
+  run in the app.
+- First touch in a plugin window (see Focus): Chromium only. Firefox,
+  WebKit, Safari on a tablet, real touch hardware and a pen were not
+  measured.
+- Name lookups on Firefox, WebKit, WebKitGTK, Safari and the macOS
+  app.
+- A plugin that allocates very large buffers in its own frame.
+- Neither WKWebView nor WebView2 documents a setting that turns link
+  hints off. WebKit has a private preference for preconnect and, on
+  recent versions, honors content rule lists for hints; Chromium has a
+  resolver flag Microsoft advises against shipping. None is used and
+  none has been measured.
+
 ### Fallbacks in force
 
 - All engines, worker-module-type: the boot script starts a classic Worker, never a module Worker. A module Worker from a blob URL in an opaque-origin frame does not run on Chromium.
@@ -4323,12 +4440,21 @@ that need those are skipped or recorded as not exercised there.
 - All engines, surface-spin: a spinning surface script freezes the host page on both Playwright engines (the driver's evaluate gets no answer and the row never finishes). A surface cannot be assumed to run off the host's thread; the realm design must not rely on a frozen surface leaving the host responsive (kill by removing the frame is only possible when the host itself still runs).
 - WebKit (Playwright), surface-click-activation: `navigator.clipboard.readText()` is refused (no permission API on this engine), so the read half is recorded, not passed.
 - Linux WebKitGTK, ipc-surface and ipc-background: the engine's raw message channel (`window.webkit.messageHandlers.ipc`) exists inside a sandboxed realm frame and accepts a message. The frame has none of the shell's bridge (`__TAURI_INTERNALS__`, the invoke key) and cannot read the host page, and the shell dropped an invoke-shaped message that lacked its key. What keeps a realm frame from the shell's commands on this engine is therefore the key alone, so every desktop command a plugin feature adds checks the calling window's label and the plugin id on the host side, and consent is confirmed outside the webview. A realm Worker has no channel at all. On macOS WKWebView a realm frame has no bridge either, and a keyless post to the raw channel is ignored.
-- Windows WebView2, ipc-surface and ipc-background: the shell's bridge (`__TAURI_INTERNALS__`, `window.ipc`, `chrome.webview`) is injected into every frame, sandboxed plugin frames included, and five of its names cannot be removed. The invoke key is not what protects the shell's commands there: reading the source, a frame could capture it. What stands between a frame and a command, by the same reading, is that a sandboxed frame's requests carry no usable origin, that only local pages are allowed any command, and that WebView2 delivers a frame's messages to a channel nothing listens on. No command has been run from a frame. Hew adds two guards on every platform: its boot script, and a script the shell runs first in every frame, make the names the bridge depends on inert before any plugin code runs, in frames a plugin creates itself too. Both are built and pass on Chromium and on the Linux desktop. The Windows measurement has not been run yet; until it passes, Windows desktop refuses to open plugin windows.
+- Windows WebView2, ipc-surface and ipc-background: the shell's bridge (`__TAURI_INTERNALS__`, `window.ipc`, `chrome.webview`) is injected into every frame, sandboxed plugin frames included, and five of its names cannot be removed. The invoke key is not what protects the shell's commands there: reading the source, a frame could capture it. What stands between a frame and a command, by the same reading, is that a sandboxed frame's requests carry no usable origin, that only local pages are allowed any command, and that WebView2 delivers a frame's messages to a channel nothing listens on. In a virtual machine, a frame holding the real key was refused by origin once and ran no command in two more attempts. Hew adds two guards on every platform: its boot script, and a script the shell runs first in every frame, make the names the bridge depends on inert before any plugin code runs, in frames a plugin creates itself too. Both are built and pass on Chromium and on the Linux desktop. Not run: a real PC, and these rows with the current boot script (see Untested). Plugin windows are on.
 - Chromium, a plugin window's page: the frame policy's `webrtc 'block'` is ignored, and before Hew's lock a page could send text of its choosing to any address in WebRTC's connection checks. With `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` and `RTCIceCandidate` locked by the boot script, a listener received nothing, from the page, from a frame the page made, or from a Worker. The lock is the only barrier on this engine. WebKitGTK exposes no WebRTC to the page.
-- Linux WebKitGTK, a plugin window's page: a Worker started by the page had a working Cache API that was shared between plugins and outlived an uninstall, so a page starts no Workers on any engine (`worker-src 'none'` in the window's frame policy). A `<link rel="preconnect">` added by script opened a connection to a host of the page's choosing, sending nothing; the desktop app turns link preconnect off in its webviews. Where it cannot (WebKitGTK older than 2.42) this route is open: plugin windows still open, with a warning.
+- Linux WebKitGTK, a plugin window's page: a Worker started by the page had a working Cache API that was shared between plugins and outlived an uninstall, so a page starts no Workers on any engine (`worker-src 'none'` in the window's frame policy). A `<link rel="preconnect">` added by script opened a connection to a
+host of the page's choosing, sending nothing, on this engine and on
+every web engine. Hew's guard keeps such a link out of the document on
+every engine ("What a page's document may not hold"), and the desktop
+app also turns link preconnect off in its webviews. Where it cannot
+(WebKitGTK older than 2.42) only the guard stands in the way: plugin
+windows still open, with a warning.
 - Chromium and Linux WebKitGTK, keyboard focus: `inert` on a frame does not stop the page's own `focus()`. Hew's boot script makes the focus calls do nothing while the window is not in use, returns any focus a page still takes, and stops the plugin the third time it takes it from the person's typing. Typing 30 characters into a Hew field against a page taking the focus every 20 ms: on the Linux desktop none reached the page in any run and 1 to 4 were lost to both; on Chromium at most 1 reached the page in 110 runs. The limit Hew holds to is 3 keys before the plugin is stopped.
 - A plugin window's script-made navigation to a remote address: Chromium (web) opens a TCP connection, with a TLS hello for `https`, and sends no request. Firefox (web), WebKit and the Linux desktop (probe) open none. A link hint, a frame and a `<meta http-equiv>` added by script, which before the window's guard reached the network (preconnect on Chromium, Firefox, WebKit and unguarded WebKitGTK; `prerender`, `<iframe>`, `<frame>` and meta refresh on Chromium), no longer do in the runs recorded. See "What a window can still reach" under "Windows".
-- macOS WKWebView: the three checks above (WebRTC, Workers and storage, keyboard focus) have not been run, so the macOS desktop app refuses to open plugin windows.
+- macOS WKWebView: the three checks above (WebRTC, Workers and storage,
+  keyboard focus) passed on a build from before the window guard and
+  have not been repeated with it (see Untested). With the guard, a
+  listener heard no connection from a window. Plugin windows are on.
 - Cross-origin isolation is not used on any engine: the host sends no COOP/COEP, `hew.supports("wasm.threads")` is false everywhere, and a Worker is required on every engine (no `background.worker` fallback).
 
 ### Rows that failed with no fallback

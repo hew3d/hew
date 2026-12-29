@@ -76,8 +76,19 @@ HEW_LIBRARY_CONFIG_DIR=/tmp/hew-drive-config <path to the test binary>
 ```
 
 `HEW_LIBRARY_DIR` still wins over the setting, so leave it unset for a run
-that tests `Change…`. `hew-cli` reads both variables the same way. Preview
-builds need `HEW_PLUGIN_DIR` for the plugin store as well.
+that tests `Change…`. `hew-cli` reads both variables the same way. Set
+`HEW_PLUGIN_DIR` as well, for the plugin store.
+
+## The production build
+
+`production/plugin-smoke.e2e.ts` runs on a build made as a release is made
+(plus the harness):
+
+```bash
+pnpm --dir app wasm
+pnpm --dir shells/tauri e2e:build:production
+xvfb-run -a pnpm --dir shells/tauri e2e:production
+```
 
 ## CI
 

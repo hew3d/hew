@@ -55,10 +55,10 @@
 //! - The live API can only ask: `hew.plugin.dev` records one request and
 //!   shows it in every window ([`bus_dev`]); it never picks, stages or
 //!   reads. The folder picker it leads to is the person's own pick, opened
-//!   for that request by its id. While no window runs a plugin host (the
-//!   Plugins switch is off) it is refused `plugins_off`; while one request
-//!   waits another is refused `request_waiting`; after Dismiss the socket
-//!   is refused `request_dismissed` for a while.
+//!   for that request by its id. A request is accepted whether or not a
+//!   window's plugin host has started yet: a card that mounts later finds
+//!   it. While one request waits another is refused `request_waiting`;
+//!   after Dismiss the socket is refused `request_dismissed` for a while.
 //!
 //! Each command is a thin wrapper over a plain function that takes the
 //! window label, the state, the arguments and a [`Ui`] (the native dialog
@@ -121,7 +121,7 @@ pub enum PickKind {
     Folder,
 }
 
-/// The commands' state, managed by Tauri in a preview build.
+/// The commands' state, managed by Tauri.
 pub struct PluginState {
     /// The store's root, or `None` when no data folder could be found.
     dir: Option<PluginDir>,
@@ -145,10 +145,9 @@ pub struct PluginState {
     /// not been told yet ([`tell_dropped`]).
     dropped: AtomicBool,
     /// Staged installs that came from a live API request's picker, by
-    /// token: when staged, and whether the person's native answer is being
-    /// asked now (the install has then left `pending`). While one is
-    /// live, the request counts as still waiting ([`bus_list`]).
-    request_flows: Mutex<HashMap<String, (u64, bool)>>,
+    /// token. While one is live ([`live_flows`]), the request counts as
+    /// still waiting ([`bus_list`], [`bus_dev`]).
+    request_flows: Mutex<HashMap<String, RequestFlow>>,
     /// Held around every change to the store, so two commands never
     /// rearrange the same folders at once. Never held while a dialog shows.
     store: Mutex<()>,
@@ -165,8 +164,7 @@ pub struct PluginState {
     /// The one live API request to load a folder, and the quiet after a
     /// Dismiss.
     dev_request: Mutex<RequestSlot>,
-    /// The windows whose plugin host is running (the Plugins switch is on
-    /// there), by label.
+    /// The windows whose plugin host is running, by label.
     pub(crate) hosts: Mutex<BTreeSet<String>>,
     /// What the hosts reported about running plugins, the activity and
     /// console writers' state, and the live API's reload clock
@@ -192,10 +190,8 @@ pub struct PluginState {
     read_budget: Duration,
     /// The folder watcher.
     pub watch: DevWatch,
-    /// Set once the page has listed plugins or read developer mode, which
-    /// it does only while its Plugins switch is on. Until then nothing is
-    /// watched, so with the switch off no folder is read and the store is
-    /// never written by the watcher.
+    /// Set once the page has listed plugins or read developer mode. Until
+    /// then nothing is watched.
     armed: AtomicBool,
     /// Set once the sweep at store open ([`sweep_store`]) has finished.
     swept: AtomicBool,
@@ -219,12 +215,41 @@ impl DevRequest {
     }
 }
 
+/// A live API request whose folder has staged and is not yet answered.
+#[derive(Debug)]
+struct RequestFlow {
+    staged_at_ms: u64,
+    /// The person's native answer is being asked now (the install has
+    /// then left `pending`).
+    asking: bool,
+    /// The request's [`DevRequest::shown`], which a repeated ask matches.
+    shown: Option<String>,
+}
+
+/// The request flows still waiting for the person, the rest dropped.
+fn live_flows(state: &PluginState, now_ms: u64) -> MutexGuard<'_, HashMap<String, RequestFlow>> {
+    let pending = lock(&state.pending);
+    let held = lock(&state.held);
+    let mut flows = lock(&state.request_flows);
+    flows.retain(|token, flow| {
+        flow.asking
+            || (pending.contains_key(token)
+                && (held.contains_key(token)
+                    || now_ms.saturating_sub(flow.staged_at_ms) <= PENDING_TTL_MS))
+    });
+    flows
+}
+
 /// The waiting request, and until when the live API is refused after the
 /// person dismissed one.
 #[derive(Debug, Default)]
 struct RequestSlot {
     current: Option<DevRequest>,
     quiet_until_ms: u64,
+    /// The id and [`DevRequest::shown`] of the request the picker was last
+    /// opened from. Kept here because the request itself may be dismissed or
+    /// expire before the picked folder stages.
+    picked: Option<(String, String)>,
 }
 
 impl RequestSlot {
@@ -300,7 +325,7 @@ impl PluginState {
     /// folder, unless the content security policy this shell was started
     /// with does not allow the realm's boot script (`boot_hash`, the
     /// base64 SHA-256 the realm frame is pinned to). A shell built without
-    /// the preview policy (the Tauri CLI run directly instead of through
+    /// the plugin policy (the Tauri CLI run directly instead of through
     /// `scripts/tauri-policy.mjs`) would otherwise offer plugins whose
     /// realm can never start; it refuses every command and says why.
     pub fn resolve(csp: Option<&str>, boot_hash: &str, config_dir: Option<&Path>) -> PluginState {
@@ -309,7 +334,7 @@ impl PluginState {
                 .with_dev_mode_file(config_dir.map(|d| d.join(DEV_MODE_FILE)));
         }
         eprintln!(
-            "hew: ERROR: the content security policy does not allow the plugin realm's boot script; plugins are disabled. Build a preview shell with `pnpm --dir shells/tauri build` (or dev), not the Tauri CLI directly."
+            "hew: ERROR: the content security policy does not allow the plugin realm's boot script; plugins are disabled. Build the shell with `pnpm --dir shells/tauri build` (or dev), not the Tauri CLI directly."
         );
         let mut state = PluginState::new(None);
         state.disabled = Some(
@@ -432,9 +457,11 @@ pub trait Ui {
     }
     /// Tells every window the store changed.
     fn changed(&self);
-    /// Brings forward window `window`, whose question is open, when
-    /// another action is refused `confirmation_open`.
-    fn focus_question(&self, _window: &str) {}
+    /// Brings window `window` forward, out of the dock or taskbar if it is
+    /// there: the one whose question is open when another action is refused
+    /// `confirmation_open`, or the one a new request to load a folder shows
+    /// in.
+    fn focus_window(&self, _window: &str) {}
     /// Tells every window a plugin's saved data changed.
     fn storage_changed(&self, change: StorageChanged);
     /// Tells every window a folder plugin's folder changed.
@@ -588,7 +615,7 @@ pub fn now_ms() -> u64 {
 
 /// This build's version, the one a manifest's `hew` range is checked
 /// against: the release tag's version when the release workflow stamped
-/// one (a preview build's package version is still the last release's),
+/// one (a build without a stamp keeps the package's version, the last release's),
 /// else the package's own ([`crate::version::VERSION`]). A stamp that is
 /// not a semantic version falls back to the package's version rather than
 /// taking the app down at the first plugin check.
@@ -1286,7 +1313,7 @@ fn ask<'a>(state: &'a PluginState, label: &str, ui: &dyn Ui) -> Result<Asking<'a
 fn focus_open_question(state: &PluginState, ui: &dyn Ui) {
     let open = lock(&state.asking).clone();
     if let Some(window) = open.filter(|w| !w.is_empty()) {
-        ui.focus_question(&window);
+        ui.focus_window(&window);
     }
 }
 
@@ -1357,10 +1384,26 @@ pub fn hold_pending(
     Ok(current)
 }
 
-/// Lets the installs window `label` held expire again: its sheets are gone.
+/// Lets the installs window `label` held expire again: its sheets are
+/// gone. A live API request they came from no longer waits, so asking
+/// again shows it.
 fn release_holds(state: &PluginState, label: &str) {
     let _pending = lock(&state.pending);
-    lock(&state.held).retain(|_, holder| holder != label);
+    let mut held = lock(&state.held);
+    let mut flows = lock(&state.request_flows);
+    held.retain(|token, holder| {
+        let gone = holder == label;
+        if gone {
+            flows.remove(token);
+        }
+        !gone
+    });
+}
+
+/// Window `label`'s page started loading: whatever sheets an earlier page
+/// there showed are gone with it. Nothing is held on a first load.
+pub fn page_started(state: &PluginState, label: &str) {
+    release_holds(state, label);
 }
 
 /// Tells every window, once, that a stage dropped a waiting install, so the
@@ -1793,8 +1836,18 @@ fn stage_dir_inner(
     let view = hold(state, package, source, now_ms, epoch)?;
     // Until it is answered, the request that led here still counts as
     // waiting ([`bus_list`]).
-    if request.is_some() {
-        lock(&state.request_flows).insert(view.token.clone(), (now_ms, false));
+    if let Some(id) = &request {
+        let shown = lock(&state.dev_request)
+            .picked
+            .as_ref()
+            .filter(|(picked, _)| picked == id)
+            .map(|(_, shown)| shown.clone());
+        let flow = RequestFlow {
+            staged_at_ms: now_ms,
+            asking: false,
+            shown,
+        };
+        lock(&state.request_flows).insert(view.token.clone(), flow);
     }
     Ok((view, request))
 }
@@ -1855,7 +1908,7 @@ pub fn commit(
         return Ok(None);
     }
     if let Some(flow) = lock(&state.request_flows).get_mut(token) {
-        flow.1 = true;
+        flow.asking = true;
     }
     if now_ms.saturating_sub(taken.created_at_ms) > PENDING_TTL_MS {
         return Err(install_error(InstallError::PendingExpired));
@@ -2142,33 +2195,18 @@ pub(crate) fn bus_refusal(e: ShellError) -> BusRefusal {
 /// `blocked` (the plugin list blocked it), `needs_developer_mode` (a folder plugin while developer mode is off),
 /// `needs_review` (marked `needs_consent`), `unreadable`, `checking` (an
 /// enabled folder plugin whose folder has not been compared yet, so
-/// nothing of it is read), `plugins_off` (the same, while no window runs a
-/// plugin host, so nothing will compare it), else `installed`. Also
+/// nothing of it is read), else `installed`. Also
 /// `request_waiting`: whether a live API request waits for the person
 /// (no path, no id). Whether a plugin is running is the page's to know
 /// and is not here. No path is given out.
-pub fn bus_list(
-    state: &PluginState,
-    now_ms: u64,
-    window_open: &dyn Fn(&str) -> bool,
-) -> Result<serde_json::Value, BusRefusal> {
+pub fn bus_list(state: &PluginState, now_ms: u64) -> Result<serde_json::Value, BusRefusal> {
     let dir = state.dir().map_err(bus_refusal)?;
     let dev = state.dev();
-    let hosts = lock(&state.hosts).iter().any(|label| window_open(label));
     // A request is waiting from the moment it is accepted until the flow it
     // started ends: also while its staged install is pending or being
     // confirmed.
-    let request_waiting = lock(&state.dev_request).fresh(now_ms).is_some() || {
-        let pending = lock(&state.pending);
-        let held = lock(&state.held);
-        let mut flows = lock(&state.request_flows);
-        flows.retain(|token, (at, asking)| {
-            *asking
-                || (pending.contains_key(token)
-                    && (held.contains_key(token) || now_ms.saturating_sub(*at) <= PENDING_TTL_MS))
-        });
-        !flows.is_empty()
-    };
+    let request_waiting =
+        lock(&state.dev_request).fresh(now_ms).is_some() || !live_flows(state, now_ms).is_empty();
     let (rows, checked) = {
         let _store = state.store_lock();
         (store::list(dir), lock(&state.checked).clone())
@@ -2189,13 +2227,7 @@ pub fn bus_list(
                 } else if store::needs_consent(&installed) {
                     "needs_review"
                 } else if folder && installed.enabled && !checked.contains(&installed.id) {
-                    // Nothing arms the watcher while no window runs a
-                    // plugin host, so waiting would never end.
-                    if hosts {
-                        "checking"
-                    } else {
-                        "plugins_off"
-                    }
+                    "checking"
                 } else {
                     "installed"
                 };
@@ -2233,9 +2265,8 @@ pub fn bus_list(
 }
 
 /// `plugin_host_present`: the page says whether this window's plugin host
-/// is running (it starts and stops with the Plugins switch). While no open
-/// window has one, `hew.plugin.dev` is refused `plugins_off`; when the last
-/// one goes, a waiting request is dropped, since nothing would show it.
+/// is running. When the last one goes, a waiting request is dropped, since
+/// nothing would show it.
 pub fn host_present(
     label: &str,
     state: &PluginState,
@@ -2272,19 +2303,21 @@ pub fn window_gone(app: &tauri::AppHandle, label: &str) {
     }
 }
 
-/// Records whether window `label` runs a plugin host; when none is left,
-/// the waiting request is dropped and every window is told.
+/// Records whether window `label` runs a plugin host; when the last one
+/// goes, the waiting request is dropped and every window is told. A window
+/// that never had a host (Settings closing while a document window is still
+/// starting its own) takes nothing with it.
 fn host_set(state: &PluginState, label: &str, present: bool, ui: &dyn Ui) {
-    let none = {
+    let last_went = {
         let mut hosts = lock(&state.hosts);
         if present {
             hosts.insert(label.to_string());
+            false
         } else {
-            hosts.remove(label);
+            hosts.remove(label) && hosts.is_empty()
         }
-        hosts.is_empty()
     };
-    if none && lock(&state.dev_request).current.take().is_some() {
+    if last_went && lock(&state.dev_request).current.take().is_some() {
         ui.dev_request(None);
     }
 }
@@ -2312,6 +2345,20 @@ fn new_request_id() -> String {
 /// already; nothing to say again).
 pub type BusDevAnswer = Option<DevRequested>;
 
+/// Shows what [`bus_dev`] recorded: every window is told of the request,
+/// and `front`, the active document window, is brought forward, since
+/// Settings or another program's window may be over its card. A repeated
+/// ask records nothing new and does nothing here, so a client that keeps
+/// asking cannot keep taking focus.
+pub fn announce_dev_request(ui: &dyn Ui, answer: BusDevAnswer, front: Option<&str>) {
+    if let Some(request) = answer {
+        ui.dev_request(Some(request));
+        if let Some(window) = front {
+            ui.focus_window(window);
+        }
+    }
+}
+
 /// `hew.plugin.dev {path}` (live API): records one request to load a
 /// plugin from a folder and answers it for every window to show
 /// ([`DevRequested`]); the caller shows it and answers `{status:
@@ -2322,34 +2369,21 @@ pub type BusDevAnswer = Option<DevRequested>;
 ///
 /// - `invalid_params`: no string path, empty, over
 ///   [`MAX_REQUEST_PATH_BYTES`], or nothing left once cleaned;
-/// - `plugins_off`: no open window runs a plugin host
-///   (`window_open` says which labels are still open);
 /// - `developer_mode_off`; `confirmation_open` while a native dialog (a
 ///   confirmation or a picker) is showing;
 /// - `request_dismissed`: the person dismissed a request less than
 ///   [`REQUEST_QUIET_MS`] ago;
 /// - `request_waiting`: another path's request is waiting (a request lives
 ///   [`PENDING_TTL_MS`]). The same path again is accepted with nothing new
-///   to show, so a client that asks repeatedly brings nothing back.
+///   to show, so a client that asks repeatedly brings nothing back; so is
+///   the path of a request whose staged folder is not yet answered
+///   ([`live_flows`]).
 pub fn bus_dev(
     state: &PluginState,
     params: &serde_json::Value,
     now_ms: u64,
-    window_open: &dyn Fn(&str) -> bool,
 ) -> Result<BusDevAnswer, BusRefusal> {
     state.dir().map_err(bus_refusal)?;
-    let any_host = {
-        let mut hosts = lock(&state.hosts);
-        // A label whose window is gone counts for nothing, and is forgotten.
-        hosts.retain(|label| window_open(label));
-        !hosts.is_empty()
-    };
-    if !any_host {
-        return Err(BusRefusal::new(
-            "plugins_off",
-            "Plugins are turned off in Hew, so there is nowhere to show the request. Turn them on in Settings, then try again.",
-        ));
-    }
     let invalid = || {
         BusRefusal::new(
             "invalid_params",
@@ -2385,6 +2419,12 @@ pub fn bus_dev(
             "request_dismissed",
             "The person dismissed the last request. Try again in a minute.",
         ));
+    }
+    if live_flows(state, now_ms)
+        .values()
+        .any(|flow| flow.shown.as_ref() == Some(&shown))
+    {
+        return Ok(None);
     }
     if let Some(waiting) = slot.fresh(now_ms) {
         if waiting.shown == shown {
@@ -2614,10 +2654,12 @@ pub fn pick_dir_start(
     };
     let request = {
         let mut slot = lock(&state.dev_request);
-        match slot.fresh(now_ms) {
+        let request = match slot.fresh(now_ms) {
             Some(r) if r.id == id => r.clone(),
             _ => return Err(request_gone()),
-        }
+        };
+        slot.picked = Some((request.id.clone(), request.shown.clone()));
+        request
     };
     Ok(request
         .start
@@ -3367,11 +3409,8 @@ impl Ui for WindowUi {
         let _ = self.window.app_handle().emit(CHANGED_EVENT, ());
     }
 
-    fn focus_question(&self, window: &str) {
-        if let Some(open) = self.window.app_handle().get_webview_window(window) {
-            let _ = open.unminimize();
-            let _ = open.set_focus();
-        }
+    fn focus_window(&self, window: &str) {
+        raise(self.window.app_handle(), window);
     }
 
     fn storage_changed(&self, change: StorageChanged) {
@@ -3432,6 +3471,10 @@ impl Ui for AppEvents {
         let _ = self.app.emit(DEV_REQUEST_EVENT, request);
     }
 
+    fn focus_window(&self, window: &str) {
+        raise(&self.app, window);
+    }
+
     fn doc_storage_changed(&self, change: super::plugin_data::DocStorageChanged) {
         let _ = self.app.emit(STORAGE_CHANGED_EVENT, change);
     }
@@ -3448,6 +3491,13 @@ impl Ui for AppEvents {
             super::plugin_data::CONSOLE_EVENT,
             super::plugin_data::PluginEvent { id: id.to_string() },
         );
+    }
+}
+
+fn raise(app: &tauri::AppHandle, label: &str) {
+    if let Some(open) = app.get_webview_window(label) {
+        let _ = open.unminimize();
+        let _ = open.set_focus();
     }
 }
 
@@ -3833,7 +3883,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_without_the_preview_policy_refuses_every_command() {
+    fn a_shell_without_the_plugin_policy_refuses_every_command() {
         let state = PluginState::resolve(Some("script-src 'self'"), "abc=", None);
         let e = state.dir().expect_err("refused");
         assert_eq!(refusal_name(&e), "plugins_disabled");
@@ -4178,7 +4228,7 @@ mod tests {
 
     #[test]
     fn every_command_refuses_an_unlisted_window_first() {
-        use crate::preview_only::plugin_data as pd;
+        use crate::plugins::plugin_data as pd;
         let (temp, state) = setup("label");
         let ui = Stub::answering(true);
         let src = folder(
@@ -4255,7 +4305,7 @@ mod tests {
     /// plugin's saved data, console lines and host presence stay refused.
     #[test]
     fn the_library_window_is_refused_what_is_not_management() {
-        use crate::preview_only::plugin_data as pd;
+        use crate::plugins::plugin_data as pd;
         let (temp, state) = setup("library-refused");
         let id = "com.example.a";
         install(&state, &temp.0, id, "1.0.0", &[], &[]);
@@ -4589,9 +4639,8 @@ mod tests {
         let (temp, state) = setup("library-request");
         let ui = Stub::answering(true);
         host_present("main", &state, true, &ui).unwrap();
-        let open = |_: &str| true;
         let params = serde_json::json!({ "path": "/home/me/plugin" });
-        let r = bus_dev(&state, &params, NOW, &open).unwrap().unwrap();
+        let r = bus_dev(&state, &params, NOW).unwrap().unwrap();
         assert_eq!(
             dev_request("library", &state, NOW).unwrap(),
             Some(r.clone())
@@ -4625,7 +4674,7 @@ mod tests {
 
     #[test]
     fn the_library_may_read_the_console_and_the_activity() {
-        use crate::preview_only::plugin_data as pd;
+        use crate::plugins::plugin_data as pd;
         let (temp, state) = setup("library-console");
         let id = "com.example.a";
         install(&state, &temp.0, id, "1.0.0", &[], &[]);
@@ -5411,7 +5460,7 @@ mod tests {
     #[allow(clippy::type_complexity)]
     struct Cancellable<'a> {
         answer: bool,
-        during: RefCell<Option<Box<dyn FnOnce(&crate::preview_only::confirm::ConfirmCancel) + 'a>>>,
+        during: RefCell<Option<Box<dyn FnOnce(&crate::plugins::confirm::ConfirmCancel) + 'a>>>,
         asked: Cell<usize>,
         changed: Cell<usize>,
     }
@@ -5419,7 +5468,7 @@ mod tests {
     impl<'a> Cancellable<'a> {
         fn new(
             answer: bool,
-            during: impl FnOnce(&crate::preview_only::confirm::ConfirmCancel) + 'a,
+            during: impl FnOnce(&crate::plugins::confirm::ConfirmCancel) + 'a,
         ) -> Cancellable<'a> {
             Cancellable {
                 answer,
@@ -5439,7 +5488,7 @@ mod tests {
             _: &str,
             _: &str,
             _: &str,
-            cancel: &crate::preview_only::confirm::ConfirmCancel,
+            cancel: &crate::plugins::confirm::ConfirmCancel,
         ) -> bool {
             self.asked.set(self.asked.get() + 1);
             if let Some(f) = self.during.borrow_mut().take() {
@@ -6786,6 +6835,46 @@ mod tests {
         }
     }
 
+    /// A newly recorded request to load a folder is shown and the window it
+    /// shows in is brought forward, so Settings or another window does not
+    /// keep the card out of sight. A repeated ask does neither.
+    #[test]
+    fn a_new_dev_request_brings_its_window_forward() {
+        #[derive(Default)]
+        struct Seen {
+            told: Mutex<usize>,
+            focused: Mutex<Vec<String>>,
+        }
+        impl Ui for Seen {
+            fn confirm(&self, _: &str, _: &str, _: &str) -> bool {
+                false
+            }
+            fn changed(&self) {}
+            fn storage_changed(&self, _: StorageChanged) {}
+            fn dev_changed(&self, _: DevChanged) {}
+            fn dev_request(&self, _: Option<DevRequested>) {
+                *lock(&self.told) += 1;
+            }
+            fn focus_window(&self, window: &str) {
+                lock(&self.focused).push(window.to_string());
+            }
+        }
+        let request = || DevRequested {
+            id: "r1".to_string(),
+            path: "/tmp/plugin".to_string(),
+            expires_at_ms: 1,
+        };
+        let seen = Seen::default();
+        announce_dev_request(&seen, Some(request()), Some("main-2"));
+        assert_eq!(*lock(&seen.told), 1);
+        assert_eq!(*lock(&seen.focused), ["main-2"]);
+        announce_dev_request(&seen, None, Some("main-2"));
+        assert_eq!(*lock(&seen.told), 1);
+        assert_eq!(*lock(&seen.focused), ["main-2"]);
+        announce_dev_request(&seen, Some(request()), None);
+        assert_eq!(*lock(&seen.told), 2);
+    }
+
     /// A [`Ui`] the watcher's thread can use: it records the events.
     #[derive(Default)]
     struct Recorder {
@@ -6907,9 +6996,7 @@ mod tests {
         let ui = Stub::answering(true);
         host_present("main", &state, true, &ui).unwrap();
         let params = serde_json::json!({ "path": r"\\?\UNC\server\share\plugin" });
-        let asked = bus_dev(&state, &params, NOW, &|_: &str| true)
-            .unwrap()
-            .unwrap();
+        let asked = bus_dev(&state, &params, NOW).unwrap().unwrap();
         assert_eq!(asked.path, r"\\server\share\plugin");
         assert_eq!(
             dev_request("main", &state, NOW).unwrap(),
@@ -6919,10 +7006,7 @@ mod tests {
         dismiss_request("main", &state, &"0".repeat(32), NOW, &ui).unwrap();
         assert_eq!(ui.requests.borrow().last(), Some(&Some(asked)));
         // The same folder asked again is still the one waiting.
-        assert_eq!(
-            bus_dev(&state, &params, NOW + 1, &|_: &str| true).unwrap(),
-            None
-        );
+        assert_eq!(bus_dev(&state, &params, NOW + 1).unwrap(), None);
     }
 
     /// A request waiting for a folder, with its folder made.
@@ -6931,9 +7015,7 @@ mod tests {
         let src = std::fs::canonicalize(folder(&temp.0, "src", &base_manifest())).unwrap();
         let params = serde_json::json!({ "path": src.to_string_lossy() });
         host_present("main", &state, true, &Stub::answering(true)).unwrap();
-        let shown = bus_dev(&state, &params, NOW, &|_: &str| true)
-            .unwrap()
-            .unwrap();
+        let shown = bus_dev(&state, &params, NOW).unwrap().unwrap();
         (temp, state, src, shown)
     }
 
@@ -6996,6 +7078,72 @@ mod tests {
     }
 
     #[test]
+    fn asking_again_while_the_consent_sheet_is_open_shows_nothing_new() {
+        let (_temp, state, src, shown) = waiting_request("req-sheet");
+        let params = serde_json::json!({ "path": src.to_string_lossy() });
+        let ui = Stub::answering(true);
+        let stage = |id: &str| {
+            let picked = pick_dir("main", &state, Some(id), NOW, |_| Some(src.clone()))
+                .unwrap()
+                .unwrap();
+            stage_dir_for_request("main", &state, &picked, NOW, &ui).expect("stages")
+        };
+        let view = stage(&shown.id);
+        assert_eq!(hold_pending("main", &state, &view.token, NOW), Ok(true));
+        assert_eq!(bus_dev(&state, &params, NOW + 1).unwrap(), None);
+        assert_eq!(dev_request("main", &state, NOW + 1).unwrap(), None);
+        // Another path is a request of its own, and leaves the first one a
+        // repeat.
+        let other = serde_json::json!({ "path": "/elsewhere/plugin" });
+        assert!(bus_dev(&state, &other, NOW + 1).unwrap().is_some());
+        assert_eq!(bus_dev(&state, &params, NOW + 1).unwrap(), None);
+        lock(&state.dev_request).current = None;
+        // Answered: the same path may be asked anew.
+        commit("main", &state, &view.token, false, &ui, NOW + 2).unwrap();
+        let again = bus_dev(&state, &params, NOW + 3).unwrap().unwrap();
+        // So may it when the window holding the sheet is gone.
+        let view = stage(&again.id);
+        assert_eq!(hold_pending("main", &state, &view.token, NOW), Ok(true));
+        release_holds(&state, "main");
+        assert!(bus_dev(&state, &params, NOW + 4).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_reloaded_page_stops_holding_its_consent_sheet() {
+        let (_temp, state, src, shown) = waiting_request("req-reload");
+        let params = serde_json::json!({ "path": src.to_string_lossy() });
+        let ui = Stub::answering(true);
+        let picked = pick_dir("main", &state, Some(&shown.id), NOW, |_| Some(src.clone()))
+            .unwrap()
+            .unwrap();
+        let view = stage_dir_for_request("main", &state, &picked, NOW, &ui).expect("stages");
+        assert_eq!(hold_pending("main", &state, &view.token, NOW), Ok(true));
+        // Another window's page leaves this one's sheet alone.
+        page_started(&state, "library");
+        assert_eq!(bus_dev(&state, &params, NOW + 1).unwrap(), None);
+        // A reload takes the sheet with it: asking again shows the card.
+        page_started(&state, "main");
+        assert!(bus_dev(&state, &params, NOW + 2).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_request_dismissed_while_its_picker_is_open_still_waits_on_its_sheet() {
+        let (_temp, state, src, shown) = waiting_request("req-dismissed-picker");
+        let params = serde_json::json!({ "path": src.to_string_lossy() });
+        let ui = Stub::answering(true);
+        let picked = pick_dir("main", &state, Some(&shown.id), NOW, |_| Some(src.clone()))
+            .unwrap()
+            .unwrap();
+        dismiss_request("main-2", &state, &shown.id, NOW, &ui).unwrap();
+        let view = stage_dir_for_request("main", &state, &picked, NOW, &ui).expect("stages");
+        assert_eq!(hold_pending("main", &state, &view.token, NOW), Ok(true));
+        assert_eq!(
+            bus_dev(&state, &params, NOW + REQUEST_QUIET_MS).unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn a_folder_staged_without_a_request_does_not_touch_the_waiting_one() {
         let (temp, state, _src, shown) = waiting_request("req-other");
         let other = folder(&temp.0, "other", &base_manifest());
@@ -7015,42 +7163,17 @@ mod tests {
         let src = std::fs::canonicalize(folder(&temp.0, "src", &base_manifest())).unwrap();
         let path = src.to_string_lossy().into_owned();
         let params = serde_json::json!({ "path": path });
-        let open = |_: &str| true;
-
-        // While no window runs a plugin host (the Plugins switch is off
-        // everywhere), refused and nothing is recorded.
-        assert_eq!(
-            bus_dev(&state, &params, NOW, &open).unwrap_err().name,
-            "plugins_off"
-        );
-        assert!(
-            lock(&state.dev_request).current.is_none(),
-            "nothing recorded"
-        );
-        assert_eq!(dev_request("main", &state, NOW).unwrap(), None);
-        let ui = Stub::answering(true);
-        host_present("main", &state, true, &ui).unwrap();
-        // A host in a window that is gone does not count, and is forgotten.
-        assert_eq!(
-            bus_dev(&state, &params, NOW, &|_: &str| false)
-                .unwrap_err()
-                .name,
-            "plugins_off"
-        );
-        assert!(lock(&state.hosts).is_empty());
-        host_present("main", &state, true, &ui).unwrap();
-
         // Refused with developer mode off, and while a dialog is open.
         state.dev_mode.store(false, Ordering::Release);
         assert_eq!(
-            bus_dev(&state, &params, NOW, &open).unwrap_err().name,
+            bus_dev(&state, &params, NOW).unwrap_err().name,
             "developer_mode_off"
         );
         state.dev_mode.store(true, Ordering::Release);
         {
             let _asking = begin_asking(&state).unwrap();
             assert_eq!(
-                bus_dev(&state, &params, NOW, &open).unwrap_err().name,
+                bus_dev(&state, &params, NOW).unwrap_err().name,
                 "confirmation_open"
             );
         }
@@ -7062,7 +7185,7 @@ mod tests {
             serde_json::json!({ "path": "x".repeat(MAX_REQUEST_PATH_BYTES + 1) }),
         ] {
             assert_eq!(
-                bus_dev(&state, &bad, NOW, &open).unwrap_err().name,
+                bus_dev(&state, &bad, NOW).unwrap_err().name,
                 "invalid_params",
                 "{bad}"
             );
@@ -7070,7 +7193,7 @@ mod tests {
 
         // Asked: the path comes back cleaned and as a person reads it, with
         // an id, and nothing else happens.
-        let shown = bus_dev(&state, &params, NOW, &open).unwrap().unwrap();
+        let shown = bus_dev(&state, &params, NOW).unwrap().unwrap();
         assert_eq!(
             shown.path,
             plugin_host::display_path(&plugin_host::clean_text(&path, MAX_REQUEST_PATH_CHARS))
@@ -7090,10 +7213,10 @@ mod tests {
 
         // While it waits: the same path asks nothing new; another path is
         // refused, so the waiting one is never replaced under the notice.
-        assert_eq!(bus_dev(&state, &params, NOW + 1, &open).unwrap(), None);
+        assert_eq!(bus_dev(&state, &params, NOW + 1).unwrap(), None);
         let other = serde_json::json!({ "path": "/elsewhere/plugin" });
         assert_eq!(
-            bus_dev(&state, &other, NOW + 1, &open).unwrap_err().name,
+            bus_dev(&state, &other, NOW + 1).unwrap_err().name,
             "request_waiting"
         );
         assert_eq!(
@@ -7125,14 +7248,14 @@ mod tests {
         assert!(ui.requests.borrow().is_empty());
         // Expired: gone, and another may come.
         lock(&state.dev_request).current = None;
-        let again = bus_dev(&state, &params, NOW, &open).unwrap().unwrap();
+        let again = bus_dev(&state, &params, NOW).unwrap().unwrap();
         assert_eq!(
             refusal_name(
                 &pick_dir_start(&state, Some(&again.id), NOW + PENDING_TTL_MS + 1).unwrap_err()
             ),
             "request_gone"
         );
-        assert!(bus_dev(&state, &other, NOW + PENDING_TTL_MS + 2, &open)
+        assert!(bus_dev(&state, &other, NOW + PENDING_TTL_MS + 2)
             .unwrap()
             .is_some());
 
@@ -7145,7 +7268,7 @@ mod tests {
         state.dev_mode.store(true, Ordering::Release);
 
         // The last host going drops it too.
-        let r = bus_dev(&state, &params, NOW, &open).unwrap().unwrap();
+        let r = bus_dev(&state, &params, NOW).unwrap().unwrap();
         let gone = Stub::answering(true);
         host_present("settings", &state, true, &gone).unwrap();
         host_present("main", &state, false, &gone).unwrap();
@@ -7164,9 +7287,8 @@ mod tests {
         let (_temp, state) = setup("dismiss");
         let ui = Stub::answering(true);
         host_present("main", &state, true, &ui).unwrap();
-        let open = |_: &str| true;
         let params = serde_json::json!({ "path": "/home/me/plugin" });
-        let r = bus_dev(&state, &params, NOW, &open).unwrap().unwrap();
+        let r = bus_dev(&state, &params, NOW).unwrap().unwrap();
         // An id that is not one a request could have is refused before
         // anything is read or changed.
         let upper = r.id.to_uppercase();
@@ -7195,12 +7317,12 @@ mod tests {
         // A flood cannot bring it back for the quiet.
         for at in [NOW, NOW + 1, NOW + REQUEST_QUIET_MS - 1] {
             assert_eq!(
-                bus_dev(&state, &params, at, &open).unwrap_err().name,
+                bus_dev(&state, &params, at).unwrap_err().name,
                 "request_dismissed"
             );
         }
         assert_eq!(dev_request("main", &state, NOW).unwrap(), None);
-        assert!(bus_dev(&state, &params, NOW + REQUEST_QUIET_MS, &open)
+        assert!(bus_dev(&state, &params, NOW + REQUEST_QUIET_MS)
             .unwrap()
             .is_some());
         assert_eq!(
@@ -7213,14 +7335,13 @@ mod tests {
     fn a_page_can_look_at_the_waiting_request_without_taking_it() {
         let (_temp, state) = setup("dev-request");
         host_present("main", &state, true, &Stub::answering(true)).unwrap();
-        let open = |_: &str| true;
         assert_eq!(
             dev_request("main", &state, NOW).unwrap(),
             None,
             "none waiting"
         );
         let hostile = serde_json::json!({ "path": "\u{202E}/home/me/plugin\n\u{1b}[31m" });
-        let seen = bus_dev(&state, &hostile, NOW, &open).unwrap().unwrap();
+        let seen = bus_dev(&state, &hostile, NOW).unwrap().unwrap();
         // The same text the event carried, as often as it is asked.
         assert_eq!(
             dev_request("main", &state, NOW).unwrap(),
@@ -7252,7 +7373,7 @@ mod tests {
         );
         let long =
             serde_json::json!({ "path": format!("/{}", "a".repeat(MAX_REQUEST_PATH_BYTES - 1)) });
-        bus_dev(&state, &long, NOW, &open).unwrap().unwrap();
+        bus_dev(&state, &long, NOW).unwrap().unwrap();
         let shown = dev_request("main", &state, NOW).unwrap().unwrap();
         assert_eq!(
             shown.path.chars().count(),
@@ -7271,7 +7392,7 @@ mod tests {
         );
         // With developer mode off nothing is waiting.
         lock(&state.dev_request).current = None;
-        bus_dev(&state, &hostile, NOW, &open).unwrap();
+        bus_dev(&state, &hostile, NOW).unwrap();
         state.dev_mode.store(false, Ordering::Release);
         assert_eq!(dev_request("main", &state, NOW).unwrap(), None);
     }
@@ -7797,7 +7918,7 @@ mod tests {
         )
         .unwrap();
         let states = |state: &PluginState| -> Vec<(String, String)> {
-            let v = bus_list(state, NOW, &|_: &str| true).unwrap();
+            let v = bus_list(state, NOW).unwrap();
             v["plugins"]
                 .as_array()
                 .unwrap()
@@ -7810,7 +7931,7 @@ mod tests {
                 })
                 .collect()
         };
-        let row = bus_list(&state, NOW, &|_: &str| true).unwrap()["plugins"][0].clone();
+        let row = bus_list(&state, NOW).unwrap()["plugins"][0].clone();
         assert_eq!(
             row,
             serde_json::json!({
@@ -7818,10 +7939,7 @@ mod tests {
                 "source": "dir", "enabled": true, "state": "installed"
             })
         );
-        assert_eq!(
-            bus_list(&state, NOW, &|_: &str| true).unwrap()["developer_mode"],
-            true
-        );
+        assert_eq!(bus_list(&state, NOW).unwrap()["developer_mode"], true);
         state.dev_mode.store(false, Ordering::Release);
         assert_eq!(
             states(&state),
@@ -7836,28 +7954,25 @@ mod tests {
         folder_changed(&state, DEV, &Stub::answering(true));
         assert_eq!(states(&state)[0].1, "needs_review");
         let none = PluginState::new(None);
-        assert_eq!(
-            bus_list(&none, NOW, &|_: &str| true).unwrap_err().name,
-            "no_plugin_dir"
-        );
+        assert_eq!(bus_list(&none, NOW).unwrap_err().name, "no_plugin_dir");
     }
 
     #[test]
     fn the_live_list_says_whether_a_request_is_waiting_and_nothing_more() {
         let (_temp, state, _src, shown) = waiting_request("list-waiting");
-        let v = bus_list(&state, NOW, &|_: &str| true).unwrap();
+        let v = bus_list(&state, NOW).unwrap();
         assert_eq!(v["request_waiting"], true);
         assert!(!v.to_string().contains(&shown.id), "no id: {v}");
         assert!(!v.to_string().contains("src"), "no path: {v}");
         assert_eq!(
-            bus_list(&state, NOW + PENDING_TTL_MS + 1, &|_: &str| true).unwrap()["request_waiting"],
+            bus_list(&state, NOW + PENDING_TTL_MS + 1).unwrap()["request_waiting"],
             false,
             "expired"
         );
         let ui = Stub::answering(true);
         dismiss_request("main", &state, &shown.id, NOW, &ui).unwrap();
         assert_eq!(
-            bus_list(&state, NOW, &|_: &str| true).unwrap()["request_waiting"],
+            bus_list(&state, NOW).unwrap()["request_waiting"],
             false,
             "dismissed"
         );
@@ -7865,9 +7980,8 @@ mod tests {
 
     #[test]
     fn a_request_stays_waiting_in_the_list_until_the_flow_it_started_ends() {
-        let waiting = |state: &PluginState, at: u64| {
-            bus_list(state, at, &|_: &str| true).unwrap()["request_waiting"].clone()
-        };
+        let waiting =
+            |state: &PluginState, at: u64| bus_list(state, at).unwrap()["request_waiting"].clone();
         // Staged from the request, then answered each way.
         for (answer, installed) in [(Some(true), true), (Some(false), false), (None, false)] {
             let (_temp, state, src, shown) = waiting_request("flow");
@@ -7892,7 +8006,7 @@ mod tests {
                 }
             }
             assert_eq!(waiting(&state, NOW), false, "{answer:?}");
-            let rows = bus_list(&state, NOW, &|_: &str| true).unwrap();
+            let rows = bus_list(&state, NOW).unwrap();
             assert_eq!(
                 rows["plugins"].as_array().unwrap().len(),
                 usize::from(installed)
@@ -8035,20 +8149,11 @@ mod tests {
         assert_eq!(rows[0]["dev_problem"], FOLDER_NOT_CHECKED);
         let e = read_file("main", &state, DEV, "main.js").unwrap_err();
         assert_eq!(refusal_name(&e), "folder_missing");
-        // With no window running a plugin host nothing will compare it.
+        // No window has reported a host: still `checking`, since the folder
+        // is compared as soon as the page starts using plugins.
         assert_eq!(
-            bus_list(&state, NOW, &|_: &str| true).unwrap()["plugins"][0]["state"],
-            "plugins_off"
-        );
-        lock(&state.hosts).insert("main".to_string());
-        assert_eq!(
-            bus_list(&state, NOW, &|_: &str| true).unwrap()["plugins"][0]["state"],
+            bus_list(&state, NOW).unwrap()["plugins"][0]["state"],
             "checking"
-        );
-        assert_eq!(
-            bus_list(&state, NOW, &|_: &str| false).unwrap()["plugins"][0]["state"],
-            "plugins_off",
-            "a host in a window that is gone does not count"
         );
         // Still nothing while the read stays stuck: the watcher keeps trying.
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -8062,7 +8167,7 @@ mod tests {
         let rows = list_rows("main", &state, &Stub::answering(true)).unwrap();
         assert_eq!(rows[0]["dev_problem"], serde_json::Value::Null);
         assert_eq!(
-            bus_list(&state, NOW, &|_: &str| true).unwrap()["plugins"][0]["state"],
+            bus_list(&state, NOW).unwrap()["plugins"][0]["state"],
             "installed"
         );
         assert!(lock(&recorder.dev)
@@ -8138,15 +8243,9 @@ mod tests {
         let ui = Stub::answering(true);
         host_present("main", &state, true, &ui).unwrap();
         host_present("main-2", &state, true, &ui).unwrap();
-        let open = |_: &str| true;
-        bus_dev(
-            &state,
-            &serde_json::json!({ "path": "/home/me/p" }),
-            NOW,
-            &open,
-        )
-        .unwrap()
-        .unwrap();
+        bus_dev(&state, &serde_json::json!({ "path": "/home/me/p" }), NOW)
+            .unwrap()
+            .unwrap();
         // The window closes without its page saying anything.
         host_set(&state, "main", false, &ui);
         assert!(dev_request("main-2", &state, NOW).unwrap().is_some());
@@ -8154,23 +8253,52 @@ mod tests {
         host_set(&state, "main-2", false, &ui);
         assert_eq!(ui.requests.borrow().as_slice(), [None]);
         assert_eq!(dev_request("main", &state, NOW).unwrap(), None);
-        assert_eq!(
-            bus_dev(
-                &state,
-                &serde_json::json!({ "path": "/home/me/p" }),
-                NOW,
-                &open
-            )
-            .unwrap_err()
-            .name,
-            "plugins_off"
-        );
         // A page that reloads says present again under the same label: one
         // entry, gone with the window.
         host_present("main", &state, true, &ui).unwrap();
         host_present("main", &state, true, &ui).unwrap();
         host_set(&state, "main", false, &ui);
         assert!(lock(&state.hosts).is_empty());
+    }
+
+    #[test]
+    fn a_request_made_before_any_host_waits_for_the_window_that_registers() {
+        let (_temp, state) = setup("host-later");
+        let ui = Stub::answering(true);
+        let shown = bus_dev(&state, &serde_json::json!({ "path": "/home/me/p" }), NOW)
+            .unwrap()
+            .unwrap();
+        // A window that never had a host (Settings) closing takes nothing.
+        host_set(&state, "settings", false, &ui);
+        assert!(ui.requests.borrow().is_empty());
+        host_present("main", &state, true, &ui).unwrap();
+        assert_eq!(dev_request("main", &state, NOW).unwrap(), Some(shown));
+    }
+
+    #[test]
+    fn a_host_that_starts_after_a_folder_edit_reads_the_folders_current_files() {
+        let (temp, state) = setup("edit-before-host");
+        let src = dev_install(&state, &temp.0);
+        // Hew starts again: nothing is watched or compared, no host yet.
+        let state = restarted(
+            state.dir.clone(),
+            store::folder_manifest,
+            10_000,
+            std::sync::Arc::new(Recorder::default()),
+        );
+        // Same permissions, new version: a change the host just reloads.
+        let edited = dev_manifest(DEV, "9.9.9", &["model.read"], &["clipboard"], false, false);
+        std::fs::write(src.join("hew-plugin.json"), edited).unwrap();
+        std::fs::write(src.join("main.js"), "// edited").unwrap();
+        // The host starts: it says so, lists, then reads.
+        host_present("main", &state, true, &Stub::answering(true)).unwrap();
+        list("main", &state, &Stub::answering(true)).unwrap();
+        assert_eq!(
+            read_file("main", &state, DEV, "main.js").unwrap(),
+            b"// edited"
+        );
+        assert_eq!(record(&state).0.version.to_string(), "9.9.9");
+        state.watch.shutdown();
     }
 
     #[cfg(unix)]
@@ -9397,23 +9525,9 @@ mod tests {
             )),
             "invalid_params"
         );
-        assert_eq!(
-            name(pd::bus_reload(
-                &state,
-                &params(folder_id),
-                10_000,
-                &all_open
-            )),
-            "plugins_off"
-        );
-        host_present("main", &state, true, &ui).unwrap();
-        // A host in a window that is gone counts for nothing.
-        assert_eq!(
-            name(pd::bus_reload(&state, &params(folder_id), 10_000, &|_| {
-                false
-            })),
-            "plugins_off"
-        );
+        // No window has reported a host yet: the reload is accepted, and a
+        // host that starts later reads the folder as it is then.
+        assert!(pd::bus_reload(&state, &params(folder_id), 5_000, &|_| false).is_ok());
         host_present("main", &state, true, &ui).unwrap();
         state.dev_mode.store(false, Ordering::Release);
         assert_eq!(

@@ -19,7 +19,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { setBusy } from '../api/busyState'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { Scene } from '../wasm/loader'
@@ -190,7 +189,6 @@ const labelOf = (k: Kit, id = 'greet'): unknown => k.last().find((c) => c.id ===
 describe('the labels of plugin commands at registration (Fable A2)', () => {
   let k: Kit | undefined
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
     k = undefined
   })

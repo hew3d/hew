@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Locator, type Page, type TestInfo } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, closeLibrary, closeSettings, installPackage, logLines, observe, openInstalled, openPlugins, openPluginList, waitForState, type Pkg } from './helpers/pluginRealm'
 import { ledgerClasses, toastsSeen, watchToasts } from './helpers/partLabels'
 import { ageCache, HOUR, IndexWeb, LIST_URL, restart, SOURCE_BASE, type ListOptions } from './helpers/pluginIndexFixture'
@@ -24,7 +23,6 @@ import { openShop } from './helpers/pluginStage'
  * empty string, so it is not here: docs/design/plugins/impl/INDEX-row34-no-list-address.spec.txt.
  */
 
-requiresPreview('plugins')
 test.setTimeout(240_000)
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -705,7 +703,6 @@ test.describe('Shop Mode at phone size', () => {
   test.beforeEach(async ({ context }) => {
     await web.install(context)
   })
-
 
 test('row 35: Shop Mode lists installed plugins and, of the listed ones, only sheets', async ({ context, page }, info) => {
   await start(page)

@@ -64,7 +64,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NodeRef } from '../panels/treeModel'
-import { requiresPreview } from '../test/requiresPreview'
 import { createContributionStore, type ContributionsSnapshot, type ContributionStore } from './contributionStore'
 import type { CallResult } from './hostCore'
 import { createPluginSheetStore, type PluginSheetStore } from './sheetStore'
@@ -206,7 +205,6 @@ function kit(initial: Parameters<Kit['publish']>[0] = [{ id: P }]): Kit {
 
 let k: Kit
 beforeEach((ctx) => {
-  requiresPreview(ctx, 'plugins')
   vi.useFakeTimers()
 })
 afterEach(() => {

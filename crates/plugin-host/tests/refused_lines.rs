@@ -7,7 +7,7 @@
 //! its sibling `.error` the refusal name. They live here and not under
 //! `plugin-manifest`'s `golden/invalid/` because the parser accepts them.
 
-#![cfg(all(hew_preview, feature = "fs"))]
+#![cfg(feature = "fs")]
 
 mod common;
 

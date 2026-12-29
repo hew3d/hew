@@ -6,9 +6,6 @@
  *
  * The wall is fixed when the app loads: `previewBuild` is a build-time
  * literal, and the per-feature switches are read once (see `./switches.ts`).
- * The one exception is the `plugins` feature, whose switch is read each time
- * it is asked, so a window that is already open follows it. A component that
- * draws from it subscribes with `usePluginsSwitch`.
  */
 
 import { previewBuild } from './build'
@@ -19,15 +16,7 @@ import { createWall } from './wall'
 export { previewBuild }
 export type { PreviewFeature } from './registry'
 
-const atLoad = switchesNow()
-
-/** One switch list as the wall reads it: `plugins` as stored now, every other
- *  feature as this window loaded. */
-const switchList = (list: 'off' | 'on') => ({
-  has: (id: string): boolean => (id === 'plugins' ? switchesNow() : atLoad)[list].has(id),
-})
-
-const wall = createWall(previewBuild, PREVIEW_FEATURES, { off: switchList('off'), on: switchList('on') })
+const wall = createWall(previewBuild, PREVIEW_FEATURES, switchesNow())
 
 /** The features in the registry (the Settings list); empty in production. */
 export const previewFeatures = wall.features

@@ -11,7 +11,7 @@ import { i18n } from '@lingui/core'
 import { msg, plural } from '@lingui/core/macro'
 import { UPDATES_EVENT, UPDATES_KEY } from '../settings/pluginUpdateMark'
 import { cleanText, MAX_NAME_CHARS } from './pluginText'
-import type { ToastShown } from '../preview/pluginUiTypes'
+import type { ToastShown } from './pluginUiTypes'
 import type { IndexView, PluginInstaller } from './types'
 
 export { UPDATES_KEY, useStoredUpdateCount as useUpdateCount } from '../settings/pluginUpdateMark'

@@ -65,7 +65,7 @@ fn retain_agent_commands(capabilities: &mut Value) {
 /// before anything is dispatched, whether or not the command exists yet.
 ///
 /// The rule holds in every build. In a production build a name the Preview
-/// registry marks (today `hew.plugin.dev` and `hew.plugin.list`) is left to
+/// registry marks (none under `hew.plugin.*` today) is left to
 /// the answer every production path gives such a name, `preview_only`,
 /// which the dispatcher and the live forward both produce; every other
 /// `hew.plugin.*` name is refused here with wording that names no feature.
@@ -1607,7 +1607,7 @@ mod tests {
         let _ = std::fs::remove_file(&socket_path);
         let listener = UnixListener::bind(&socket_path).expect("bind the fake socket");
         // `unheard_of` is no command in any build, so the predicate refuses
-        // it in a production and in a preview build alike.
+        // it in every build.
         let names = [
             "hew.query.scene",
             "hew.plugin.list",
@@ -1688,8 +1688,8 @@ mod tests {
         let _ = std::fs::remove_file(&socket_path);
     }
 
-    /// The same rule over the embedded registry, which in a preview build
-    /// holds plugin commands an agent may not call.
+    /// The same rule over the embedded registry, which holds plugin commands
+    /// an agent may not call.
     #[test]
     fn embedded_capabilities_list_only_what_mcp_accepts() {
         for call in capability_calls() {
@@ -1705,9 +1705,8 @@ mod tests {
                 "{call} lists commands MCP refuses: {refused:?}"
             );
             assert!(names.iter().any(|n| n == "hew.query.scene"), "{call}");
-            assert_eq!(
+            assert!(
                 names.iter().any(|n| n == "hew.plugin.list"),
-                api::preview::PREVIEW_BUILD,
                 "{call}: the one plugin command agents may call stays listed"
             );
         }
@@ -2135,11 +2134,10 @@ mod tests {
     /// Agents may read which plugins are installed and nothing more: any
     /// other `hew.plugin.*` name, declared or not, is refused before
     /// dispatch, called directly, inside a transaction (first or not), and
-    /// in a dry run, in every build. In a preview build the refusal is
-    /// `invalid_params` ("not available to agents") for all of them; in a
-    /// production build a name the Preview registry marks gets that
-    /// build's `preview_only` answer instead, and every other name is
-    /// still `invalid_params`. `hew.plugin.list` is not refused by this
+    /// in a dry run, in every build. The refusal is `invalid_params`
+    /// ("not available to agents"), except that in a production build a
+    /// name the Preview registry marks gets that build's `preview_only`
+    /// answer instead. `hew.plugin.list` is not refused by this
     /// rule.
     #[test]
     fn agents_cannot_manage_plugins() {
@@ -2223,10 +2221,9 @@ mod tests {
             }
             nothing_ran(&mut server, method);
         }
-        // `hew.plugin.list` passes this rule. A preview build's dispatcher
-        // then answers as a host with no app does (`host_capability_missing`);
-        // a production build's answers `preview_only`, so the denial
-        // wording appears in neither.
+        // `hew.plugin.list` passes this rule. The dispatcher then answers as
+        // a host with no app does (`host_capability_missing`), in every
+        // build; the denial wording appears in neither.
         let mut server = McpServer::new();
         let frame = tool_frame(
             &mut server,
@@ -2237,12 +2234,7 @@ mod tests {
         assert!(frame.get("error").is_none(), "{frame}");
         let inner = tool_result(&frame);
         assert_eq!(
-            inner["error"]["data"]["refusal"],
-            if preview {
-                "host_capability_missing"
-            } else {
-                "preview_only"
-            },
+            inner["error"]["data"]["refusal"], "host_capability_missing",
             "{inner}"
         );
         assert!(

@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { ConsentSheet, REVIEW_LINE, UNSIGNED_LINE } from './ConsentSheet'
 import type { ConsentPayload } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const base: ConsentPayload = {
   id: 'com.example.x',
@@ -414,7 +412,6 @@ describe('ConsentSheet in grant mode', () => {
 })
 
 describe('the review line is worded from its code', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('shows both names of a clash on their own lines', () => {
     const { dialog } = open({

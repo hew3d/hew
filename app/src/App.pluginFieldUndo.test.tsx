@@ -166,12 +166,8 @@ vi.mock('three', async (importOriginal) => {
   return { ...actual, WebGLRenderer: StubRenderer }
 })
 
-vi.mock('./preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview')>()
-  return { ...actual, loaderEnabled: (id: string) => id === 'plugins' || actual.loaderEnabled(id) }
-})
-vi.mock('./preview/loaderRoots', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./preview/loaderRoots')>()),
+vi.mock('./plugins/loaderRoots', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./plugins/loaderRoots')>()),
   loadPluginHost: async () => (opts: object) => {
     probe.host = opts
     return () => {}

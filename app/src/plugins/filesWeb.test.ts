@@ -5,7 +5,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { webPluginClipboard, webPluginFiles } from './filesWeb'
 
 const SAVE = {
@@ -50,7 +49,6 @@ const savePicker = (name: string, w = writable()) => {
 }
 
 describe('a plugin saving a file on the web', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => {
     delete (window as unknown as Global).showSaveFilePicker
     vi.restoreAllMocks()
@@ -145,7 +143,6 @@ describe('a plugin saving a file on the web', () => {
 })
 
 describe('a plugin opening files on the web', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => {
     delete (window as unknown as Global).showOpenFilePicker
   })
@@ -206,7 +203,6 @@ describe('a plugin opening files on the web', () => {
 })
 
 describe("a plugin's clipboard on the web", () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => vi.unstubAllGlobals())
 
   it("reads and writes the browser's clipboard as text", async () => {
@@ -238,7 +234,6 @@ describe("a plugin's clipboard on the web", () => {
 // writes the file, and opens no tab (a plugin's PDF on Hew's own origin is
 // a risk nobody has measured).
 describe('a plugin handing a PDF to the person on the web', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => {
     delete (window as unknown as Global).showSaveFilePicker
     vi.restoreAllMocks()

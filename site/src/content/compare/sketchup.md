@@ -9,7 +9,7 @@ You know SketchUp — and Hew works the way SketchUp taught you: draw on a face,
 
 The practical differences are about money and reach. Hew is free and open source — native apps for macOS, Windows, and Linux, plus a browser app that is the full modeler, not a reduced tier. It opens and saves your `.skp` files of every SketchUp version, from SketchUp 3 through 2027, each saved back as its own version, through a clean-room reader, and keeps its own work in an open, documented format.
 
-Because the two are so alike, whether Hew works *for you* comes down to whether your particular tools and workflows are there. So instead of a broad-strokes table, here is the tool-by-tool accounting — including the places where SketchUp is ahead, the places where Hew is ahead (paper output and the phone, mostly), and where the most popular extensions land, since Hew has no extension system to port them to.
+Because the two are so alike, whether Hew works *for you* comes down to whether your particular tools and workflows are there. So instead of a broad-strokes table, here is the tool-by-tool accounting — including the places where SketchUp is ahead, the places where Hew is ahead (paper output and the phone, mostly), and where the most popular extensions land, since SketchUp's extensions do not run in Hew.
 
 ## Tool by tool
 
@@ -145,9 +145,11 @@ Because the two are so alike, whether Hew works *for you* comes down to whether 
 </details>
 
 <details>
-<summary><strong>The extension question</strong> — Hew has no extension system; here's where the big ones land</summary>
+<summary><strong>The extension question</strong> — Hew has plugins, but SketchUp extensions don't run in it; here's where the big ones land</summary>
 
-Hew has no equivalent of the Extension Warehouse, so the honest question is what each popular extension's *job* maps to. (The superscripts in Solid Inspector² and CleanUp³ aren't footnotes — they're part of the extensions' names.)
+Hew has plugins as of 1.6: add-ons you install from the Hew plugin list or from a file, each limited to what you allowed when you installed it. A plugin gets no permission for the internet. In some browsers a plugin's window can still send data out; the install sheet warns you when it applies. [Plugins](/learn/plugins/) in the guide covers finding and installing them.
+
+The plugin list is new, and a SketchUp extension is Ruby written against SketchUp's own API, so none of them runs in Hew as it is. The useful question is what each popular extension's *job* maps to. (The superscripts in Solid Inspector² and CleanUp³ aren't footnotes — they're part of the extensions' names.)
 
 | Extension | Its job | In Hew |
 | --- | --- | --- |

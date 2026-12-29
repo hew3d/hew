@@ -1,7 +1,5 @@
-//! `hew-cli plugin`: a preview build's subcommand for plugin development
-//! (docs/agents/PLUGINS.md "Developer mode and folder plugins"). The module
-//! is compiled only under `cfg(hew_preview)`, so a production binary holds
-//! none of it.
+//! `hew-cli plugin`: the subcommand for plugin development
+//! (docs/agents/PLUGINS.md "Developer mode and folder plugins").
 //!
 //! Nothing here loads, installs or changes a plugin. `plugin dev <dir>`
 //! sends `hew.plugin.dev`, which only asks the app to show the person a
@@ -205,9 +203,6 @@ pub fn refusal_words(code: i64, name: Option<&str>, explanation: &str) -> String
         Some("request_dismissed") => {
             "You dismissed a request in Hew a moment ago. Try again in a minute.".into()
         }
-        Some("plugins_off") => {
-            "Plugins are turned off in Hew. Turn them on in Settings, then run this again.".into()
-        }
         Some("plugins_disabled" | "no_plugin_dir") => {
             "Plugins are not available in this copy of Hew.".into()
         }
@@ -325,9 +320,6 @@ pub fn status_line(p: &Listed) -> String {
         "needs_developer_mode" => "Turn on developer mode in Hew: Settings > Plugins.".to_string(),
         "needs_review" => format!("Waiting for you to review a change in Hew ({label})."),
         "checking" => format!("Hew is checking the folder of {label}."),
-        "plugins_off" => format!(
-            "{label} is not running: Plugins are turned off in Hew. Turn them on in Settings."
-        ),
         "unreadable" => format!(
             "Hew cannot read the record of one plugin ({}). Look at it in Library > Plugins.",
             p.id
@@ -491,7 +483,6 @@ fn state_words(state: &str) -> &str {
         "needs_developer_mode" => "needs developer mode",
         "needs_review" => "waiting for a review",
         "checking" => "being checked",
-        "plugins_off" => "not running: Plugins are turned off in Hew",
         "unreadable" => "unreadable",
         "blocked" => "blocked by the Hew plugin list",
         "installed" => "installed",
@@ -729,14 +720,10 @@ mod tests {
 
     #[test]
     fn each_refusal_the_app_gives_for_the_request_is_plain_words_and_exit_one() {
-        let cases: [(&str, &str); 6] = [
+        let cases: [(&str, &str); 5] = [
             (
                 "developer_mode_off",
                 "Turn on developer mode in Hew: Settings > Plugins.",
-            ),
-            (
-                "plugins_off",
-                "Plugins are turned off in Hew. Turn them on in Settings, then run this again.",
             ),
             (
                 "confirmation_open",
@@ -769,19 +756,15 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_plugin_while_plugins_are_off_is_not_running() {
-        let (plugins, _) = parse_list(&json!({ "plugins": [
-            row("p", "dir", "plugins_off", true)
-        ] }));
-        assert_eq!(
-            status_line(&plugins[0]),
-            "p 1.0.0 is not running: Plugins are turned off in Hew. Turn them on in Settings."
-        );
-        let lines = list_lines(&json!({ "plugins": [row("p", "dir", "plugins_off", true)] }));
-        assert_eq!(
-            lines[1],
-            "p  p 1.0.0  from dir  not running: Plugins are turned off in Hew"
-        );
+    fn no_document_window_is_said_in_the_apps_words() {
+        let mut out = Vec::new();
+        let failure = Failure::Refused {
+            code: -32002,
+            name: None,
+            explanation: "no document attached".to_string(),
+        };
+        assert_eq!(report(&mut out, "dev", failure, false), REFUSED);
+        assert_eq!(String::from_utf8(out).unwrap(), "no document attached\n");
     }
 
     #[test]

@@ -1,13 +1,11 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- test data. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { requestGrant, webGrantDecider, decideGrant } from './grantSheet'
 import type { GrantCapable } from './installer'
 import { PluginError } from './pluginError'
 import type { Installed, Listed, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 // A loaded machine can be slow to render the first sheet.
 configure({ asyncUtilTimeout: 5000 })
 afterEach(() => cleanup())

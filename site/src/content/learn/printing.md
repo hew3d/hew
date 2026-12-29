@@ -82,6 +82,8 @@ With **Pages** set to **Each Scene**, the print runs once per [Scene](/learn/sce
 
 Turn on **Cut list page** and Hew appends a table of every part — each object and component in the document, once, whatever tags it carries — with Part, Qty, L, W, and H columns in your working units. Every placement of one component is the same part however it is turned in the world, so they fold into one row with a quantity and the component's own dimensions; identical objects (same name and size) fold the same way, and the title block totals them ("4 parts · 8 pieces"). The page is appended once per job, after every Scene, and counted into the page total.
 
+A plugin can add pages of its own to a print job, such as a parts report. Each set of pages a plugin offers is a checkbox in the print dialog, named with the plugin's name. Check it and the row says "Getting pages…" until the plugin has made them, then how many there are; **Print…** and **Save PDF…** wait until then. Plugin pages come after the cut-list pages and count in "Page N of M". If the plugin can't make its pages, the row says so and the rest of the job prints without them.
+
 ## What prints and what doesn't
 
 Dimensions and text print at the size they show on screen. Guides are off by default; turn them on if you want them on the page. A section cut prints if one is active — but the section plane widget itself never does. If View ▸ X-ray or Wireframe is on, the page shows the model that way (Scaled Line art then prints as a bitmap rather than vector line work). Grid and axes are off by default and only offered in Standard mode. Selection highlights, hover states, and tool previews never print, in either mode — the page always shows the model, not your editing session.

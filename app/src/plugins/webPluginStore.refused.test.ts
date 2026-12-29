@@ -9,8 +9,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
-import { previewBuild } from '../preview/build'
 import { FakeDir } from '../test/opfsFake'
 import { PluginError } from './pluginError'
 import { pluginFile, textAt } from './testKit'
@@ -34,12 +32,10 @@ type Kernel = typeof import('../wasm/pkg/wasm_api.js')
 let kernel: Kernel
 
 beforeAll(async () => {
-  if (!previewBuild) return
   kernel = await import('../wasm/pkg/wasm_api.js')
   await kernel.default({ module_or_path: readFileSync(join(process.cwd(), 'src/wasm/pkg/wasm_api_bg.wasm')) })
 })
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 function setup() {
   const root = new FakeDir('opfs-root')

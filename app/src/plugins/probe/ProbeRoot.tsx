@@ -15,8 +15,7 @@ declare global {
 /**
  * Render root for the realm probe. Selected by
  * `#plugin-probe?rows=a,b&interactive=1` in main.tsx, which honors it only in
- * a preview build whose Plugins switch is on (the Preview wall's loader
- * root `plugin-probe`).
+ * a probe build (`HEW_PROBE=1`).
  */
 export function ProbeRoot() {
   const started = useRef(false)

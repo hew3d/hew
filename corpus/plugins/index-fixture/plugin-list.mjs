@@ -15,7 +15,8 @@
 // --drop-version the version leaves the list and its source's index
 // --wrong-hash the package is served with bytes other than its listed sha256
 //
-// `generate()` returns the same files in memory, for the browser suite.
+// `generate()` returns the same files in memory, for the browser suite, which
+// may add packages of its own to a source (`extra`).
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -92,7 +93,7 @@ function parseAt(text) {
  * dropVersions ("id@ver"), wrongHash ("id@ver"). Version keys use the
  * plugin's own id (com.example.alpha), not its folder name.
  */
-export function generate({ base = DEFAULT_BASE, held = [], blocks = [], dropSource = null, unlist = [], dropVersions = [], wrongHash = [] } = {}) {
+export function generate({ base = DEFAULT_BASE, held = [], blocks = [], dropSource = null, unlist = [], dropVersions = [], wrongHash = [], extra = [] } = {}) {
   const heldSet = new Set(held)
   const dropSet = new Set(dropVersions)
   const wrongSet = new Set(wrongHash)
@@ -103,8 +104,13 @@ export function generate({ base = DEFAULT_BASE, held = [], blocks = [], dropSour
     const sourceUrl = `${base}/${source.name}/`
     const sourceRef = `web:${sourceUrl}hew.json`
     const indexPlugins = []
-    for (const folder of source.plugins) {
-      const all = versionsOf(folder)
+    const offered = [
+      ...source.plugins.map((folder) => ({ folder, all: versionsOf(folder) })),
+      ...extra
+        .filter((e) => e.source === source.name)
+        .map(({ manifest, pkg }) => ({ folder: manifest.id, all: [{ version: manifest.version, manifest, pkg }] })),
+    ]
+    for (const { folder, all } of offered) {
       const id = all[0].manifest.id
       const kept = all.filter((v) => !dropSet.has(`${id}@${v.version}`))
       if (kept.length === 0) continue
@@ -138,7 +144,7 @@ export function generate({ base = DEFAULT_BASE, held = [], blocks = [], dropSour
           permissions: v.manifest.permissions ?? [],
           optionalPermissions: v.manifest.optionalPermissions ?? [],
           startup: (v.manifest.activation ?? []).includes('on_startup'),
-          windows: false,
+          windows: authorityOf(v.manifest).windows,
           requires: v.manifest.requires ?? [],
           authority: authorityOf(v.manifest),
           status: isHeld ? 'held' : 'ok',

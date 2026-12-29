@@ -885,7 +885,7 @@ fn bus_install_error(e: InstallError) -> BusRefusal {
             return BusRefusal::new(
                 "installed_unreadable",
                 "Hew cannot read this plugin's record. A newer Hew may have written it; it is left as it is.",
-            )
+            );
         }
         InstallError::StorageUnreadable => "storage_unreadable",
         _ => "io",
@@ -956,7 +956,6 @@ fn bus_console_limit(params: &serde_json::Value) -> Result<usize, BusRefusal> {
 /// reload on). Refused, in order and changing nothing:
 ///
 /// - `plugins_disabled` / `no_plugin_dir`; `invalid_params` (no plugin id);
-/// - `plugins_off`: no open window runs a plugin host;
 /// - `developer_mode_off`;
 /// - `not_installed` (`installed_unreadable` for a record that cannot be
 ///   read); `not_a_developer_folder` for a plugin installed from a package;
@@ -978,17 +977,6 @@ pub fn bus_reload(
 ) -> Result<DevChanged, BusRefusal> {
     let dir = state.dir().map_err(bus_refusal)?;
     let id = bus_id(params, "hew.plugin.reload")?;
-    let any_host = {
-        let mut hosts = lock(&state.hosts);
-        hosts.retain(|label| window_open(label));
-        !hosts.is_empty()
-    };
-    if !any_host {
-        return Err(BusRefusal::new(
-            "plugins_off",
-            "Plugins are turned off in Hew, so no plugin is running to reload. Turn them on in Settings, then try again.",
-        ));
-    }
     if state.dev() == DevMode::Off {
         return Err(BusRefusal::new(
             "developer_mode_off",

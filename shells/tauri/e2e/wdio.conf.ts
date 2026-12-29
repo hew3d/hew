@@ -130,6 +130,8 @@ export const config: WebdriverIO.Config = {
     appHome = mkdtempSync(resolve(tmpdir(), 'hew-e2e-'))
     const pluginDir = resolve(appHome, 'plugins')
     seedHoldPlugin(pluginDir)
+    // A spec that seeds a plugin of its own reads the folder from here.
+    process.env.HEW_E2E_PLUGIN_DIR = pluginDir
     // One library item, so the Library window has something to insert.
     const libraryDir = resolve(appHome, 'library')
     mkdirSync(libraryDir, { recursive: true })
@@ -138,7 +140,7 @@ export const config: WebdriverIO.Config = {
       stdio: [null, process.stdout, process.stderr],
       // Its own process group, which `endSessionProcesses` ends as one.
       detached: true,
-      // The app inherits these. Only a preview build reads HEW_PLUGIN_DIR.
+      // The app inherits these.
       env: {
         ...process.env,
         XDG_DATA_HOME: resolve(appHome, 'data'),

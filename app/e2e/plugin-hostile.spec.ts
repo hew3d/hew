@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Frame, type Locator, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import {
   bootWithPlugins,
   call,
@@ -49,7 +48,6 @@ import { ELEMENT_ROUTES, LINK_ROUTES, NET_ROWS, controlScript, routeSource } fro
  * these specs.
  */
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 declare global {

@@ -3,25 +3,18 @@
  * LIBRARY-PLUGINS-SIDE.md D20 and D34): "Manage plugins…" in the web Settings
  * modal and in the Windows Settings page, and where the update mark shows.
  * (Mock setup copied from App.toastCodePanic.test.tsx.)
- *
- * The Plugins switch is stored before anything loads: Settings decides its
- * tabs once, when it is first imported.
  */
 
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { settingsInstaller } from './plugins/settingsPluginsKit'
-import { requiresPreview } from './test/requiresPreview'
 
 const seam = vi.hoisted(() => {
-  localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
   return {
     inst: null as unknown,
     tauri: false,
     windows: false,
     mac: false,
-    /** Answers `loaderEnabled('plugins')` with no. */
-    off: false,
     // The Windows Settings page also reads the shell's server setting.
     invoke: vi.fn(async (cmd: string, _args?: unknown): Promise<unknown> =>
       cmd === 'get_server_setting' ? { mode: 'cloud', origin: 'https://hew3d.com', uploadKey: '' } : undefined,
@@ -235,8 +228,8 @@ vi.mock('./plugins/installer', async (importOriginal) => {
 })
 // The Library's Plugins side and the plugin host are stand-ins: these tests
 // are about the doors, not what is behind them.
-vi.mock('./preview/loaderRoots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview/loaderRoots')>()
+vi.mock('./plugins/loaderRoots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./plugins/loaderRoots')>()
   return {
     ...actual,
     loadPluginHost: async () => () => () => {},
@@ -246,10 +239,6 @@ vi.mock('./preview/loaderRoots', async (importOriginal) => {
       Side: () => <div data-testid="plugins-side-stub" />,
     },
   }
-})
-vi.mock('./preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview')>()
-  return { ...actual, loaderEnabled: (id: string) => (id === 'plugins' && seam.off ? false : actual.loaderEnabled(id)) }
 })
 vi.mock('./platform', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./platform')>()
@@ -286,14 +275,12 @@ import { setTrayLayout, DEFAULT_TRAY_LAYOUT } from './settings/trayLayout'
 
 const DOT = '[data-plugin-update-dot]'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => {
   vi.clearAllMocks()
   seam.inst = settingsInstaller().inst
   seam.tauri = false
   seam.windows = false
   seam.mac = false
-  seam.off = false
   localStorage.removeItem('hew.plugin.updates')
   setTrayLayout(DEFAULT_TRAY_LAYOUT)
   setShowWelcome(false)
@@ -380,30 +367,19 @@ describe('App — the update mark', () => {
     expect(within(libraryDialog()!).getByTestId('library-side-switch')).toBeInTheDocument()
     expect(document.querySelector(DOT)).toBeNull()
   })
-
-  it('is nowhere while the Plugins switch is off', async () => {
-    seam.off = true
-    localStorage.setItem('hew.plugin.updates', '1')
-    await renderAndLoad()
-    expect(document.querySelector(DOT)).toBeNull()
-  })
 })
 
 // The shell builds the native item greyed (main.rs); this push from the
 // document window (macOS) is what enables it.
 describe('App — the native Plugins item', () => {
-  it.each([
-    ['on', true],
-    ['off', false],
-  ])('is enabled by the menu push only with the switch %s', async (_name, enabled) => {
+  it('is enabled by the menu push', async () => {
     seam.tauri = true
     seam.mac = true
-    seam.off = !enabled
     await renderAndLoad()
     await waitFor(() => {
       const pushes = seam.invoke.mock.calls.filter(([cmd]) => cmd === 'sync_menu_state')
       const last = pushes[pushes.length - 1]?.[1] as { enabled: Record<string, boolean> } | undefined
-      expect(last?.enabled['win-plugins']).toBe(enabled)
+      expect(last?.enabled['win-plugins']).toBe(true)
     })
   })
 })

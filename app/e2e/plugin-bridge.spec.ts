@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Frame, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import {
   askToOpenWindow,
   bootWithPlugins,
@@ -30,11 +29,10 @@ import {
  * then runs every row it can from a plugin's own code and shows a table.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const GUARD = readFileSync(resolve(HERE, '../../shells/tauri/src-tauri/src/preview_only/frame_guard.js'), 'utf8')
+const GUARD = readFileSync(resolve(HERE, '../../shells/tauri/src-tauri/src/plugins/frame_guard.js'), 'utf8')
 const TITLE = 'Surface Bridge Test'
 const FAKE_KEY = 'R33fakeKEY+012345678'
 

@@ -1,6 +1,6 @@
 /**
- * The loaded kernel's plugin exports. They exist only in a preview kernel;
- * a kernel without them (a production module) gets a plain refusal rather
+ * The loaded kernel's plugin exports. A kernel without them (a stale or
+ * partial module) gets a plain refusal rather
  * than an `undefined is not a function`.
  */
 

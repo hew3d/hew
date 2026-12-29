@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Locator, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { boot, bootWithPlugins, closeLibrary, installPackage, openPlugins, openPluginList, switchOn, type Pkg } from './helpers/pluginRealm'
 import { IndexWeb, LIST_URL, restart } from './helpers/pluginIndexFixture'
 
@@ -15,7 +14,6 @@ import { IndexWeb, LIST_URL, restart } from './helpers/pluginIndexFixture'
  * Hew (gamma), and a blocked plugin only when a test asks for one (`blocks`).
  */
 
-requiresPreview('plugins')
 test.setTimeout(240_000)
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -48,14 +46,6 @@ async function startSide(page: Page, web: IndexWeb, options: Parameters<IndexWeb
   await page.setViewportSize({ width: 1280, height: 800 })
   await bootWithPlugins(page)
 }
-
-test('with the preview switch off, the Library has no side switch', async ({ page }) => {
-  await boot(page)
-  await page.getByRole('button', { name: 'Library' }).click()
-  await expect(library(page)).toBeVisible()
-  await expect(sideSwitch(page)).toHaveCount(0)
-  await closeLibrary(page)
-})
 
 test('the switch: Library is selected first; Plugins shows Installed and Get plugins only', async ({ page }) => {
   await switchOn(page)

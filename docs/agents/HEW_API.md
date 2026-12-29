@@ -3445,12 +3445,9 @@ older ones behind the pointer.
 | `invalid_frame` | `-32000` | `{}` |
 | `dry_run` with `coalesce` | `-32602` | none |
 
-### 7.7 Plugin commands (a Preview feature)
+### 7.7 Plugin commands
 
-Four commands tell a program what the app's plugins are doing. They belong
-to the Plugins preview feature (`preview-features.json`): a production
-build leaves them out of the registry and refuses them `preview_only`, and
-a production `hew-cli --live` refuses them before sending anything. The
+Four commands tell a program what the app's plugins are doing. The
 desktop app answers them itself. All are first-party only: the `all`
 profile may call them, a plugin may not, and none installs, enables or
 changes a plugin (`hew.plugin.reload` only asks running hosts to load a
@@ -3460,10 +3457,10 @@ the socket; the person does that in the app.
 | Command | Served | Params | Result | Refusals |
 |---|---|---|---|---|
 | `hew.plugin.list` | host, solitary | `{}` | `{plugins: [{id, name, version, source, enabled, state}], developer_mode, request_waiting}` | `plugins_disabled`, `no_plugin_dir`, `dry_run_host_command`, `host_capability_missing` |
-| `hew.plugin.dev` | host, solitary | `{path}`: the plugin's folder | `{status: "awaiting_user"}` | `developer_mode_off`, `confirmation_open`, `plugins_off`, `request_waiting`, `request_dismissed`, `dry_run_host_command`, `plugins_disabled`, `no_plugin_dir`, `io`, `host_capability_missing`; `-32602` for a missing or empty `path` |
+| `hew.plugin.dev` | host, solitary | `{path}`: the plugin's folder | `{status: "awaiting_user"}` | `developer_mode_off`, `confirmation_open`, `request_waiting`, `request_dismissed`, `dry_run_host_command`, `plugins_disabled`, `no_plugin_dir`, `io`, `host_capability_missing`; `-32602` for a missing or empty `path`; `-32002` with no document window open |
 | `hew.plugin.activity` | host, solitary, reads only | `{id}` | `{entries: [{at, window, state, reason}]}`, newest first, at most 500 | `invalid_params` (no id, or not a plugin id), `not_installed`, `installed_unreadable`, `storage_unreadable`, `io`, `plugins_disabled`, `no_plugin_dir`, `dry_run_host_command`, `host_capability_missing` |
 | `hew.plugin.console` | host, solitary, reads only | `{id, limit?}`: `limit` 1 to 500, default 200 | `{lines: [{at, level, text}]}`, newest first | `invalid_params` (no id, not a plugin id, or a `limit` out of range), `not_installed`, `installed_unreadable`, `storage_unreadable`, `io`, `plugins_disabled`, `no_plugin_dir`, `dry_run_host_command`, `host_capability_missing` |
-| `hew.plugin.reload` | host, solitary | `{id}` | `{status: "reloading"}` | inside a rehearsal, `dry_run_host_command` before any of the rest; otherwise in order: `plugins_disabled`, `no_plugin_dir`, `invalid_params`, `plugins_off`, `developer_mode_off`, `not_installed` / `installed_unreadable`, `not_a_developer_folder`, `plugin_blocked`, `plugin_stopped`, `plugin_turned_off`, `reload_too_soon`; `host_capability_missing` |
+| `hew.plugin.reload` | host, solitary | `{id}` | `{status: "reloading"}` | inside a rehearsal, `dry_run_host_command` before any of the rest; otherwise in order: `plugins_disabled`, `no_plugin_dir`, `invalid_params`, `developer_mode_off`, `not_installed` / `installed_unreadable`, `not_a_developer_folder`, `plugin_blocked`, `plugin_stopped`, `plugin_turned_off`, `reload_too_soon`; `host_capability_missing`; `-32002` with no document window open |
 
 `hew.plugin.activity` lists the states windows reported for a plugin
 (`enabled`, `activating`, `activated`, `crashed`, `blocked`, `idle`,
@@ -3487,7 +3484,7 @@ Inside a rehearsal (§6.6) every `hew.plugin.*` command is refused
 is off), `needs_review` (a folder plugin whose changed manifest waits
 for the person), `checking` (an enabled folder plugin whose folder has
 not been compared since it started being watched; nothing of it is read
-until it has), `plugins_off` (the same, while no window runs a plugin host, so nothing will compare it) or `unreadable` (the record cannot be read; `version` and
+until it has), `unreadable` (the record cannot be read; `version` and
 `source` are then `null`). `request_waiting` is true while a request to load
 a plugin is waiting for the person, including while they are reading what
 the plugin asks for (no path, no id), so a client can tell a dismissed,
@@ -3503,7 +3500,8 @@ the picker starts, never read. One request waits at a time, for ten
 minutes: the same `path` again answers `awaiting_user` and shows nothing
 new, another `path` is refused `request_waiting`, and after the person
 dismisses one every request is refused `request_dismissed` for a minute.
-`plugins_off` means no Hew window has its Plugins switch on now. Inside a
+With no document window open, `hew.plugin.dev` and `hew.plugin.reload` answer
+`-32002`. Inside a
 `dry_run` transaction it is refused `dry_run_host_command`. A caller learns the outcome by calling `hew.plugin.list`
 again; there is no event for it. `hew-cli plugin dev <folder>` does
 exactly that (docs/agents/PLUGINS.md, "Developer mode").
@@ -3516,13 +3514,10 @@ that none of these commands completes anything that manages a plugin.
 `hew_capabilities`, and
 `hew.meta.capabilities` asked through `hew_query`, leave out every
 command the server refuses by name, so the listing and the refusals
-agree: a preview build lists `hew.plugin.list` and no other
-`hew.plugin.*` command.
+agree: it lists `hew.plugin.list` and no other `hew.plugin.*` command.
 
 **`hew.permissions.request`** is a plugin's own question to the person
-(docs/agents/PLUGINS.md, "Optional permissions"). It is in the Plugins
-preview feature too: a production build leaves it out of the registry and
-of the capability listing and refuses it `preview_only`. Every grant
+(docs/agents/PLUGINS.md, "Optional permissions"). Every grant
 reaches it (`always`), but only a running plugin's own connection is
 answered, by the window's plugin host, before the frame reaches a
 dispatcher; every other caller reaches the kernel, which checks the
@@ -3548,8 +3543,8 @@ plugin command the request was made in is stopped, for at most
 **A plugin's interface, files and clipboard commands** are answered by the
 app for the running plugin's own connection only. Every other caller (a
 socket client, the CLI, an agent), and any of them wrapped in
-`hew.doc.transact`, gets `host_capability_missing`; a production build
-answers `preview_only`. docs/agents/PLUGINS.md describes each under
+`hew.doc.transact`, gets `host_capability_missing`.
+docs/agents/PLUGINS.md describes each under
 "Windows", "Files" and "Clipboard".
 
 | Command | Permission | Params | Result |
@@ -3903,7 +3898,7 @@ registry (the `Permission` line of each entry in `API_REFERENCE.gen.md`):
 
 | Permission | What it reaches |
 |---|---|
-| `always` | `hew.meta.hello`, `hew.meta.capabilities`, `hew.doc.attach` (to the connection's own document), `hew.doc.transact` (declaration only; every grant has it), `hew.event.subscribe`, `hew.event.unsubscribe`, and in a preview build `hew.permissions.request` (§7.7) |
+| `always` | `hew.meta.hello`, `hew.meta.capabilities`, `hew.doc.attach` (to the connection's own document), `hew.doc.transact` (declaration only; every grant has it), `hew.event.subscribe`, `hew.event.unsubscribe`, and `hew.permissions.request` (§7.7), and a plugin's own interface commands (`hew.ui.*`, `hew.i18n.set_locale`) |
 | `model.read` | the read surface: `hew.query.*`, `hew.compute.*` (§7.6), `hew.attr.get`, `hew.meta.documents`, `hew.history.status`, scene and library listings, `hew.doc.health`, `hew.solid.imprints`, `hew.sketch.units`, `hew.view.snapshot`, `hew.view.line_drawing`, `hew.print.pdf` |
 | `model.write` | every modeling command, `hew.scenes.add`/`update`/`rename`/`remove`/`reorder`/`apply`, `hew.history.undo`/`redo`, `hew.doc.purge_unused` |
 | `attributes.write` | `hew.attr.set`, `hew.attr.delete` (under the namespace rule below) |
@@ -3912,6 +3907,8 @@ registry (the `Permission` line of each entry in `API_REFERENCE.gen.md`):
 | `documents.discard` | `hew.doc.close`, `hew.doc.revert` |
 | `documents.other` | `hew.doc.new`, `hew.doc.open`, `hew.doc.focus`, the `document` parameter of `hew.doc.attach`, `close`, `revert`, and `focus`, and the envelope `document` member (§4.2) |
 | `library` | `hew.library.insert`, `save`, `remove`, `update_meta` |
+| `files` | `hew.files.open`, `hew.files.save_target`, `hew.files.write`, `hew.files.view_pdf` |
+| `clipboard` | `hew.clipboard.read_text`, `hew.clipboard.write_text` |
 | `first_party` | declaration only: commands no restricted grant reaches |
 
 A dry run (`hew.doc.transact` with `dry_run: true`, §6.6) changes
@@ -3920,10 +3917,12 @@ nothing, so it needs read permissions only: for each command it holds,
 Every other permission is checked as for a commit, and the attribute
 namespace rule still applies.
 
-`files`, `clipboard`, and `network:<host>` are part of the vocabulary
-for commands that later protocol revisions add; no protocol-1 command
-declares them. `attributes.write:<ns>` grants writes under one more
-namespace and also satisfies `attributes.write` for the command check.
+`attributes.write:<ns>` grants writes under one more namespace and also
+satisfies `attributes.write` for the command check. There is no network
+permission: no command declares one and nothing grants one.
+`network:<host>` still parses as a permission name, so that a grant
+stored by a build before 1.6 reads, and a plugin package that lists it
+is refused (docs/agents/PLUGINS.md, "Permissions").
 
 A restricted connection's `hello` reports `"profile": "plugin"` (for a
 connected app too) and adds a `grant` member echoing the grant:
@@ -4011,9 +4010,9 @@ into the response. A forward completes once.
 | the plugin is not running | `-32000` `refused`, `plugin_unavailable`, detail `{plugin}` |
 | the plugin registers no handler | `-32601` `the plugin registers no handler for this command`, data `{plugin, method}` |
 
-A plugin runs only in a preview build with the Plugins switch on
-(PLUGINS.md, "How a plugin runs"). Everywhere else no plugin command is
-registered, so there is nothing to forward.
+A plugin runs in an app's document and Shop Mode windows (PLUGINS.md,
+"How a plugin runs"). Where none runs, no plugin command is registered, so
+there is nothing to forward.
 
 **Read scope.** While a plugin serves a forwarded read-only command and
 none of its mutating commands is being served, the app holds that plugin's

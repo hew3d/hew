@@ -23,10 +23,6 @@ const listenMock = vi.fn((event: string, cb: Handler) => {
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ listen: listenMock }) }))
 const emitMock = vi.fn((_event: string, _payload: unknown) => Promise.resolve())
 vi.mock('@tauri-apps/api/event', () => ({ emit: emitMock }))
-vi.mock('../preview', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../preview')>()),
-  behaviorEnabled: (id: string) => id === 'plugin-forward',
-}))
 
 import { installLiveBridge, type LiveBridgeDeps } from './liveBridge'
 import { getBusy, setBusy } from './busyState'

@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@lingui/core/macro'
-import type { ShopPluginManagerProps } from '../preview/pluginUiTypes'
+import type { ShopPluginManagerProps } from './pluginUiTypes'
 import { Sheet } from '../shop/Sheet'
 import type { SheetDetent } from '../shop/sheetDetents'
 import { CardChanges, CardControls, cardState, cardStyle, ManifestPermissions, OfferLines, Refusal, UnreadableCard } from './cardParts'

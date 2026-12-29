@@ -3,8 +3,6 @@
 //! builds only. The checks that need the catalog's record
 //! (`plugin_id_taken`, `plugin_version_changed`, `plugin_version_order`,
 //! `plugin_requires_unlisted`) are specified in `catalog_plugins_build.rs`.
-#![cfg(hew_preview)]
-
 mod common;
 
 use common::{Package, PluginSource, png};

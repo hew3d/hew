@@ -25,7 +25,7 @@
  * are developer docs and are not scanned either.
  */
 
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -49,14 +49,6 @@ export const UNAMBIGUOUS: RegExp[] = [
   /zero-area/,
   /Bake Smooth/,
   /Export cages/,
-  // The plugin commands and the plugin pane's names: the bus commands, a
-  // plugin asking for more, its console and activity.
-  /\bhew\.plugin\.[a-z_]+/,
-  /\bhew\.permissions\.request\b/,
-  /\b[Oo]ptional permissions?\b/,
-  /Allow more for this plugin/,
-  // Hew holding the document for a running plugin command.
-  /\b[Ww]hile a plugin( command)? (runs|is running)\b/,
 ]
 
 /** Everyday words that are also a tool name: matched only in the shapes the
@@ -68,12 +60,6 @@ export const AMBIGUOUS: RegExp[] = [
   /\]\(\/learn\/smooth\//,
   /\bSmooth (Off|levels?|1|2|3)\b/,
   /Twist and end scale/i,
-  // "plugin" alone is an ordinary word here (the license exception, the
-  // roadmap); what is held back is loading one inside Hew.
-  /Settings ▸ Plugins/,
-  /Library ▸ Plugins/,
-  /Preview ▸ Plugins/,
-  /\binstall(s|ed|ing)? (a|the|your) plugin\b/i,
 ]
 
 interface Chapter {
@@ -107,6 +93,13 @@ function mentions(text: string): string[] {
   return [...UNAMBIGUOUS, ...AMBIGUOUS].flatMap((re) => {
     const hit = re.exec(text)
     return hit === null ? [] : [`${re}: "${text.slice(Math.max(0, hit.index - 40), hit.index + 60).replace(/\s+/g, ' ')}"`]
+  })
+}
+
+function walkAll(dir: string): string[] {
+  return readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n)
+    return statSync(p).isDirectory() ? walkAll(p) : [p]
   })
 }
 
@@ -169,6 +162,21 @@ describe('user guide and the Preview wall', () => {
       ...mentions(roadmapShipped()).map((m) => `docs/ROADMAP.md ${m}`),
     ]
     expect(bad).toEqual([])
+  })
+
+  it('publishes the plugin guide and keeps no plugin text held back', () => {
+    expect(published.map((c) => c.slug)).toContain('plugins')
+    expect(all.filter((c) => c.preview.includes('plugins')).map((c) => c.slug)).toEqual([])
+    expect(all.map((c) => c.slug)).not.toContain('preview-additions/plugins')
+  })
+
+  it('has the "Write a plugin" page, linked from the site footer and the guide', () => {
+    const pages = join(ROOT, 'site/src/pages')
+    expect(['plugins/write.astro', 'plugins/write/index.astro'].some((p) => existsSync(join(pages, p)))).toBe(true)
+    const components = join(ROOT, 'site/src')
+    const linking = walkAll(components).filter((f) => !f.includes('/pages/plugins/') && readFileSync(f, 'utf8').includes('/plugins/write'))
+    expect(linking.some((f) => /footer|layout/i.test(f)), 'the footer links it').toBe(true)
+    expect(published.find((c) => c.slug === 'plugins')?.text).toContain('/plugins/write')
   })
 
   it('the patterns do catch the held-back text (the scan is not blind)', () => {

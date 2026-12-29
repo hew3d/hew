@@ -3,11 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { activateLocale } from '../i18n/activate'
-import { requiresPreview } from '../test/requiresPreview'
 import { LastChecked, ListNotes, timeText } from './GetPlugins'
 import { indexView } from './indexViewKit'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(async () => {
   await activateLocale('de')
 })

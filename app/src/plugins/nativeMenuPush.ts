@@ -1,7 +1,7 @@
 /**
  * The window's push of its plugins' contributions to the native macOS menu
  * bar, through the `plugin_set_menus` shell command (planned and applied by
- * `preview_only/plugin_menus.rs`).
+ * `plugins/plugin_menus.rs`).
  *
  * Only macOS desktop has a native menu; Windows, Linux and the web draw the
  * web menu bar and never push. The menu bar is shared by every window, so a
@@ -22,7 +22,7 @@ import { i18n } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import { errorForLog } from './pluginError'
 import * as LogStore from '../log/LogStore'
-import type { ContributionsView, MenuNodeView, PluginUi, WhenAppState } from '../preview/pluginUiTypes'
+import type { ContributionsView, MenuNodeView, PluginUi, WhenAppState } from './pluginUiTypes'
 import { compareCodePoints } from './pluginText'
 
 /** The largest push, in bytes of compact JSON: the shell refuses a larger

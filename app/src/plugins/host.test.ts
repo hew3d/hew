@@ -5,8 +5,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
-import type { ActionOutcome, ContributionsView, PluginUi } from '../preview/pluginUiTypes'
+import type { ActionOutcome, ContributionsView, PluginUi } from '../plugins/pluginUiTypes'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import { PluginError } from './pluginError'
 
@@ -19,7 +18,6 @@ beforeAll(async () => {
 }, 60_000)
 
 describe('startPluginHost', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => {
     delete (window as { __hew_test?: unknown }).__hew_test
   })
@@ -56,7 +54,6 @@ describe('startPluginHost', () => {
 })
 
 describe('startPluginHost and the menus', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const bridge: LiveBridgeDeps = { getScene: () => null, getViewportApi: () => null, reconcile: vi.fn() }
 
@@ -78,7 +75,6 @@ describe('startPluginHost and the menus', () => {
 })
 
 describe('startPluginHost test hooks for the menus', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const bridge: LiveBridgeDeps = { getScene: () => null, getViewportApi: () => null, reconcile: vi.fn() }
   type Hooks = {
@@ -107,7 +103,6 @@ describe('startPluginHost test hooks for the menus', () => {
 })
 
 describe("the shell's record of a plugin's states", () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => vi.restoreAllMocks())
 
   it('tells the shell the newest count of failed commands, once for a burst (D27)', async () => {

@@ -7,7 +7,6 @@
 import { createRef } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { indexView, installedRow, listedPlugin } from './indexViewKit'
 import { PluginError } from './pluginError'
 import { ShopPluginManager } from './ShopPluginManager'
@@ -15,7 +14,6 @@ import type { IndexPlugin, Listed, PluginInstaller } from './types'
 
 const scrolled: Element[] = []
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => {
   localStorage.clear()
   scrolled.length = 0

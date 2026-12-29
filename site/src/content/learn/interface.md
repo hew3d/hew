@@ -87,6 +87,16 @@ The menu bar (system bar on macOS, in-app elsewhere) organizes everything: **Fil
 
 The window title shows the document name. A `•` in front of it (and an "Edited …" label next to it) means unsaved changes. There is no Save button — save with `⌘S` / `Ctrl+S`. [Files, saving, and recovery](/learn/files-and-saving/) covers how autosave has your back regardless.
 
+## While a plugin runs
+
+A plugin command changes the model as one undo step, so Hew keeps the model to itself until the command is done. A notice at the top of the window names what is running, for example "Cut List is working…", and its **Cancel** button stops the command. The notice appears the moment the command starts, so a quick command makes it blink.
+
+Until the command finishes, everything that would change the model is grayed: menu items, the command palette, the dock, the tool rail, the panels, and the confirm button of an open dialog. Hover a grayed control to see why: "Waiting for Cut List to finish". The Mac menu bar grays the same items but can't show a reason; the notice in the window is the reason. The cursor over the model turns to a wait cursor. A shortcut for a grayed command, or a click on the model, makes the notice pulse and does nothing else.
+
+You can still look around. Orbit, pan, zoom, the standard views, the command palette, Settings, and Help all work during the run.
+
+Nothing you do during the run is saved up for later, with one exception: a file you open from Finder or your file manager opens when the run ends. If you were partway through drawing or dragging when the run started, that is cancelled, the same as pressing `Esc`. A shape you had already finished can still be retyped afterward, as long as the command left the model unchanged.
+
 ## Light and dark
 
 Hew follows your system appearance by default. To force light or dark, open **Settings ▸ Theme** (`⌘,` / `Ctrl+,`).

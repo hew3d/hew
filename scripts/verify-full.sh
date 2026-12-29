@@ -103,6 +103,8 @@ esac
 # Production steps run with the flag absent, whatever the caller's shell
 # says; preview steps set it explicitly (see scripts/verify.sh).
 unset HEW_PREVIEW
+# No gate build may hold the plugin realm probe.
+unset HEW_PROBE
 
 if [ "${SKIP_VERIFY:-0}" = "1" ]; then
   echo "=== SKIP_VERIFY=1 — skipping scripts/verify.sh except its production wall tests ==="

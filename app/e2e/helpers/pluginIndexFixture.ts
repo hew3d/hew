@@ -9,6 +9,8 @@ export interface ListOptions {
   unlist?: string[]
   dropVersions?: string[]
   wrongHash?: string[]
+  /** Packages added to a source, beside the fixture's own. */
+  extra?: { source: 'core' | 'shop'; manifest: Record<string, unknown>; pkg: Buffer }[]
 }
 
 /**

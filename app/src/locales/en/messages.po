@@ -9980,8 +9980,8 @@ msgstr "Plugin package"
 #: src/palette/librarySideEntries.ts
 #: src/plugins/contributionView.ts
 #: src/plugins/InstalledView.tsx
+#: src/plugins/loaderRoots.ts
 #: src/plugins/ShopPluginManager.tsx
-#: src/preview/loaderRoots.ts
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
 msgid "Plugins"
@@ -11571,7 +11571,7 @@ msgstr "Search every tool and action."
 msgid "Search name or keyword…"
 msgstr "Search name or keyword…"
 
-#: src/preview/loaderRoots.ts
+#: src/plugins/loaderRoots.ts
 msgid "Search plugins…"
 msgstr "Search plugins…"
 

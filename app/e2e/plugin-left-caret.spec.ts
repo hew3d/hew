@@ -1,5 +1,4 @@
 import { expect, test, type Frame, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePackage, surfaceSelector, type SurfacePkg } from './helpers/pluginRealm'
 
 /**
@@ -13,7 +12,6 @@ import { bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePack
  * page's own keys on its buttons and radios work at the first press.
  */
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 const HEW_FIELD = 'input[placeholder^="Filter outliner"]'

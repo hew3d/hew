@@ -8,12 +8,10 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 
 const SDK = join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'sdk/plugin')
 
 describe("the plugin SDK's package files", () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const files = (JSON.parse(readFileSync(join(SDK, 'package.json'), 'utf8')) as { files: string[] }).files
 

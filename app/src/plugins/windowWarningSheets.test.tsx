@@ -5,7 +5,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { RollbackConfirm, TurnOnSheet } from './confirmSheets'
 import { ConsentSheet } from './ConsentSheet'
 import { indexView, installedRecord, installedRow, listedPlugin } from './indexViewKit'
@@ -20,7 +19,6 @@ vi.mock('./windowWarning', async (original) => ({
   currentWindowWarning: () => build.warning,
 }))
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => {
   releaseKeys()

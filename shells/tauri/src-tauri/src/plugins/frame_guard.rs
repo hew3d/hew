@@ -13,10 +13,9 @@
 //! every webview, so it covers the main, settings, library, update and plugin
 //! windows alike; Hew's top documents are left alone.
 //!
-//! Registered on every platform in a preview build only: a production build
-//! has no plugin frame and no other iframe. The probe build of the bridge
-//! test's row B2 leaves it out (`HEW_PROBE_NO_FRAME_GUARD=1`, build.rs), so
-//! the barriers under it can be measured on their own.
+//! Registered on every platform in every build. The probe build of the
+//! bridge test's row B2 leaves it out (`HEW_PROBE_NO_FRAME_GUARD=1`, build.rs),
+//! so the barriers under it can be measured on their own.
 //!
 //! On Linux it also turns WebKitGTK's `LinkPreconnect` feature off in every
 //! webview (CB-RULINGS R49): a `<link rel=preconnect>` a plugin window's
@@ -289,31 +288,25 @@ mod tests {
         assert_eq!(link_preconnect_known_off(record.get("main")), !linux);
     }
 
-    /// The command answers from the record and is registered with the
-    /// preview's other plugin commands.
+    /// The command answers from the record and is registered in every build
+    /// with the other plugin commands.
     #[test]
-    fn the_preconnect_answer_is_a_preview_command() {
+    fn the_preconnect_answer_is_registered_in_every_build() {
         let main = include_str!("../main.rs");
         let at = main
-            .find("preview_only::frame_guard::plugin_link_preconnect_off,")
+            .find("plugins::frame_guard::plugin_link_preconnect_off,")
             .expect("registered");
-        let before = &main[..at];
-        assert_eq!(
-            before[before.rfind("#[cfg(").unwrap()..]
-                .lines()
-                .next()
-                .unwrap()
-                .trim(),
-            "#[cfg(hew_preview)]"
-        );
+        let before = main[..at].trim_end();
+        let previous = before.lines().last().unwrap().trim();
+        assert!(!previous.starts_with("#[cfg("), "{previous}");
     }
 
-    /// main.rs registers the guard in every preview build except the B2
-    /// probe build, and nowhere else.
+    /// main.rs registers the guard in every build except the B2 probe
+    /// build, and nowhere else.
     #[test]
-    fn main_registers_the_guard_under_the_preview_cfg() {
+    fn main_registers_the_guard_unless_the_probe_build_leaves_it_out() {
         let main = include_str!("../main.rs");
-        let call = "builder.plugin(preview_only::frame_guard::init())";
+        let call = "builder.plugin(plugins::frame_guard::init())";
         assert_eq!(
             main.matches(call).count(),
             1,
@@ -324,7 +317,7 @@ mod tests {
         let cfg = before.rfind("#[cfg(").unwrap();
         assert_eq!(
             before[cfg..].lines().next().unwrap().trim(),
-            "#[cfg(all(hew_preview, not(hew_no_frame_guard)))]",
+            "#[cfg(not(hew_no_frame_guard))]",
             "the registration's own cfg"
         );
     }

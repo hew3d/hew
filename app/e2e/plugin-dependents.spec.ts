@@ -1,9 +1,7 @@
 import { expect, test } from './helpers/test'
 import { bootWithPlugins, examplePackage, installPackage, openPlugins, waitForState } from './helpers/pluginRealm'
-import { requiresPreview } from './helpers/preview'
 
 // Plugins are a Preview feature: they need a preview build and its switch.
-requiresPreview('plugins')
 
 /** Removing a plugin another one requires, with real events on the web. */
 test('uninstalling a required plugin turns its dependent off, and the dependent cannot be turned on', async ({ page }) => {

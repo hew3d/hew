@@ -9,7 +9,6 @@
 
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 
 const shell = vi.hoisted(() => {
   const state = { answer: (async () => true) as () => Promise<unknown> }
@@ -26,7 +25,6 @@ import { checkLinuxPreconnect, resetPluginWindowsGate } from './windowsGate'
 import { currentWindowWarning } from './windowWarning'
 import { ANY_WARNING, SOFT } from './windowWarningTestKit'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => resetPluginWindowsGate())
 afterEach(() => {
   cleanup()

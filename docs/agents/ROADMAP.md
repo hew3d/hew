@@ -1402,8 +1402,11 @@ below.
 - Not built: no API, CLI or MCP command adds a source or takes an item
   from one (`hew.library.list` and `describe` report the `remote` note,
   read-only); private repositories and logins; search across sources;
-  item signing. Plugins published through a source's `plugins` array are
-  designed and parsed for shape only
+  item signing. A source's `plugins` array is how a plugin author publishes:
+  `hew-cli library index` writes it and the catalog build reads it into
+  the Hew plugin list (`plugin-list.json`, docs/agents/PLUGINS.md "The
+  Hew plugin list"). The app installs plugins from that list only, never
+  from a source it reads for Library items
 - **View in 3D**: a read-only viewer for `component` and `model` items,
   opened from a translucent button (a view-die cube and "3D", tooltip
   and accessible name "View in 3D") over the bottom left of the detail
@@ -1512,6 +1515,207 @@ below.
   import grew is not returned until then or a reload. Object Info in the
   main app still shows no size for a part selected inside a component
   without a session
+
+### Plugins
+
+- **Plugins** — shipped in 1.6. A plugin is a package with a manifest
+  and a background script, installed from the Hew plugin list or from a
+  file, run in a sandboxed realm, and reaching Hew only through the
+  documented API (docs/agents/PLUGINS.md; "Plugins run sandboxed" in
+  ARCHITECTURE.md §4), never linked in-process. It builds on the Hew
+  API (docs/agents/HEW_API.md), implemented headless in `crates/api`
+  and served by `hew-cli` to scripts and to AI agents over MCP,
+  including the Library (`hew.library.*`, §8.1). Plugins are in every
+  build and have no global switch: nothing runs until a person installs
+  one. Install, consent, update, roll back, blocks from the list, the
+  desktop's native confirmations, plugin windows, print pages, Shop
+  Mode sheets, and import and export formats are built. Shop Mode has
+  no plugin windows, and running a plugin from a developer folder is
+  desktop only. In place today: every
+  connection carries a grant (a ceiling plus permissions) instead of a
+  profile, every command declares the permission it needs, and the
+  dispatcher enforces restricted grants (document binding, path
+  parameters, attribute namespaces) at its existing check sites, inside
+  transactions too (HEW_API.md §10); the manifest parser lives in
+  `crates/plugin-manifest` (docs/agents/PLUGINS.md). A plugin's manifest
+  commands register on the one shared registry as `<plugin-id>.<local>`;
+  the dispatcher checks their params against a small JSON Schema subset
+  and hands them back as forwards instead of executing them, then
+  validates and shapes the plugin's reply (HEW_API.md §10.2). The app forwards each call to the plugin's realm, and MCP labels plugin results with their `provider`. A mutating plugin command runs in
+  a kernel compound (one undo entry, the UI and every other client held
+  off meanwhile, abort restoring the whole document, a busy notice with
+  Cancel), recorded and replayed as one `plugin_compound` call; envelopes
+  can coalesce into one undo step (`coalesce`) and refuse a stale model
+  (`expect_generation`), and reads carry the history generation and the
+  document epoch (HEW_API.md §6.1, §6.5, §7). A connection subscribes to
+  events (`hew.event.subscribe`) and receives them as notification frames
+  between its replies: `document_changed` with a change set by public id
+  after every entry, undo, redo, abort, and replacement, plus context,
+  Scene, units, and document lifecycle events; `hew.query.changes_since`
+  catches a reader up, the desktop socket and the Windows named pipe
+  write events between replies, `hew-cli events --live` prints them,
+  and MCP follows `plugin_state`
+  (HEW_API.md §4.5). A connection holding `view` reads and sets the
+  app's selection (replace, add, subtract, toggle), hides and shows
+  nodes, isolates, and frames entities, all view state that rides a
+  transaction without an undo entry, and hears `selection_changed` and
+  `tool_changed`; the desktop app mirrors its selection, isolation, and
+  active tool into the kernel so the bus answers from there
+  (HEW_API.md §7.3). A reader lists every placement with its path and
+  world pose (`hew.query.occurrences`, nested components expanded, from
+  roots such as the selection), measures a part along its own axes
+  (`hew.query.part_frame`, honoring a `hew.part` frame override), reads
+  a placement's mesh and an object's topology, and exports or draws only
+  a selection (HEW_API.md §7.4). A ray reports the placed part it hit
+  through any depth of nesting, with its occurrence path, leaf, and a
+  face locator, and can list every crossing (`hew.query.raycast`'s `all`,
+  `max_distance`, `exclude`, `include_hidden`); `hew.query.measure` by
+  id or path gives a part's volume, area, and bounding box, summing the
+  members of groups and instances (HEW_API.md §7.4). A file, sent as
+  bytes or named by `path`, becomes one unplaced component definition
+  (`hew.component.import_definition`: `.hew`, `.skp`, glTF/GLB, STL,
+  COLLADA), and importing the same bytes again returns that definition
+  instead of making another, so a hardware or cabinet-module library is
+  one definition per model; the command is model-mutating, so a
+  transaction imports a part and places it by `$ref` as one undo entry,
+  and one request's imports share a 64 MiB limit (HEW_API.md §7,
+  document commands). A script builds a large model in fewer commands
+  (HEW_API.md §7): `hew.solid.extrude` and `hew.solid.loft` take an
+  outline given in the call (a plane and loops of points, straight
+  sides, no sketch drawn), and `loft` uses up its drawn outlines with
+  `consume`, reporting the locked ones it left in `kept`; the ten
+  commands that make a solid take `name`, `material` and `tags`; a
+  command's target is accepted as `id` or `ids` beside its older name,
+  and `hew.entity.delete`, `hew.entity.rename`, `hew.tag.assign`,
+  `hew.material.paint`, `hew.material.set_default` and
+  `hew.group.explode` act on a list, all or nothing;
+  `hew.component.create` with `place: false` makes the definition
+  alone; a draw command with `expect: "one_region"` refuses
+  `unexpected_region_count` instead of drawing two regions;
+  `hew.tag.assign` registers a tag it has not seen; and
+  `hew.view.snapshot` with `transparency` blends see-through materials
+  (the Loft tool has a Preview setting for using up its outlines). The app itself
+  renders `hew.view.snapshot` (of a selection, or a definition's `cmp_` id,
+  on a transparent background) and `hew.view.line_drawing` through the
+  shared `crates/headless-render`, byte for byte what `hew-cli` produces
+  (HEW_API.md §7.2). A writer gives a definition new axes
+  while every placement stays put (`hew.component.rebase`), mirrors one
+  placement (`hew.component.flip_instance`), sets or clears a part's
+  frame override (`hew.entity.set_frame`), and copies a selection into a
+  grid of up to three axes in one undo step (`hew.entity.move`'s
+  `copy.grid`). The kernel forks one placement at any depth by its
+  occurrence path and reports every id the fork created
+  (`Document::make_unique_by_path`: with the cascade, only that placement
+  diverges; `deep` forks the nested definitions too; one undo entry),
+  exported to the app as `make_unique_by_path_json` and on the bus as
+  `hew.component.make_unique { instance | path, cascade, deep }` with a
+  flat old-to-new `remap`. The kernel's
+  copies link when the caller asks for it (`LinkPolicy::Linked` on
+  `duplicate_node`, `duplicate_nodes_array`, and
+  `duplicate_nodes_placements`): each Object or Group copied is wrapped
+  as a linked set (`Document::wrap_linked`, a definition carrying `hew` /
+  `linked`) and every copy is a placement of it, in one undo entry; a set
+  goes with its last placement, `promote_linked` turns one into a named
+  component, change sets carry `linked` and `copied_from`, and the wasm
+  surface exports `wrap_linked`, `is_linked`, `set_linked`,
+  `owner_definition`, `duplicate_selection_array_linked`, and
+  `duplicate_selection_placements` (with a `_linked` sibling that reports
+  the wraps; the Move grid, recorded as one call). "Link identical
+  copies" has its kernel op: `Document::join_linked` replaces a loose
+  Object with a new placement of a linked set at a given pose (mirrored
+  when the pose reflects), in one undo entry. The pose is checked: the
+  set's solid at the pose must match the Object's vertices at the
+  signature's 1 µm quantum (`NotIdentical` otherwise; a non-finite pose
+  refuses `Transform`). The placement takes the Object's name, tags,
+  user-hidden flag, attributes (not its `hew.part` / `frame`; the
+  member's serves every placement), and object material as its instance
+  material; face paint on the Object is dropped, and the op reports that
+  and a differing frame. Color lives on the placements: a wrap moves the
+  Object's base material onto its placement, a join moves any base the
+  shared member still has onto every placement the set already has (a
+  red keeper and a blue joiner stay red and blue), and Unlink
+  (`unlink_copies`) and Explode put a placement's
+  material back as the copied Object's base, so the round trip is
+  lossless. Painting one copy whose shared member still has a base
+  (Ctrl-click inside the open set, an older file) first makes the
+  join's move onto the other copies, in the same undo entry, so the
+  paint shows; a model-wide Shift-click replace of unpainted faces
+  paints the unpainted copies (the one entered in an open set too)
+  rather than the member's base, and leaves a set whose member has a
+  base alone. A linked paste copies what the source looks like
+  (`instance_appearance_material`). The wasm surface exports
+  `join_linked` and `join_linked_report` (the same call with the two
+  flags as JSON); the app's Edit > Link identical copies runs over
+  `hew.query.signature`.
+  On the bus
+  a copy links by default (`copy.linked`, `true` whatever the app's
+  preference; the result lists the wraps in `linked`), a linked set
+  becomes a named component with `hew.component.promote`, face and edge
+  locators take an occurrence `path` in place of `object` so an edit
+  through any copy edits them all, `hew.solid.union` and `intersect` with
+  a placement operand refuse `would_unlink` unless `unlink: true`, and
+  `document_changed` and `hew.query.changes_since` change sets carry
+  `linked` and `copied_from` (HEW_API.md §4.5, §7). Occurrence rows carry
+  the facts a part rule needs: `members` on every row, `solid`, `family`,
+  and `family_closed` on objects, `linked` on instances; `scope: "own"`
+  on `part_frame`, `measure`, `snapshot`, and `line_drawing` takes a
+  container's own objects, never a nested instance's; a snapshot renders
+  one part in its own frame with `orient: "part"`; and
+  `hew.query.signature` hashes an object's shape and its mirror image so
+  identical parts and left-right twins can be found (HEW_API.md §7.4).
+  A part's frame through a placement honors its definition member's
+  frame override. `hew.entity.flip` mirrors a selection across a plane
+  on the bus, with an optional linked mirrored copy. `hew.solid.rejoin`
+  (Model Health's "Rejoin as one solid" in one undo entry) rejoins a seam
+  family. `hew-cli --version` and `hew-relay --version` report the release
+  tag's version on a tag build; the `core` ceiling grants `hew.view.hide`,
+  `show`, `show_all`, and `hidden` without a window; `hew_query` admits every
+  command that does not change the document; `hew.entity.rotate`'s angle is
+  documented in radians; headless PNGs are deflate-compressed; and `hew-cli
+  --live` writes a snapshot or line drawing client-side from one render. A boolean's
+  result keeps its first operand's name, tags, and attributes. A plugin
+  checks before it commits: `hew.doc.transact` with `dry_run: true`
+  rehearses a whole envelope on a copy of the document and answers what
+  the commit would, needing only read permissions (HEW_API.md §6.6), and
+  `hew.compute.boolean`, `slice`, `shells`, `measure`, `outline`, and
+  `offset` answer geometry questions on transient solids (an object, a
+  re-posed object, or a prism or box described inline) without touching
+  the document, one at a time per connection and capped at 2,000,000
+  triangles (HEW_API.md §7.6). `hew.solid.subtract` cuts a part through
+  its path with such a prism or box, no cutter object created.
+  `hew.compute.project` and `hew.compute.stretch` are declared and wait
+  for the flat-drawing projection and section stretch in core. The snap
+  service can lock to any direction through an
+  anchor, for plugin tools to use. A component placement carries its own
+  material (manifest v27), shown on member faces nobody painted, the
+  nearest painted placement winning; `hew.material.paint` sets it or a
+  whole definition's, occurrence rows and path-located faces report
+  `material_effective`, and the Paint tool paints the placement under
+  the pointer at the top level (HEW_API.md §7.5). A solid's faces and
+  edges carry attribute dictionaries of their own (geometry buffer v9),
+  addressed by locator through `hew.attr.*`, reported by
+  `hew.query.faces` and `hew.query.topology`, and carried through edits
+  by per-site rules; edge dictionaries do not yet survive booleans,
+  slices, thickening, or splitting a solid into pieces (HEW_API.md §8).
+  A saved document carries a persistent id (manifest v29 `document_id`),
+  minted on its first save and kept through Save As and copies, which
+  `hew.meta.documents` and the open and save events report for
+  per-document plugin state to key on (docs/agents/PLUGINS.md). The SketchUp
+  writers do not yet write instance materials or face and edge
+  dictionaries.
+  Not built: author signatures and a signed list; a network permission
+  and proxy (`network:` is refused); `data.migrate`; the contribution
+  kinds `tools`, `hud`, `panels`, `viewportSurfaces`, `dialogSlots`,
+  `settings` and `presave`, each refused in a manifest; a plugin window
+  that runs none of the plugin's script; publishing `@hew3d/plugin` to
+  npm. Known open: on Chromium in the web app a plugin window can make
+  the browser connect to hosts it names, with no closure found, so the
+  install sheet warns and every listed version with a window is held
+  for a maintainer's read. The engine record in docs/agents/PLUGINS.md
+  says what was measured on each engine and lists what was not under
+  "Untested". In the macOS app and Safari a listener heard no
+  connection from a plugin window, and name lookups were not checked;
+  the Windows app has no network-route run.
 
 ### Annotations
 
@@ -2244,192 +2448,6 @@ below.
   current WebGL2 baseline
 - **An out-of-process kernel option** for very large models
 - **Multi-user collaboration**
-- **A plugin/extension API** — sandboxed by design: plugins are separate
-  programs reaching Hew only through a documented API (see "Plugins run
-  sandboxed" in ARCHITECTURE.md §4), never linked in-process. Its
-  foundation exists today: the Hew API (docs/agents/HEW_API.md) is implemented
-  headless in `crates/api`, with `hew-cli` serving it to scripts and to
-  AI agents over MCP — including the Library (`hew.library.*`, §8.1),
-  which round-trips a saved item's geometry through the same kernel
-  entry points the UI's own Library browser uses; the plugin system adds
-  sandboxed transports on top of the same bus. In place today: every
-  connection carries a grant (a ceiling plus permissions) instead of a
-  profile, every command declares the permission it needs, and the
-  dispatcher enforces restricted grants (document binding, path
-  parameters, attribute namespaces) at its existing check sites, inside
-  transactions too (HEW_API.md §10); the manifest parser lives in
-  `crates/plugin-manifest` (docs/agents/PLUGINS.md). A plugin's manifest
-  commands register on the one shared registry as `<plugin-id>.<local>`;
-  the dispatcher checks their params against a small JSON Schema subset
-  and hands them back as forwards instead of executing them, then
-  validates and shapes the plugin's reply (HEW_API.md §10.2). Until the
-  realm lands the app answers every forward "unavailable", and MCP labels
-  plugin results with their `provider`. A mutating plugin command runs in
-  a kernel compound (one undo entry, the UI and every other client held
-  off meanwhile, abort restoring the whole document, a busy notice with
-  Cancel), recorded and replayed as one `plugin_compound` call; envelopes
-  can coalesce into one undo step (`coalesce`) and refuse a stale model
-  (`expect_generation`), and reads carry the history generation and the
-  document epoch (HEW_API.md §6.1, §6.5, §7). A connection subscribes to
-  events (`hew.event.subscribe`) and receives them as notification frames
-  between its replies: `document_changed` with a change set by public id
-  after every entry, undo, redo, abort, and replacement, plus context,
-  Scene, units, and document lifecycle events; `hew.query.changes_since`
-  catches a reader up, the desktop socket and the Windows named pipe
-  write events between replies, `hew-cli events --live` prints them,
-  and MCP follows `plugin_state`
-  (HEW_API.md §4.5). A connection holding `view` reads and sets the
-  app's selection (replace, add, subtract, toggle), hides and shows
-  nodes, isolates, and frames entities, all view state that rides a
-  transaction without an undo entry, and hears `selection_changed` and
-  `tool_changed`; the desktop app mirrors its selection, isolation, and
-  active tool into the kernel so the bus answers from there
-  (HEW_API.md §7.3). A reader lists every placement with its path and
-  world pose (`hew.query.occurrences`, nested components expanded, from
-  roots such as the selection), measures a part along its own axes
-  (`hew.query.part_frame`, honoring a `hew.part` frame override), reads
-  a placement's mesh and an object's topology, and exports or draws only
-  a selection (HEW_API.md §7.4). A ray reports the placed part it hit
-  through any depth of nesting, with its occurrence path, leaf, and a
-  face locator, and can list every crossing (`hew.query.raycast`'s `all`,
-  `max_distance`, `exclude`, `include_hidden`); `hew.query.measure` by
-  id or path gives a part's volume, area, and bounding box, summing the
-  members of groups and instances (HEW_API.md §7.4). A file, sent as
-  bytes or named by `path`, becomes one unplaced component definition
-  (`hew.component.import_definition`: `.hew`, `.skp`, glTF/GLB, STL,
-  COLLADA), and importing the same bytes again returns that definition
-  instead of making another, so a hardware or cabinet-module library is
-  one definition per model; the command is model-mutating, so a
-  transaction imports a part and places it by `$ref` as one undo entry,
-  and one request's imports share a 64 MiB limit (HEW_API.md §7,
-  document commands). A script builds a large model in fewer commands
-  (HEW_API.md §7): `hew.solid.extrude` and `hew.solid.loft` take an
-  outline given in the call (a plane and loops of points, straight
-  sides, no sketch drawn), and `loft` uses up its drawn outlines with
-  `consume`, reporting the locked ones it left in `kept`; the ten
-  commands that make a solid take `name`, `material` and `tags`; a
-  command's target is accepted as `id` or `ids` beside its older name,
-  and `hew.entity.delete`, `hew.entity.rename`, `hew.tag.assign`,
-  `hew.material.paint`, `hew.material.set_default` and
-  `hew.group.explode` act on a list, all or nothing;
-  `hew.component.create` with `place: false` makes the definition
-  alone; a draw command with `expect: "one_region"` refuses
-  `unexpected_region_count` instead of drawing two regions;
-  `hew.tag.assign` registers a tag it has not seen; and
-  `hew.view.snapshot` with `transparency` blends see-through materials
-  (the Loft tool has a Preview setting for using up its outlines). The app itself
-  renders `hew.view.snapshot` (of a selection, or a definition's `cmp_` id,
-  on a transparent background) and `hew.view.line_drawing` through the
-  shared `crates/headless-render`, byte for byte what `hew-cli` produces
-  (HEW_API.md §7.2). A writer gives a definition new axes
-  while every placement stays put (`hew.component.rebase`), mirrors one
-  placement (`hew.component.flip_instance`), sets or clears a part's
-  frame override (`hew.entity.set_frame`), and copies a selection into a
-  grid of up to three axes in one undo step (`hew.entity.move`'s
-  `copy.grid`). The kernel forks one placement at any depth by its
-  occurrence path and reports every id the fork created
-  (`Document::make_unique_by_path`: with the cascade, only that placement
-  diverges; `deep` forks the nested definitions too; one undo entry),
-  exported to the app as `make_unique_by_path_json` and on the bus as
-  `hew.component.make_unique { instance | path, cascade, deep }` with a
-  flat old-to-new `remap`. The kernel's
-  copies link when the caller asks for it (`LinkPolicy::Linked` on
-  `duplicate_node`, `duplicate_nodes_array`, and
-  `duplicate_nodes_placements`): each Object or Group copied is wrapped
-  as a linked set (`Document::wrap_linked`, a definition carrying `hew` /
-  `linked`) and every copy is a placement of it, in one undo entry; a set
-  goes with its last placement, `promote_linked` turns one into a named
-  component, change sets carry `linked` and `copied_from`, and the wasm
-  surface exports `wrap_linked`, `is_linked`, `set_linked`,
-  `owner_definition`, `duplicate_selection_array_linked`, and
-  `duplicate_selection_placements` (with a `_linked` sibling that reports
-  the wraps; the Move grid, recorded as one call). "Link identical
-  copies" has its kernel op: `Document::join_linked` replaces a loose
-  Object with a new placement of a linked set at a given pose (mirrored
-  when the pose reflects), in one undo entry. The pose is checked: the
-  set's solid at the pose must match the Object's vertices at the
-  signature's 1 µm quantum (`NotIdentical` otherwise; a non-finite pose
-  refuses `Transform`). The placement takes the Object's name, tags,
-  user-hidden flag, attributes (not its `hew.part` / `frame`; the
-  member's serves every placement), and object material as its instance
-  material; face paint on the Object is dropped, and the op reports that
-  and a differing frame. Color lives on the placements: a wrap moves the
-  Object's base material onto its placement, a join moves any base the
-  shared member still has onto every placement the set already has (a
-  red keeper and a blue joiner stay red and blue), and Unlink
-  (`unlink_copies`) and Explode put a placement's
-  material back as the copied Object's base, so the round trip is
-  lossless. Painting one copy whose shared member still has a base
-  (Ctrl-click inside the open set, an older file) first makes the
-  join's move onto the other copies, in the same undo entry, so the
-  paint shows; a model-wide Shift-click replace of unpainted faces
-  paints the unpainted copies (the one entered in an open set too)
-  rather than the member's base, and leaves a set whose member has a
-  base alone. A linked paste copies what the source looks like
-  (`instance_appearance_material`). The wasm surface exports
-  `join_linked` and `join_linked_report` (the same call with the two
-  flags as JSON); the app's Edit > Link identical copies runs over
-  `hew.query.signature`.
-  On the bus
-  a copy links by default (`copy.linked`, `true` whatever the app's
-  preference; the result lists the wraps in `linked`), a linked set
-  becomes a named component with `hew.component.promote`, face and edge
-  locators take an occurrence `path` in place of `object` so an edit
-  through any copy edits them all, `hew.solid.union` and `intersect` with
-  a placement operand refuse `would_unlink` unless `unlink: true`, and
-  `document_changed` and `hew.query.changes_since` change sets carry
-  `linked` and `copied_from` (HEW_API.md §4.5, §7). Occurrence rows carry
-  the facts a part rule needs: `members` on every row, `solid`, `family`,
-  and `family_closed` on objects, `linked` on instances; `scope: "own"`
-  on `part_frame`, `measure`, `snapshot`, and `line_drawing` takes a
-  container's own objects, never a nested instance's; a snapshot renders
-  one part in its own frame with `orient: "part"`; and
-  `hew.query.signature` hashes an object's shape and its mirror image so
-  identical parts and left-right twins can be found (HEW_API.md §7.4).
-  A part's frame through a placement honors its definition member's
-  frame override. `hew.entity.flip` mirrors a selection across a plane
-  on the bus, with an optional linked mirrored copy. `hew.solid.rejoin`
-  (Model Health's "Rejoin as one solid" in one undo entry) rejoins a seam
-  family. `hew-cli --version` and `hew-relay --version` report the release
-  tag's version on a tag build; the `core` ceiling grants `hew.view.hide`,
-  `show`, `show_all`, and `hidden` without a window; `hew_query` admits every
-  command that does not change the document; `hew.entity.rotate`'s angle is
-  documented in radians; headless PNGs are deflate-compressed; and `hew-cli
-  --live` writes a snapshot or line drawing client-side from one render. A boolean's
-  result keeps its first operand's name, tags, and attributes. A plugin
-  checks before it commits: `hew.doc.transact` with `dry_run: true`
-  rehearses a whole envelope on a copy of the document and answers what
-  the commit would, needing only read permissions (HEW_API.md §6.6), and
-  `hew.compute.boolean`, `slice`, `shells`, `measure`, `outline`, and
-  `offset` answer geometry questions on transient solids (an object, a
-  re-posed object, or a prism or box described inline) without touching
-  the document, one at a time per connection and capped at 2,000,000
-  triangles (HEW_API.md §7.6). `hew.solid.subtract` cuts a part through
-  its path with such a prism or box, no cutter object created.
-  `hew.compute.project` and `hew.compute.stretch` are declared and wait
-  for the flat-drawing projection and section stretch in core. The snap
-  service can lock to any direction through an
-  anchor, for plugin tools to use. A component placement carries its own
-  material (manifest v27), shown on member faces nobody painted, the
-  nearest painted placement winning; `hew.material.paint` sets it or a
-  whole definition's, occurrence rows and path-located faces report
-  `material_effective`, and the Paint tool paints the placement under
-  the pointer at the top level (HEW_API.md §7.5). A solid's faces and
-  edges carry attribute dictionaries of their own (geometry buffer v9),
-  addressed by locator through `hew.attr.*`, reported by
-  `hew.query.faces` and `hew.query.topology`, and carried through edits
-  by per-site rules; edge dictionaries do not yet survive booleans,
-  slices, thickening, or splitting a solid into pieces (HEW_API.md §8).
-  A saved document carries a persistent id (manifest v29 `document_id`),
-  minted on its first save and kept through Save As and copies, which
-  `hew.meta.documents` and the open and save events report for
-  per-document plugin state to key on (docs/agents/PLUGINS.md). The SketchUp
-  writers do not yet write instance materials or face and edge
-  dictionaries. Still to come: these effects in the browser and
-  Shop Mode, the sandboxed realm, install and consent, and the workbench
-  contribution points.
-  Stage P0 (realm probe): in progress; the engine record is in
-  docs/agents/PLUGINS.md and its macOS and Windows cells are still unfilled.
 - **SketchUp (`.skp`) writing — the remaining gaps.** Dimensions and
   leader text are written with point anchors, so in SketchUp they do not
   follow the geometry they measure (a radius dimension hangs on an edge of

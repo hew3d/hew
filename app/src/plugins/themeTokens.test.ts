@@ -10,7 +10,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { readThemeTokens, THEME_TOKENS } from './themeTokens'
 
 const CSS = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../theme/tokens.css'), 'utf8')
@@ -40,7 +39,6 @@ function declared(selector: string): Map<string, string> {
 }
 
 describe('the plugin theme tokens', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => document.documentElement.removeAttribute('style'))
 
   it('T1: the map has exactly the 27 public keys', () => {

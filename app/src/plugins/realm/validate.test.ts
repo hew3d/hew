@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../../test/requiresPreview'
 import { REALM_TO_HOST_TYPES, RUNTIME_LIMITS } from '../../../../sdk/plugin/src/protocol'
 import { checkBootMessage, checkRealmMessage, checkSurfaceMessage, LIMITS, RateMeter } from './validate'
 
@@ -15,7 +14,6 @@ const refused = (data: unknown): string => {
 }
 
 describe('checkRealmMessage', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('accepts every message the protocol defines, in its documented shape', () => {
     const samples: Record<(typeof REALM_TO_HOST_TYPES)[number], unknown> = {
@@ -156,7 +154,6 @@ describe('checkRealmMessage', () => {
 })
 
 describe('checkRealmMessage, the byte channel (CB-SURFACE-CONTRACT.md 8)', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const frame = '{"jsonrpc":"2.0","id":1,"method":"hew.files.write","params":{"token":"a"}}'
   const msg = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ t: 'bus_bytes', frame, bytes: new ArrayBuffer(8), ...over })
@@ -246,7 +243,6 @@ describe('checkRealmMessage, the byte channel (CB-SURFACE-CONTRACT.md 8)', () =>
 })
 
 describe('checkBootMessage', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('accepts booted and a short error, and nothing else', () => {
     expect(checkBootMessage({ t: 'booted' }).ok).toBe(true)
@@ -258,7 +254,6 @@ describe('checkBootMessage', () => {
 })
 
 describe('RateMeter', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('allows 1,000 messages in a second and refuses the next one', () => {
     let now = 0
@@ -299,7 +294,6 @@ describe('RateMeter', () => {
 })
 
 describe('checkSurfaceMessage (CB-SURFACE-CONTRACT.md 5.2)', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const key = { t: 'key_forward', key: 'r', code: 'KeyR', keyCode: 82, alt: false, ctrl: false, meta: false, shift: false, repeat: false, isComposing: false }
   const url = (n: number): string => 'https://a/'.padEnd(n, 'a')

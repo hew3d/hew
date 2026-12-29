@@ -4,11 +4,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { activity, consoleLines, hostStates, MAX_ACTIVITY, MAX_CONSOLE_LINES, noteConsole, noteHostState, resetHostState, subscribeConsole, subscribeHostStates } from './hostState'
 
 describe('the host state record', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => resetHostState())
 
   it('keeps the last state, every change oldest first up to its bound, and tells listeners', () => {

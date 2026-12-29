@@ -8,7 +8,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { createRuntime } from '../../../sdk/plugin/src/core'
 import { createSurfaceRuntime } from '../../../sdk/plugin/src/surfaceRuntime'
 import type { HostToRealm, RealmToHost } from '../../../sdk/plugin/src/protocol'
@@ -82,7 +81,6 @@ function realm() {
 }
 
 describe('hew.i18n in the background realm', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('has no chain and no locale before the host says, and t answers the key', () => {
     const { hew } = realm()
@@ -319,7 +317,6 @@ describe('hew.i18n in the background realm', () => {
 })
 
 describe("hew.i18n in a window's page", () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   const ports: MessagePort[] = []
   afterEach(() => {
     for (const port of ports.splice(0)) port.close()

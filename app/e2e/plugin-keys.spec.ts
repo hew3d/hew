@@ -1,5 +1,4 @@
 import { expect, test, type Frame, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import {
   bootWithPlugins,
   closeLibrary,
@@ -29,7 +28,6 @@ declare global {
   }
 }
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 interface Keys {

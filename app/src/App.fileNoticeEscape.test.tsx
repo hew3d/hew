@@ -25,7 +25,6 @@ import { BANNED_RE, readableText } from './health/bannedWords'
 import { StrictMode } from 'react'
 import { render, screen, fireEvent, waitFor, within, act, cleanup } from '@testing-library/react'
 import { describe, expect, it, vi, beforeAll, afterAll, beforeEach, afterEach, onTestFinished } from 'vitest'
-import { requiresPreview } from './test/requiresPreview'
 
 /**
  * Scope a query to the top menu bar. Tool/panel names (e.g. "Select",
@@ -363,28 +362,17 @@ vi.mock('./io/recents', () => ({
 // The plugin host's loader root, and the walls in front of it. Off by
 // default (every other test here sees the app's own); the plugin menus block
 // at the end stands in a host that hands the window a real contributions
-// store. `behaviorEnabled` is asked when the app takes the contributions, not
-// once at import.
+// store.
 const pluginSeam = vi.hoisted(() => ({
   load: null as null | (() => Promise<(opts: unknown) => () => void>),
-  gateOff: false,
 }))
-vi.mock('./preview/loaderRoots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview/loaderRoots')>()
+vi.mock('./plugins/loaderRoots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./plugins/loaderRoots')>()
   return {
     ...actual,
     get loadPluginHost() {
       return pluginSeam.load ?? actual.loadPluginHost
     },
-  }
-})
-vi.mock('./preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview')>()
-  return {
-    ...actual,
-    loaderEnabled: (id: string) => (pluginSeam.load !== null && id === 'plugins') || actual.loaderEnabled(id),
-    behaviorEnabled: (id: string) =>
-      id === 'plugin-contributions' && pluginSeam.load !== null ? !pluginSeam.gateOff : actual.behaviorEnabled(id),
   }
 })
 

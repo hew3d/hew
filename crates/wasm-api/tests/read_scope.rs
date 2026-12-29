@@ -1,10 +1,7 @@
-//! The read scope on a plugin's connection, through the preview build's two
+//! The read scope on a plugin's connection, through its two
 //! `Scene` methods (docs/agents/PLUGINS.md "Compounds"): while a plugin
 //! serves a read-only command, its calls cannot change the document model.
-//! The methods exist only in a preview build; `preview-features.json` names
-//! them, and the production artifact check holds them out.
-
-#![cfg(hew_preview)]
+//! The methods exist in every build.
 
 use serde_json::{Value, json};
 use wasm_api::Scene;

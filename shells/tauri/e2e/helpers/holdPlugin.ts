@@ -6,17 +6,15 @@
  * The desktop installs a package only from its native file picker, which
  * WebDriver cannot drive, so `seedHoldPlugin` writes the installed form into
  * a throwaway plugin folder and `wdio.conf.ts` points the app at it with
- * `HEW_PLUGIN_DIR`. Plugins are a Preview feature: the binary under test has
- * to be built with `HEW_PREVIEW=1`, and `enableHoldPlugin` turns the feature
- * on, so specs that do not call it see no plugin.
+ * `HEW_PLUGIN_DIR`.
  *
  * Open the window before starting a hold. A hold nobody releases ends by
  * itself after 45 seconds.
  */
 
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { seedPlugin } from './seedPlugin'
 
 const FIXTURE = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../app/e2e/fixtures/hold-plugin')
 const ID = 'com.example.hold-test'
@@ -25,25 +23,7 @@ const FRAME = 'iframe[sandbox][title="Hold Test"]'
 /** Writes the plugin, installed and enabled, under `pluginDir` (the folder
  *  `HEW_PLUGIN_DIR` names). */
 export function seedHoldPlugin(pluginDir: string): void {
-  const folder = join(pluginDir, ID)
-  mkdirSync(folder, { recursive: true })
-  cpSync(FIXTURE, join(folder, 'files'), { recursive: true })
-  const manifest = readFileSync(join(FIXTURE, 'hew-plugin.json'), 'utf8')
-  writeFileSync(join(folder, 'hew-plugin.json'), manifest)
-  const { version, permissions } = JSON.parse(manifest) as { version: string; permissions: string[] }
-  writeFileSync(
-    join(folder, 'installed.json'),
-    JSON.stringify({
-      schema: 1,
-      id: ID,
-      version,
-      source: { kind: 'file', name: 'hold-test.hewplugin' },
-      installed_at_ms: 0,
-      grant: permissions,
-      enabled: true,
-      data_version: 0,
-    }),
-  )
+  seedPlugin(pluginDir, FIXTURE)
 }
 
 interface PluginHooks {
@@ -54,13 +34,12 @@ interface PluginHooks {
 }
 type HoldWindow = Window & { __hew_test?: { isReady(): boolean; plugins?: PluginHooks } }
 
-/** Turns the Plugins feature on, reloads, and opens the plugin's window. */
+/** Reloads without the welcome screen and opens the plugin's window. */
 export async function enableHoldPlugin(): Promise<void> {
   // On a small virtual screen the viewport leaves a plugin window no room.
   await browser.setWindowSize(1280, 800)
   await browser.execute(() => {
     localStorage.setItem('hew.settings.showWelcome', 'false')
-    localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
   })
   await browser.refresh()
   await browser.waitUntil(
@@ -69,7 +48,7 @@ export async function enableHoldPlugin(): Promise<void> {
         const h = (window as HoldWindow).__hew_test
         return h?.isReady() === true && h.plugins?.states()[id] !== undefined
       }, ID)) === true,
-    { timeout: 60_000, timeoutMsg: 'the hold plugin never loaded (is this a HEW_PREVIEW=1 build?)' },
+    { timeout: 60_000, timeoutMsg: 'the hold plugin never loaded' },
   )
   await browser.execute((id: string) => {
     const plugins = (window as HoldWindow).__hew_test!.plugins!

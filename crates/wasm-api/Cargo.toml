@@ -27,9 +27,7 @@ api.workspace = true
 # (docs/agents/PLUGINS.md "Commands"); pure, already in `api`'s tree.
 plugin-manifest.workspace = true
 # The plugin install store's pure half (package reading, consent) for the
-# web build. Plugins are a Preview feature that loads code: the crate is
-# empty in a production build and this crate uses it only under
-# `cfg(hew_preview)`.
+# web build.
 plugin-host.workspace = true
 # Shared Library sources: the index/reference/URL rules the app runs through
 # three exports (docs/design/shared-library-sources.md 6.4). Pure Rust.

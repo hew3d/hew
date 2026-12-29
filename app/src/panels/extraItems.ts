@@ -11,7 +11,7 @@
  */
 
 import type { ReactNode } from 'react'
-import type { ItemView, MenuNodeView } from '../preview/loaderRoots'
+import type { ItemView, MenuNodeView } from '../plugins/loaderRoots'
 
 export interface ExtraItem {
   id: string

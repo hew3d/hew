@@ -6,7 +6,7 @@
  * The shell words every plugin dialog itself, so the page can never put
  * words in a native question. `scripts/i18n-menus.mjs` generates
  * `shells/tauri/src-tauri/locales/dialog.<locale>.json` from this table and
- * the gettext catalogs; `preview_only/dialog_labels.rs` reads them. The
+ * the gettext catalogs; `plugins/dialog_labels.rs` reads them. The
  * English here must equal what `plugin_host`'s builders say
  * (`consent.rs` `english_template`); the shell's tests compare them.
  *

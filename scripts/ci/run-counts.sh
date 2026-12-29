@@ -188,7 +188,9 @@ for n in instances(r"web($|[_\[])"):
     number(lines, "production-artifacts", "source-files", r"names found in (\d+) source files")
     number(lines, "production-artifacts", "bundle-files", r"bundle: (\d+) files")
     number(lines, "production-artifacts", "viewer-files", r"viewer: (\d+) files")
-    number(lines, "production-artifacts", "gated-exports", r"exports: (\d+) gated names")
+    number(lines, "production-artifacts", "plugin-exports", r"exports: (\d+) plugin names")
+    number(lines, "production-artifacts", "gated-exports", r"plugin names, (\d+) gated names")
+    number(lines, "production-artifacts", "probe-builds", r"probe-build: (\d+) builds")
     number(lines, "production-artifacts", "probe-artifacts", r"probe: (\d+) artifacts")
 
 # Tauri host crate: cargo test once per build.
@@ -202,10 +204,11 @@ for n in instances(r"tauri($|[_\[])"):
         cargo_rows(f"tauri[{build}]", body)
 
 for n in instances(r"desktop-e2e($|[_\[])"):
-    # Two WebdriverIO runs in one log: the specs, then the plugin probe.
+    # Three WebdriverIO runs in one log: the specs, the plugin probe, then the
+    # production smoke set.
     lines, start = logs[n], 0
     ends = [i for i, l in enumerate(lines) if l.startswith("Spec Files:")]
-    for index, check in enumerate(("desktop-e2e", "desktop-e2e-probe")):
+    for index, check in enumerate(("desktop-e2e", "desktop-e2e-probe", "desktop-e2e-production")):
         if index >= len(ends):
             row(check, "spec-files-passed", MISSING)
             continue

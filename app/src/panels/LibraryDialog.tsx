@@ -39,9 +39,8 @@ import {
   type ListSortDirection,
   type LibraryScope,
 } from '../library/libraryModel'
-import { behaviorEnabled, loaderEnabled, previewBuild } from '../preview'
-import { usePluginsSwitch } from '../preview/usePluginsSwitch'
-import { pluginsSide, UpdateDot, useUpdateCount } from '../preview/loaderRoots'
+import { behaviorEnabled } from '../preview'
+import { pluginsSide, UpdateDot, useUpdateCount } from '../plugins/loaderRoots'
 import { bundledProfiles, profileShapeOfBytes, profileThumbnailPng } from '../library/profiles'
 import type { LibraryCategory, LibraryFileEntry, LibraryItem, LibraryItemSummary } from '../library/types'
 import type { MarkedState } from '../library/libraryUpdates'
@@ -449,10 +448,9 @@ export function LibraryDialog({
   const [showAddSource, setShowAddSource] = useState(false)
   const [laterStamp, setLaterStamp] = useState<string | null>(null)
 
-  // The two sides of the window. Plugins exists only while its Preview
-  // feature is on; its root draws everything below the switch and the search.
-  usePluginsSwitch() // redraws when the switch changes
-  const pluginsRoot = previewBuild && loaderEnabled('plugins') ? pluginsSide : null
+  // The two sides of the window. The Plugins root draws everything below the
+  // switch and the search.
+  const pluginsRoot = pluginsSide
   const pluginUpdates = useUpdateCount()
   const [side, setSide] = useState<LibrarySide>('library')
   const [pluginQuery, setPluginQuery] = useState('')
@@ -461,13 +459,6 @@ export function LibraryDialog({
   const [footerSlot, setFooterSlot] = useState<HTMLElement | null>(null)
   const appliedSideSeqRef = useRef<number | null>(null)
   const showPlugins = pluginsRoot !== null && side === 'plugins'
-  // Switched off while on Plugins: that side is gone, and nothing it held
-  // still holds the dialog.
-  useEffect(() => {
-    if (pluginsRoot !== null) return
-    setSide('library')
-    setPluginsLocked(false)
-  }, [pluginsRoot])
 
   // Bytes are cached per file name (needed for every action callback); manage
   // mutations re-read the current bytes from the store instead (see

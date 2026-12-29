@@ -8,7 +8,9 @@
 //     allowed are the ones the wall makes, each declared through the app's
 //     registry-driven helpers (app/e2e/helpers/preview.ts), whose reasons
 //     start with "preview-wall:". Anything else is a test to fix, or a
-//     case to argue for here;
+//     case to argue for here. The plugin specs are never excused: the
+//     production-shape run leaves their files out
+//     (app/e2e/preview-only-specs.json), so one skipped there is a mistake;
 //   - with --wall (a whole, unsharded run): the wall spec
 //     (app/e2e/preview-wall.spec.ts) did not run at least one test to a pass
 //     in this build, so it can never be skipped wholesale;
@@ -26,6 +28,9 @@ if (!reportPath || !["production", "preview"].includes(build)) {
 const MARK = "preview-wall:";
 const WALL_SPEC = "preview-wall.spec.ts";
 const report = JSON.parse(readFileSync(reportPath, "utf8"));
+const previewOnly = JSON.parse(
+  readFileSync(new URL("../app/e2e/preview-only-specs.json", import.meta.url), "utf8"),
+).patterns.map((p) => new RegExp(p));
 
 const tests = [];
 const walk = (suite, file) => {
@@ -48,7 +53,9 @@ let wallPassed = 0;
 for (const { file, title, test } of tests) {
   if (test.status === "skipped") {
     const reasons = skipReasons(test);
-    if (reasons.length === 0 || !reasons.every((r) => r.startsWith(MARK))) {
+    if (build === "production" && previewOnly.some((p) => p.test(file))) {
+      problems.push(`skipped a plugin spec, which the production-shape run leaves out: ${file} > ${title}`);
+    } else if (reasons.length === 0 || !reasons.every((r) => r.startsWith(MARK))) {
       problems.push(`skipped without the Preview wall's reason: ${file} > ${title} (${reasons.join("; ") || "no reason"})`);
     }
     continue;

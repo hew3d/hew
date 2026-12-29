@@ -1,7 +1,6 @@
 import { expect, test, type Locator, type Page } from './helpers/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { requiresPreview } from './helpers/preview'
 import { openShop } from './helpers/pluginStage'
 import { chooseHoldItem, HOLD_ID, HOLD_ITEM, HOLD_WRITE_ITEM, installHoldPlugin, releaseHold } from './helpers/holdPlugin'
 
@@ -18,7 +17,6 @@ import { chooseHoldItem, HOLD_ID, HOLD_ITEM, HOLD_WRITE_ITEM, installHoldPlugin,
  * own call connection in Shop, since Shop has no Tools menu.
  */
 
-requiresPreview('plugins')
 test.setTimeout(150_000)
 
 declare global {

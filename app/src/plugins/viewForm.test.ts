@@ -4,13 +4,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { readViewForm, writeViewForm } from './viewForm'
 
 const INSTALLED = 'hew.plugins.view.installed'
 const LIST = 'hew.plugins.view.list'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => {
   vi.restoreAllMocks()
@@ -57,13 +55,5 @@ describe('the per-view form', () => {
     })
     expect(readViewForm('list')).toBe('grid')
     expect(() => writeViewForm('list', 'list')).not.toThrow()
-  })
-
-  it('both keys are listed in the plugins feature\'s storage', () => {
-    const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-    const all = JSON.parse(readFileSync(join(root, 'preview-features.json'), 'utf8')) as { features: { id: string; loader?: { storage?: string[] } }[] }
-    const storage = all.features.find((f) => f.id === 'plugins')?.loader?.storage ?? []
-    expect(storage).toContain(`localStorage keys: ${INSTALLED}`)
-    expect(storage).toContain(`localStorage keys: ${LIST}`)
   })
 })

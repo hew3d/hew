@@ -1,5 +1,4 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from './helpers/test'
-import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, installPackage, observe } from './helpers/pluginRealm'
 import {
   PART_NAMES,
@@ -31,7 +30,6 @@ import { readFileSync } from 'node:fs'
  * Web only: Desktop has no Shop Mode sheet of its own to drive here.
  */
 
-requiresPreview('plugins')
 test.setTimeout(240_000)
 
 test.use({
@@ -98,7 +96,6 @@ async function dragHandle(shop: Page, testId: string, deltaY: number): Promise<v
 }
 
 test('step 28: the document menu has "Label list (Part Labels)" with a document open and no row without one', async ({ page, context }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await installFileStore(page)
   await prepare(page, store)
   await watchToasts(page)
@@ -116,7 +113,6 @@ test('step 28: the document menu has "Label list (Part Labels)" with a document 
 })
 
 test('steps 29-32: the sheet at half height, a tap selects, a long press isolates, the eye hides and shows', async ({ page, context }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await installFileStore(page)
   await prepare(page, store)
   const shop = await openInShop(context, store)
@@ -164,7 +160,6 @@ test('steps 29-32: the sheet at half height, a tap selects, a long press isolate
 })
 
 test('steps 33-35: a tap on the tapped row counts, the sheet follows detents across a rotation, and the Parts sheet returns on close', async ({ page, context }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await installFileStore(page)
   await prepare(page, store)
   const shop = await openInShop(context, store)
@@ -198,7 +193,6 @@ test('steps 33-35: a tap on the tapped row counts, the sheet follows detents acr
 })
 
 test('step 36: the plugin rows are in Shop\'s print sheet, and Labels alone, Drawing pages off by default (P13), saves only label pages', async ({ page, context }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await installFileStore(page)
   await prepare(page, store)
   const shop = await openInShop(context, store)
@@ -234,7 +228,6 @@ async function closeSheet(shop: Page): Promise<void> {
 }
 
 test('step 37: changing the display units with the sheet open changes the rows\' sizes', async ({ page, context }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await installFileStore(page)
   await prepare(page, store)
   const shop = await openInShop(context, store)
@@ -255,7 +248,6 @@ test('step 37: changing the display units with the sheet open changes the rows\'
 })
 
 test('steps 38-39: Stop this plugin with the sheet open reads "could not make this list", toasts once, and Open window is not in Shop', async ({ page, context }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await installFileStore(page)
   await prepare(page, store)
   const shop = await openInShop(context, store)
@@ -284,7 +276,6 @@ test('steps 38-39: Stop this plugin with the sheet open reads "could not make th
 })
 
 test('long names: a part over 64 characters is cut with an ellipsis in its sheet row, and its label page is ready', async ({ page, context }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   expect(LONG_NAME.length).toBeGreaterThan(64)
   const store = await installFileStore(page)
   await prepare(page, store, [...PART_NAMES.slice(0, 3), LONG_NAME])
@@ -317,7 +308,6 @@ test('long names: a part over 64 characters is cut with an ellipsis in its sheet
  * editor first, where the cut list box can be unticked.
  */
 test('row 13: Shop\'s print sheet has no cut list box; Labels saves the label pages, and Labels unchecked saves the drawing pages plus the cut list page', async ({ page, context }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await installFileStore(page)
   await prepare(page, store)
 

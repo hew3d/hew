@@ -8,6 +8,8 @@ The Library holds reusable pieces that live outside any one document: components
 
 Open it with **Window ▸ Library**, the Library entry at the bottom of the tool rail, or `⇧L` (from a text field or the menus, `⇧⌘L` / `⇧Ctrl+L`). On the desktop it's a real window — resize it, put it on a second display, keep it open while you work. Items show as a thumbnail grid or a compact list; the toggle is in the header.
 
+The same window has a second side, **Plugins**, chosen with the switch at the top. It is where you find, install, and manage add-ons made by other people. See [Plugins](/learn/plugins/).
+
 ## What a library item is
 
 Every item in the library is an ordinary `.hew` file — nothing is locked away in a private database. Because items are plain files, sharing your library between machines (or people) is as simple as syncing or sending them, and any item can be opened as a document in its own right.
@@ -148,7 +150,7 @@ An item you changed yourself, by editing it or by updating it from a model, is m
 
 To update one item, use **Update from source** in its menu or detail pane. **Unlink from Shop Hardware** (the menu names the source) cuts the tie instead: the item stays in your Library and gets no more updates.
 
-If you'd rather Hew didn't look when the Library opens, turn off **Settings ▸ Folders ▸ Check sources for new and changed items**. Hew then checks a source only when you press **Refresh**.
+If you'd rather Hew didn't look when the Library opens, turn off **Settings ▸ Folders ▸ Check for new and changed items**. Hew then checks a source only when you press **Refresh**.
 
 ### When a source changes or goes away
 

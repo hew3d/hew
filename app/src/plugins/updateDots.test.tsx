@@ -4,11 +4,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 
 const DOT = '[data-plugin-update-dot]'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => {
   // An empty browser file system: nothing installed.
   const root = {
@@ -25,11 +23,9 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-/** Sets the stored preview switch and count, then loads the module fresh:
- *  the wall reads the switch once, when the app loads. */
-function store(on: boolean, count: number) {
+/** Sets the stored update count, then loads the module fresh. */
+function store(count: number) {
   vi.resetModules()
-  localStorage.setItem('hew.settings.preview', JSON.stringify({ off: on ? [] : ['plugins'], on: on ? ['plugins'] : [] }))
   localStorage.setItem('hew.plugin.updates', String(count))
 }
 
@@ -43,7 +39,7 @@ function writtenElsewhere(count: number) {
 
 describe('the Plugins tab', () => {
   it.each([0, 1])('has no dot with %i updates, nor after another window writes more', async (count) => {
-    store(true, count)
+    store(count)
     const { SettingsWindow } = await import('../settings/SettingsWindow')
     render(<SettingsWindow />)
     expect(screen.getByRole('tab', { name: 'Plugins' })).toBeInTheDocument()
@@ -55,7 +51,7 @@ describe('the Plugins tab', () => {
 
 describe('the Fluent Settings page', () => {
   it('has no dot on the Plugins section header while an update waits', async () => {
-    store(true, 1)
+    store(1)
     const { FluentSettingsPage } = await import('../settings/FluentSettingsPage')
     // The section is a lazy chunk; its first evaluation is not part of the wait.
     await import('./PluginsSettings')

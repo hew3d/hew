@@ -10,18 +10,14 @@ license.workspace = true
 # records) is used by `crates/wasm-api` for the web build; the filesystem
 # half (feature `fs`) by the desktop shell and `hew-cli`.
 #
-# Plugins are a Preview feature that loads code, so everything in this crate
-# is compiled only in a preview build (`cfg(hew_preview)`, set by build.rs);
-# a production build gets an empty crate. It depends on `api` so the two
-# builds' flags can be checked against each other at compile time, and so
-# the preview half of the gate (`cargo tree -i api`) builds and tests it.
+# Plugins run in every build, so everything in this crate is compiled in
+# every build.
 [features]
 default = []
 # The filesystem half: `store.rs`.
 fs = []
 
 [dependencies]
-api.workspace = true
 plugin-manifest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

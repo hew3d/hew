@@ -64,8 +64,7 @@ const PREVIOUS: &str = "previous";
 /// How long a pending install waits for an answer.
 pub const PENDING_TTL_MS: u64 = 10 * 60 * 1000;
 /// The environment variable that moves the store (tests, and a developer
-/// keeping a second store). It exists only in a preview build, with the
-/// rest of this crate.
+/// keeping a second store).
 pub const PLUGIN_DIR_ENV: &str = "HEW_PLUGIN_DIR";
 
 /// The record field that marks a folder plugin whose manifest changed in a

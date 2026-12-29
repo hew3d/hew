@@ -1,7 +1,6 @@
 /** The two installers' plugin list calls. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { FakeDir } from '../test/opfsFake'
 import {
   COMMIT,
@@ -28,7 +27,6 @@ vi.mock('../library/itemFiles', async () => {
 })
 vi.mock('../wasm/loader', () => ({ loadKernel: async () => ({}) }))
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const ID = 'com.example.one'
 

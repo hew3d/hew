@@ -1,7 +1,7 @@
 /**
  * The realm probe inside the real desktop webview (WebKitGTK under
  * tauri-driver). Run against the probe build
- * (`pnpm --dir shells/tauri e2e:build:probe`), a preview build that carries
+ * (`pnpm --dir shells/tauri e2e:build:probe`), a probe build that carries
  * the `desktop.probe` policy of shells/csp/policies.json.
  *
  * The desktop run cannot grant clipboard permissions, click through frames,
@@ -60,8 +60,6 @@ describe('Hew desktop realm probe', () => {
 
     const rows = ROWS.join(',')
     await browser.execute((r: string) => {
-      // The Plugins switch is off until asked for, and the wall reads it at load.
-      localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
       window.location.hash = `#plugin-probe?rows=${r}`
       window.location.reload()
     }, rows)

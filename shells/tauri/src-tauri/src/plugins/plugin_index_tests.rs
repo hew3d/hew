@@ -414,10 +414,7 @@ fn refused<T: std::fmt::Debug>(result: Result<T, ShellError>) -> String {
 // ---- registration and address ---------------------------------------------
 
 #[test]
-fn the_five_commands_are_registered_behind_the_wall() {
-    let registry: Value =
-        serde_json::from_str(include_str!("../../../../../preview-features.json")).unwrap();
-    let text = registry.to_string();
+fn the_five_commands_are_registered() {
     let main = include_str!("../main.rs");
     for command in [
         "plugin_index_view",
@@ -427,11 +424,7 @@ fn the_five_commands_are_registered_behind_the_wall() {
         "plugin_stage_index",
     ] {
         assert!(
-            text.contains(&format!("\"{command}\"")),
-            "{command} is not in preview-features.json"
-        );
-        assert!(
-            main.contains(&format!("::{command},")),
+            main.contains(&format!("plugins::plugin_index::{command},")),
             "{command} is not in generate_handler!"
         );
     }
@@ -918,7 +911,7 @@ fn the_live_list_says_blocked() {
     set_enabled("main", &w.state, B, false, &Stub::new()).unwrap();
     w.publish(vec![], vec![block_id(A), block_id(B)]);
     w.refresh(NOW);
-    let answer = bus_list(&w.state, NOW, &|_| true).unwrap();
+    let answer = bus_list(&w.state, NOW).unwrap();
     let rows = answer["plugins"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     for row in rows {

@@ -8,7 +8,7 @@
  *
  * Rows of section 9 covered here: 1, 6, 8, 17 (the harness holds the
  * document, as a plugin command would), and 13, 15 and 18 (the hold plugin,
- * which needs a HEW_PREVIEW=1 binary). Row 14 is the maintainer's Mac check.
+ * which the run seeds into a throwaway plugin folder). Row 14 is the maintainer's Mac check.
  *
  * Departures, all because WebDriver cannot reach the OS: the file manager's
  * drag (rows 13 and 18) is the shell's own drag-drop and open-path events,

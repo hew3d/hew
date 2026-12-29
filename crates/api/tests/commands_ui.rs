@@ -1,11 +1,9 @@
 //! `hew.ui.*` at the dispatcher. Only the page's plugin host performs
 //! these, for a running plugin's own connection, so a frame that reaches
 //! the kernel from anywhere else (the live socket, `hew-cli`, an MCP
-//! agent, a connected app) is refused: `host_capability_missing` in a
-//! preview build once its params check out, `preview_only` in production.
-//! Run in both configurations.
+//! agent, a connected app) is refused `host_capability_missing`
+//! once its params check out. Run in both configurations.
 
-use api::preview::{PREVIEW_BUILD, PREVIEW_ONLY};
 use api::registry::CommandClass;
 use api::{
     Connection, DispatchOutcome, Grant, NoHost, Permission, Registry, Request, RequestId, Response,
@@ -103,11 +101,7 @@ fn refusal_name(r: &Response) -> Option<&str> {
 #[test]
 fn a_ui_command_from_outside_the_plugin_host_is_refused() {
     let registry = Registry::protocol_1();
-    let expected = if PREVIEW_BUILD {
-        "host_capability_missing"
-    } else {
-        PREVIEW_ONLY
-    };
+    let expected = "host_capability_missing";
     for (caller, grant) in callers() {
         let (mut conn, mut doc) = session(&registry, grant);
         let before = doc.history_generation();
@@ -167,7 +161,6 @@ fn every_ui_command_is_solitary_and_needs_no_permission() {
     }
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn bad_ui_params_are_invalid_params() {
     let field = |field: Value| json!({ "title": "T", "fields": [field] });
@@ -314,7 +307,6 @@ fn bad_ui_params_are_invalid_params() {
 /// The host checks `hew.ui.open_url`'s scheme, then its length, then the
 /// person's activation, so the kernel judges neither of the first two: an
 /// address it would fail on either still reaches the host's refusal.
-#[cfg(hew_preview)]
 #[test]
 fn open_url_leaves_the_scheme_and_length_to_the_host() {
     let registry = Registry::protocol_1();

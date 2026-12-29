@@ -9,7 +9,6 @@
 
 import { i18n } from '@lingui/core'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { DEFAULT_PRECISION, setLengthUnit, setPrecision } from '../settings/units'
 import type { HostEnv } from './hostCore'
 import { hostUnits } from './hostUnits'
@@ -40,7 +39,6 @@ describe("the host's view of the Units setting", () => {
   let heard: ReturnType<typeof vi.fn<() => void>>
   let off: () => void
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setLengthUnit('m')
     units = hostUnits()
     heard = vi.fn<() => void>()
@@ -113,7 +111,6 @@ describe('startPluginHost and the units', () => {
   beforeAll(async () => {
     ;({ startPluginHost } = await import('./host'))
   }, 60_000)
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => setLengthUnit('m'))
 
   for (const platform of [undefined, 'shop'] as const) {

@@ -1,0 +1,10 @@
+{
+  "comment": "The plugin specs run on the preview build only: several import dev-server modules and the realm probe is not in a release. The production-shape run leaves these files out (playwright.config.ts) and runs smoke-plugins.spec.ts instead; scripts/check-e2e-skips.mjs refuses a skip of any of them there.",
+  "patterns": [
+    "(^|/)plugin-[^/]*\\.spec\\.ts$",
+    "(^|/)plugin-realm/",
+    "(^|/)menu-overflow\\.spec\\.ts$",
+    "(^|/)hold-plugin\\.spec\\.ts$",
+    "(^|/)lost-actions\\.spec\\.ts$"
+  ]
+}

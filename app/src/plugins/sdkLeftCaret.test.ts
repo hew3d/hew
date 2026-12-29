@@ -9,7 +9,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { leftCaret } from '../../../sdk/plugin/src/leftCaret'
 import { editCommand, forwardedWrites } from '../../../sdk/plugin/src/pageEdits'
 import { textTaker } from '../../../sdk/plugin/src/pressFocus'
@@ -103,7 +102,6 @@ const key = (name = 'q', held: KeyboardEventInit = {}, command: 'meta' | 'ctrl' 
 
 describe('the caret a plugin window’s field is left with', () => {
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     retargeted = false
     caretType = null
     inner = null

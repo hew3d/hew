@@ -4,11 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from './helpers/test'
 import { storedZipOf as storedZip } from '../src/plugins/storedZip'
 import { openPlugins } from './helpers/pluginRealm'
-import { requiresPreview } from './helpers/preview'
-import { dumpPluginStore, seedPluginStore } from './helpers/pluginStore'
 
 // Installing is a Preview feature: it needs a preview build and its switch.
-requiresPreview('plugins')
 
 declare global {
   interface Window {
@@ -232,27 +229,4 @@ test('Cancel installs nothing', async ({ page }) => {
   await expect(sheet).toBeHidden()
   await expect(page.getByText('No plugins are installed.')).toBeVisible()
   expect(await folderExists(page)).toBe(false)
-})
-
-test('with the switch off there is no Plugins tab', async ({ page }) => {
-  await boot(page)
-  await page.getByRole('button', { name: 'Settings' }).click()
-  const names = (await page.getByRole('tab').allTextContents()).map((n) => n.toLowerCase())
-  expect(names.length).toBeGreaterThan(5)
-  expect(names).toContain('preview')
-  expect(names).not.toContain('plugins')
-})
-
-test('with the switch off, a stored plugin is left alone and Settings has no Plugins tab', async ({ page }) => {
-  await boot(page)
-  await seedPluginStore(page)
-  const before = await dumpPluginStore(page)
-  expect(Object.keys(before)).toHaveLength(5)
-  await page.reload()
-  await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
-  await page.getByRole('button', { name: 'Settings' }).click()
-  const names = (await page.getByRole('tab').allTextContents()).map((n) => n.toLowerCase())
-  expect(names.length).toBeGreaterThan(5)
-  expect(names).not.toContain('plugins')
-  expect(await dumpPluginStore(page)).toEqual(before)
 })

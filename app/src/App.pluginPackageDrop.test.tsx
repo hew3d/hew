@@ -8,10 +8,8 @@
 import { render, screen, fireEvent, createEvent, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
-// The Plugins switch is stored before anything loads.
 const seam = vi.hoisted(() => {
-  localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
-  return { off: false, staged: [] as string[] }
+  return { staged: [] as string[] }
 })
 
 const menubar = () => within(screen.getByTestId('menu-bar'))
@@ -226,8 +224,8 @@ vi.mock('./io/recents', () => ({
 // Stand-ins for what is behind the doors: the host does nothing, the
 // Library's Plugins side is a marker, and the installer records any call
 // that would stage a package.
-vi.mock('./preview/loaderRoots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview/loaderRoots')>()
+vi.mock('./plugins/loaderRoots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./plugins/loaderRoots')>()
   return {
     ...actual,
     loadPluginHost: async () => () => () => {},
@@ -237,10 +235,6 @@ vi.mock('./preview/loaderRoots', async (importOriginal) => {
       Side: () => <div data-testid="plugins-side-stub" />,
     },
   }
-})
-vi.mock('./preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview')>()
-  return { ...actual, loaderEnabled: (id: string) => (id === 'plugins' && seam.off ? false : actual.loaderEnabled(id)) }
 })
 vi.mock('./plugins/installer', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./plugins/installer')>()
@@ -261,7 +255,6 @@ vi.mock('./plugins/installer', async (importOriginal) => {
 })
 
 import App from './App'
-import { requiresPreview } from './test/requiresPreview'
 import { setShowWelcome } from './settings/welcomeScreen'
 import { setTrayLayout, DEFAULT_TRAY_LAYOUT } from './settings/trayLayout'
 import { UnsupportedFileError } from './io/fileHost'
@@ -303,8 +296,6 @@ const libraryDialog = () => screen.queryByRole('dialog', { name: 'Library' })
 
 describe('web drop: a plugin package', () => {
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
-    seam.off = false
     seam.staged.length = 0
     LogStore.clear()
   })
@@ -397,14 +388,5 @@ describe('web drop: a plugin package', () => {
     fireEvent.click(await openButton())
     expect(await screen.findByTestId('plugins-side-stub')).toBeInTheDocument()
     expect(screen.getAllByRole('dialog', { name: 'Library' })).toHaveLength(1)
-  })
-
-  it('with the Plugins switch off it is the unsupported file it is today', async () => {
-    seam.off = true
-    await renderAndLoad()
-    dropFiles([pkg()])
-    expect(await screen.findByText(UNSUPPORTED)).toBeInTheDocument()
-    expect(screen.queryByText(NOTICE)).toBeNull()
-    expect(seam.staged).toEqual([])
   })
 })

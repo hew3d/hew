@@ -457,13 +457,10 @@ fn no_handler_string_names_a_preview_feature() {
 }
 
 /// Permissions that every build knows by name although only preview
-/// commands hold them. Both have existed and parsed in every build as long
-/// as the manifest and grant code has, and making their names preview-only
-/// would split manifest and grant parsing between builds for no gain, so
-/// their rows stay in every build. The test below checks that each one
-/// still needs this exemption and reaches no served command in production.
-const PREVIEW_HELD_PERMISSIONS: &[api::Permission] =
-    &[api::Permission::Files, api::Permission::Clipboard];
+/// commands hold them. None is left: the plugin commands that held `Files`
+/// and `Clipboard` are served in every build, so the list is empty. The test
+/// below still checks each entry, should a later preview add one.
+const PREVIEW_HELD_PERMISSIONS: &[api::Permission] = &[];
 
 /// A production build holds nothing preview-specific that a grant could
 /// unlock. A permission may belong to preview commands alone only if it is

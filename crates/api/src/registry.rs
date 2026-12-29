@@ -4330,7 +4330,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.plugin.list").expect("declared above");
             cmd.implemented = true;
-            cmd.summary = "List the plugins installed in the app: id, display name, version, where each came from (file, dir, index, git or url), whether it is turned on, and its state. A folder plugin is needs_developer_mode while developer mode is off, needs_review while the person has not yet read a change to what it asks for, checking until its folder has been compared since it started being watched (nothing of it is read before), plugins_off for the same while no window runs a plugin host (nothing will compare it), unreadable when its record cannot be read, and blocked when the plugin list has blocked it. The list says whether a request to load a folder (hew.plugin.dev) is still waiting for the person, including while they are reading what the plugin asks for, and carries no folder path and does not say whether a plugin is running. Reads only.";
+            cmd.summary = "List the plugins installed in the app: id, display name, version, where each came from (file, dir, index, git or url), whether it is turned on, and its state. A folder plugin is needs_developer_mode while developer mode is off, needs_review while the person has not yet read a change to what it asks for, checking until its folder has been compared since it started being watched (nothing of it is read before), unreadable when its record cannot be read, and blocked when the plugin list has blocked it. The list says whether a request to load a folder (hew.plugin.dev) is still waiting for the person, including while they are reading what the plugin asks for, and carries no folder path and does not say whether a plugin is running. Reads only.";
             cmd.params_schema = serde_json::json!({
                 "type": "object",
                 "properties": {},
@@ -4349,7 +4349,7 @@ impl Registry {
                                 "version": { "type": ["string", "null"], "description": "null when the record is unreadable" },
                                 "source": { "type": ["string", "null"], "enum": ["file", "dir", "index", "git", "url", null], "description": "null when the record is unreadable" },
                                 "enabled": { "type": "boolean" },
-                                "state": { "type": "string", "enum": ["installed", "needs_developer_mode", "needs_review", "checking", "plugins_off", "unreadable", "blocked"] }
+                                "state": { "type": "string", "enum": ["installed", "needs_developer_mode", "needs_review", "checking", "unreadable", "blocked"] }
                             },
                             "required": ["id", "name", "version", "source", "enabled", "state"]
                         }
@@ -4389,7 +4389,6 @@ impl Registry {
                 "host_capability_missing",
                 "plugins_disabled",
                 "no_plugin_dir",
-                "plugins_off",
                 "developer_mode_off",
                 "confirmation_open",
                 "request_waiting",
@@ -4515,7 +4514,6 @@ impl Registry {
                 "plugins_disabled",
                 "no_plugin_dir",
                 "invalid_params",
-                "plugins_off",
                 "developer_mode_off",
                 "not_installed",
                 "installed_unreadable",
@@ -9827,24 +9825,22 @@ mod tests {
         .into_iter()
         .map(String::from)
         .collect();
-        if crate::preview::PREVIEW_BUILD {
-            expected.insert("hew.permissions.request".into());
-            expected.extend(
-                [
-                    "hew.ui.toast",
-                    "hew.ui.open",
-                    "hew.ui.close",
-                    "hew.ui.window.set",
-                    "hew.ui.window.focus",
-                    "hew.ui.ask",
-                    "hew.ui.open_url",
-                    "hew.i18n.set_locale",
-                    "hew.ui.sheet.refresh",
-                ]
-                .into_iter()
-                .map(String::from),
-            );
-        }
+        expected.insert("hew.permissions.request".into());
+        expected.extend(
+            [
+                "hew.ui.toast",
+                "hew.ui.open",
+                "hew.ui.close",
+                "hew.ui.window.set",
+                "hew.ui.window.focus",
+                "hew.ui.ask",
+                "hew.ui.open_url",
+                "hew.i18n.set_locale",
+                "hew.ui.sheet.refresh",
+            ]
+            .into_iter()
+            .map(String::from),
+        );
         assert_eq!(served, expected);
     }
 }

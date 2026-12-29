@@ -7,7 +7,6 @@
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { indexView, installedRow, listedPlugin } from './indexViewKit'
 import { mountSide, releaseKeys, rowOf, selectPlugin } from './pluginsSideKit'
 import { ShopPluginManager } from './ShopPluginManager'
@@ -16,7 +15,6 @@ import { FakeDir, linkedChannels } from '../test/opfsFake'
 import { fakeWasm, pluginFile } from './testKit'
 import type { Listed, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => {
   releaseKeys()

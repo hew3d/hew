@@ -94,12 +94,9 @@ fn usage() -> String {
     )
 }
 
-/// The `plugin` line of the command list: present in a preview build only.
-#[cfg(hew_preview)]
+/// The `plugin` line of the command list.
 const PLUGIN_COMMAND_LINE: &str =
     "    plugin                Load a plugin from a folder while you build it (--live)\n";
-#[cfg(not(hew_preview))]
-const PLUGIN_COMMAND_LINE: &str = "";
 
 /// `hew-cli run --help`.
 const USAGE_RUN: &str = r#"hew-cli run — run a file of JSON-RPC envelopes in order.
@@ -263,8 +260,7 @@ OPTIONS
                         tool also takes a per-call "document".
 "#;
 
-/// `hew-cli plugin --help`: a preview build only.
-#[cfg(hew_preview)]
+/// `hew-cli plugin --help`.
 const USAGE_PLUGIN: &str = r#"hew-cli plugin — work on a plugin from a folder while you build it.
 
 USAGE
@@ -276,7 +272,7 @@ plugin in <folder>. Nothing loads from the command line: in Hew you
 choose the folder in the app's own folder picker and read what the plugin
 asks for, and the plugin is not loaded until you allow it. The folder
 here only tells the picker where to start. Developer mode must be on in
-Hew (Settings > Plugins), and so must the Plugins switch.
+Hew (Settings > Plugins).
 
 It then checks the app's plugin list about once a second and prints what
 it can see: a plugin from a developer folder that appears or changes
@@ -320,7 +316,6 @@ fn usage_error(message: &str) -> ! {
 /// listing all of them: `hew-cil run` should say "did you mean run?".
 /// Distance 2 or less, so a genuinely different word suggests nothing.
 fn unknown_subcommand(typed: &str) -> String {
-    #[cfg(hew_preview)]
     const COMMANDS: [&str; 8] = [
         "run",
         "dispatch",
@@ -330,16 +325,6 @@ fn unknown_subcommand(typed: &str) -> String {
         "catalog",
         "mcp",
         "plugin",
-    ];
-    #[cfg(not(hew_preview))]
-    const COMMANDS: [&str; 7] = [
-        "run",
-        "dispatch",
-        "documents",
-        "events",
-        "library",
-        "catalog",
-        "mcp",
     ];
     // An MCP client configured with `"args": ["mcp --live"]` hands over the
     // whole string as one argument; the client then only shows a closed
@@ -486,7 +471,6 @@ fn main() {
         "events" => events_subcommand(&args[1..]),
         "library" => library_subcommand(&args[1..]),
         "catalog" => catalog_subcommand(&args[1..]),
-        #[cfg(hew_preview)]
         "plugin" => plugin_subcommand(&args[1..]),
         // A help page is what the user asked for, so it goes to stdout
         // where it can be piped and paged. Only a usage ERROR prints it
@@ -673,7 +657,7 @@ fn library_subcommand(args: &[String]) -> i32 {
     }
 }
 
-/// `hew-cli catalog --help`; `$plugins` is the preview build's addition.
+/// `hew-cli catalog --help`; `$plugins` is the plugin part of the page.
 macro_rules! usage_catalog {
     ($plugins:literal) => {
         concat!(
@@ -714,12 +698,9 @@ EXAMPLE
     };
 }
 
-#[cfg(not(hew_preview))]
-const USAGE_CATALOG: &str = usage_catalog!("");
-#[cfg(hew_preview)]
 const USAGE_CATALOG: &str = usage_catalog!(
     r#"
-PLUGINS (this preview build)
+PLUGINS
 check also runs the plugin checks on each plugins entry and prints what each
 plugin may do. build also writes plugin-list.json, and held.json while a
 version waits for accepted.json; it reads accepted.json and blocked.json, and
@@ -777,7 +758,6 @@ fn catalog_subcommand(args: &[String]) -> i32 {
             // `--catalog <checkout>` validates the checkout's list files
             // first, and may stand alone: a change to those files adds no
             // reference.
-            #[cfg(hew_preview)]
             if let [flag, checkout, after @ ..] = rest
                 && flag == "--catalog"
             {
@@ -809,14 +789,10 @@ fn catalog_subcommand(args: &[String]) -> i32 {
             let mut checkout: Option<PathBuf> = None;
             let mut out: Option<PathBuf> = None;
             let mut previous: Option<PathBuf> = None;
-            #[cfg(hew_preview)]
             let mut first_plugin_list = false;
-            #[cfg(not(hew_preview))]
-            let first_plugin_list = false;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
-                    #[cfg(hew_preview)]
                     "--first-plugin-list" => {
                         first_plugin_list = true;
                         i += 1;
@@ -935,8 +911,7 @@ fn events_subcommand(args: &[String]) -> i32 {
     hew_cli::run::events_live(&opts, filter)
 }
 
-/// `hew-cli plugin dev|list`: a preview build only.
-#[cfg(hew_preview)]
+/// `hew-cli plugin dev|list`.
 fn plugin_subcommand(args: &[String]) -> i32 {
     if help_requested(args, USAGE_PLUGIN) {
         return 0;
@@ -1046,17 +1021,12 @@ mod tests {
         assert!(!far.contains("Did you mean"));
     }
 
-    /// The plugin subcommand is a preview build's alone: it is a suggestion
-    /// there, and no build suggests it by accident otherwise.
+    /// The plugin subcommand is suggested for a near miss, and listed.
     #[test]
-    fn plugin_is_suggested_only_in_a_preview_build() {
+    fn plugin_is_suggested_in_every_build() {
         let hint = unknown_subcommand("plugn");
-        assert_eq!(
-            hint.contains(r#"Did you mean "plugin""#),
-            cfg!(hew_preview),
-            "{hint}"
-        );
-        assert_eq!(usage().contains("plugin"), cfg!(hew_preview));
+        assert!(hint.contains(r#"Did you mean "plugin""#), "{hint}");
+        assert!(usage().contains("plugin"));
     }
 
     /// CLI-2: several arguments joined into one string get a hint that shows
@@ -1106,7 +1076,6 @@ mod tests {
 
     /// Running plugins are seen in the Library; the developer mode switch
     /// stays in Settings.
-    #[cfg(hew_preview)]
     #[test]
     fn the_plugin_help_names_each_place() {
         let help = super::USAGE_PLUGIN
@@ -1141,7 +1110,6 @@ mod tests {
             USAGE_EVENTS,
             USAGE_MCP,
         ];
-        #[cfg(hew_preview)]
         pages.push(super::USAGE_PLUGIN);
         for page in pages {
             assert!(page.starts_with("hew-cli "));

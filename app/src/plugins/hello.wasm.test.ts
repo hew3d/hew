@@ -14,8 +14,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
-import { previewBuild } from '../preview/build'
 import { createRuntime, HewRefusal } from '../../../sdk/plugin/src/core'
 import { getBusy, setBusy } from '../api/busyState'
 import type { LiveBridgeDeps } from '../api/liveBridge'
@@ -34,7 +32,6 @@ type Kernel = typeof import('../wasm/pkg/wasm_api.js')
 let kernel: Kernel
 
 beforeAll(async () => {
-  if (!previewBuild) return
   kernel = await import('../wasm/pkg/wasm_api.js')
   await kernel.default({ module_or_path: readFileSync(join(process.cwd(), 'src/wasm/pkg/wasm_api_bg.wasm')) })
 })
@@ -47,7 +44,6 @@ function makeBox(scene: Scene, z = 0): bigint | number {
 }
 
 describe('the hello plugin, through the real kernel', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('answers greet with the object count, reading through its own grant, and counts in its storage', async () => {
     const manifest = JSON.parse(

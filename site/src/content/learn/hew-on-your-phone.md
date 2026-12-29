@@ -68,6 +68,8 @@ The viewport fills the whole screen. A thin strip along the top shows the docume
 
 **Tape Measure on touch.** Selecting the Tape Measure chip gives you the same click-an-edge, click-a-point measuring the desktop has, with the snap targets widened for a fingertip: touch devices get roughly double the pixel radius a mouse gets for picking up and holding onto an endpoint, midpoint, or edge, so a real fingertip doesn't have to land pixel-perfect to snap. [Precision, measurement, and guides](/learn/measurement-and-guides/) covers what the Tape Measure does in full; Shop Mode's copy behaves the same way, just at touch scale.
 
+Plugins work in Shop Mode too. **Plugins** in the settings menu installs one from the plugin list or from a file, and a plugin can add a list of its own to the document menu, beside the Parts sheet. A plugin's windows don't open on the phone. See [Plugins on your phone](/learn/plugins/#plugins-on-your-phone).
+
 ## Scenes on the phone
 
 If a model has [Scenes](/learn/scenes/), Shop Mode opens on the first one and puts them first in the **Views** sheet (the grid button in the dock), each with its description, above the standard views. Tap one and the camera glides there while the Scene's hidden parts and section cut switch at once. The grid and axes never show on the phone, so a Scene's display toggles are ignored here.

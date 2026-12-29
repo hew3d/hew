@@ -1,6 +1,6 @@
 /**
  * The rules a file name is held to before Hew offers or takes it (P3-4).
- * The desktop shell holds the same rules (`preview_only/plugin_files.rs`).
+ * The desktop shell holds the same rules (`plugins/plugin_files.rs`).
  */
 
 import { i18n } from '@lingui/core'

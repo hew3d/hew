@@ -4,13 +4,11 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { i18n } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import { activateLocale } from '../i18n/activate'
-import { requiresPreview } from '../test/requiresPreview'
 import type { PluginLang } from './contributionView'
 import type { PaneData } from './paneData'
 import { PluginDetail } from './PluginDetail'
 import type { Installed, Listed, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 afterEach(cleanup)
 
 const ID = 'com.example.one'

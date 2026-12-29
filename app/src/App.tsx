@@ -279,9 +279,8 @@ import { useCheckLibraryUpdates } from './settings/libraryUpdates'
 import { UpdateReadyBar } from './updater/UpdateReadyBar'
 import { getFollowHost, totalUnread } from './io/followHost'
 import { startWebLaunchCheck } from './io/webFollowHost'
-import { actionAllowed, behaviorEnabled, loaderEnabled, previewBuild } from './preview'
-import { usePluginsSwitch } from './preview/usePluginsSwitch'
-import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, UpdateDot, useUpdateCount, type ExtraPagesStore, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState, pluginsSide } from './preview/loaderRoots'
+import { actionAllowed, behaviorEnabled, previewBuild } from './preview'
+import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, UpdateDot, useUpdateCount, type ExtraPagesStore, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState, pluginsSide } from './plugins/loaderRoots'
 import { extraItemFrom, extraMenuFrom } from './panels/extraItems'
 import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from './settings/theme'
 import { PREVIEW_TAG } from './preview/copy'
@@ -348,9 +347,8 @@ interface AppState {
 }
 
 /** Whether this window says where plugins are installed from when handed a
- *  package: only with the Plugins switch on (Preview). Elsewhere a package is
- *  a file Hew cannot use. */
-const noticesPackages = (): boolean => loaderEnabled('plugins') && pluginsSide !== null
+ *  package. Without a Plugins side a package is a file Hew cannot use. */
+const noticesPackages = (): boolean => pluginsSide !== null
 const refusedDrop = (name: string): boolean => {
   const kind = classifyDroppedFile(name)
   return kind === 'unsupported' || (kind === 'plugin-package' && !noticesPackages())
@@ -3133,14 +3131,10 @@ export default function App() {
     pluginWindows?.snapshot ?? noPluginWindows,
   )
 
-  // The plugin host of this window (a Preview feature): only while the
-  // Plugins switch is on, and only once the document's Scene exists. A
-  // production build has no host to load (`loadPluginHost` is null).
+  // The plugin host of this window, started once the document's Scene exists.
   // `surfaceEditRef` holds what a native Edit menu command asks the running
   // host first; null while none runs.
   const surfaceEditRef = useRef<SurfaceEdit | null>(null)
-  // The switch as it is now: turning it off stops the host, on starts one.
-  const pluginsOn = usePluginsSwitch()
   // Whether a plugin window's text field has the keyboard: Undo and Redo are
   // then the field's, in the native menu.
   const [pluginFieldFocused, setPluginFieldFocused] = useState(false)
@@ -3148,7 +3142,7 @@ export default function App() {
   const [pluginControlFocused, setPluginControlFocused] = useState(false)
   useEffect(() => {
     const deps = liveBridgeDepsRef.current
-    if (state?.scene === undefined || deps === null || loadPluginHost === null || !loaderEnabled('plugins')) return
+    if (state?.scene === undefined || deps === null || loadPluginHost === null) return
     let stop: (() => void) | null = null
     let cancelled = false
     loadPluginHost()
@@ -3161,9 +3155,8 @@ export default function App() {
           onSurfaceEdit: (edit) => { surfaceEditRef.current = edit },
           onSurfaceFieldFocus: setPluginFieldFocused,
           onSurfaceControlFocus: setPluginControlFocused,
-          // Asked here, when the host starts, not once at import.
-          onPluginUi: behaviorEnabled('plugin-contributions') ? takePluginUi : undefined,
-          onPluginPrint: behaviorEnabled('plugin-contributions') ? setPluginPrint : undefined,
+          onPluginUi: takePluginUi,
+          onPluginPrint: setPluginPrint,
           appState: () => pluginAppStateRef.current!(),
         })
       })
@@ -3175,7 +3168,7 @@ export default function App() {
       setPluginFieldFocused(false)
       setPluginControlFocused(false)
     }
-  }, [state?.scene, pluginsOn])
+  }, [state?.scene])
 
   // The bus reads the selection and the active tool from the Scene
   // (docs/agents/HEW_API.md §7, "Selection and view state"). `setSelection`
@@ -9151,7 +9144,7 @@ export default function App() {
       return getCurrentWebviewWindow().listen('plugin-package-opened', () => showPackageNoticeRef.current())
     }).then((fn) => { if (cancelled) fn(); else unlisten = fn }).catch(() => { /* ignore if not in Tauri */ })
     return () => { cancelled = true; unlisten?.() }
-  }, [pluginsOn])
+  }, [])
 
   // ---------------------------------------------------------------- open-window list (Tauri only)
   // Feeds the in-app MenuBar's Window-menu tail (Windows/Linux — macOS's
@@ -9672,9 +9665,7 @@ export default function App() {
       'edit-paste': menuGates?.clipboardHasContent ?? false,
       'edit-paste-in-place': menuGates?.clipboardHasContent ?? false,
       'view-section-plane': sectionPlaneMenuState.exists,
-      // Preview: greyed while the Plugins switch is off, when the command
-      // would be dropped.
-      'win-plugins': loaderEnabled('plugins') && pluginsSide !== null,
+      'win-plugins': pluginsSide !== null,
       // Import and 3D Text refuse only while a COMPONENT frame is open
       // (ExplodeSessionScope) — gate the NATIVE items the same way the web
       // MenuBar/palette already are, so the kernel refusal stays a backstop
@@ -9730,7 +9721,6 @@ export default function App() {
       .then(({ invoke }) => invoke('sync_menu_state', { checked, enabled, text }))
       .catch(() => { /* shell without the command (older build) — ignore */ })
   }, [
-    pluginsOn,
     activeTool,
     deformMode,
     showAxes,
@@ -10886,7 +10876,7 @@ export default function App() {
         onToggleDebugLog={() => setShowDebugLog((v) => !v)}
         onToggleLibrary={() => setShowLibrary((v) => !v)}
         previewWindowItem={
-          loaderEnabled('plugins') && pluginsSide !== null
+          pluginsSide !== null
             ? { label: pluginsSide.label, onSelect: () => menuActionRef.current('open-plugins') }
             : undefined
         }
@@ -11062,7 +11052,7 @@ export default function App() {
           // SAVE affordances hide where no store exists.
           onOpenLibrary={openLibraryEntry}
           libraryOpen={showLibrary}
-          libraryMark={loaderEnabled('plugins') && pluginUpdates > 0 && UpdateDot !== null ? <UpdateDot /> : undefined}
+          libraryMark={pluginUpdates > 0 && UpdateDot !== null ? <UpdateDot /> : undefined}
           narrow={railNarrow}
           onToggleNarrow={toggleRailNarrow}
           extraGroups={pluginProps?.railGroups}
@@ -11282,10 +11272,9 @@ export default function App() {
             </FloatingWindow>
           )}
 
-          {/* Plugins' own windows (a Preview feature). Directly in this
-              positioned box, which each one measures and stays inside, and
-              through the loader's lazy entry, so a production build holds
-              none of it. */}
+          {/* Plugins' own windows. Directly in this positioned box, which
+              each one measures and stays inside, and through the loader's
+              lazy entry, so their code is its own chunk. */}
           {PluginWindowLayer !== null && pluginWindowProps !== null && pluginWindowProps.windows.length > 0 && (
             <Suspense fallback={null}>
               <PluginWindowLayer {...pluginWindowProps} />

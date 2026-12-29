@@ -9871,8 +9871,8 @@ msgstr "حزمة إضافة"
 #: src/palette/librarySideEntries.ts
 #: src/plugins/contributionView.ts
 #: src/plugins/InstalledView.tsx
+#: src/plugins/loaderRoots.ts
 #: src/plugins/ShopPluginManager.tsx
-#: src/preview/loaderRoots.ts
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
 msgid "Plugins"
@@ -11458,7 +11458,7 @@ msgstr "ابحث في كل أداة وإجراء."
 msgid "Search name or keyword…"
 msgstr "ابحث بالاسم أو بكلمة مفتاحية…"
 
-#: src/preview/loaderRoots.ts
+#: src/plugins/loaderRoots.ts
 msgid "Search plugins…"
 msgstr "بحث في الإضافات…"
 

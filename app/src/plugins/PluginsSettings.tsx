@@ -1,8 +1,7 @@
 /**
  * Settings > Plugins: what is installed, the way to the Library (where plugins
  * are managed), the check of the Hew plugin list, and on the desktop the
- * Developer mode switch. Reached through the `PluginsSettings` loader root,
- * only while the Plugins preview switch is on (`paneAllowed`).
+ * Developer mode switch. Reached through the `PluginsSettings` loader root.
  *
  * The counts come from one `list()` call, read again when the installer says
  * the store changed: no icons, no catalogs and no list fetch.

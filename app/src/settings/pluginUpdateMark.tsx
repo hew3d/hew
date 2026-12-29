@@ -1,11 +1,9 @@
 /**
  * The reading half of the plugin update mark (INDEX-PLAN I53): the stored
  * count and the dot, which shared surfaces draw on their first render and so
- * cannot load lazily. They live here, outside `plugins/` (a static import of
- * plugin code is not allowed) and outside `preview/` (the wall touches no
- * storage but its switches); `preview/loaderRoots.ts` hands them out behind
- * the build literal, so a production build drops this module. Writing the
- * count and the notice are `plugins/updateMark.ts`.
+ * cannot load lazily. They live here, outside `plugins/`, and
+ * `plugins/loaderRoots.ts` hands them out. Writing the count and the notice
+ * are `plugins/updateMark.ts`.
  *
  * Nothing here may have a side effect at load.
  */

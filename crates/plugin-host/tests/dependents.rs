@@ -2,7 +2,7 @@
 //! its dependents off, and a plugin whose requirement is missing or off
 //! cannot be turned on.
 
-#![cfg(all(hew_preview, feature = "fs"))]
+#![cfg(feature = "fs")]
 
 mod common;
 

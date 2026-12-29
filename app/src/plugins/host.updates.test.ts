@@ -6,7 +6,6 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import { indexView, listedPlugin, offer } from './indexViewKit'
 import type { PluginStoreAccess } from './storeAccess'
@@ -64,7 +63,6 @@ function updating(): IndexView {
 
 describe('the update notice in Shop Mode (I54)', () => {
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     localStorage.clear()
     fake.listeners.clear()
     fake.refresh = vi.fn()

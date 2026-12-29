@@ -855,7 +855,7 @@ describe('producer: Tauri shell codes', () => {
         "request_gone",
         "That request is no longer waiting.",
     )
-    BusRefusal::new("plugins_off", "Plugins are turned off.")
+    BusRefusal::new("plugin_blocked", "This plugin is blocked.")
     return Err(BusRefusal::new(
         "reload_too_soon",
         "Try again.",
@@ -914,8 +914,8 @@ mod tests {
       'invalid_focus api',
       'io api',
       'not_installed api',
+      'plugin_blocked api',
       'plugins_disabled app:plugins_disabled',
-      'plugins_off api',
       'reload_too_soon api',
       'request_gone app:request_gone',
       'save_failed api',
@@ -929,18 +929,18 @@ mod tests {
 
   it.each<[string, string, string, string]>([
     // [form, file, code, origin]
-    ['refusal()', 'preview_only/plugins.rs', 'window_not_allowed', 'app:window_not_allowed'],
-    ['refusal()', 'preview_only/plugins.rs', 'request_gone', 'app:request_gone'],
-    ['refusal()', 'preview_only/plugins.rs', 'uninstall_declined', 'app:uninstall_declined'],
-    ['BusRefusal::new', 'preview_only/plugins.rs', 'request_dismissed', 'api'],
-    ['bus_refusal match arm', 'preview_only/plugins.rs', 'no_plugin_dir', 'api'],
-    ['refusal()', 'preview_only/plugin_data.rs', 'console_rate_limited', 'app:console_rate_limited'],
-    ['refusal()', 'preview_only/plugin_data.rs', 'invalid_level', 'app:invalid_level'],
-    ['refusal()', 'preview_only/plugin_data.rs', 'invalid_state', 'app:invalid_state'],
-    ['BusRefusal::new', 'preview_only/plugin_data.rs', 'reload_too_soon', 'api'],
-    ['BusRefusal::new ahead of a return', 'preview_only/plugin_data.rs', 'installed_unreadable', 'api'],
-    ['let name = match arm', 'preview_only/plugin_data.rs', 'storage_unreadable', 'api'],
-    ['WatchEvent::Problem', 'preview_only/dev_watch.rs', 'folder_missing', 'app:folder_missing'],
+    ['refusal()', 'plugins/plugins.rs', 'window_not_allowed', 'app:window_not_allowed'],
+    ['refusal()', 'plugins/plugins.rs', 'request_gone', 'app:request_gone'],
+    ['refusal()', 'plugins/plugins.rs', 'uninstall_declined', 'app:uninstall_declined'],
+    ['BusRefusal::new', 'plugins/plugins.rs', 'request_dismissed', 'api'],
+    ['bus_refusal match arm', 'plugins/plugins.rs', 'no_plugin_dir', 'api'],
+    ['refusal()', 'plugins/plugin_data.rs', 'console_rate_limited', 'app:console_rate_limited'],
+    ['refusal()', 'plugins/plugin_data.rs', 'invalid_level', 'app:invalid_level'],
+    ['refusal()', 'plugins/plugin_data.rs', 'invalid_state', 'app:invalid_state'],
+    ['BusRefusal::new', 'plugins/plugin_data.rs', 'reload_too_soon', 'api'],
+    ['BusRefusal::new ahead of a return', 'plugins/plugin_data.rs', 'installed_unreadable', 'api'],
+    ['let name = match arm', 'plugins/plugin_data.rs', 'storage_unreadable', 'api'],
+    ['WatchEvent::Problem', 'plugins/dev_watch.rs', 'folder_missing', 'app:folder_missing'],
     ['Refused::new', 'live_router.rs', 'invalid_focus', 'api'],
     ['Refused literal', 'live_router.rs', 'ambiguous_document', 'api'],
     ['Refused literal', 'live_router.rs', 'file_open_elsewhere', 'api'],

@@ -8,7 +8,6 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import { setCheckSources } from '../settings/checkSources'
 import type { PluginStoreAccess } from './storeAccess'
@@ -52,7 +51,6 @@ describe.each([['a document window', undefined], ['Shop Mode', 'shop' as const]]
   const start = (): (() => void) => startPluginHost({ bridge, toast: () => {}, harness: null, ...(platform === undefined ? {} : { platform }) })
 
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     localStorage.clear()
     check = vi.fn(() => new Promise<void>((resolve) => (release = resolve)))
     list = vi.fn(async () => [])

@@ -195,25 +195,19 @@ const HOST_METHODS: &[&str] = &[
     "hew.doc.focus",
 ];
 
-/// The plugin commands the shell answers itself, in a preview build only.
-/// None completes anything that manages a plugin: `hew.plugin.list`,
-/// `hew.plugin.activity` and `hew.plugin.console` read, `hew.plugin.dev`
-/// only asks the page to show a request
-/// (`preview_only::plugins::bus_dev`), and `hew.plugin.reload` only asks
+/// The plugin commands the shell answers itself. None completes anything
+/// that manages a plugin: `hew.plugin.list`, `hew.plugin.activity` and
+/// `hew.plugin.console` read, `hew.plugin.dev` only asks the page to show a
+/// request (`plugins::plugins::bus_dev`), and `hew.plugin.reload` only asks
 /// the hosts to reload a developer-folder plugin that is running
-/// (`preview_only::plugin_data::bus_reload`). A production build has no
-/// such entry, so these are forwarded and answered as any unknown method
-/// is.
-#[cfg(hew_preview)]
-const PREVIEW_HOST_METHODS: &[&str] = &[
+/// (`plugins::plugin_data::bus_reload`).
+const PLUGIN_HOST_METHODS: &[&str] = &[
     "hew.plugin.list",
     "hew.plugin.dev",
     "hew.plugin.activity",
     "hew.plugin.console",
     "hew.plugin.reload",
 ];
-#[cfg(not(hew_preview))]
-const PREVIEW_HOST_METHODS: &[&str] = &[];
 
 /// The envelope members the dispatcher's `api::Request` declares. Its
 /// derived parse refuses a frame that repeats any of them; a parse into a
@@ -351,7 +345,7 @@ pub(crate) fn classify(line: &str) -> Routed {
 fn classify_skipping(line: &str, skip: Option<&str>) -> Routed {
     let host_methods: Vec<&'static str> = HOST_METHODS
         .iter()
-        .chain(PREVIEW_HOST_METHODS)
+        .chain(PLUGIN_HOST_METHODS)
         .copied()
         .filter(|m| Some(*m) != skip)
         .collect();
@@ -807,19 +801,19 @@ fn ensure_session_inner(app: &AppHandle, conn: &mut ConnRoute, label: &str) -> R
             return Err(Refused::new(
                 "window_not_ready",
                 format!("The window refused this connection's hello: {reply}"),
-            ))
+            ));
         }
         Err(SendError::Timeout) => {
             return Err(Refused::new(
                 "window_not_ready",
                 "The window did not finish starting within 45 seconds.",
-            ))
+            ));
         }
         Err(SendError::WindowGone) => {
             return Err(Refused::new(
                 "unknown_document",
                 "That document's window has closed.",
-            ))
+            ));
         }
     }
     attach_session(app, conn, label)
@@ -1320,7 +1314,7 @@ fn cmd_open_inner(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Resu
             return Err(Refused::new(
                 "load_failed",
                 format!("{path}: not a .hew or .skp file"),
-            ))
+            ));
         }
         Err(e) => return Err(Refused::new("load_failed", format!("{path}: {e}"))),
     };
@@ -1857,82 +1851,70 @@ fn run_host_command(
         "hew.doc.focus" => cmd_focus(app, conn, params),
         "hew.doc.save" => cmd_save(app, conn, params, carried),
         "hew.doc.revert" => cmd_revert(app, conn, params, carried),
-        #[cfg(hew_preview)]
         "hew.plugin.list" => cmd_plugin_list(app),
-        #[cfg(hew_preview)]
         "hew.plugin.dev" => cmd_plugin_dev(app, params),
-        #[cfg(hew_preview)]
         "hew.plugin.activity" => cmd_plugin_activity(app, params),
-        #[cfg(hew_preview)]
         "hew.plugin.console" => cmd_plugin_console(app, params),
-        #[cfg(hew_preview)]
         "hew.plugin.reload" => cmd_plugin_reload(app, params),
         _ => Err(Refused::new("unimplemented", method.to_string())),
     }
 }
 
-#[cfg(hew_preview)]
 fn plugin_state(
     app: &AppHandle,
-) -> Result<tauri::State<'_, crate::preview_only::plugins::PluginState>, Refused> {
-    app.try_state::<crate::preview_only::plugins::PluginState>()
+) -> Result<tauri::State<'_, crate::plugins::plugins::PluginState>, Refused> {
+    app.try_state::<crate::plugins::plugins::PluginState>()
         .ok_or_else(|| Refused::new("plugins_disabled", "Plugins are not available."))
 }
 
-#[cfg(hew_preview)]
-fn bus_refused(r: crate::preview_only::plugins::BusRefusal) -> Refused {
+fn bus_refused(r: crate::plugins::plugins::BusRefusal) -> Refused {
     Refused::new(r.name, r.explanation)
 }
 
 /// `hew.plugin.list`: read-only.
-#[cfg(hew_preview)]
 fn cmd_plugin_list(app: &AppHandle) -> Result<Value, Refused> {
     let state = plugin_state(app)?;
-    let open = |label: &str| app.get_webview_window(label).is_some();
-    crate::preview_only::plugins::bus_list(&state, crate::preview_only::plugins::now_ms(), &open)
+    crate::plugins::plugins::bus_list(&state, crate::plugins::plugins::now_ms())
         .map_err(bus_refused)
 }
 
 /// `hew.plugin.dev {path}`: records the request and shows it in every
-/// window; the person takes it from there. Nothing is staged, picked or
-/// read here. Only windows still open count as running a plugin host.
-#[cfg(hew_preview)]
+/// window, and brings the active document window forward for a new one; the
+/// person takes it from there. Nothing is staged, picked or
+/// read here.
 fn cmd_plugin_dev(app: &AppHandle, params: &Value) -> Result<Value, Refused> {
-    use crate::preview_only::plugins::{self, Ui};
+    use crate::plugins::plugins;
     let state = plugin_state(app)?;
-    let open = |label: &str| app.get_webview_window(label).is_some();
-    let shown = plugins::bus_dev(&state, params, plugins::now_ms(), &open).map_err(bus_refused)?;
-    if let Some(request) = shown {
-        plugins::app_events(app).dev_request(Some(request));
-    }
+    let shown = plugins::bus_dev(&state, params, plugins::now_ms()).map_err(bus_refused)?;
+    plugins::announce_dev_request(
+        &plugins::app_events(app),
+        shown,
+        front_label(app).as_deref(),
+    );
     Ok(json!({ "status": "awaiting_user" }))
 }
 
 /// `hew.plugin.activity {id}`: read-only.
-#[cfg(hew_preview)]
 fn cmd_plugin_activity(app: &AppHandle, params: &Value) -> Result<Value, Refused> {
     let state = plugin_state(app)?;
-    crate::preview_only::plugin_data::bus_activity(&state, params).map_err(bus_refused)
+    crate::plugins::plugin_data::bus_activity(&state, params).map_err(bus_refused)
 }
 
 /// `hew.plugin.console {id, limit?}`: read-only.
-#[cfg(hew_preview)]
 fn cmd_plugin_console(app: &AppHandle, params: &Value) -> Result<Value, Refused> {
     let state = plugin_state(app)?;
-    crate::preview_only::plugin_data::bus_console(&state, params).map_err(bus_refused)
+    crate::plugins::plugin_data::bus_console(&state, params).map_err(bus_refused)
 }
 
 /// `hew.plugin.reload {id}`: asks every window's host to reload a
 /// developer-folder plugin through the change event they already reload
 /// on. Only windows still open count.
-#[cfg(hew_preview)]
 fn cmd_plugin_reload(app: &AppHandle, params: &Value) -> Result<Value, Refused> {
-    use crate::preview_only::plugins::{self, Ui};
+    use crate::plugins::plugins::{self, Ui};
     let state = plugin_state(app)?;
     let open = |label: &str| app.get_webview_window(label).is_some();
-    let change =
-        crate::preview_only::plugin_data::bus_reload(&state, params, plugins::now_ms(), &open)
-            .map_err(bus_refused)?;
+    let change = crate::plugins::plugin_data::bus_reload(&state, params, plugins::now_ms(), &open)
+        .map_err(bus_refused)?;
     plugins::app_events(app).dev_changed(change);
     Ok(json!({ "status": "reloading" }))
 }
@@ -2001,6 +1983,8 @@ trait HostSide {
     /// True when it was the connection's current window, which is then
     /// detached.
     fn detach_gone(&mut self, label: &str) -> bool;
+    /// Whether any document window is open.
+    fn document_window_open(&mut self) -> bool;
     fn run_host_command(
         &mut self,
         method: &'static str,
@@ -2065,6 +2049,10 @@ impl HostSide for AppSide<'_> {
         };
         crate::live::clear_window_subscriptions(self.app, self.conn.conn_id, label);
         was_current
+    }
+
+    fn document_window_open(&mut self) -> bool {
+        front_label(self.app).is_some()
     }
 
     fn run_host_command(
@@ -2235,6 +2223,11 @@ fn host_arm<S: HostSide>(side: &mut S, hello_done: bool, line: &str, routed: Rou
             });
         }
     }
+    // These two ask a document window's page to do something. With none open
+    // there is nothing to ask (a connection made while one was).
+    if matches!(method, "hew.plugin.dev" | "hew.plugin.reload") && !side.document_window_open() {
+        return Outcome::Reply(error_reply(&id, NO_DOCUMENT, "no document attached"));
+    }
     match side.run_host_command(method, &params, carried) {
         Ok(result) => Outcome::Reply(command_reply(
             &id,
@@ -2333,7 +2326,7 @@ pub(crate) fn handle_frame(app: &AppHandle, conn: &mut ConnRoute, line: &str) ->
                         Outcome::Reply(reply)
                     } else {
                         Outcome::NoReply
-                    }
+                    };
                 }
             };
             if !needs_reply {
@@ -2708,7 +2701,7 @@ mod tests {
     }
 
     #[test]
-    fn the_plugin_commands_are_the_shells_only_in_a_preview_build() {
+    fn the_plugin_commands_are_the_shells_in_every_build() {
         for method in ["hew.plugin.list", "hew.plugin.dev"] {
             let bare = classify(&format!(
                 r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"path":"/x"}}}}"#
@@ -2716,29 +2709,17 @@ mod tests {
             let wrapped = classify(&format!(
                 r#"{{"jsonrpc":"2.0","id":2,"method":"hew.doc.transact","params":{{"commands":[{{"method":"{method}","params":{{}}}}]}}}}"#
             ));
-            if cfg!(hew_preview) {
-                assert!(
-                    matches!(bare, Routed::Host { method: m, wrapped: false, .. } if m == method),
-                    "{method}: {bare:?}"
-                );
-                assert!(
-                    matches!(wrapped, Routed::Host { method: m, wrapped: true, .. } if m == method),
-                    "{method}: {wrapped:?}"
-                );
-            } else {
-                // Forwarded as any method the shell does not answer; the
-                // app's dispatcher answers it as it answers an unknown one.
-                assert!(matches!(bare, Routed::Forward { .. }), "{method}");
-                assert!(matches!(wrapped, Routed::Forward { .. }), "{method}");
-            }
+            assert!(
+                matches!(bare, Routed::Host { method: m, wrapped: false, .. } if m == method),
+                "{method}: {bare:?}"
+            );
+            assert!(
+                matches!(wrapped, Routed::Host { method: m, wrapped: true, .. } if m == method),
+                "{method}: {wrapped:?}"
+            );
         }
-        assert!(
-            PREVIEW_HOST_METHODS.is_empty() != cfg!(hew_preview),
-            "the plugin commands exist exactly in a preview build"
-        );
-        // A rehearsal is never the shell's, in either build: the
-        // dispatcher refuses it (`dry_run_host_command`, or `preview_only`
-        // in a production build) before anything is recorded or shown.
+        // A rehearsal is never the shell's: the dispatcher refuses it
+        // (`dry_run_host_command`) before anything is recorded or shown.
         let rehearsal = classify(
             r#"{"jsonrpc":"2.0","id":3,"method":"hew.doc.transact","params":{"dry_run":true,"commands":[{"method":"hew.plugin.dev","params":{"path":"/x"}}]}}"#,
         );
@@ -2753,7 +2734,7 @@ mod tests {
     fn shell_answered() -> Vec<&'static str> {
         HOST_METHODS
             .iter()
-            .chain(PREVIEW_HOST_METHODS)
+            .chain(PLUGIN_HOST_METHODS)
             .copied()
             .collect()
     }
@@ -2939,7 +2920,7 @@ mod tests {
     }
 
     #[test]
-    fn the_activity_console_and_reload_commands_are_the_shells_only_in_a_preview_build() {
+    fn the_activity_console_and_reload_commands_are_the_shells_in_every_build() {
         for method in [
             "hew.plugin.activity",
             "hew.plugin.console",
@@ -2948,14 +2929,10 @@ mod tests {
             let bare = classify(&format!(
                 r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"id":"com.example.a"}}}}"#
             ));
-            if cfg!(hew_preview) {
-                assert!(
-                    matches!(bare, Routed::Host { method: m, .. } if m == method),
-                    "{method}: {bare:?}"
-                );
-            } else {
-                assert!(matches!(bare, Routed::Forward { .. }), "{method}");
-            }
+            assert!(
+                matches!(bare, Routed::Host { method: m, .. } if m == method),
+                "{method}: {bare:?}"
+            );
         }
     }
 
@@ -3189,9 +3166,7 @@ mod tests {
     fn all_shell_answered() -> Vec<&'static str> {
         let methods = shell_answered();
         assert!(methods.contains(&"hew.doc.save"));
-        #[cfg(hew_preview)]
         assert!(methods.contains(&"hew.plugin.activity"));
-        #[cfg(hew_preview)]
         assert!(methods.contains(&"hew.plugin.console"));
         methods
     }
@@ -3246,6 +3221,8 @@ mod tests {
         sent: Vec<(String, Value, Duration)>,
         aborted: Vec<String>,
         gone: Vec<String>,
+        /// No document window is open at all.
+        no_window: bool,
         /// What `run_host_command` was handed.
         carried: Option<Option<CarriedGeneration>>,
         result: Option<Result<Value, Refused>>,
@@ -3263,6 +3240,7 @@ mod tests {
                 sent: Vec::new(),
                 aborted: Vec::new(),
                 gone: Vec::new(),
+                no_window: false,
                 carried: None,
                 result: Some(Ok(json!({ "ran": true }))),
             }
@@ -3342,6 +3320,10 @@ mod tests {
             detach_gone(&mut self.conn_window, &mut self.opened, 1, label)
         }
 
+        fn document_window_open(&mut self) -> bool {
+            !self.no_window
+        }
+
         fn run_host_command(
             &mut self,
             method: &'static str,
@@ -3368,6 +3350,46 @@ mod tests {
             Outcome::ReplyThenClose(reply) => panic!("closes: {reply}"),
             Outcome::NoReply => panic!("no reply"),
             Outcome::Close => panic!("closed without a reply"),
+        }
+    }
+
+    // --- no document window
+
+    #[test]
+    fn plugin_dev_and_reload_answer_no_document_with_no_document_window() {
+        for method in ["hew.plugin.dev", "hew.plugin.reload"] {
+            let mut fake = Fake::unattached();
+            fake.no_window = true;
+            let line = format!(r#"{{"jsonrpc":"2.0","id":5,"method":"{method}","params":{{}}}}"#);
+            let reply = kept(run_arm(&mut fake, &line));
+            assert_eq!(reply["error"]["code"], -32002, "{method}: {reply}");
+            assert_eq!(reply["error"]["message"], "no document attached");
+            assert!(!fake.ran(), "{method}: nothing ran");
+        }
+    }
+
+    #[test]
+    fn plugin_dev_and_reload_run_with_a_window_open_and_no_attachment() {
+        for method in ["hew.plugin.dev", "hew.plugin.reload"] {
+            let mut fake = Fake::unattached();
+            let line = format!(r#"{{"jsonrpc":"2.0","id":5,"method":"{method}","params":{{}}}}"#);
+            kept(run_arm(&mut fake, &line));
+            assert!(fake.ran(), "{method}");
+        }
+    }
+
+    #[test]
+    fn the_reading_plugin_commands_answer_with_no_document_window() {
+        for method in [
+            "hew.plugin.list",
+            "hew.plugin.activity",
+            "hew.plugin.console",
+        ] {
+            let mut fake = Fake::unattached();
+            fake.no_window = true;
+            let line = format!(r#"{{"jsonrpc":"2.0","id":5,"method":"{method}","params":{{}}}}"#);
+            kept(run_arm(&mut fake, &line));
+            assert!(fake.ran(), "{method}");
         }
     }
 

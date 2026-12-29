@@ -108,6 +108,8 @@ To have it appear under **Browse the catalog**, open a pull request on [`hew3d/c
 
 Being listed changes nothing about where your items live or how they update. Hew always reads items from your source as it is now, so a new version reaches people as soon as you publish it, with no step at the catalog.
 
+A source holds Library items only. Plugins are listed separately, in the Hew plugin list; [Write a plugin](/plugins/write/) says how to get one listed.
+
 ## Limits
 
 - One item can be up to 64 MB, and a source can hold up to 20,000 items. `hew.json` itself can be up to 4 MB, and a thumbnail up to 1 MB.

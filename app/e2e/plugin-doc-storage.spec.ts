@@ -1,5 +1,4 @@
 import { expect, test } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, drawBox, examplePackage, installPackage, methodOf, observe, openPlugins, waitForState } from './helpers/pluginRealm'
 import { callIn, documentFiles, installFileStore, newViaMenu, openViaMenu, pluginDataExists, saveAsViaMenu } from './helpers/pluginStage'
 
@@ -11,7 +10,6 @@ import { callIn, documentFiles, installFileStore, newViaMenu, openViaMenu, plugi
  * removed.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 declare global {

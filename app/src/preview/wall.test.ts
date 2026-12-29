@@ -18,7 +18,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -205,7 +205,6 @@ describe('the registry file', () => {
     }
   })
   it('names every loader entry point once, and only on a feature that is off until asked for', () => {
-    expect(LOADERS.length).toBeGreaterThan(0)
     for (const kind of ['roots', 'panes', 'shellCommands', 'kernelExports', 'cliCommands', 'storage'] as const) {
       const all = LOADERS.flatMap((f) => f.loader![kind])
       expect(all.filter((id, i) => all.indexOf(id) !== i), `${kind} named twice`).toEqual([])
@@ -225,22 +224,15 @@ describe('the registry file', () => {
       expect(main, id).toContain(`previewBuild && rootAllowed('${id}') && window.location.hash.startsWith('#${id}')`)
     }
   })
-  it('preview-only code is imported only in loaderRoots.ts, each import behind the build literal', () => {
-    // A dynamic import behind a constant from another module still ships its
-    // chunk, so the literal has to be in the importing module itself.
-    const importers = [...sourceFiles(SRC), ...readdirSync(HERE).filter((n) => /\.tsx?$/.test(n) && !/\.test\.tsx?$/.test(n)).map((n) => `${HERE}/${n}`)]
-      .filter((f) => !f.includes(`${SRC}/plugins/`))
-      .filter((f) => /(from|import\()\s*['"`][./]+\/plugins(\/|['"`])/.test(readFileSync(f, 'utf8')))
-      .map((f) => f.slice(SRC.length + 1))
-    expect(importers).toEqual(['preview/loaderRoots.ts'])
-    const roots = readFileSync(join(HERE, 'loaderRoots.ts'), 'utf8')
-    expect(roots).not.toMatch(/^(import|export) [^\n]*\/plugins(\/|['"`])/m)
-    const imports = [...roots.matchAll(/import\(\s*['"`][^'"`]+['"`]\s*\)/g)]
-    expect(imports.length).toBeGreaterThan(0)
-    for (const m of imports) {
-      const line = roots.slice(roots.lastIndexOf('\nexport const ', m.index), m.index)
-      expect(line, m[0]).toMatch(/=\s*__HEW_PREVIEW__\s*\?\s/)
+  it('the wall holds no plugin code: the lazy roots and their types live with the plugins', () => {
+    for (const name of ['loaderRoots.ts', 'pluginUiTypes.ts', 'usePluginsSwitch.ts']) {
+      expect(existsSync(join(HERE, name)), `preview/${name}`).toBe(false)
     }
+    for (const name of readdirSync(HERE).filter((n) => /\.tsx?$/.test(n) && !/\.test\.tsx?$/.test(n))) {
+      expect(readFileSync(join(HERE, name), 'utf8'), name).not.toMatch(/(from|import\()\s*['"`][./]+\/plugins(\/|['"`])/)
+    }
+    expect(existsSync(join(SRC, 'plugins/loaderRoots.ts'))).toBe(true)
+    expect(existsSync(join(SRC, 'plugins/pluginUiTypes.ts'))).toBe(true)
   })
   it('every-build code takes only types from the plugin SDK', () => {
     // The SDK runtime is the realm's code: a value import would put it in
@@ -277,6 +269,23 @@ describe('the registry file', () => {
   })
 })
 
+// No registry entry loads code now, so the loader rules are held with one
+// that exists only here.
+const LOADER: PreviewFeature = {
+  id: 'example-loader',
+  name: 'Example loader',
+  state: 'Loads code.',
+  owner: 'tests',
+  defaultOn: false,
+  tools: [],
+  actions: [],
+  dockChips: [],
+  apiCommands: [],
+  behaviors: [],
+  loader: { roots: ['example-root'], panes: ['example-pane'], shellCommands: [], kernelExports: [], cliCommands: [], storage: [], markers: ['example-marker'] },
+}
+const WITH_LOADER = [...FEATURES, LOADER]
+
 describe('createWall', () => {
   const some = FEATURES[0]
   it('withholds everything it lists when the build flag is off', () => {
@@ -311,23 +320,23 @@ describe('createWall', () => {
     expect(production.behaviorEnabled('eraser-crease')).toBe(false)
   })
   it('keeps a default-off feature off until its switch is turned on, in a preview build only', () => {
-    for (const f of FEATURES.filter((x) => x.defaultOn === false)) {
-      expect(createWall(true, FEATURES, NO_SWITCHES).featureEnabled(f.id), f.id).toBe(false)
-      expect(createWall(true, FEATURES, switches([], [f.id])).featureEnabled(f.id), f.id).toBe(true)
+    for (const f of WITH_LOADER.filter((x) => x.defaultOn === false)) {
+      expect(createWall(true, WITH_LOADER, NO_SWITCHES).featureEnabled(f.id), f.id).toBe(false)
+      expect(createWall(true, WITH_LOADER, switches([], [f.id])).featureEnabled(f.id), f.id).toBe(true)
       // Off wins over on, and a stored switch means nothing in production.
-      expect(createWall(true, FEATURES, switches([f.id], [f.id])).featureEnabled(f.id), f.id).toBe(false)
-      expect(createWall(false, FEATURES, switches([], [f.id])).featureEnabled(f.id), f.id).toBe(false)
+      expect(createWall(true, WITH_LOADER, switches([f.id], [f.id])).featureEnabled(f.id), f.id).toBe(false)
+      expect(createWall(false, WITH_LOADER, switches([], [f.id])).featureEnabled(f.id), f.id).toBe(false)
     }
     // An "on" entry for an ordinary feature changes nothing about it.
-    expect(createWall(true, FEATURES, switches([some.id], [some.id])).featureEnabled(some.id)).toBe(false)
+    expect(createWall(true, WITH_LOADER, switches([some.id], [some.id])).featureEnabled(some.id)).toBe(false)
   })
   it('answers the loader questions only for a listed id, a preview build and a switch that is on', () => {
-    for (const f of LOADERS) {
+    for (const f of [LOADER]) {
       const walls = {
-        production: createWall(false, FEATURES, switches([], [f.id])),
-        switchOff: createWall(true, FEATURES, NO_SWITCHES),
-        switchedOffAgain: createWall(true, FEATURES, switches([f.id], [f.id])),
-        on: createWall(true, FEATURES, switches([], [f.id])),
+        production: createWall(false, WITH_LOADER, switches([], [f.id])),
+        switchOff: createWall(true, WITH_LOADER, NO_SWITCHES),
+        switchedOffAgain: createWall(true, WITH_LOADER, switches([f.id], [f.id])),
+        on: createWall(true, WITH_LOADER, switches([], [f.id])),
       }
       for (const [name, wall] of Object.entries(walls)) {
         const want = name === 'on'
@@ -338,7 +347,7 @@ describe('createWall', () => {
     }
     // Unlike a tool or a command, an unlisted id is refused: nothing these
     // guard is public, so a typo or a graduated entry cannot open one.
-    const everythingOn = createWall(true, FEATURES, switches([], FEATURES.map((f) => f.id)))
+    const everythingOn = createWall(true, WITH_LOADER, switches([], FEATURES.map((f) => f.id)))
     expect(everythingOn.rootAllowed('a root nobody lists')).toBe(false)
     expect(everythingOn.paneAllowed('a pane nobody lists')).toBe(false)
     expect(everythingOn.loaderEnabled('a feature nobody lists')).toBe(false)
@@ -669,49 +678,37 @@ describe('the wall at its entry points', () => {
     expect(at).toBeGreaterThan(0)
     expect(viewport.slice(at, at + 700)).toContain('const toolName = usableTool(requestedTool)')
   })
-  it('starts the plugin host only through loaderRoots, in a preview build, while the Plugins switch is on', () => {
-    // App.tsx asks the lazy export (null in a production build) and the
-    // switch before it loads anything; nothing else names the host's entry.
-    expect(app).toContain("loadPluginHost === null || !loaderEnabled('plugins')) return")
+  it('starts the plugin host only through loaderRoots, in every build', () => {
+    expect(app).toContain('loadPluginHost')
     const starters = sourceFiles(SRC)
       .filter((f) => !f.includes(`${SRC}/plugins/`))
       .filter((f) => /startPluginHost|plugins\/host/.test(readFileSync(f, 'utf8')))
       .map((f) => f.slice(SRC.length + 1))
     expect(starters).toEqual([])
-    const roots = readFileSync(join(HERE, 'loaderRoots.ts'), 'utf8')
-    expect(roots).toMatch(/export const loadPluginHost:[^\n]*= __HEW_PREVIEW__\n\s*\? \(\) => import\('\.\.\/plugins\/host\.ts'\)/)
+    const roots = readFileSync(join(SRC, 'plugins/loaderRoots.ts'), 'utf8')
+    expect(roots).toMatch(/export const loadPluginHost[\s\S]{0,200}?import\('\.\/host(\.ts)?'\)/)
+    expect(roots).not.toContain('__HEW_PREVIEW__')
     // The test harness reaches the host only through what the host attaches.
     expect(readFileSync(join(SRC, 'test/harness.ts'), 'utf8')).not.toMatch(/from\s+['"][./]+\/plugins\//)
   })
-  it('starts the Shop Mode plugin host only through loaderRoots, in a preview build, while the Plugins switch is on', () => {
-    // Shop reaches plugin code through the one loader root and nothing else:
-    // no file of `shop/` names a plugin module or the host's entry.
+  it('starts the Shop Mode plugin host only through loaderRoots, in every build', () => {
     const shop = sourceFiles(join(SRC, 'shop'))
     expect(shop.length).toBeGreaterThan(0)
     for (const f of shop) {
-      const text = readFileSync(f, 'utf8')
-      expect(text, f).not.toMatch(/(from|import\()\s*['"`][./]+\/plugins(\/|['"`])/)
-      expect(text, f).not.toMatch(/startPluginHost|plugins\/host/)
+      expect(readFileSync(f, 'utf8'), f).not.toMatch(/startPluginHost|plugins\/host/)
     }
     const hook = readFileSync(join(SRC, 'shop/usePluginHost.ts'), 'utf8')
-    expect(hook).toContain("import { loadPluginHost } from '../preview/loaderRoots'")
-    expect(hook).toContain("loadPluginHost === null || !loaderEnabled('plugins')")
+    expect(hook).toContain("import { loadPluginHost } from '../plugins/loaderRoots'")
     expect(hook).toContain("platform: 'shop'")
     // The Shop window asks the hook; nothing else in Shop starts a host.
     const users = shop.filter((f) => /loadPluginHost/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(SRC.length + 1))
     expect(users).toEqual(['shop/usePluginHost.ts'])
     expect(readFileSync(join(SRC, 'shop/ShopApp.tsx'), 'utf8')).toContain('useShopPluginHost({')
   })
-  it('has no plugin host to load in a production build', async () => {
-    const roots = await import('./loaderRoots')
-    expect(roots.loadPluginHost === null).toBe(!(globalThis as { __HEW_PREVIEW__?: boolean }).__HEW_PREVIEW__)
-  })
-  it('lets the live bridge ask the forward router only where the registry turns plugin-forward on', () => {
+  it('asks the forward router in every build, and only the plugin host fills the slot', () => {
     const bridge = readFileSync(join(SRC, 'api/liveBridge.ts'), 'utf8')
-    const reads = [...bridge.matchAll(/forwardRouter\(\)/g)]
-    expect(reads).toHaveLength(1)
-    expect(bridge).toContain("behaviorEnabled('plugin-forward') ? forwardRouter() : null")
-    // Only the plugin host fills the slot.
+    expect([...bridge.matchAll(/forwardRouter\(\)/g)]).toHaveLength(1)
+    expect(bridge).not.toContain('plugin-forward')
     const fillers = sourceFiles(SRC)
       .filter((f) => /setForwardRouter\(/.test(readFileSync(f, 'utf8')))
       .map((f) => f.slice(SRC.length + 1))
@@ -724,9 +721,9 @@ describe('the wall at its entry points', () => {
       .map((f) => f.slice(SRC.length + 1))
     expect(offenders).toEqual([])
     expect(readFileSync(join(HERE, 'build.ts'), 'utf8').match(/__HEW_PREVIEW__/g)?.length).toBeGreaterThan(0)
-    // Inside the wall's own folder, only build.ts and the lazy-import table read it.
+    // Inside the wall's own folder, only build.ts reads it.
     const inWall = readdirSync(HERE).filter((n) => /\.tsx?$/.test(n) && !/\.test\.tsx?$/.test(n) && /__HEW_PREVIEW__/.test(readFileSync(join(HERE, n), 'utf8')))
-    expect(inWall.sort()).toEqual(['build.ts', 'loaderRoots.ts'])
+    expect(inWall.sort()).toEqual(['build.ts'])
   })
   it('has no run-time way to set the flag (no URL parameter, storage key or global setter)', () => {
     const wallSources = readdirSync(HERE).filter((n) => /\.tsx?$/.test(n) && !n.endsWith('.test.ts'))
@@ -840,7 +837,7 @@ describe('the desktop wrapper resolves one flavor for the shell, the page and th
       expect(r.stderr).toContain('HEW_PREVIEW must be 1')
     }
   })
-  it('writes an overlay whose policy allows the realm boot script, and production allows none', () => {
+  it('writes an overlay whose policy allows the realm boot script, as production does', () => {
     const hash = readFileSync(join(ROOT, 'app/src/plugins/boot/boot-1.hash'), 'utf8').trim()
     const out = join(ROOT, 'target', `wall-test-overlay-${process.pid}.json`)
     try {
@@ -851,6 +848,6 @@ describe('the desktop wrapper resolves one flavor for the shell, the page and th
       rmSync(out, { force: true })
     }
     const conf = readFileSync(join(ROOT, 'shells/tauri/src-tauri/tauri.conf.json'), 'utf8')
-    expect(conf).not.toContain(hash)
+    expect(conf).toContain(`'sha256-${hash}'`)
   })
 })

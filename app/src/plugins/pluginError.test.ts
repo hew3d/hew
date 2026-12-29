@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { FakeDir } from '../test/opfsFake'
 import * as LogStore from '../log/LogStore'
-import { requiresPreview } from '../test/requiresPreview'
 import { makeDesktopInstaller } from './installer'
 import { errorText, logRefusal, PluginError, toPluginError } from './pluginError'
 import { fakeWasm } from './testKit'
@@ -39,7 +38,6 @@ describe('logRefusal', () => {
 })
 
 describe('the error object {name, args, detail}', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const wire = { name: 'hew_version_unsupported', args: { required: '>=99', running: '1.5.0' }, detail: 'WIRE' }
 

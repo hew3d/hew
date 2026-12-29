@@ -48,20 +48,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "api"
-version = "1.5.2"
-dependencies = [
- "build-version",
- "kernel",
- "plugin-manifest",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "slotmap",
- "tessellate",
-]
-
-[[package]]
 name = "arboard"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3312,7 +3298,6 @@ dependencies = [
 name = "plugin-host"
 version = "1.5.2"
 dependencies = [
- "api",
  "plugin-manifest",
  "semver",
  "serde",
@@ -4897,13 +4882,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
 dependencies = [
  "new_debug_unreachable",
-]
-
-[[package]]
-name = "tessellate"
-version = "1.5.2"
-dependencies = [
- "kernel",
 ]
 
 [[package]]

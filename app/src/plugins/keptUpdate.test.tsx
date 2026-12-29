@@ -7,7 +7,6 @@
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { indexView, installedRecord, installedRow, listedPlugin, offer } from './indexViewKit'
 import { permissionText } from './permissionCopy'
 import { PluginError } from './pluginError'
@@ -23,7 +22,6 @@ vi.mock('./windowWarning', async (original) => ({
   currentWindowWarning: () => build.warning as WindowWarning,
 }))
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => {
   localStorage.clear()
   build.warning = 'soft'

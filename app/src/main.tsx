@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { lazy } from 'react'
 import ReactDOM from 'react-dom/client'
 import './theme/tokens.css'
 import './index.css'
@@ -25,8 +25,6 @@ import { I18nProvider } from '@lingui/react'
 import { startI18n } from './i18n/activate'
 import { seedLocaleLengthUnit } from './shop/localeUnits'
 import { installStrandedPressFix } from './strandedPress'
-import { previewBuild, rootAllowed } from './preview'
-import { ProbeRoot } from './preview/loaderRoots'
 
 // The Settings window (Tauri: a separate webview; web: unused — the modal
 // fallback renders inline in App) loads this same entry with a `#settings`
@@ -39,12 +37,13 @@ const isLibraryWindow = window.location.hash.startsWith('#library')
 const isUpdateWindow = isTauri && window.location.hash.startsWith('#update')
 
 // The realm probe root: measures sandboxed-frame behavior on the engine it
-// runs in. It belongs to the Preview feature "plugins" and the Preview wall is
-// its only gate (docs/dev/DEVELOPMENT.md "Preview features", "Code loading"):
-// the hash selects it only in a preview build whose Plugins switch is on. The
-// build flag comes first so a production build drops the root's name, and the
-// component is `null` there (src/preview/loaderRoots.ts keeps its code out).
-const isProbeWindow = previewBuild && rootAllowed('plugin-probe') && window.location.hash.startsWith('#plugin-probe')
+// runs in. Only a probe build holds it (`HEW_PROBE=1`, vite.config.ts). The
+// literal guards the import here, in the importing module, so that no other
+// build emits its chunk.
+const ProbeRoot = __HEW_PROBE__
+  ? lazy(() => import('./plugins/probe/ProbeRoot.tsx').then((m) => ({ default: m.ProbeRoot })))
+  : null
+const isProbeWindow = __HEW_PROBE__ && window.location.hash.startsWith('#plugin-probe')
 
 // Shop Mode (`ShopApp`, `shop/shellMode.ts`): a THIRD render root selected
 // the same hash-branch way as Settings/Library above, but — unlike those

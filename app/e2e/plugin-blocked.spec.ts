@@ -1,9 +1,7 @@
 import { expect, test, type Page } from './helpers/test'
 import { bootWithPlugins, examplePackage, installPackage, openPlugins, type Pkg } from './helpers/pluginRealm'
-import { requiresPreview } from './helpers/preview'
 
 // Plugins are a Preview feature: they need a preview build and its switch.
-requiresPreview('plugins')
 
 /** What cannot be done is said, and a change made in another window is shown
  *  before the click or adapted to, with real events on the web. */

@@ -1,8 +1,6 @@
 //! What crosses to the page is a code or a name with its arguments; the app
 //! words it (GRADUATION-PLAN D37).
 
-#![cfg(hew_preview)]
-
 use plugin_host::{InstallError, review_line};
 use serde_json::{Value, json};
 

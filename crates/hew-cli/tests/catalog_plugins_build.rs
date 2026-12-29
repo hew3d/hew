@@ -1,8 +1,6 @@
 //! `hew-cli catalog build` for plugins (docs/design/plugins/impl/
 //! INDEX-PLAN.md I16 to I19 and I21 to I25). Written before the
 //! implementation. Preview builds only.
-#![cfg(hew_preview)]
-
 mod common;
 
 use common::{Package, PluginSource, Route, png};

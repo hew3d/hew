@@ -1,7 +1,6 @@
 /**
- * The wall at plugin menus and toolbars: the behavior id that gates them,
- * where it is read, and that the shared components which draw them take
- * their words as props and hold none of their own.
+ * Plugin menus and toolbars: nothing gates them, and the shared components
+ * which draw them take their words as props and hold none of their own.
  */
 
 import { readFileSync } from 'node:fs'
@@ -9,37 +8,18 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import type { PreviewFeature } from './registry'
-import { createWall } from './wall'
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ROOT = resolve(SRC, '../..')
 const FEATURES = (JSON.parse(readFileSync(join(ROOT, 'preview-features.json'), 'utf8')) as { features: PreviewFeature[] }).features
 const read = (file: string) => readFileSync(join(SRC, file), 'utf8')
-const READ = /\bbehaviorEnabled\(\s*'plugin-contributions'\s*\)/
 
-describe('the plugin-contributions behavior', () => {
-  it('is registered on the plugins feature', () => {
-    expect(FEATURES.find((f) => f.id === 'plugins')?.behaviors).toContain('plugin-contributions')
-  })
-
-  it('is read literally where the editor window takes the contributions', () => {
-    expect(read('App.tsx')).toMatch(READ)
-  })
-
-  it('is read literally where Shop Mode takes them', () => {
-    expect([read('shop/ShopApp.tsx'), read('shop/usePluginHost.ts')].some((text) => READ.test(text))).toBe(true)
-  })
-
-  it('is off in a production build, and with the Plugins switch off', () => {
-    const none = { off: new Set<string>(), on: new Set<string>() }
-    const on = { off: new Set<string>(), on: new Set(['plugins']) }
-    expect(createWall(false, FEATURES, on).behaviorEnabled('plugin-contributions')).toBe(false)
-    expect(createWall(true, FEATURES, none).behaviorEnabled('plugin-contributions')).toBe(false)
-    expect(createWall(true, FEATURES, on).behaviorEnabled('plugin-contributions')).toBe(true)
-  })
-
-  it('does not gate the host itself', () => {
-    expect(read('plugins/host.ts')).not.toMatch(READ)
+describe('plugin contributions', () => {
+  it('are taken in every build: the registry gates no behavior of theirs', () => {
+    expect(FEATURES.flatMap((f) => f.behaviors).filter((b) => b.startsWith('plugin-'))).toEqual([])
+    for (const file of ['App.tsx', 'shop/ShopApp.tsx', 'shop/usePluginHost.ts', 'plugins/host.ts']) {
+      expect(read(file), file).not.toMatch(/behaviorEnabled\(\s*'plugin-/)
+    }
   })
 })
 

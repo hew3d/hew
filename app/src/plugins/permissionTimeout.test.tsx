@@ -14,7 +14,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { webGrantDecider } from './grantSheet'
 import { desktopStoreAccess, storeGrantDecider } from './storeAccess'
 import type { Installed, Listed } from './types'
@@ -25,7 +24,6 @@ vi.mock('./installer', async (original) => ({
   pluginInstaller: () => web.installer,
 }))
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 // A loaded machine can be slow to render the first sheet.
 configure({ asyncUtilTimeout: 5000 })
 afterEach(async () => {
@@ -304,20 +302,15 @@ describe('a cancelled question on the desktop', () => {
   })
 })
 
-describe('the cancel command is a preview-only shell command', () => {
+describe('the cancel command is a shell command of every build', () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
-  it('is listed with the plugin loader’s shell commands', () => {
-    const registry = JSON.parse(readFileSync(join(root, 'preview-features.json'), 'utf8')) as { features: { id: string; loader?: { shellCommands: string[] } }[] }
-    expect(registry.features.find((f) => f.id === 'plugins')?.loader?.shellCommands).toContain('plugin_cancel_confirm')
-  })
-
-  it('is registered only in a preview shell', () => {
+  it('is registered without a build gate', () => {
     const lines = readFileSync(join(root, 'shells/tauri/src-tauri/src/main.rs'), 'utf8')
       .split('\n')
       .map((l) => l.trim())
-    const at = lines.indexOf('preview_only::plugins::plugin_cancel_confirm,')
+    const at = lines.indexOf('plugins::plugins::plugin_cancel_confirm,')
     expect(at).toBeGreaterThan(0)
-    expect(lines[at - 1]).toBe('#[cfg(hew_preview)]')
+    expect(lines[at - 1]).not.toContain('cfg(')
   })
 })

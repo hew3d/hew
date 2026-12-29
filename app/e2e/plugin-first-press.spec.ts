@@ -1,5 +1,4 @@
 import { expect, test, type Frame, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { isMac } from './helpers/platform'
 import { askToOpenWindow, bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePackage, surfaceSelector, type SurfacePkg } from './helpers/pluginRealm'
 
@@ -10,7 +9,6 @@ import { askToOpenWindow, bootWithPlugins, closeLibrary, installPackage, openSur
  * with no movement of its own.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 const PAGE = `

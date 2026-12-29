@@ -14,7 +14,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { createRuntime, HewRefusal, type Runtime } from '../../../sdk/plugin/src/core'
 import { createSurfaceRuntime } from '../../../sdk/plugin/src/surfaceRuntime'
 import type { HostToRealm, RealmToHost } from '../../../sdk/plugin/src/protocol'
@@ -176,7 +175,6 @@ const rejection = async (p: Promise<unknown>): Promise<{ name: string; message: 
 // -------------------------------------------------------------------- tests
 
 describe('calls from a window to the background', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it("C29: a call returns the handler's value, and tells the handler which window and surface asked", async () => {
     const { bg, page } = pair()
@@ -465,7 +463,6 @@ describe('calls from a window to the background', () => {
 })
 
 describe('events from the background to a window', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('C10 (page side): what the background posts before the page starts its port reaches a listener registered by then', async () => {
     const bg = background()
@@ -528,7 +525,6 @@ describe('events from the background to a window', () => {
 })
 
 describe('windows coming and going', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('list names every open window with its surface, and surface_gone takes one off', () => {
     const bg = background()
@@ -592,7 +588,6 @@ describe('windows coming and going', () => {
 })
 
 describe('the page runtime', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('names the plugin and window, and parses its params', () => {
     const page = pageRuntime(channel().port2, { window: 'parts', params: '{"part":7}' })
@@ -639,7 +634,6 @@ const REALMS: Realm[] = [
 
 for (const realm of REALMS) {
   describe(`units and theme in ${realm.name}`, () => {
-    beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
     it('keeps the last units and calls onChange only when a field differs', () => {
       const r = realm.make()
@@ -719,7 +713,6 @@ for (const realm of REALMS) {
 }
 
 describe('hew.ready in the background (C3)', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('resolves only once hello, units and theme have all arrived; hello_ack goes at hello', async () => {
     const sent: RealmToHost[] = []

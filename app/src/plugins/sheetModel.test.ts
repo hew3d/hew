@@ -38,10 +38,8 @@
  *   fails the list.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { checkSheetRows, emptyLine, headerLine, rowSubtitle, SHEET_LIMITS } from './sheetModel'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const row = (id: string, over: Record<string, unknown> = {}) => ({ id, label: `Label ${id}`, ...over })
 const section = (id: string, rows: unknown[], over: Record<string, unknown> = {}) => ({ id, title: `Title ${id}`, rows, ...over })

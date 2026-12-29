@@ -14,7 +14,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { requiresPreview } from '../helpers/preview'
 import { guardDriver, type GuardDriver, type GuardResult } from './guardDriver'
 import {
   CONTAINER_INSERTIONS,
@@ -33,7 +32,6 @@ import {
   type Members,
 } from './guardRows'
 
-requiresPreview('plugins')
 test.describe.configure({ timeout: 300_000 })
 
 const RESULTS = join(dirname(fileURLToPath(import.meta.url)), 'results')

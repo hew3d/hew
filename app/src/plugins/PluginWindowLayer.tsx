@@ -12,10 +12,10 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
-import type { PluginWindowLayerProps, PluginWindowView } from '../preview/pluginUiTypes'
+import type { PluginWindowLayerProps, PluginWindowView } from './pluginUiTypes'
 import { PluginWindow } from './PluginWindow'
 
-export type { PluginWindowLayerProps } from '../preview/pluginUiTypes'
+export type { PluginWindowLayerProps } from './pluginUiTypes'
 
 /** The windows' band: above the viewport overlays, under toasts (100). */
 const Z_BOTTOM = 60

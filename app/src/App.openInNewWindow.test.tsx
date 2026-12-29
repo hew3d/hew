@@ -215,6 +215,7 @@ const invokeMock = vi.fn(async (cmd: string): Promise<unknown> => {
   switch (cmd) {
     case 'get_recents':
     case 'list_windows':
+    case 'plugin_list':
       return []
     case 'take_pending_recovery':
     case 'take_pending_window_open':
@@ -282,6 +283,7 @@ beforeEach(() => {
     switch (cmd) {
       case 'get_recents':
       case 'list_windows':
+      case 'plugin_list':
         return []
       case 'take_pending_recovery':
       case 'take_pending_window_open':
@@ -591,6 +593,7 @@ describe('App — the document id reaches the shell with the save (Tauri)', () =
       switch (cmd) {
         case 'get_recents':
         case 'list_windows':
+        case 'plugin_list':
           return []
         case 'pick_save_target':
           return { path: '/tmp/m.hew', format: 'hew', options: {} } as unknown as ArrayBuffer
@@ -643,6 +646,7 @@ describe('App — a refused open in a new window (Tauri)', () => {
           return refusedAnswer()
         case 'get_recents':
         case 'list_windows':
+        case 'plugin_list':
           return []
         case 'read_file':
           return new ArrayBuffer(0)
@@ -695,6 +699,7 @@ describe('App — a refused open in a new window (Tauri)', () => {
           return new ArrayBuffer(0)
         case 'get_recents':
         case 'list_windows':
+        case 'plugin_list':
           return []
         case 'take_pending_recovery':
         case 'take_pending_open':
@@ -832,6 +837,7 @@ describe('App — recovering a Library item file keeps it the Library item (Taur
           return 'main'
         case 'get_recents':
         case 'list_windows':
+        case 'plugin_list':
           return []
         case 'take_pending_window_open':
         case 'take_pending_open':
@@ -893,6 +899,7 @@ describe('App — native drag-drop of a model applies the File > Import gates (f
       switch (cmd) {
         case 'get_recents':
         case 'list_windows':
+        case 'plugin_list':
           return []
         case 'read_file':
           return new ArrayBuffer(3)
@@ -925,6 +932,7 @@ describe('App — an unreadable document says so (Tauri)', () => {
           throw new Error('permission denied reading the file')
         case 'get_recents':
         case 'list_windows':
+        case 'plugin_list':
           return []
         case 'take_pending_recovery':
         case 'take_pending_window_open':

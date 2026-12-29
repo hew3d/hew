@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { ConsentSheet } from './ConsentSheet'
 import { PathText } from './pathText'
 import type { ConsentPayload } from './types'
@@ -27,7 +26,6 @@ const consent: ConsentPayload = {
   update: null,
 }
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 describe('plugin-supplied text is isolated for bidi', () => {
   it('wraps a permission fallback in bdi on the consent sheet', () => {

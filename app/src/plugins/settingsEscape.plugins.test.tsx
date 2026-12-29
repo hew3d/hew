@@ -9,7 +9,6 @@
 
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { FluentSettingsPage } from '../settings/FluentSettingsPage'
 import { ConsentSheet } from './ConsentSheet'
 import { listed, settingsInstaller } from './settingsPluginsKit'
@@ -44,7 +43,6 @@ const escape = (): void => {
 }
 
 describe('Escape in the Fluent Settings page with a plugin sheet open', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => {
     document.body.innerHTML = ''
   })
@@ -91,7 +89,6 @@ describe('Escape in the Fluent Settings page with nothing open over it', () => {
 })
 
 describe('Escape in the Fluent Settings page on the Plugins section', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => {
     cleanup()
     seam.inst = null
@@ -102,7 +99,6 @@ describe('Escape in the Fluent Settings page on the Plugins section', () => {
   it('closes Settings on the first Escape, with a switch of the section focused', async () => {
     seam.inst = settingsInstaller({ tier: 'desktop', rows: [listed('com.example.one')] }).inst
     vi.resetModules()
-    localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
     const { FluentSettingsPage: Page } = await import('../settings/FluentSettingsPage')
     // The section is a lazy chunk. Load it before the page renders, so the
     // wait below covers the section's mount and not the first evaluation of

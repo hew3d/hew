@@ -15,6 +15,8 @@ cd "$(dirname "$0")/.."
 # `HEW_PREVIEW=1 <command>`. Nothing below skips the production half.
 # ---------------------------------------------------------------------------
 unset HEW_PREVIEW
+# No gate build may hold the plugin realm probe.
+unset HEW_PROBE
 # The scoreboard test rewrites its table when this is set
 # (scripts/scoreboard.sh sets it). The gate only ever checks the table.
 unset UPDATE_SCOREBOARD
@@ -321,9 +323,14 @@ if lane web; then
   # What that build, the production kernel and both shells' policies must
   # not contain: anything of a Preview feature that loads code.
   echo "=== production artifacts (policy, capabilities, bundle, kernel exports) ==="
-  node scripts/check-production-artifacts.mjs --viewer-dist app/dist-viewer
-  # Back to the preview module, the dev server's default build.
+  # A plain preview build is checked too: it must not hold the plugin realm
+  # probe either. It goes to a scratch directory, leaving app/dist as the
+  # production build the tauri lane compiles in.
   scripts/wasm-flavors.sh use preview
+  PREVIEW_DIST="$(mktemp -d -t hew-preview-dist-XXXXXX)"
+  HEW_PREVIEW=1 HEW_UNOPTIMIZED_WASM=1 pnpm --dir app exec vite build --outDir "$PREVIEW_DIST" --emptyOutDir
+  node scripts/check-production-artifacts.mjs --viewer-dist app/dist-viewer --preview-dist "$PREVIEW_DIST"
+  rm -rf "$PREVIEW_DIST"
 
   echo "=== pnpm --dir site check ==="
   pnpm --dir site check

@@ -1,0 +1,50 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Body from '../../content/write-a-plugin.md';
+---
+
+<BaseLayout
+  title="Write a plugin"
+  description="A Hew plugin is a folder with a manifest and one JavaScript file."
+>
+  <div class="container write-page">
+    <div class="prose">
+      <Body />
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .write-page {
+    padding-block: var(--space-2xl) var(--space-3xl);
+  }
+
+  .page-head {
+    max-width: 42rem;
+    margin-bottom: var(--space-xl);
+  }
+
+  .page-head .intro {
+    margin-top: var(--space-sm);
+    font-size: 1.0625rem;
+    color: var(--color-text-muted);
+  }
+
+  .prose {
+    max-width: 42rem;
+  }
+
+  .prose h2 {
+    margin-top: var(--space-xl);
+    font-size: 1.125rem;
+  }
+
+  .prose p {
+    color: var(--color-text-muted);
+    line-height: 1.6;
+  }
+  .prose li {
+    color: var(--color-text-muted);
+    line-height: 1.6;
+  }
+</style>

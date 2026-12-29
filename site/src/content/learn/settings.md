@@ -43,6 +43,14 @@ The View pane is about how the viewport feels. Everything in it starts out the w
 
 **Tell me when a change reaches linked copies** is on by default. When a rename or a paint lands on every copy, or a shape edit changes a copy of a different size, Hew says so and offers a button that takes it back ([Linked copies](/learn/groups-and-components/#linked-copies)). Each of the three messages shows three times and then stays quiet. Turn the switch off to stop them now. Turn it back on and the count starts over. This choice is also yours alone and isn't saved in the file.
 
+## Plugins
+
+**Settings ▸ Plugins** shows how many plugins are installed, how many are turned on, and how many have an update. **Manage plugins…** opens the Plugins side of the Library, where everything else about plugins is done.
+
+**Check for new and changed items** is the same setting as the one under **Settings ▸ Folders**. On, Hew checks your Library sources when you open the Library, and the plugin list when you open Plugins and, if you have a plugin from the list, when Hew starts. Off, it checks only when you press **Refresh**.
+
+**Developer mode**, in the desktop app, runs a plugin straight from the folder it is being written in. Turn it on only if you write plugins. See [Plugins](/learn/plugins/).
+
 ## Theme
 
 **Auto** follows your operating system's light/dark appearance, live. Pick **Light** or **Dark** to override.

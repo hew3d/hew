@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Locator, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, closeLibrary, examplePackage, installPackage, methodOf, openInstalled, openPlugins, openPluginList, waitForState, type Pkg } from './helpers/pluginRealm'
 import { IndexWeb, LIST_URL } from './helpers/pluginIndexFixture'
 
@@ -18,7 +17,6 @@ import { IndexWeb, LIST_URL } from './helpers/pluginIndexFixture'
  * `.hwplg-name` and `.hwplg-badge` are what these specs find things by.
  */
 
-requiresPreview('plugins')
 test.setTimeout(240_000)
 
 const HERE = dirname(fileURLToPath(import.meta.url))

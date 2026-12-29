@@ -104,7 +104,7 @@ import type {
   UnitsMessage,
   UnloadReason,
 } from '../../../sdk/plugin/src/protocol'
-import type { ActionOutcome, PluginToastOptions, ToastShown } from '../preview/pluginUiTypes'
+import type { ActionOutcome, PluginToastOptions, ToastShown } from './pluginUiTypes'
 import type { ContributionStore } from './contributionStore'
 import { formatForName, isExecutableName, sanitizeSuggestedName, withPdfExtension } from './fileRules'
 import { paramsFit } from './paramsFit'

@@ -4,13 +4,11 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { FakeDir, linkedChannels } from '../test/opfsFake'
 import { fakeWasm, pluginFile } from './testKit'
 import { makeWebPluginStore, type WebPluginStore } from './webPluginStore'
 import type { PluginError } from './pluginError'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const TTL = 10 * 60 * 1000
 const ID = 'com.example.one'

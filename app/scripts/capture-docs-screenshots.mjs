@@ -26,10 +26,11 @@
  * dialog are gone. Those live-session shots can be regenerated unattended with
  * capture-guide-shots.mjs, which drives real mouse and keyboard events.
  */
-import { chromium } from '@playwright/test'
-import { mkdirSync, rmSync } from 'node:fs'
+import { chromium, expect } from '@playwright/test'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { resolve, dirname } from 'node:path'
+import { crc32 } from 'node:zlib'
+import { resolve, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -73,18 +74,143 @@ async function settle(page, ms = 600) {
 
 // Published shots are WebP: at quality 90 a 2880x1800 UI capture lands around
 // 100-600 KB against multi-MB PNGs, with no visible loss on line art or text.
-// Playwright doesn't encode WebP, so capture PNG and hand it to cwebp.
-if (spawnSync('cwebp', ['-version']).error)
-  throw new Error('cwebp is required (brew install webp)')
+// Playwright doesn't encode WebP, so capture PNG and hand it to cwebp, or to
+// ImageMagick's WebP encoder where cwebp is not installed.
+const WEBP_TOOL = spawnSync('cwebp', ['-version']).error ? 'magick' : 'cwebp'
+if (WEBP_TOOL === 'magick' && spawnSync('magick', ['-version']).error)
+  throw new Error('cwebp or ImageMagick (magick) is required to encode WebP (brew install webp)')
 
 async function shot(page, name, opts = {}) {
   await settle(page)
   const tmp = `${OUT}/.${name}.capture.png`
   await page.screenshot({ path: tmp, ...opts })
-  const res = spawnSync('cwebp', ['-q', '90', '-m', '6', tmp, '-o', `${OUT}/${name}.webp`])
+  const out = `${OUT}/${name}.webp`
+  const res =
+    WEBP_TOOL === 'cwebp'
+      ? spawnSync('cwebp', ['-q', '90', '-m', '6', tmp, '-o', out])
+      : spawnSync('magick', [tmp, '-quality', '90', out])
   rmSync(tmp, { force: true })
-  if (res.status !== 0) throw new Error(`cwebp failed for ${name}: ${res.stderr}`)
+  if (res.status !== 0) throw new Error(`WebP encoding failed for ${name}: ${res.stderr}`)
   console.log(`captured ${name}.webp`)
+}
+
+// ---------------------------------------------------------------------------
+// Plugins (guide chapter "Plugins"). Run alone, on a production build with no
+// Preview badge: HEW_SHOTS=plugins pnpm exec node scripts/capture-docs-screenshots.mjs
+// The package is the example plugin under plugins/examples/manifest-only,
+// zipped uncompressed, as the install spec does it. Taken from the file
+// picker so nothing needs the network.
+// ---------------------------------------------------------------------------
+
+/** `dir` as a stored (uncompressed) zip, the bytes of a .hewplugin file. */
+function storedZip(dir) {
+  const files = []
+  const walk = (d) => {
+    for (const name of readdirSync(d)) {
+      const path = join(d, name)
+      if (statSync(path).isDirectory()) walk(path)
+      else files.push(path)
+    }
+  }
+  walk(dir)
+  const locals = []
+  const central = []
+  let offset = 0
+  for (const path of files) {
+    const name = Buffer.from(relative(dir, path).split('\\').join('/'), 'utf8')
+    const data = readFileSync(path)
+    const crc = crc32(data)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0x0800, 6) // UTF-8 names
+    local.writeUInt16LE(0, 8) // stored
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(data.length, 18)
+    local.writeUInt32LE(data.length, 22)
+    local.writeUInt16LE(name.length, 26)
+    locals.push(local, name, data)
+    const entry = Buffer.alloc(46)
+    entry.writeUInt32LE(0x02014b50, 0)
+    entry.writeUInt16LE(20, 4)
+    entry.writeUInt16LE(20, 6)
+    entry.writeUInt16LE(0x0800, 8)
+    entry.writeUInt32LE(crc, 16)
+    entry.writeUInt32LE(data.length, 20)
+    entry.writeUInt32LE(data.length, 24)
+    entry.writeUInt16LE(name.length, 28)
+    entry.writeUInt32LE(offset, 42)
+    central.push(entry, name)
+    offset += local.length + name.length + data.length
+  }
+  const cdBytes = Buffer.concat(central)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(files.length, 8)
+  end.writeUInt16LE(files.length, 10)
+  end.writeUInt32LE(cdBytes.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, cdBytes, end])
+}
+
+async function openLibraryPlugins(page) {
+  const library = page.getByRole('dialog', { name: 'Library' })
+  if (!(await library.isVisible())) await page.getByRole('button', { name: 'Library' }).click()
+  await expect(library).toBeVisible()
+  await library.getByTestId('library-side-switch').getByRole('button', { name: 'Plugins' }).click()
+}
+
+/** A production build has no test harness (`window.__hew_test` is
+ * installed only in dev and VITE_HEW_TEST builds), so boot on the menu bar. */
+async function productionPage() {
+  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 2 })
+  await page.addInitScript(() => {
+    localStorage.setItem('hew.settings.theme', 'dark')
+    localStorage.setItem('hew.settings.showWelcome', 'false')
+  })
+  await page.goto(BASE)
+  await expect(page.getByTestId('menu-bar')).toBeVisible({ timeout: 90_000 })
+  await settle(page, 400)
+  const dismiss = page.getByRole('button', { name: 'Dismiss the graphics-acceleration notice' })
+  if (await dismiss.count()) await dismiss.dispatchEvent('click')
+  return page
+}
+
+async function pluginShots() {
+  const NAME = 'Manifest Only'
+  const ID = 'com.example.manifest-only'
+  const pkg = storedZip(resolve(APP_DIR, '../plugins/examples/manifest-only'))
+  const page = await productionPage()
+  await openLibraryPlugins(page)
+  await page.locator('input[type=file][aria-label="Plugin package"]').setInputFiles({
+    name: 'manifest-only.hewplugin',
+    mimeType: 'application/octet-stream',
+    buffer: pkg,
+  })
+  const sheet = page.getByRole('dialog', { name: `Install ${NAME}?` })
+  await expect(sheet).toBeVisible()
+  await shot(page, 'plugins-install-sheet')
+
+  await sheet.getByRole('button', { name: 'Install', exact: true }).click()
+  await expect(sheet).toBeHidden()
+  const row = page.locator(`[data-plugin-row="${ID}"]`)
+  await expect(row).toBeVisible()
+  await row.locator('.hwplg-name').click()
+  const selected = page.getByRole('complementary', { name: 'Selected plugin' })
+  await expect(selected).toBeVisible()
+  await shot(page, 'plugins-library')
+
+  await selected.getByRole('button', { name: 'Uninstall' }).click()
+  await expect(page.getByText(`Remove ${NAME} and its settings?`)).toBeVisible()
+  await shot(page, 'plugins-uninstall')
+  await page.close()
+}
+
+if (process.env.HEW_SHOTS === 'plugins') {
+  await pluginShots()
+  await browser.close()
+  console.log(`\nDone. Screenshots in ${OUT}`)
+  process.exit(0)
 }
 
 // ---------------------------------------------------------------------------

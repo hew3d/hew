@@ -1,5 +1,4 @@
 import { expect, test, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, closeLibrary, examplePackage, installPackage, methodOf, observe, states, waitForState } from './helpers/pluginRealm'
 import { activateIn, callIn } from './helpers/pluginStage'
 
@@ -12,7 +11,6 @@ import { activateIn, callIn } from './helpers/pluginStage'
  * the same sheet, outside the Library, and its call goes on in place.
  */
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 declare global {

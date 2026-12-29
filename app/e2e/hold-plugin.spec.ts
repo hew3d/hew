@@ -1,5 +1,4 @@
 import { expect, test } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { chooseHoldItem, HOLD_ITEM, HOLD_WRITE_ITEM, installHoldPlugin, releaseHold } from './helpers/holdPlugin'
 
 /**
@@ -8,7 +7,6 @@ import { chooseHoldItem, HOLD_ITEM, HOLD_WRITE_ITEM, installHoldPlugin, releaseH
  * window ends the run. "Hold With a Write" leaves one box behind.
  */
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 declare global {

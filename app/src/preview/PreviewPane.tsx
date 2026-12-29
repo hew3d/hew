@@ -1,7 +1,7 @@
 /**
  * PreviewPane — Settings > Preview, in preview builds only: one row per
  * Preview feature (name, state line, switch). A switch applies the next time
- * Hew starts, except Plugins (see `switches.ts`). Below them, the Loft tool's
+ * Hew starts. Below them, the Loft tool's
  * own switch (see `loftOutlines.ts`), which applies to the next loft. Exempt
  * from localization: the registry's names and state lines are English only.
  */

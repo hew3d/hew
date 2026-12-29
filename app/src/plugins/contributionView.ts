@@ -11,7 +11,7 @@
 import { i18n } from '@lingui/core'
 import type { MessageDescriptor } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
-import type { ContributionsView, ItemView, MenuNodeView, MenuRootName, PluginMenuView, ToolbarView, WhenAppState } from '../preview/pluginUiTypes'
+import type { ContributionsView, ItemView, MenuNodeView, MenuRootName, PluginMenuView, ToolbarView, WhenAppState } from './pluginUiTypes'
 import type { ContributedPlugin, ContributionsSnapshot } from './contributionStore'
 import { cleanText, compareCodePoints, MAX_NAME_CHARS } from './pluginText'
 import type { ActionContribution, LocalizableString, MenuEntry, PluginManifest } from './types'

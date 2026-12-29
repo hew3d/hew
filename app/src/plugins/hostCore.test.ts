@@ -10,7 +10,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { createRuntime, HewRefusal, type Hew } from '../../../sdk/plugin/src/core'
 import { RUNTIME_LIMITS, type HostToRealm } from '../../../sdk/plugin/src/protocol'
 import { getBusy, getBusyPulse, notifyBusy, setBusy } from '../api/busyState'
@@ -41,11 +40,6 @@ const shell = vi.hoisted(() => ({
 vi.mock('../io/fileHost', async (importOriginal) => {
   const real = await importOriginal<typeof import('../io/fileHost')>()
   return { ...real, get isTauri() { return shell.on || real.isTauri } }
-})
-// And the coupling that sends the bridge's forwards to a host.
-vi.mock('../preview', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../preview')>()
-  return { ...real, behaviorEnabled: (id: string) => (shell.on && id === 'plugin-forward') || real.behaviorEnabled(id) }
 })
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: () => ({
@@ -847,7 +841,6 @@ async function call(h: Harness, method: string, params: unknown = {}): Promise<R
 describe('the plugin host', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -1554,7 +1547,6 @@ function gate<T = void>(): { promise: Promise<T>; open(value: T): void } {
 describe('the plugin host, at the edges of a command', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -2333,7 +2325,6 @@ describe('the plugin host, at the edges of a command', () => {
 describe('the plugin host, a folder plugin', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -2860,7 +2851,6 @@ function emitAndPump(h: Harness, name: string, n: number): void {
 describe('the plugin host, idle unload', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -3054,7 +3044,6 @@ describe('the plugin host, an event while a realm unloads for idleness', () => {
    *  listeners heard, in every realm. */
   let seen: string[]
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
     release = gate()
     seen = []
@@ -3312,7 +3301,6 @@ describe('the plugin host, an event after an idle-unloaded realm has gone, while
   let h: Harness
   let seen: string[]
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
     seen = []
   })
@@ -3400,7 +3388,6 @@ describe('the plugin host, an event after an idle-unloaded realm has gone, while
 describe('the plugin host, a grant widened while the plugin runs', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -3493,7 +3480,6 @@ describe('the plugin host, a grant widened while the plugin runs', () => {
 describe('the plugin host, a plugin asking for permissions', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -3830,7 +3816,6 @@ describe('the plugin host, a plugin asking for permissions', () => {
 describe('the plugin host, a permission taken back from a running plugin', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -3962,7 +3947,6 @@ describe('the plugin host, a permission taken back from a running plugin', () =>
 describe('the plugin host, a grant change to a plugin that is not running', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -4123,7 +4107,6 @@ describe('the plugin host, a grant change to a plugin that is not running', () =
 describe('the plugin host, starting a plugin on an event', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -4547,7 +4530,6 @@ describe('the plugin host, units in a realm', () => {
   let h: Harness
   let units: ReturnType<typeof fakeUnits>
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
     units = fakeUnits()
   })
@@ -4668,7 +4650,6 @@ const D2 = '22222222-2222-4222-8222-222222222222'
 describe('the plugin host, storage for the document', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -4981,7 +4962,6 @@ describe('the plugin host, storage for the document', () => {
 describe('the plugin host, reporting states and console', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -5117,7 +5097,6 @@ describe('the plugin host, reporting states and console', () => {
 describe('the plugin host, a permission request and the realm that made it', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -5176,7 +5155,6 @@ describe('the plugin host, a permission request and the realm that made it', () 
 describe('the plugin host, when the person cannot be asked', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -5216,7 +5194,6 @@ describe('the plugin host, when the person cannot be asked', () => {
 describe("the plugin host, Shop's document sequence", () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -5279,7 +5256,6 @@ describe("the plugin host, Shop's document sequence", () => {
 describe('the plugin host, the refresh after a transaction of the window\'s own', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -5333,7 +5309,6 @@ const tryWrite = (hew: Hew): Promise<string> =>
 describe('the plugin host, the read scope of a read-only command', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -5699,17 +5674,6 @@ describe('the plugin host, the read scope of a read-only command', () => {
   })
 })
 
-describe('the read scope exports and the Preview wall', () => {
-  it('lists both among the plugins feature kernel exports, so the artifact check holds them out of production', () => {
-    const registry = JSON.parse(readFileSync(join(ROOT, 'preview-features.json'), 'utf8')) as {
-      features: { id: string; loader?: { kernelExports: string[] } }[]
-    }
-    const exports = registry.features.find((f) => f.id === 'plugins')!.loader!.kernelExports
-    expect(exports).toContain('api_connection_begin_read_scope')
-    expect(exports).toContain('api_connection_end_read_scope')
-  })
-})
-
 // ------------------------------------------------------ actions and menus
 
 /** What a window sees when an action is clicked. */
@@ -5818,7 +5782,6 @@ const hostOwnConns = (h: Harness): number[] => h.scene.api_connection_open.mock.
 describe('the plugin host, running a plugin action', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -6461,7 +6424,6 @@ describe('the plugin host, running a plugin action', () => {
 describe('the plugin host, a click as a user activation', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -6601,7 +6563,6 @@ describe('the plugin host, a click as a user activation', () => {
 describe('the plugin host, what it writes to the contributions store', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -6842,7 +6803,6 @@ describe('the plugin host, what it writes to the contributions store', () => {
 describe('the plugin host, surfaces', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -8432,7 +8392,6 @@ type UiKit = ReturnType<typeof uiKit>
 function useUiKit(): () => UiKit {
   let kit: UiKit
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
     kit = uiKit()
   })
@@ -9847,7 +9806,6 @@ const bytesFrame = (id: number, method = 'hew.files.write', params: unknown = { 
 describe('the plugin host, the byte channel (CB-SURFACE-CONTRACT.md 8, C33 to C37)', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -10183,7 +10141,6 @@ const outcome = (call: Promise<unknown>): Promise<string> =>
 describe('the plugin host, files and the clipboard (P3-3 to P3-7)', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {
@@ -11501,7 +11458,6 @@ function kernelKnowsSetLocale(h: Harness): void {
 describe('the plugin host, languages (D31 to D40)', () => {
   let k: ReturnType<typeof langKit>
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => k?.h()?.host.dispose())
@@ -11902,7 +11858,6 @@ describe('the plugin host, hew.ui.sheet.refresh (D48)', () => {
   let h: Harness
   let refreshed: [string, string][]
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
     hews.clear()
     refreshed = []
@@ -12054,7 +12009,6 @@ const freeRow = (id = ID, inst: Partial<Installed> = {}, man: Partial<Record<str
 const STARTUP = { inst: { startup_allowed: true }, man: { activation: ['on_startup'] } }
 
 describe('storeBlock for a plugin the list blocked', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it("says 'blocked' for a record carrying `blocked`, however damaged", () => {
     expect(storeBlock(installed({ blocked: { reason: 'x' } }), false)).toBe('blocked')
@@ -12354,7 +12308,6 @@ describe("a blocked plugin's surfaces show the list's reason (I46)", () => {
 describe('the busy store names the plugin of a forward the host owns', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => h?.host.dispose())
@@ -12416,7 +12369,6 @@ describe('the busy store names the plugin of a forward the host owns', () => {
 describe('the plugin host, a command that arrives as an update lands', () => {
   let h: Harness
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
   })
   afterEach(() => {

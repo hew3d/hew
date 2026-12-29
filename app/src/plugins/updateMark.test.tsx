@@ -2,12 +2,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { indexView, listedPlugin, offer } from './indexViewKit'
 import type { IndexView, PluginInstaller } from './types'
 import { announceUpdates, useUpdateCount, watchPluginUpdates, writeUpdates } from './updateMark'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => {
   cleanup()

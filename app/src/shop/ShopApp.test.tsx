@@ -22,7 +22,6 @@
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { objectBoundsFromMesh, partFrameFromMesh } from '../test/meshBounds'
-import { requiresPreview } from '../test/requiresPreview'
 
 /** Sets `window.innerWidth`/`innerHeight` (jsdom's own are read-only own
  *  properties, not plain assignable fields) — matches `orientation.test.ts`'s
@@ -166,14 +165,12 @@ const mockScene = {
 }
 
 /** What the plugin-host tests steer: the loader root `ShopApp` reaches the
- *  host through, and whether the Plugins switch is on. */
+ *  host through. */
 const pluginHostControl = vi.hoisted(() => ({
   load: null as (() => Promise<(opts: unknown) => () => void>) | null,
-  enabled: false,
-  gateOff: false,
   manager: null as null | { label: string; Manager: () => React.ReactNode },
 }))
-vi.mock('../preview/loaderRoots', () => ({
+vi.mock('../plugins/loaderRoots', () => ({
   get loadPluginHost() {
     return pluginHostControl.load
   },
@@ -182,16 +179,6 @@ vi.mock('../preview/loaderRoots', () => ({
     return pluginHostControl.manager
   },
 }))
-vi.mock('../preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../preview')>()
-  return {
-    ...actual,
-    loaderEnabled: () => pluginHostControl.enabled,
-    // Asked when Shop takes the contributions, not once at import.
-    behaviorEnabled: (id: string) =>
-      id === 'plugin-contributions' ? pluginHostControl.enabled && !pluginHostControl.gateOff : actual.behaviorEnabled(id),
-  }
-})
 vi.mock('../api/eventPump', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/eventPump')>()),
   pumpEvents: vi.fn(),
@@ -2312,7 +2299,6 @@ describe('ShopApp — plugin host', () => {
   beforeEach(() => {
     started = []
     stopped = 0
-    pluginHostControl.enabled = true
     pluginHostControl.load = () =>
       Promise.resolve((opts: unknown) => {
         started.push(opts as Started)
@@ -2322,7 +2308,6 @@ describe('ShopApp — plugin host', () => {
       })
   })
   afterEach(() => {
-    pluginHostControl.enabled = false
     pluginHostControl.load = null
   })
 
@@ -2368,13 +2353,6 @@ describe('ShopApp — plugin host', () => {
     }
   })
 
-  it('does not start a host while the Plugins switch is off', async () => {
-    pluginHostControl.enabled = false
-    await renderAndLoad()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(started).toHaveLength(0)
-  })
-
   it('does not start a host where there is none to load (a production build)', async () => {
     pluginHostControl.load = null
     pickNext()
@@ -2402,14 +2380,6 @@ describe('ShopApp — plugin host', () => {
     expect(vi.mocked(pumpEvents)).toHaveBeenCalledWith(mockScene)
     const before = vi.mocked(pumpEvents).mock.calls.length
     expect(before).toBeGreaterThan(0)
-  })
-
-  it('does not touch the scene\'s lifecycle events when no host runs (the switch is off)', async () => {
-    pluginHostControl.enabled = false
-    pickNext()
-    await renderAndLoad()
-    await openDoc()
-    expect(mockScene.note_document_event).not.toHaveBeenCalled()
   })
 
   it('tells the host the document closed when the page goes away', async () => {
@@ -2477,12 +2447,9 @@ describe('ShopApp — plugin menus', () => {
     })
 
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     store = createContributionStore()
     runAction = vi.fn(async (_p: string, _a: string, _w: unknown) => 'ran' as const)
     handed = false
-    pluginHostControl.enabled = true
-    pluginHostControl.gateOff = false
     pluginHostControl.load = () =>
       Promise.resolve((opts: unknown) => {
         const o = opts as { onPluginUi?(ui: unknown): void }
@@ -2492,8 +2459,6 @@ describe('ShopApp — plugin menus', () => {
       })
   })
   afterEach(() => {
-    pluginHostControl.enabled = false
-    pluginHostControl.gateOff = false
     pluginHostControl.load = null
   })
 
@@ -2663,14 +2628,6 @@ describe('ShopApp — plugin menus', () => {
       vi.unstubAllGlobals()
     }
   })
-
-  it('shows none while the plugin-contributions behavior is off', async () => {
-    pluginHostControl.gateOff = true
-    await started()
-    openDocumentMenu()
-    expect(screen.getByTestId('shop-document-panel')).toBeInTheDocument()
-    expect(screen.queryByText(/wombat/i)).toBeNull()
-  })
 })
 
 describe('ShopApp — a plugin’s toasts', () => {
@@ -2678,9 +2635,7 @@ describe('ShopApp — a plugin’s toasts', () => {
   let options: Options | null
 
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     options = null
-    pluginHostControl.enabled = true
     pluginHostControl.load = () =>
       Promise.resolve((opts: unknown) => {
         options = opts as Options
@@ -2688,7 +2643,6 @@ describe('ShopApp — a plugin’s toasts', () => {
       })
   })
   afterEach(() => {
-    pluginHostControl.enabled = false
     pluginHostControl.load = null
   })
 
@@ -2798,7 +2752,6 @@ describe('ShopApp — plugin lists', () => {
   const notify = () => act(() => [...subs].forEach((f) => f()))
 
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     current = null
     menu = [menuRow(SHEET_ID), menuRow(OTHER_SHEET_ID)]
     subs = new Set()
@@ -2822,8 +2775,6 @@ describe('ShopApp — plugin lists', () => {
       current: vi.fn(() => current),
       rowTapped: vi.fn(),
     }
-    pluginHostControl.enabled = true
-    pluginHostControl.gateOff = false
     pluginHostControl.load = () =>
       Promise.resolve((opts: unknown) => {
         const o = opts as { onPluginSheets?(s: unknown): void; onPluginUi?(ui: unknown): void }
@@ -2837,8 +2788,6 @@ describe('ShopApp — plugin lists', () => {
       })
   })
   afterEach(() => {
-    pluginHostControl.enabled = false
-    pluginHostControl.gateOff = false
     pluginHostControl.load = null
   })
 
@@ -2873,8 +2822,8 @@ describe('ShopApp — plugin lists', () => {
       expect(screen.queryByText('Plain list (Part Labels)')).toBeNull()
     })
 
-    it('has none when no store was handed over (a production build, or the plugins switch off)', async () => {
-      pluginHostControl.enabled = false
+    it('has none when no store was handed over', async () => {
+      pluginHostControl.load = null
       fixture.objects = [7n]
       await renderAndOpenWithFixture()
       expect(handed).toBe(false)
@@ -3288,13 +3237,10 @@ describe('ShopApp — a plugin package', () => {
   const drop = () => fireEvent.drop(screen.getByRole('button', { name: /^open a model…$/i }), { dataTransfer: { files: [pkg()], items: [], types: ['Files'] } })
 
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
-    pluginHostControl.enabled = true
     pluginHostControl.load = () => Promise.resolve(() => () => {})
     pluginHostControl.manager = { label: 'Plugins', Manager: () => <div data-testid="shop-plugin-manager-stub" /> }
   })
   afterEach(() => {
-    pluginHostControl.enabled = false
     pluginHostControl.load = null
     pluginHostControl.manager = null
   })

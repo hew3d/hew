@@ -15,7 +15,7 @@
 import { i18n } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import type { NodeRef } from '../panels/nodeModel'
-import type { OpenSheet, PluginSheetStore, SheetSection } from '../preview/pluginUiTypes'
+import type { OpenSheet, PluginSheetStore, SheetSection } from './pluginUiTypes'
 import type { ContributionStore, ContributedPlugin } from './contributionStore'
 import { localText, NO_LANG, pluginName } from './contributionView'
 import type { CallResult } from './hostCore'
@@ -23,7 +23,7 @@ import { checkSheetRows, emptyLine, headerLine, type SheetListModel } from './sh
 import { cleanText } from './pluginText'
 import type { SheetContribution } from './types'
 
-export type { OpenSheet, PluginSheetStore, SheetRowView, SheetSection } from '../preview/pluginUiTypes'
+export type { OpenSheet, PluginSheetStore, SheetRowView, SheetSection } from './pluginUiTypes'
 
 export interface SheetStoreDeps {
   contributions: ContributionStore

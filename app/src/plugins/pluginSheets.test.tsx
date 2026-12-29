@@ -6,11 +6,9 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { AskSheet, type AskField, type AskSheetProps } from './AskSheet'
 import { OpenUrlSheet } from './OpenUrlSheet'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 /** The sheet's outermost element: it marks itself as a plugin sheet (so a
  *  page under it leaves Escape alone) and stands above the busy notice. */

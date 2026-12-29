@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { FakeDir } from '../test/opfsFake'
 import { grantCapable, makeDesktopInstaller, makeWebInstaller } from './installer'
 import { fakeWasm, pluginFile } from './testKit'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 describe('desktop installer', () => {
   const setup = () => {

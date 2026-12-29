@@ -2,14 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import * as LogStore from '../log/LogStore'
 import { CHECK_LABEL, DEV_NOTE, INTRO, listed, settingsInstaller, unreadable, type FakeOptions } from '../plugins/settingsPluginsKit'
-import { requiresPreview } from '../test/requiresPreview'
 
 /**
  * Settings > Plugins (docs/design/plugins/LIBRARY-PLUGINS-SIDE.md D20, D21):
- * the tab shows only while the Plugins preview switch is on, and holds a
- * summary, the way to the Library, and the two switches. Plugins themselves
- * are managed in the Library. The wall reads the switch once when the app
- * loads, so each case sets the stored switch and loads Settings fresh.
+ * the tab is always there, and holds a summary, the way to the Library, and
+ * the two switches. Plugins themselves are managed in the Library.
  */
 
 const seam = vi.hoisted(() => ({
@@ -44,9 +41,8 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: () => ({ listen: async () => () => {}, close: seam.closed }),
 }))
 
-async function settings(on: boolean) {
+async function settings() {
   vi.resetModules()
-  localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: on ? ['plugins'] : [] }))
   const { SettingsWindow } = await import('./SettingsWindow')
   return render(<SettingsWindow />)
 }
@@ -55,7 +51,7 @@ async function settings(on: boolean) {
 async function pane(options: FakeOptions = {}) {
   const fake = settingsInstaller(options)
   seam.inst = fake.inst
-  const view = await settings(true)
+  const view = await settings()
   fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }))
   await screen.findByRole('button', { name: 'Manage plugins…' })
   return { ...fake, ...view }
@@ -85,14 +81,8 @@ afterEach(() => {
 })
 
 describe('Settings > Plugins', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
-  it('has no Plugins tab while the switch is off', async () => {
-    await settings(false)
-    expect(screen.queryByRole('tab', { name: 'Plugins' })).toBeNull()
-  })
-
-  it('has the intro, the way to the Library and the check switch while the switch is on', async () => {
+  it('has the intro, the way to the Library and the check switch', async () => {
     // The real web installer over an empty browser file system.
     const root = {
       getDirectoryHandle: async () => {
@@ -100,7 +90,7 @@ describe('Settings > Plugins', () => {
       },
     }
     vi.stubGlobal('navigator', { ...navigator, storage: { getDirectory: async () => root } })
-    await settings(true)
+    await settings()
     fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }))
     expect(await screen.findByText('No plugins are installed.')).toBeInTheDocument()
     expect(screen.getByText(INTRO)).toBeInTheDocument()
@@ -221,7 +211,6 @@ describe('Settings > Plugins', () => {
 // The Developer mode switch is the shell's own state, which it asks natively
 // before turning on; what Settings shows is for display.
 describe('Settings > Plugins on the desktop: Developer mode', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   beforeEach(() => {
     seam.tauri = true
   })

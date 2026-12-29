@@ -76,7 +76,7 @@ impl Ui for Script<'_> {
     }
     fn storage_changed(&self, _: StorageChanged) {}
     fn dev_changed(&self, _: DevChanged) {}
-    fn focus_question(&self, window: &str) {
+    fn focus_window(&self, window: &str) {
         self.focused.borrow_mut().push(window.to_string());
     }
 }
@@ -219,15 +219,13 @@ fn a_held_request_install_is_still_waiting_to_the_live_api() {
     .unwrap();
     let params = serde_json::json!({ "path": src.to_string_lossy() });
     host_present("main", &state, true, &yes()).unwrap();
-    let asked = bus_dev(&state, &params, NOW, &|_: &str| true)
-        .unwrap()
-        .unwrap();
+    let asked = bus_dev(&state, &params, NOW).unwrap().unwrap();
     let picked = pick_dir("main", &state, Some(&asked.id), NOW, |_| Some(src.clone()))
         .unwrap()
         .unwrap();
     let view = stage_dir("main", &state, &picked, NOW).unwrap();
     assert!(held(&state, &view.token, NOW));
-    let list = bus_list(&state, LATE, &|_: &str| true).unwrap();
+    let list = bus_list(&state, LATE).unwrap();
     assert_eq!(list["request_waiting"], true);
 }
 
@@ -769,9 +767,7 @@ fn a_request_says_when_it_expires() {
     .unwrap();
     let params = serde_json::json!({ "path": src.to_string_lossy() });
     host_present("main", &state, true, &yes()).unwrap();
-    let told = bus_dev(&state, &params, NOW, &|_: &str| true)
-        .unwrap()
-        .unwrap();
+    let told = bus_dev(&state, &params, NOW).unwrap().unwrap();
     let looked = dev_request("main", &state, NOW + 5).unwrap().unwrap();
     for request in [told, looked] {
         let wire = serde_json::to_value(&request).unwrap();

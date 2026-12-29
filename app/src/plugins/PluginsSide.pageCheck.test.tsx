@@ -3,12 +3,10 @@
 
 import { screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { pageProblems } from './devProblems'
 import { mountSide, releaseKeys, selectPlugin } from './pluginsSideKit'
 import type { Installed, Listed, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => releaseKeys())
 

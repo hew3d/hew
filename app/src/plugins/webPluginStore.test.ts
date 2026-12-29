@@ -5,7 +5,6 @@
 
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { FakeDir, linkedChannels } from '../test/opfsFake'
 import { compareCodePoints } from './pluginText'
 import { storedZipOf as storedZip } from './storedZip'
@@ -34,7 +33,6 @@ import {
 import { PluginError } from './pluginError'
 import type { Installed } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 /** An in-memory Web Lock: one holder at a time, in request order. */
 function memoryLocks(): LockProvider & { held: boolean; log: string[] } {
@@ -523,15 +521,6 @@ describe('a plugin\'s localStorage keys', () => {
     for (const k of gone) keys.set(k, 'x')
     await store.uninstall('com.example.one')
     expect([...keys.keys()].sort()).toEqual([...gone, 'hew.settings.units'].sort())
-  })
-
-  it('is the storage row the preview registry lists', () => {
-    const registry = JSON.parse(readFileSync(new URL('../../../preview-features.json', import.meta.url), 'utf8')) as {
-      features: { id: string; loader?: { storage: string[] } }[]
-    }
-    const rows = registry.features.find((f) => f.id === 'plugins')?.loader?.storage ?? []
-    expect(rows).toContain('localStorage keys: hew.plugin.<id>/')
-    expect(rows).not.toContain('localStorage keys: hew.plugin.')
   })
 })
 

@@ -1,5 +1,3 @@
-#![cfg(hew_preview)]
-
 //! The plugin list parser (INDEX-PLAN I11, I14): golden tests over the
 //! fixtures in `tests/fixtures/index/`. Written before the parser; every
 //! test that calls `parse_list` fails until it is implemented.

@@ -7,12 +7,10 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 
 // The .po reader is a plain Node script module shared by the i18n scripts.
 const { parsePo } = await import('../../scripts/po.mjs')
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const LOCALES = resolve(HERE, '../locales')

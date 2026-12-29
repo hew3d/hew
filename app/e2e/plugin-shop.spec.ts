@@ -1,9 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, logLines, drawBox, examplePackage, hostilePackage, installPackage, methodOf, observe, type Pkg } from './helpers/pluginRealm'
 import {
   callIn,
-  hasShopHook,
   installFileStore,
   openShop,
   saveAsViaMenu,
@@ -21,7 +19,6 @@ import {
  * Shop has no plugin frame and no hook.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 declare global {
@@ -138,25 +135,6 @@ test('a plugin cannot ask for more in Shop, and Shop has no way to manage plugin
   expect(visibleFrames).toBe(0)
   const menus = await shop.evaluate(() => document.body.innerText.toLowerCase())
   expect(menus).not.toContain('plugin')
-})
-
-test('with the switch off Shop has no plugin frame and no plugin hook', async ({ page, context }) => {
-  const w = await prepare(page)
-  const { page: shop } = await openShop(context, { switchOn: false })
-  expect(await hasShopHook(shop)).toBe(false)
-  expect(await shop.evaluate(() => document.querySelectorAll('iframe[sandbox]').length)).toBe(0)
-  // A host that wrongly started would show up late: `openShop` waits for the
-  // viewer, not for `loadPluginHost()` (a dynamic import of the host chunk,
-  // then a store read), and no signal says "the start was not attempted". So
-  // wait for the network to go quiet (the chunk fetch would be done) and then
-  // a fixed 3 s for the store read and frame to appear, and only then look.
-  // `expect.poll(...).toBe(false)` would pass on its first poll, so it waits
-  // for nothing.
-  await shop.waitForLoadState('networkidle')
-  await shop.waitForTimeout(3_000)
-  expect(await hasShopHook(shop)).toBe(false)
-  expect(await shop.evaluate(() => document.querySelectorAll('iframe[sandbox]').length)).toBe(0)
-  void w
 })
 
 test("opening another model in Shop switches a plugin's storage for the model, with no reload", async ({ page, context }, info) => {

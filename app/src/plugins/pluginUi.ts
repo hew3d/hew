@@ -4,7 +4,7 @@
  * runner. The host makes one when it starts and hands it to the window.
  */
 
-import type { PluginUi } from '../preview/pluginUiTypes'
+import type { PluginUi } from './pluginUiTypes'
 import type { ContributionStore, ContributionsSnapshot } from './contributionStore'
 import { announceBusy } from '../api/busyState'
 import { parseItemId, pluginBadge, viewContributions, whenContextFrom } from './contributionView'

@@ -61,8 +61,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] 
 getrandom = "0.4"
 # `catalog check` / `catalog build` for plugins and the `plugins` entries of
 # `library index` (docs/design/plugins/impl/INDEX-PLAN.md): the package
-# reader, the plugin list's types and the authority comparison. Preview only;
-# a production build of plugin-host is an empty crate.
+# reader, the plugin list's types and the authority comparison.
 plugin-host = { workspace = true }
 plugin-manifest = { workspace = true }
 

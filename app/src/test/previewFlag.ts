@@ -12,3 +12,6 @@ import { parsePreviewFlag } from '../preview/parseFlag'
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env
 ;(globalThis as { __HEW_PREVIEW__?: boolean }).__HEW_PREVIEW__ = parsePreviewFlag(env?.HEW_PREVIEW, true)
+// The realm probe's own build flag (`HEW_PROBE=1`, `vite.config.ts`); off
+// in every run that does not ask for it.
+;(globalThis as { __HEW_PROBE__?: boolean }).__HEW_PROBE__ = env?.HEW_PROBE === '1'

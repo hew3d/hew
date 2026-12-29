@@ -33,6 +33,20 @@ function previewFlag(command: 'build' | 'serve'): boolean {
   return parsePreviewFlag(process.env.HEW_PREVIEW, command === 'serve')
 }
 
+// The plugin realm probe's build flag, a literal like the one above: only
+// `HEW_PROBE=1` turns it on, and only the probe builds and the web probe's
+// test server set it. No release holds the probe
+// (scripts/check-production-artifacts.mjs).
+const probeBuild = (): boolean => {
+  if (process.env.HEW_PROBE !== '1') return false
+  // A build that is given a release version or a beta commit is one a person
+  // is served, and it never holds the probe.
+  if (process.env.HEW_RELEASE_VERSION || process.env.HEW_BETA_SHA) {
+    throw new Error('HEW_PROBE=1 cannot be combined with HEW_RELEASE_VERSION or HEW_BETA_SHA: a release or beta build never holds the realm probe.')
+  }
+  return true
+}
+
 // With the flag off, the registry is stripped to the ids the wall needs: the
 // feature names, state lines and API names stay out of the production bundle,
 // and so does every `loader` object: a production build has none of a
@@ -85,6 +99,7 @@ function stripPreviewRegistry(): Plugin {
     return {
     define: {
       __HEW_PREVIEW__: JSON.stringify(previewOn),
+      __HEW_PROBE__: JSON.stringify(probeBuild()),
       __HEW_VERSION__: JSON.stringify(appVersion),
       __HEW_BETA__: JSON.stringify(isBeta),
       __HEW_REPORT_DEV_PROXY__: JSON.stringify(command === 'serve' && Boolean(reportProxyTarget)),

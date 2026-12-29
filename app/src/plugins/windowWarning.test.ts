@@ -6,10 +6,8 @@
 // off); any doubt shows the warning.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { currentWindowWarning, windowWarning, type BuildFacts, type WindowWarning } from './windowWarning'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const UA = {
   chrome: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36',

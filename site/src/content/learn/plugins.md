@@ -2,24 +2,27 @@
 title: "Plugins"
 description: "Find, install, update, and remove plugins, and see what a plugin can and cannot do once it runs."
 order: 15.5
-preview: [plugins]
 ---
 
 A plugin is an add-on made by someone other than Hew. It can add commands to the menus, buttons to a toolbar, a window of its own, pages to a print job, and file formats to import and export. Nothing runs until you install a plugin, and each one can do only what you allowed when you installed it.
 
 Plugins are managed in one place: the **Plugins** side of the Library window. Open the Library (`⇧L`, or the Library entry at the bottom of the tool rail) and choose **Plugins** in the switch at the top. **Window ▸ Plugins**, **Plugins** in the command palette, and **Settings ▸ Plugins ▸ Manage plugins…** all open the same place.
 
+![The Plugins side of the Library, with one plugin installed and selected, showing its On switch and its Uninstall button](/docs/plugins-library.webp)
+
 ## Find a plugin
 
 **Hew plugin list**, in the sidebar under **Get plugins**, shows the plugins Hew knows about. Search by name, switch between grid and list, and use the **Not installed** chip to hide what you already have. Select a plugin to read its description, its author, and what it would be able to do.
 
-Hew fetches the list when it starts and when you open the Library. **Refresh** fetches it again. If the list can't be reached, Hew shows the last copy it has and says when that copy was fetched.
+Hew fetches the list when you open Plugins, and when it starts if you have a plugin from the list installed. **Refresh** fetches it again. If the list can't be reached, Hew shows the last copy it has and says when that copy was fetched.
 
 The list is a list, not a store. Each package stays on its author's own site. The list records one exact copy of every version, and Hew installs that copy or nothing: a package that differs from the recorded one by a single byte is refused.
 
 ## Install a plugin
 
 Press **Install** on a listed plugin. A sheet titled **Install *name*?** shows the plugin's name and ID, where it comes from, and a line for everything it will be able to do. Read the lines. **Cancel** has the focus, so pressing `Enter` installs nothing; click **Install** to go ahead.
+
+![The install sheet for Manifest Only, showing its version, where it came from, what it can do, and Cancel and Install buttons](/docs/plugins-install-sheet.webp)
 
 The desktop app then asks once more in a system dialog. That second question comes from outside the page, where no web content can answer it for you.
 
@@ -58,7 +61,7 @@ Some plugins list permissions under **May ask for later**. Those are off after t
 
 A plugin gets no permission for the internet, and none can be given to it. A plugin that wants to show you a web page has to ask: Hew shows the whole address, and nothing is sent until you press **Open**.
 
-A plugin that opens a window is the exception to know about. In Chrome, Edge, and other Chromium browsers, a plugin's window can send out what the plugin is allowed to read, without asking you. Hew cannot stop it there. Firefox and the Linux app were tested and do not allow it. Safari and the Mac and Windows apps have not been tested yet, so Hew treats them as if they might.
+A plugin that opens a window is the exception to know about. In Chrome, Edge, and other Chromium browsers, a plugin's window can send out what the plugin is allowed to read, without asking you. Hew cannot stop it there. Firefox and the Linux app were tested and do not allow it. In Safari and the Mac app a test heard no connection from a plugin's window, but it did not check name lookups, which can carry data too. The Windows app and phone browsers have not been tested. Until that testing is finished, Hew treats Safari and the Mac and Windows apps as if a window might send data out. The Linux app does the same on an older system where it cannot switch that route off.
 
 Hew tells you when this applies. For a plugin that opens a window, the install sheet carries a warning in every browser and app where the window could send data out, and the plugin's Overview keeps the same line afterward. A plugin with no window can't do this anywhere, and its sheet has no such warning.
 
@@ -105,6 +108,8 @@ Turning a plugin on asks first. Turning one off never does.
 
 **Uninstall** on a plugin's panel asks "Remove *name* and its settings?" and removes the plugin, its settings, and everything it saved on this device. If other plugins need it, the question names them, and they are turned off when you confirm.
 
+![The uninstall question on a plugin's panel, asking whether to remove Manifest Only and its settings, with Keep it and Uninstall buttons](/docs/plugins-uninstall.webp)
+
 What the plugin wrote into a model, such as a part number on a part, stays in the model file. The data it kept for itself does not travel with a model file and is not part of Undo.
 
 ## When the list blocks a plugin
@@ -117,7 +122,7 @@ In the desktop app, plugins are installed for your user account on this computer
 
 ## Checking the list
 
-**Check for new and changed items**, in **Settings ▸ Plugins** and **Settings ▸ Folders**, is one setting. On, Hew checks your Library sources and the plugin list when it starts and when you open the Library. Off, Hew checks only when you press **Refresh**. With it off, updates and blocks reach you only when you refresh.
+**Check for new and changed items**, in **Settings ▸ Plugins** and **Settings ▸ Folders**, is one setting. On, Hew checks your Library sources when you open the Library, and the plugin list when you open Plugins and, if you have a plugin from the list, when Hew starts. Off, Hew checks only when you press **Refresh**. With it off, updates and blocks reach you only when you refresh. [What Hew fetches](/privacy/network/) says what those requests carry.
 
 A copy of Hew that someone hosts with outside sources turned off can't reach the plugin list at all. It says so, and installs from a file.
 

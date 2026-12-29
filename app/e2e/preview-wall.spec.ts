@@ -4,7 +4,6 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WALL_SKIP, buildUnderTest, isProductionShape, previewFeatures, type RegistryFeature } from './helpers/preview'
 import { settleFrame } from './helpers/render'
-import { dumpPluginStore, seedPluginStore } from './helpers/pluginStore'
 
 declare global {
   interface Window {
@@ -98,50 +97,6 @@ async function allMenuText(page: Page): Promise<string> {
   return seen.join('\n')
 }
 
-/**
- * G4 (S10, S11): a preview build's plugin UI keys (`hew.pluginui.`: a
- * toolbar's shown state, a window's place) and a store key, seeded, survive
- * a load with no plugin host untouched; no new key of either prefix appears,
- * no plugin frame is made and no plugin hook is there. Run in the
- * production-shape build, and in the preview build with the switch off.
- */
-async function pluginUiKeysAreLeftAlone(page: Page, switchStoredOn: boolean): Promise<void> {
-  await seedPluginStore(page)
-  await page.evaluate((on) => {
-    localStorage.setItem('hew.pluginui.com.example.x/toolbar/main', 'hidden')
-    localStorage.setItem('hew.pluginui.com.example.x/window/main', '{"x":1,"y":2,"w":300,"h":200}')
-    localStorage.setItem('hew.settings.preview', JSON.stringify(on ? { off: [], on: ['plugins'] } : { off: ['plugins'], on: [] }))
-  }, switchStoredOn)
-  const keys = (): Promise<Record<string, string | null>> =>
-    page.evaluate(() =>
-      Object.fromEntries(
-        Object.keys(localStorage)
-          .filter((k) => /^hew\.plugin/.test(k))
-          .sort()
-          .map((k) => [k, localStorage.getItem(k)]),
-      ),
-    )
-  const before = { keys: await keys(), store: await dumpPluginStore(page) }
-  expect(Object.keys(before.keys)).toEqual(['hew.plugin.com.example.x/test', 'hew.pluginui.com.example.x/toolbar/main', 'hew.pluginui.com.example.x/window/main'])
-  await page.reload()
-  await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
-  // The menus a plugin's toolbar and windows would be listed in, opened.
-  for (const menu of ['View', 'Tools', 'Window']) {
-    await page.locator('[data-testid=menu-bar] button', { hasText: menu }).first().click()
-    await page.keyboard.press('Escape')
-  }
-  await page.waitForTimeout(1_500)
-  expect({ keys: await keys(), store: await dumpPluginStore(page) }).toEqual(before)
-  expect(
-    await page.evaluate(() => ({
-      frames: document.querySelectorAll('iframe').length,
-      windows: document.querySelectorAll('[data-plugin-window]').length,
-      hook: (window.__hew_test as unknown as { plugins?: unknown }).plugins !== undefined,
-    })),
-  ).toEqual({ frames: 0, windows: 0, hook: false })
-  await page.evaluate(() => localStorage.removeItem('hew.settings.preview'))
-}
-
 test.describe('production-shape build', () => {
   test.skip(!isProductionShape, `${WALL_SKIP}the production block runs against the production-shape build (HEW_PREVIEW=0); this run is ${buildUnderTest}`)
 
@@ -169,35 +124,6 @@ test.describe('production-shape build', () => {
     await page.getByRole('tab', { name: 'Controls' }).click()
     const pane = page.getByRole('tabpanel')
     for (const f of features) for (const n of namesOf(f)) await expect(pane.getByText(word(n))).toHaveCount(0)
-  })
-
-  test('browser storage a plugin store would use is never read, written or listed, and Settings has no Plugins tab', async ({ page }) => {
-    // What a preview build's plugin store leaves behind: a record, a file, a
-    // staging entry and a settings key. The production app must not know the
-    // store exists, so after a fresh load every byte is where it was.
-    await seedPluginStore(page)
-    const before = await dumpPluginStore(page)
-    expect(Object.keys(before)).toHaveLength(5)
-    await page.reload()
-    await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
-    await page.getByRole('button', { name: 'Settings' }).click()
-    const names = (await page.getByRole('tab').allTextContents()).map((n) => n.toLowerCase())
-    expect(names.length).toBeGreaterThan(5)
-    expect(names).not.toContain('plugins')
-    // The Library has no Plugins side either: its side switch is never drawn.
-    await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'Library' }).click()
-    await expect(page.getByRole('dialog', { name: 'Library' })).toBeVisible()
-    await expect(page.getByTestId('library-side-switch')).toHaveCount(0)
-    await page.getByRole('dialog', { name: 'Library' }).getByRole('button', { name: 'Close', exact: true }).click()
-    // Even with the switch stored on, a production build shows nothing.
-    await page.evaluate(() => localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] })))
-    await page.reload()
-    await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
-    await page.getByRole('button', { name: 'Settings' }).click()
-    expect((await page.getByRole('tab').allTextContents()).map((n) => n.toLowerCase())).not.toContain('plugins')
-    expect(await dumpPluginStore(page)).toEqual(before)
-    await page.evaluate(() => localStorage.removeItem('hew.settings.preview'))
   })
 
   for (const f of features) {
@@ -301,10 +227,6 @@ test.describe('production-shape build', () => {
     })
   }
 
-  test('seeded plugin UI keys are left as they were, even with the switch stored on (G4)', async ({ page }) => {
-    await pluginUiKeysAreLeftAlone(page, true)
-  })
-
   test('a file with a fillet in it opens, renders and saves', async ({ page }) => {
     await settleFrame(page)
     const empty = await page.locator('canvas').first().screenshot()
@@ -351,10 +273,6 @@ test.describe('preview build', () => {
 
   test.beforeEach(async ({ page }) => {
     await boot(page)
-  })
-
-  test('with the Plugins switch off, seeded plugin UI keys are left as they were (G4)', async ({ page }) => {
-    await pluginUiKeysAreLeftAlone(page, false)
   })
 
   test('shows the Preview mark, with its tooltip', async ({ page }) => {
@@ -413,10 +331,6 @@ test.describe('preview build', () => {
   })
 
   test('every registry tool is on a surface in this build', async ({ page }) => {
-    // The plugins feature is off by default and its palette entries are on only with its switch on (design 4.5).
-    await page.evaluate(() => localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] })))
-    await page.reload()
-    await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
     const s = await page.evaluate(() => window.__hew_test!.wallSurfaces())
     for (const f of features) {
       for (const t of f.tools) expect(s.tools, t).toContain(t)

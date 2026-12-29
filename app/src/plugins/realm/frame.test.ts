@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../../test/requiresPreview'
 import { REALM_CSP as PROBE_REALM_CSP } from '../probe/realm'
 import { BOOT_HASH_LITERAL as PROBE_HASH } from '../probe/bootProbe'
 import { BOOT_HASH, BOOT_SOURCE, REALM_CSP, SURFACE_CSP, createRealmFrame, createSurfaceFrame, eventTrust, makeNonce, realmSrcdoc } from './frame'
@@ -11,7 +10,6 @@ import { BOOT_HASH, BOOT_SOURCE, REALM_CSP, SURFACE_CSP, createRealmFrame, creat
 const NONCE = 'abcdef0123456789abcdef0123456789'
 
 describe('realmSrcdoc', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   const doc = realmSrcdoc(NONCE)
 
   it('holds exactly one script, the committed boot script byte for byte', () => {
@@ -44,7 +42,6 @@ describe('realmSrcdoc', () => {
 })
 
 describe('createRealmFrame', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   afterEach(() => {
     vi.useRealTimers()
     document.body.innerHTML = ''
@@ -110,7 +107,6 @@ describe('createRealmFrame', () => {
 })
 
 describe('the surface document (C8)', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it("is the background's, but for the hew-realm value, worker-src (R47) and Trusted Types", () => {
     const background = realmSrcdoc(NONCE)
@@ -138,7 +134,6 @@ describe('the surface document (C8)', () => {
 })
 
 describe('createSurfaceFrame', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
   // "In the same moment" is measured on `performance.now()` (R40). The
   // clock stands still within a case, so a busy machine cannot stretch one
   // moment past it, and jumps between cases, so nothing carries over.

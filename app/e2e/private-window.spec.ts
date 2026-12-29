@@ -2,7 +2,6 @@
 // thing must still work there, for as long as the page lives. (Every other
 // storage spec gives WebKit a profile, through helpers/test.)
 import { expect, test } from '@playwright/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, examplePackage, installPackage } from './helpers/pluginRealm'
 
 declare global {
@@ -32,8 +31,6 @@ test('a private window saves to the library and reads the item back', async ({ p
 })
 
 test.describe('plugins', () => {
-  requiresPreview('plugins')
-
   test('a private window installs a plugin', async ({ page }) => {
     await bootWithPlugins(page)
     await installPackage(page, examplePackage('hello'))

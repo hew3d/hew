@@ -17,7 +17,7 @@ import { useCallback, useRef, useState, type CSSProperties, type ReactElement } 
 import { i18n } from '@lingui/core'
 import { t } from '@lingui/core/macro'
 import { FloatingWindow } from '../panels/FloatingWindow'
-import type { PluginWindowLayerProps, PluginWindowView } from '../preview/pluginUiTypes'
+import type { PluginWindowLayerProps, PluginWindowView } from './pluginUiTypes'
 import { BLOCKED_LINES, cleanText, MAX_NAME_CHARS, STOPPED_NOTICE_LINES } from './pluginText'
 import { windowStateKey } from './pluginUiState'
 import { buttonStyle } from './styles'

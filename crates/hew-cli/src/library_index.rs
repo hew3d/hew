@@ -21,12 +21,9 @@ pub const THUMBNAIL_SIZE: u32 = 256;
 const INDEX_FILE: &str = "hew.json";
 const THUMBNAIL_DIR: &str = "thumbnails";
 /// Suffix of a plugin package, the `.hewplugin` file a `plugins` entry names.
-#[cfg(hew_preview)]
 const PLUGIN_SUFFIX: &str = ".hewplugin";
 /// Largest icon a `plugins` entry may name, in bytes (INDEX-PLAN I9).
-#[cfg(hew_preview)]
 const MAX_ICON_BYTES: u64 = 256 * 1024;
-#[cfg(hew_preview)]
 const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// Parsed command line of `library index`.
@@ -297,7 +294,6 @@ fn render_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
 /// `icon` names a PNG with the package's base name beside it. A package that
 /// does not read, a bad icon, or two packages with one id is an error that
 /// names the file, so nothing is written.
-#[cfg(hew_preview)]
 fn plugin_entries(folder: &Path) -> Result<Vec<sources::PluginEntry>, String> {
     // Unreadable names are reported by the items walk; this walk is silent.
     let files = find_files(folder, PLUGIN_SUFFIX, &mut Vec::new())?;
@@ -332,7 +328,6 @@ fn plugin_entries(folder: &Path) -> Result<Vec<sources::PluginEntry>, String> {
 /// The icon of the package at `package_rel`: `<base>.png` beside it, when
 /// one exists as a regular file. A link is not followed. A PNG over 256 KiB,
 /// or a file that is not a PNG, is an error.
-#[cfg(hew_preview)]
 fn plugin_icon(folder: &Path, package_rel: &str) -> Result<Option<String>, String> {
     let Some(base) = package_rel.strip_suffix(PLUGIN_SUFFIX) else {
         return Ok(None);
@@ -379,14 +374,7 @@ fn write_index(
             )),
         }
     }
-    #[cfg(hew_preview)]
-    {
-        index.plugins = plugin_entries(folder)?;
-    }
-    #[cfg(not(hew_preview))]
-    if let Some(x) = existing {
-        index.plugins = x.plugins.clone();
-    }
+    index.plugins = plugin_entries(folder)?;
     let mut json = serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?;
     json.push('\n');
     // Validate before touching the disk, so a bad folder writes nothing.
@@ -520,7 +508,6 @@ fn check(folder: &Path, index: &SourceIndex, header: &IndexHeader) -> Result<(),
             }
         }
     }
-    #[cfg(hew_preview)]
     check_plugins(folder, &index.plugins, &mut problems);
     if problems.is_empty() {
         print(format_args!(
@@ -539,7 +526,6 @@ fn check(folder: &Path, index: &SourceIndex, header: &IndexHeader) -> Result<(),
 /// `--check` for the `plugins` entries: every package and icon in the folder
 /// against what the index holds. A folder `library index` would refuse is a
 /// problem too.
-#[cfg(hew_preview)]
 fn check_plugins(folder: &Path, indexed: &[sources::PluginEntry], problems: &mut Vec<String>) {
     let on_disk = match plugin_entries(folder) {
         Ok(entries) => entries,

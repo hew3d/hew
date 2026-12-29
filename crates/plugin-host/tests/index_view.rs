@@ -2,8 +2,6 @@
 //! before the implementation. The JSON here is the shape the web wasm
 //! export, the shell and the TypeScript UI consume.
 
-#![cfg(hew_preview)]
-
 #[path = "common/index_list.rs"]
 mod index_list;
 

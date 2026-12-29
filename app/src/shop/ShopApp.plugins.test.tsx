@@ -1,23 +1,14 @@
 // @vitest-environment jsdom
 /* oxlint-disable lingui/no-unlocalized-strings -- test data and the sheet's English copy. */
 // Shop Mode's Plugins row, its sheet and the update dot: INDEX-PLAN I53, I55.
-// Uses the real `preview/loaderRoots.ts` seam; the plugin host and the
+// Uses the real `plugins/loaderRoots.ts` seam; the plugin host and the
 // installer are stand-ins.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 
-const control = vi.hoisted(() => ({ enabled: true, updates: 0 }))
+const control = vi.hoisted(() => ({ updates: 0 }))
 
-vi.mock('../preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../preview')>()
-  return {
-    ...actual,
-    loaderEnabled: () => control.enabled,
-    behaviorEnabled: (id: string) => (id === 'plugin-contributions' ? control.enabled : actual.behaviorEnabled(id)),
-  }
-})
 // A host that only hands Shop one contributed settings row.
 vi.mock('./usePluginHost', async () => {
   const { useEffect, useRef } = await import('react')
@@ -27,7 +18,7 @@ vi.mock('./usePluginHost', async () => {
     useShopPluginHost: (opts: { onPluginUi?: (u: unknown) => void }) => {
       const given = useRef(opts.onPluginUi)
       useEffect(() => {
-        if (control.enabled) given.current?.(ui)
+        given.current?.(ui)
       }, [])
       return { noteOpened: () => {} }
     },
@@ -56,8 +47,7 @@ vi.mock('../wasm/loader', () => {
 vi.mock('../viewport/Viewport', () => ({ default: vi.fn(() => null) }))
 vi.mock('../io/recents', () => ({ listRecents: vi.fn(async () => []), recordRecent: vi.fn(async () => undefined) }))
 
-import { previewBuild } from '../preview'
-import { shopPluginManager } from '../preview/loaderRoots'
+import { shopPluginManager } from '../plugins/loaderRoots'
 import { ShopApp } from './ShopApp'
 
 const DOT = '[data-plugin-update-dot]'
@@ -70,7 +60,6 @@ function stubWindowSize(w: number, h: number) {
 
 beforeEach(() => {
   localStorage.clear()
-  control.enabled = true
   control.updates = 0
   stubWindowSize(390, 844)
 })
@@ -78,13 +67,6 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   stubWindowSize(size.w, size.h)
-})
-
-describe('the loader seam (I55)', () => {
-  it('exists only in a preview build', () => {
-    expect(shopPluginManager !== null).toBe(previewBuild)
-    if (shopPluginManager !== null) expect(shopPluginManager.label).toBe('Plugins')
-  })
 })
 
 async function load(updates = 0) {
@@ -104,7 +86,6 @@ async function openMenu() {
 const pluginsRow = (panel: HTMLElement) => within(panel).findByRole('button', { name: /^Plugins/ })
 
 describe('Shop Mode’s Plugins row and sheet (I55)', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it.each([
     ['portrait', 390, 844],
@@ -116,19 +97,6 @@ describe('Shop Mode’s Plugins row and sheet (I55)', () => {
     const row = await pluginsRow(panel)
     const contributed = await within(panel).findByRole('button', { name: /Contributed row/ })
     expect(row.compareDocumentPosition(contributed) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-  })
-
-  it('is not there while the Plugins switch is off', async () => {
-    // The positive half, so this cannot pass by there being no row at all.
-    await load()
-    await pluginsRow(await openMenu())
-    cleanup()
-    control.enabled = false
-    localStorage.setItem('hew.plugin.updates', '2')
-    render(<ShopApp />)
-    await waitFor(() => screen.getByRole('button', { name: /^open a model…$/i }))
-    expect(document.querySelector(DOT)).toBeNull()
-    expect(within(await openMenu()).queryByRole('button', { name: /^Plugins/ })).toBeNull()
   })
 
   it('opens the sheet in place of the menu, and the sheet closes', async () => {
@@ -143,7 +111,6 @@ describe('Shop Mode’s Plugins row and sheet (I55)', () => {
 })
 
 describe('the update dot in Shop (I53)', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('is on the menu button and on the Plugins row while an update waits', async () => {
     await load(1)

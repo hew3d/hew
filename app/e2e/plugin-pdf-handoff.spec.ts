@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from './helpers/test'
-import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, installPackage, logLines, observe } from './helpers/pluginRealm'
 import { PLUGIN_NAME, expectNoRefusalToast, makeNamedParts, partLabelsPackage, toastsSeen, watchToasts } from './helpers/partLabels'
 import { installFileStore, type FileStore, nextSave } from './helpers/pluginStage'
@@ -13,7 +12,6 @@ import { installFileStore, type FileStore, nextSave } from './helpers/pluginStag
  * in the playtest.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 const MENU_OPEN_PDF = 'Open my PDF'
@@ -37,7 +35,6 @@ async function chooseItem(page: Page, item: string): Promise<void> {
 }
 
 test('step 41 (web): Open my PDF offers a save panel named for the PDF, and a cancelled panel saves nothing and shows no toast', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await setUp(page)
 
   // Record the panel's suggested name; keep the test store's answer.
@@ -77,7 +74,6 @@ test('step 41 (web): Open my PDF offers a save panel named for the PDF, and a ca
 })
 
 test('step 42: Open a broken PDF opens nothing, logs not_a_pdf in the plugin console, and shows no toast', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await setUp(page)
   const before = store.saved.length
   await chooseItem(page, MENU_BROKEN_PDF)

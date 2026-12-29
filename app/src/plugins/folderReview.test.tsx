@@ -5,7 +5,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { DevRequestNotice } from './DevRequestNotice'
 import { installedRow } from './indexViewKit'
 import { makeDesktopInstaller } from './installer'
@@ -13,7 +12,6 @@ import { PluginError } from './pluginError'
 import { mountSide, releaseKeys, rowOf, selectPlugin } from './pluginsSideKit'
 import type { DevRequest, Listed, PendingView, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 configure({ asyncUtilTimeout: 5000 })
 afterEach(() => {

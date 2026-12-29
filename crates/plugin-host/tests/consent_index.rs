@@ -2,8 +2,6 @@
 //! line in place of the unsigned line, and the Hew version range of a listed
 //! version.
 
-#![cfg(hew_preview)]
-
 use plugin_host::{
     ConsentPayload, InstallSource, Installed, UNSIGNED_LINE, consent, consent_summary,
     enable_summary, hew_range_ok, hew_version_ok,

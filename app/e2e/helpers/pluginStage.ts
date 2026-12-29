@@ -40,22 +40,14 @@ type EditorWindow = { __hew_test?: { plugins?: Hooks } }
 /** The page's plugin hooks: the editor's, or Shop's. */
 export type Where = 'editor' | 'shop'
 
-/** A second page in the same browser context (same storage), on Shop Mode, with the switch on. */
-export async function openShop(context: BrowserContext, opts: { switchOn?: boolean } = {}): Promise<{ page: Page; leaks: Leaks }> {
+/** A second page in the same browser context (same storage), on Shop Mode. */
+export async function openShop(context: BrowserContext): Promise<{ page: Page; leaks: Leaks }> {
   const page = await context.newPage()
-  const on = opts.switchOn ?? true
-  await page.addInitScript(
-    (value) => localStorage.setItem('hew.settings.preview', JSON.stringify(value)),
-    on ? { off: [], on: ['plugins'] } : { off: ['plugins'], on: [] },
-  )
   const leaks = await applyPreviewPolicy(page)
   await page.goto('/#shop')
   await page.waitForFunction(() => (window as unknown as ShopWindow).__hew_shop_test?.isReady() === true, null, { timeout: 90_000 })
   return { page, leaks }
 }
-
-export const hasShopHook = (page: Page): Promise<boolean> =>
-  page.evaluate(() => (window as unknown as ShopWindow).__hew_shop_test?.plugins !== undefined)
 
 /** Calls a method on the host's test connection in the editor or in Shop. */
 export async function callIn(page: Page, where: Where, method: string, params: unknown = {}): Promise<import('./pluginRealm').Reply> {

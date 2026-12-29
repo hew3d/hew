@@ -6,10 +6,8 @@
  * for the hostile specs in a real engine; this holds the DOM behaviour.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { guardDom, type DomGuard } from '../../../sdk/plugin/src/domGuard'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 let guard: DomGuard
 const warn = vi.fn()

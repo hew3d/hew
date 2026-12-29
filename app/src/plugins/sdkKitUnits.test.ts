@@ -8,7 +8,6 @@
  */
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { createRuntime } from '../../../sdk/plugin/src/core'
 import { defineKit } from '../../../sdk/plugin/src/kit'
 import { createSurfaceRuntime, type SurfaceRuntime } from '../../../sdk/plugin/src/surfaceRuntime'
@@ -74,7 +73,6 @@ describe('<hew-length-field> over the real units', () => {
     page = pageRuntime()
     defineKit(page.hew.units)
   })
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('keeps the length left to right in a right-to-left page, and only the length field does', () => {
     document.documentElement.dir = 'rtl'
@@ -138,7 +136,6 @@ describe('<hew-length-field> over the real units', () => {
 
 describe("hew.units is the app's formatUnits and parseUnits", () => {
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     vi.mocked(formatUnits).mockClear()
     vi.mocked(parseUnits).mockClear()
   })

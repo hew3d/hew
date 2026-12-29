@@ -10,17 +10,15 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { actionFailureText, ERROR_CLASS, errorMessage, namedToast } from './errorCopy'
 import { consentLine, permissionText } from './permissionCopy'
 import { pluginToast } from './pluginToast'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 afterEach(() => vi.restoreAllMocks())
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
-const SHELL = join(ROOT, 'shells/tauri/src-tauri/src/preview_only')
+const SHELL = join(ROOT, 'shells/tauri/src-tauri/src/plugins')
 const read = (path: string): string => readFileSync(path, 'utf8')
 const consentRs = read(join(ROOT, 'crates/plugin-host/src/consent.rs'))
 const errorRs = read(join(ROOT, 'crates/plugin-host/src/error.rs'))

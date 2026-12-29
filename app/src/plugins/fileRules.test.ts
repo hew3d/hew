@@ -8,7 +8,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { EXECUTABLE_EXTENSIONS, formatForName, isExecutableName, sanitizeSuggestedName } from './fileRules'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -18,7 +17,6 @@ const EXECUTABLE = 'exe bat cmd com scr msi msp ps1 psm1 sh bash zsh app command
 const DEVICES = ['con', 'prn', 'aux', 'nul', ...['com', 'lpt'].flatMap((p) => Array.from({ length: 10 }, (_, i) => `${p}${i}`))]
 
 describe('executable names', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   it('are the list a manifest is held to', () => {
     expect([...EXECUTABLE_EXTENSIONS].sort()).toEqual([...EXECUTABLE].sort())
@@ -42,7 +40,6 @@ describe('executable names', () => {
 })
 
 describe('a suggested name', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   /** What holds of every cleaned name. */
   const safe = (given: string): string => {
@@ -101,7 +98,6 @@ describe('a suggested name', () => {
 })
 
 describe('the format a chosen name belongs to', () => {
-  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
   const formats = [
     { id: 'csv', extensions: ['csv'] },

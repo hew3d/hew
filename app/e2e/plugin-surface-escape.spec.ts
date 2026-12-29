@@ -4,7 +4,6 @@ import net from 'node:net'
 import os from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Frame, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import {
   boot,
   bootWithPlugins,
@@ -28,7 +27,6 @@ import {
  * the same file a desktop drive calls; each runs inside the window's frame.
  */
 
-requiresPreview('plugins')
 test.setTimeout(180_000)
 
 const ESCAPE = readFileSync(join(SURFACE_DIR, 'escape.js'), 'utf8')

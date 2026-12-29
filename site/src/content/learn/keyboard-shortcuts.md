@@ -63,6 +63,8 @@ Polygon, Flip, Follow Me, Dimension, Protractor, Slice, Section Plane, and Edit 
 | Library | `⇧L` (viewport) / `⇧⌘L` | `Shift+L` (viewport) / `Ctrl+Shift+L` |
 | Settings | `⌘,` | `Ctrl+,` |
 
+While a plugin command runs, the shortcuts for commands that change the model do nothing except pulse the notice at the top of the window. Navigation, Settings, and the command palette keep their keys. See [While a plugin runs](/learn/interface/#while-a-plugin-runs).
+
 ## Changing shortcuts
 
 Open **Settings ▸ Controls**. The list shows every tool and command with its keys, and the search field finds a command by name, the same way the command palette does.

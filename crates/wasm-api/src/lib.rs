@@ -29,7 +29,6 @@ mod live;
 mod log;
 // The plugin install exports exist only in a preview build
 // (`loader.kernelExports` of the "plugins" entry of preview-features.json).
-#[cfg(hew_preview)]
 mod plugins_api;
 mod recording;
 mod scenes_api;
@@ -490,23 +489,15 @@ struct PendingForward {
 /// The longest label a plugin handler's own transaction gives the compound
 /// it runs in, in characters, as a plugin's name is held to
 /// ([`plugin_manifest::MAX_NAME_LEN`]).
-#[cfg(hew_preview)]
 const MAX_HANDLER_LABEL_CHARS: usize = plugin_manifest::MAX_NAME_LEN;
 
 /// A plugin handler's transact label as it may name the compound's undo
 /// entry: cleaned as the plugin's other display text is
 /// (`plugin_host::clean_text`, which drops control and bidirectional
-/// characters and caps the length), and none when that leaves nothing. A
-/// build without plugins has no handler to take one from.
-#[cfg(hew_preview)]
+/// characters and caps the length), and none when that leaves nothing.
 fn handler_label(raw: &str) -> Option<String> {
     let label = plugin_host::clean_text(raw, MAX_HANDLER_LABEL_CHARS);
     (!label.is_empty()).then_some(label)
-}
-
-#[cfg(not(hew_preview))]
-fn handler_label(_raw: &str) -> Option<String> {
-    None
 }
 
 /// A compound the host opened around a mutating forward
@@ -1480,7 +1471,6 @@ fn component_id(handle: u64) -> ComponentId {
     ComponentId::from(KeyData::from_ffi(handle))
 }
 
-#[cfg(hew_preview)]
 impl Scene {
     /// The node a public entity id names, as its kind (`"object"`,
     /// `"group"` or `"instance"`) and handle, or `None` when the id names no
@@ -4021,13 +4011,11 @@ pub struct Scene {
     /// ([`Scene::note_ui_event`]): `(owning plugin's id, event name,
     /// params)`. Unlike the host events above, another plugin never hears
     /// one.
-    #[cfg(hew_preview)]
     pending_ui_events: Vec<(String, &'static str, serde_json::Value)>,
     /// The public-id table [`Scene::node_for_public_id_parts`] resolves
     /// against, kept with the (`doc_epoch`, `Document::document_epoch`) it
     /// was built at: a Shop Mode list resolves one id per row, and building
     /// the table per call made a long list cost rows times entities.
-    #[cfg(hew_preview)]
     public_ids: std::cell::RefCell<Option<((u64, u64), api::IdResolver)>>,
     /// How many times [`Scene::load`] has replaced the document — the
     /// scene-side half of the clipboard origin ([`Scene::clipboard_origin`]).
@@ -4483,9 +4471,7 @@ impl Scene {
             drained_active_scene: None,
             last_units: None,
             pending_host_events: Vec::new(),
-            #[cfg(hew_preview)]
             pending_ui_events: Vec::new(),
-            #[cfg(hew_preview)]
             public_ids: std::cell::RefCell::new(None),
             doc_epoch: 0,
         }
@@ -5378,7 +5364,6 @@ impl Scene {
             self.last_drained_selection = self.ui_selection.clone();
         }
 
-        #[cfg(hew_preview)]
         let ui_events = std::mem::take(&mut self.pending_ui_events);
 
         let mut ids: Vec<u32> = self.api_connections.keys().copied().collect();
@@ -5395,7 +5380,6 @@ impl Scene {
             let paths = !grant.is_restricted()
                 || grant.holds(&api::Permission::All)
                 || grant.holds(&api::Permission::DocumentsSave);
-            #[cfg_attr(not(hew_preview), allow(unused_mut))]
             let mut frames: Vec<String> = events
                 .iter()
                 .filter(|(name, _)| conn.wants_for(name, &doc_id))
@@ -5413,7 +5397,6 @@ impl Scene {
             // A plugin window's events: to the plugin that owns the window
             // and to first-party connections, never to another plugin or a
             // connected app.
-            #[cfg(hew_preview)]
             frames.extend(
                 ui_events
                     .iter()
@@ -10381,7 +10364,6 @@ impl Scene {
     /// 64 bits that way), or `null` when the id names no object, group or
     /// instance in this document. Shop Mode's plugin lists use it to turn a
     /// row's `entity` into a part the viewport can select. Preview only.
-    #[cfg(hew_preview)]
     pub fn node_for_public_id(&self, public_id: &str) -> JsValue {
         let Some((kind, id)) = self.node_for_public_id_parts(public_id) else {
             return JsValue::NULL;
@@ -18366,7 +18348,7 @@ pub fn demo_mesh() -> DemoMesh {
 #[cfg(test)]
 mod newer_tests;
 
-#[cfg(all(test, hew_preview))]
+#[cfg(test)]
 mod node_for_public_id_tests;
 #[cfg(test)]
 mod open_swap_tests;
@@ -31524,7 +31506,6 @@ mod tests {
         scene.doc.peek_undo_meta().unwrap().label.clone()
     }
 
-    #[cfg(hew_preview)]
     #[test]
     fn compound_without_a_declared_label_takes_its_handlers_first_transact_label() {
         // The handler's own label, the first one given.
@@ -31558,7 +31539,6 @@ mod tests {
     }
 
     /// A transact frame of read-only commands, labeled `label`.
-    #[cfg(hew_preview)]
     fn query_transact(id: u32, label: &str) -> String {
         serde_json::json!({
             "jsonrpc": "2.0", "id": id, "method": "hew.doc.transact",
@@ -31569,7 +31549,6 @@ mod tests {
 
     /// F8: only a transact that recorded an undo entry names the compound;
     /// a read-only one before it does not.
-    #[cfg(hew_preview)]
     #[test]
     fn compound_label_comes_only_from_a_transact_that_recorded_an_entry() {
         assert_eq!(
@@ -31593,7 +31572,6 @@ mod tests {
 
     /// A labeled transact whose commit coalesces into an earlier
     /// same-key one still names the compound.
-    #[cfg(hew_preview)]
     #[test]
     fn compound_label_survives_a_coalesced_transact() {
         let keyed = |frame: String| -> String {
@@ -31615,7 +31593,6 @@ mod tests {
 
     /// F9, F10: an empty or blank label names nothing, and a label is
     /// cleaned and capped as the plugin's other display text is.
-    #[cfg(hew_preview)]
     #[test]
     fn compound_label_from_a_handler_is_cleaned_and_a_blank_one_ignored() {
         assert_eq!(
@@ -31641,27 +31618,6 @@ mod tests {
         assert!(label.starts_with("evil x"), "{label:?}");
         assert_eq!(label.chars().count(), MAX_HANDLER_LABEL_CHARS);
         assert!(!label.chars().any(|c| c.is_control() || c == '\u{202e}'));
-    }
-
-    /// A build without plugins takes no label from a handler: a compound
-    /// keeps its declared label or its command's name.
-    #[cfg(not(hew_preview))]
-    #[test]
-    fn compound_label_in_a_build_without_plugins_is_the_declared_one_or_the_name() {
-        assert_eq!(
-            compound_label(
-                "com.example.parts.bare",
-                &[labeled_transact(20, 0.0, Some("Add marker"))],
-            ),
-            "com.example.parts.bare"
-        );
-        assert_eq!(
-            compound_label(
-                "com.example.parts.cut",
-                &[labeled_transact(25, 0.0, Some("Mine"))]
-            ),
-            "Cut list"
-        );
     }
 
     #[test]

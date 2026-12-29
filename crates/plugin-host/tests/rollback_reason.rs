@@ -2,7 +2,7 @@
 //! (`store::rollback_block`), one reason per test. A block by the plugin
 //! list is the host's to add: the store holds no list.
 
-#![cfg(all(hew_preview, feature = "fs"))]
+#![cfg(feature = "fs")]
 
 mod common;
 

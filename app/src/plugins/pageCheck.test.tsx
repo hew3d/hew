@@ -9,12 +9,10 @@
  * checked, and a package file is not.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { devProblems, pageProblems, pruneDevProblems, seedDevProblems, setPageProblems, watchDevProblems } from './devProblems'
 import { checkPluginPage } from './pageCheck'
 import type { Installed, Listed, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const page = (inner: string): string => `<!doctype html><html><head></head><body>${inner}</body></html>`
 

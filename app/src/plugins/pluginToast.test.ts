@@ -4,10 +4,8 @@
  * (a plugin's toast has `text` and `kind` and nothing else).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { pluginToast } from './pluginToast'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 describe('pluginToast', () => {
   it("carries the plugin's name, and no button", () => {

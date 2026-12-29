@@ -4,7 +4,7 @@
 //! uninstall removing the tree first, version swaps leaving it alone, the
 //! activity log and the console with its rotation.
 
-#![cfg(all(hew_preview, feature = "fs"))]
+#![cfg(feature = "fs")]
 
 mod common;
 

@@ -3,7 +3,7 @@
 //! jail, the dependents cascade, the `installed.json` rules, folder
 //! installs, `HEW_PLUGIN_DIR`, and each plugin's saved data.
 
-#![cfg(all(hew_preview, feature = "fs"))]
+#![cfg(feature = "fs")]
 
 mod common;
 

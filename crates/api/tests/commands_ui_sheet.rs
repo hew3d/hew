@@ -1,15 +1,14 @@
 //! `hew.ui.sheet.refresh` at the dispatcher (M5 D48, D53, D54). Only the
 //! page's plugin host performs it, for a running plugin's own connection:
 //! it asks Shop Mode to read a plugin's list again. A frame that reaches
-//! the kernel from anywhere else is refused `host_capability_missing` in a
-//! preview build once its params check out, `preview_only` in production.
+//! the kernel from anywhere else is refused `host_capability_missing` once
+//! its params check out.
 //! It needs no permission and works in Shop Mode, so unlike the other
 //! `hew.ui.*` rows it does not declare `not_available_in_shop`. The host
 //! refuses `unknown_sheet` (declared on the row, `api-only` in the ledger)
 //! for a sheet the plugin's manifest does not declare. Run in both
 //! configurations.
 
-use api::preview::{PREVIEW_BUILD, PREVIEW_ONLY};
 use api::registry::CommandClass;
 use api::{
     Connection, DispatchOutcome, Grant, NoHost, Permission, Registry, Request, RequestId, Response,
@@ -89,11 +88,7 @@ fn refusal_name(r: &Response) -> Option<&str> {
 #[test]
 fn sheet_refresh_from_outside_the_plugin_host_is_refused_and_changes_nothing() {
     let registry = Registry::protocol_1();
-    let expected = if PREVIEW_BUILD {
-        "host_capability_missing"
-    } else {
-        PREVIEW_ONLY
-    };
+    let expected = "host_capability_missing";
     for (caller, grant) in callers() {
         let (mut conn, mut doc) = session(&registry, grant);
         let before = doc.history_generation();
@@ -148,7 +143,6 @@ fn the_sheet_refresh_row_needs_no_permission_and_is_not_refused_in_shop() {
     );
 }
 
-#[cfg(hew_preview)]
 #[test]
 fn bad_sheet_refresh_params_are_invalid_params() {
     let registry = Registry::protocol_1();

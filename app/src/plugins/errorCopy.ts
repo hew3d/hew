@@ -239,7 +239,6 @@ const AUTHOR = [
   'plugin_blocked',
   'plugin_stopped',
   'plugin_turned_off',
-  'plugins_off',
   'reload_too_soon',
   'report_too_often',
   'request_dismissed',

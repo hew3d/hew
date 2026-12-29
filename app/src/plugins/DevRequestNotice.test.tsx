@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { DevRequestNotice, REQUEST_LINE } from './DevRequestNotice'
 import { MAX_PATH_SHOWN } from './pathText'
 import { PluginError } from './pluginError'
 import type { ConsentPayload, DevRequest, Installed, PendingView, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 afterEach(() => vi.restoreAllMocks())
 
 const consent: ConsentPayload = {

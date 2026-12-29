@@ -9,9 +9,8 @@
 //! the registry does not know at all is forwarded (a newer app may serve
 //! it). In a preview build such methods are forwarded, and an app that
 //! answers `preview_only` (a production app) is reported as the refusal it
-//! is. In every build the MCP server refuses `hew.plugin.dev` to an agent.
-//!
-//! `HEW_RUNTIME_DIR` is process-wide, so every scenario takes one lock.
+//! is. The plugin commands are not Preview commands: every build forwards
+//! them. In every build the MCP server refuses `hew.plugin.dev` to an agent.
 #![cfg(unix)]
 
 use hew_cli::live::LiveOptions;
@@ -27,29 +26,29 @@ static RUNTIME_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 enum App {
     /// A production app: it refuses every Preview command `preview_only`.
     Production,
+    /// A production app from before the plugins graduated: it refuses the
+    /// plugin commands `preview_only` as well as every Preview command.
+    PreFlip,
     /// A preview app that answers the plugin commands.
     Preview,
     /// A preview app that closes the connection on `hew.plugin.dev`
     /// without answering it.
-    #[cfg_attr(not(hew_preview), allow(dead_code))]
     ClosesOnDev,
     /// A preview app whose list says no request is waiting, as after a
     /// dismiss or an expiry.
-    #[cfg_attr(not(hew_preview), allow(dead_code))]
     NoRequestWaiting,
     /// A preview app whose list says a request is waiting.
-    #[cfg_attr(not(hew_preview), allow(dead_code))]
     RequestWaiting,
 }
 
-/// A command the registry marks that is not a plugin command, so the
-/// pre-forward refusal is shown to be about the registry and not a name.
+/// A command the registry marks, so the pre-forward refusal is about the
+/// registry and not a name.
 fn another_preview_command() -> String {
     api::preview::features()
         .iter()
         .flat_map(|f| f.api_commands.iter())
-        .find(|c| !c.starts_with("hew.plugin."))
-        .expect("the registry marks some other Preview command")
+        .next()
+        .expect("the registry marks some Preview command")
         .clone()
 }
 
@@ -67,10 +66,16 @@ fn answer_for(app: App, method: &str, params: &Value) -> Value {
     let marked = api::preview::features()
         .iter()
         .any(|f| f.api_commands.iter().any(|c| c == method));
+    let pre_flip_plugin = app == App::PreFlip && method.starts_with("hew.plugin.");
+    let refused = match app {
+        App::Production => marked,
+        App::PreFlip => marked || pre_flip_plugin,
+        _ => false,
+    };
     match method {
         "hew.doc.attach" | "hew.event.subscribe" => json!({ "result": {} }),
         "hew.meta.capabilities" => json!({ "result": { "commands": [] } }),
-        "hew.plugin.list" if app != App::Production => {
+        "hew.plugin.list" if !matches!(app, App::Production | App::PreFlip) => {
             let mut result = json!({ "plugins": [], "developer_mode": true });
             match app {
                 App::NoRequestWaiting => result["request_waiting"] = json!(false),
@@ -79,11 +84,11 @@ fn answer_for(app: App, method: &str, params: &Value) -> Value {
             }
             json!({ "result": result })
         }
-        "hew.plugin.dev" if app != App::Production => {
+        "hew.plugin.dev" if !matches!(app, App::Production | App::PreFlip) => {
             assert!(params["path"].is_string());
             json!({ "result": { "status": "awaiting_user" } })
         }
-        _ if marked && app == App::Production => json!({ "error": preview_only() }),
+        _ if refused => json!({ "error": preview_only() }),
         "hew.doc.transact" => {
             // A production app refuses the whole envelope at the first
             // marked command, as the dispatcher's static pass does.
@@ -93,9 +98,10 @@ fn answer_for(app: App, method: &str, params: &Value) -> Value {
                 api::preview::features()
                     .iter()
                     .any(|f| f.api_commands.iter().any(|n| n == m))
+                    || (app == App::PreFlip && m.starts_with("hew.plugin."))
             });
             match (hit, app) {
-                (Some(_), App::Production) => json!({ "error": preview_only() }),
+                (Some(_), App::Production | App::PreFlip) => json!({ "error": preview_only() }),
                 _ => json!({ "result": { "label": "t", "results": [{}] } }),
             }
         }
@@ -276,6 +282,15 @@ fn dispatch_live_of_a_preview_command_follows_the_build() {
                     "{method} was not forwarded: {seen:?}"
                 );
                 assert_eq!(outcome.exit_code, 0, "{method}: {response}");
+            } else if method.starts_with("hew.plugin.") {
+                // Public: forwarded by every build.
+                assert!(
+                    reached(&seen, method),
+                    "{method} was not forwarded: {seen:?}"
+                );
+                if app == App::Preview {
+                    assert_eq!(outcome.exit_code, 0, "{method}: {response}");
+                }
             } else if preview {
                 assert!(
                     reached(&seen, method),
@@ -285,8 +300,6 @@ fn dispatch_live_of_a_preview_command_follows_the_build() {
                     // A production app refuses; the CLI reports it as is.
                     assert_eq!(outcome.exit_code, 1, "{method}: {response}");
                     assert_eq!(refusal_of(response), Some("preview_only"), "{method}");
-                } else if method.starts_with("hew.plugin.") {
-                    assert_eq!(outcome.exit_code, 0, "{method}: {response}");
                 }
             } else {
                 assert!(
@@ -308,20 +321,21 @@ fn a_preview_command_in_a_live_transaction_is_not_sent_by_a_production_build() {
     let preview = api::preview::PREVIEW_BUILD;
     let scenario = Scenario::new("transact", App::Preview);
     let opts = scenario.opts();
+    let other = another_preview_command();
     let params = json!({ "commands": [
         { "method": "hew.view.zoom_extents", "params": {} },
-        { "method": "hew.plugin.dev", "params": { "path": "/tmp/p" } },
+        { "method": other, "params": {} },
     ] });
     let outcome = hew_cli::run::dispatch_live("hew.doc.transact", params, &opts);
     let seen = scenario.seen();
     if preview {
-        assert!(reached(&seen, "hew.plugin.dev"), "{seen:?}");
+        assert!(reached(&seen, &other), "{seen:?}");
     } else {
         let response = outcome.response.expect("an answer");
         assert_eq!(outcome.exit_code, 1, "{response}");
         assert_eq!(refusal_of(&response), Some("preview_only"), "{response}");
         assert_eq!(response["error"]["data"]["failed_index"], 1);
-        assert_eq!(response["error"]["data"]["failed_method"], "hew.plugin.dev");
+        assert_eq!(response["error"]["data"]["failed_method"], other.as_str());
         assert!(
             !seen.iter().any(|m| m == "hew.doc.transact"),
             "the envelope was sent: {seen:?}"
@@ -333,34 +347,37 @@ fn a_preview_command_in_a_live_transaction_is_not_sent_by_a_production_build() {
 #[test]
 fn run_live_of_a_preview_command_follows_the_build() {
     let preview = api::preview::PREVIEW_BUILD;
-    let scenario = Scenario::new("run", App::Production);
+    let other = another_preview_command();
+    let scenario = Scenario::new("run", App::Preview);
     let script = scenario.dir.join("plugin.jsonl");
     std::fs::write(
         &script,
         format!(
-            "{}\n{}\n",
+            "{}\n{}\n{}\n",
             json!({"jsonrpc":"2.0","id":1,"method":"hew.meta.hello","params":{"protocol":1}}),
             json!({"jsonrpc":"2.0","id":2,"method":"hew.plugin.list","params":{}}),
+            json!({"jsonrpc":"2.0","id":3,"method":other,"params":{}}),
         ),
     )
     .unwrap();
     let outcome = hew_cli::run::run_script(&script, None, Some(&scenario.opts()));
     let seen = scenario.seen();
-    assert_eq!(outcome.exit_code, 1, "{:?}", outcome.responses);
-    assert_eq!(
-        refusal_of(outcome.responses.last().expect("an answer")),
-        Some("preview_only")
-    );
-    assert_eq!(reached(&seen, "hew.plugin.list"), preview, "{seen:?}");
+    if !preview {
+        assert_eq!(outcome.exit_code, 1, "{:?}", outcome.responses);
+        assert_eq!(
+            refusal_of(outcome.responses.last().expect("an answer")),
+            Some("preview_only")
+        );
+    }
+    assert!(reached(&seen, "hew.plugin.list"), "{seen:?}");
+    assert_eq!(reached(&seen, &other), preview, "{seen:?}");
 }
 
 /// The MCP server: `hew.plugin.dev` is refused to an agent in every build
-/// and never sent; `hew.plugin.list` passes the agent rule, so a preview
-/// build sends it, and a production build refuses it `preview_only` (the
-/// registry's answer wins) without sending it.
+/// and never sent; `hew.plugin.list` passes the agent rule, so every build
+/// sends it.
 #[test]
 fn live_mcp_refuses_plugin_management_in_every_build() {
-    let preview = api::preview::PREVIEW_BUILD;
     let scenario = Scenario::new("mcp", App::Preview);
     let mut server = hew_cli::mcp::McpServer::new_live(&scenario.opts()).expect("a live server");
     let mut call = |id: u32, name: &str, arguments: Value| -> Value {
@@ -379,42 +396,32 @@ fn live_mcp_refuses_plugin_management_in_every_build() {
     let dev = json!({ "commands": [
         { "method": "hew.plugin.dev", "params": { "path": "/tmp/p" } } ] });
     let frame = call(1, "hew_transact", dev);
-    if preview {
-        // The agent rule: a JSON-RPC denial, nothing sent.
-        assert_eq!(frame["error"]["code"], -32602, "{frame}");
-        assert!(
-            frame["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("not available to agents")
-        );
-    } else {
-        // The registry's own answer for a marked name in a production build.
-        assert_eq!(refusal_of(&inner(&frame)), Some("preview_only"), "{frame}");
-    }
+    // The agent rule: a JSON-RPC denial, nothing sent.
+    assert_eq!(frame["error"]["code"], -32602, "{frame}");
+    assert!(
+        frame["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not available to agents")
+    );
     let list = json!({ "commands": [ { "method": "hew.plugin.list", "params": {} } ] });
     let frame = call(2, "hew_transact", list);
     assert!(frame.get("error").is_none(), "{frame}");
     let answer = inner(&frame);
-    if preview {
-        assert!(answer.get("error").is_none(), "{answer}");
-    } else {
-        assert_eq!(refusal_of(&answer), Some("preview_only"), "{answer}");
-    }
+    assert!(answer.get("error").is_none(), "{answer}");
     let seen = {
         drop(server);
         scenario.seen()
     };
     assert!(!reached(&seen, "hew.plugin.dev"), "dev was sent: {seen:?}");
-    assert_eq!(reached(&seen, "hew.plugin.list"), preview, "{seen:?}");
+    assert!(reached(&seen, "hew.plugin.list"), "{seen:?}");
 }
 
-/// A preview CLI talking to a production app: the refusal is the app's,
-/// and `plugin dev` says so in plain words.
-#[cfg(hew_preview)]
+/// A preview CLI talking to an app from before the plugins graduated: the
+/// refusal is the app's, and `plugin dev` says so in plain words.
 #[test]
-fn plugin_dev_against_a_production_app_says_it_has_no_plugin_support() {
-    let scenario = Scenario::new("p-prod", App::Production);
+fn plugin_dev_against_a_pre_flip_app_says_it_has_no_plugin_support() {
+    let scenario = Scenario::new("p-preflip", App::PreFlip);
     let mut session = hew_cli::live::connect_live(
         &scenario.opts(),
         hew_cli::live::build_hello_request("hew-cli:test"),
@@ -443,7 +450,6 @@ fn plugin_dev_against_a_production_app_says_it_has_no_plugin_support() {
 
 /// `plugin dev --once` against a preview app: the request is sent, the
 /// waiting line is printed, and the command stops with 0.
-#[cfg(hew_preview)]
 #[test]
 fn plugin_dev_once_sends_the_request_and_stops() {
     let scenario = Scenario::new("p-once", App::Preview);
@@ -474,7 +480,6 @@ fn plugin_dev_once_sends_the_request_and_stops() {
 
 /// An app that closes before it answers `hew.plugin.dev` is a failure the
 /// command reports with exit 1, not a normal end.
-#[cfg(hew_preview)]
 #[test]
 fn plugin_dev_exits_one_when_the_app_closes_before_answering() {
     let scenario = Scenario::new("closes", App::ClosesOnDev);
@@ -495,7 +500,6 @@ fn plugin_dev_exits_one_when_the_app_closes_before_answering() {
 
 /// Runs `plugin dev` against a fake app for `polls` looks at the list;
 /// the exit code and what it printed.
-#[cfg(hew_preview)]
 fn dev_for(tag: &'static str, app: App, polls: usize) -> (i32, String) {
     let scenario = Scenario::new(tag, app);
     let mut session = hew_cli::live::connect_live(
@@ -521,7 +525,6 @@ fn dev_for(tag: &'static str, app: App, polls: usize) -> (i32, String) {
 
 /// A request that is no longer waiting, with nothing installed, is a
 /// failure that says so, instead of a silent wait.
-#[cfg(hew_preview)]
 #[test]
 fn plugin_dev_fails_when_the_request_is_no_longer_waiting() {
     let (code, out) = dev_for("gone", App::NoRequestWaiting, 5);
@@ -536,7 +539,6 @@ fn plugin_dev_fails_when_the_request_is_no_longer_waiting() {
 
 /// While the app says it waits, and from an app that does not say, the
 /// command keeps watching.
-#[cfg(hew_preview)]
 #[test]
 fn plugin_dev_keeps_watching_while_the_request_waits_or_the_app_does_not_say() {
     for (tag, app) in [

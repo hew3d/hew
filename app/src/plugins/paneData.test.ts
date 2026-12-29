@@ -1,6 +1,5 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- test data. */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import {
   MAX_CONSOLE_LINES,
   MAX_LINE_CHARS,
@@ -16,7 +15,6 @@ import {
 } from './paneData'
 import type { Installed, Listed } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 type Row = Extract<Listed, { kind: 'installed' }>
 

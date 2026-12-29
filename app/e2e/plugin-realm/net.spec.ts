@@ -12,13 +12,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { requiresPreview } from '../helpers/preview'
 import { heardContext } from './heardContext'
 import { controlServer, forwarder, listen, type Control, type Forwarder } from './listener'
 import { documentCsp } from './probeCsp'
 import { NET_ROWS, controlScript, heard, judge, routeSource, type NetResult, type NetRow } from './netRows'
-
-requiresPreview('plugins')
 
 const PORT = Number(process.env.HEW_E2E_PORT ?? 4173)
 const RESULTS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'results')

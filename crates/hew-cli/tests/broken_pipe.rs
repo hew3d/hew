@@ -363,10 +363,8 @@ fn catalog_build_exits_quietly_when_stdout_is_closed() {
         "--out",
         out.to_str().unwrap(),
     ];
-    // A preview build starts a plugin list only when told to.
-    if cfg!(hew_preview) {
-        args.push("--first-plugin-list");
-    }
+    // A plugin list is started only when told to.
+    args.push("--first-plugin-list");
     assert_quiet_with_closed_stdout(&args);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -519,7 +517,6 @@ mod live {
             .assert_quiet(&["dispatch", "hew.query.scene"]);
     }
 
-    #[cfg(hew_preview)]
     fn plugin_answers(method: &str) -> Value {
         match method {
             "hew.plugin.list" => {
@@ -529,7 +526,6 @@ mod live {
         }
     }
 
-    #[cfg(hew_preview)]
     #[test]
     fn plugin_list_exits_quietly_when_stdout_is_closed() {
         FakeApp::start("plugin-list", plugin_answers).assert_quiet(&["plugin", "list"]);
@@ -537,7 +533,6 @@ mod live {
 
     /// The watch loop: the request stays waiting, so only the closed stdout
     /// can end it.
-    #[cfg(hew_preview)]
     #[test]
     fn plugin_dev_exits_quietly_when_stdout_is_closed() {
         let dir = scratch_dir("plugin-folder");

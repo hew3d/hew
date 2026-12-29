@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page, type TestInfo } from './helpers/test'
-import { isProductionShape, WALL_SKIP } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, EXAMPLES_DIR, installPackage, logLines, observe } from './helpers/pluginRealm'
 import {
   PART_NAMES,
@@ -59,7 +58,6 @@ const DIAGRAM_ROW = `${PAGE_DIAGRAM} (${PLUGIN_NAME})`
 
 /** Steps 1 and 2: the rows under "Cut list page", unchecked, with no "Drawing pages" box for the plugin's sets. */
 test('steps 1-2: File > Print and Cmd/Ctrl+P and the palette show the two Part Labels rows', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
 
   let dialog = await openPrintFromMenu(page)
@@ -95,7 +93,6 @@ test('steps 1-2: File > Print and Cmd/Ctrl+P and the palette show the two Part L
 
 /** Steps 3 and 4: the diagram set builds pages after the drawing page, and a diagram page holds the drawing and Hew's furniture. */
 test('steps 3-4: Cutting diagram adds its pages after the drawing page, with the outlines, the curve and the picture', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   const before = await previewPageCount(dialog)
@@ -117,7 +114,6 @@ test('steps 3-4: Cutting diagram adds its pages after the drawing page, with the
 
 /** Steps 5 to 7: labels with no title block, the options, the clamp of Start position. */
 test('steps 5-7: Labels have their options, start at the top-left, and Start position clamps to 24', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
 
@@ -147,7 +143,6 @@ test('steps 5-7: Labels have their options, start at the top-left, and Start pos
 
 /** Step 8: a paper size change sends both sets to pending and back, laid out for the new paper. */
 test('step 8: changing the paper size lays both sets out again', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
@@ -167,7 +162,6 @@ test('step 8: changing the paper size lays both sets out again', async ({ page }
 
 /** Step 9: a renamed part is what its label says. */
 test('step 9: a part renamed with the dialog closed prints with its new name', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
@@ -199,7 +193,6 @@ test('step 9: a part renamed with the dialog closed prints with its new name', a
 
 /** Steps 10 to 12: Drawing pages off, Cut list on, both plugin sets off. */
 test('steps 10-12: the drawing page toggles, the cut list page first, and unchecking both sets brings the drawing page back', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
@@ -234,7 +227,6 @@ test('steps 10-12: the drawing page toggles, the cut list page first, and unchec
 
 /** Step 13: both sets checked, Save PDF, and the PDF has every page in order. */
 test('step 13: Save PDF with both sets writes the diagram pages and the label pages, and no drawing page (M5-FOLLOWUP P13)', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
@@ -260,7 +252,6 @@ test('step 13: Save PDF with both sets writes the diagram pages and the label pa
 
 /** Steps 15 and 16: the set is kept when the dialog closes; Debug "slow" holds Print for about five seconds. */
 test('steps 15-16: both sets and Start position survive a reopen, and Debug "slow" holds Print until the labels are ready', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   let dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
@@ -292,7 +283,6 @@ test('steps 15-16: both sets and Start position survive a reopen, and Debug "slo
 
 /** Steps 17 and 18: Debug "bad" leaves the row saying what failed, Print still works, a console line says why; Debug "none" brings the pages back. */
 test('steps 17-18: Debug "bad" marks the row, prints without it, logs the page, shows no toast; Debug "none" brings it back', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
@@ -322,7 +312,6 @@ test('steps 17-18: Debug "bad" marks the row, prints without it, logs the page, 
 
 /** Step 19: with only Labels checked and Debug "bad", the dialog says there is nothing to print. */
 test('step 19: Labels alone with Debug "bad" and Drawing pages off reads "Nothing to print"', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
@@ -337,7 +326,6 @@ test('step 19: Labels alone with Debug "bad" and Drawing pages off reads "Nothin
 
 /** Step 20: a new empty document: the row says "No pages" and the dialog says "Nothing to print", with no "Nothing visible to print." panel. */
 test('step 20: a new empty document with Labels alone reads "No pages" and "Nothing to print"', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await installFileStore(page)
   await bootWithPlugins(page)
   await installPackage(page, partLabelsPackage())
@@ -366,7 +354,6 @@ test('step 21: with no plugin installed the Print dialog has no plugin rows', as
 
 /** Step 43: the diagram page's heading is the document's name, saved or not. */
 test('step 43: the diagram heading reads the saved name "Cabinet" and the title bar name for an unsaved document', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await setUp(page)
   // An unsaved document first: the heading is what Hew's title bar shows.
   const unsavedTitle = await page.title()
@@ -405,7 +392,6 @@ const cutListPages = (dialog: Locator): Locator => dialog.getByTestId('print-pre
 
 /** Rows 1 to 9 of section 8, in order in one profile: the cut list box and the saved setting across the paper-live sets. */
 test('rows 1-9: the cut list page follows the paper sets and the saved setting is written only with no paper set checked', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   let dialog = await openPrintFromMenu(page)
   let labels = 0
@@ -498,7 +484,6 @@ test('rows 1-9: the cut list page follows the paper sets and the saved setting i
 
 /** Row 10: Labels and Cut list page, Save PDF: one page more than the label pages, every page portrait. */
 test('row 10: Save PDF with Labels and Cut list page writes one page more than the label pages, every page portrait', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(rowCheck(dialog, PAGE_LABELS), true)
@@ -521,7 +506,6 @@ test('row 10: Save PDF with Labels and Cut list page writes one page more than t
 
 /** Row 12: Debug "bad" with Drawing pages off reads "Nothing to print"; the cut list page alone makes the buttons work. */
 test('row 12: Debug "bad" with Drawing pages off reads "Nothing to print" and disables Print; ticking Cut list page enables them with one page', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   // The saved setting on: with no paper set checked, the box writes it.
@@ -548,7 +532,6 @@ test('row 12: Debug "bad" with Drawing pages off reads "Nothing to print" and di
 
 /** Row 14: a Labels set that drops its orientation takes Auto as portrait, with no note; the first page carries Cut list. */
 test('row 14: a Labels set without orientation: Auto is portrait, no note, and the first preview page carries Cut list', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const manifest = JSON.parse(readFileSync(join(EXAMPLES_DIR, 'part-labels', 'hew-plugin.json'), 'utf8')) as {
     contributes: { printPages: { orientation?: string }[] }
   }
@@ -568,7 +551,6 @@ test('row 14: a Labels set without orientation: Auto is portrait, no note, and t
 
 /** Row 15: switching to Scaled keeps the cut list page ticked and on the preview. */
 test('row 15: with Labels and Cut list page checked, switching to Scaled keeps the box ticked and a page carries Cut list', async ({ page }, info) => {
-  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   await setUp(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(rowCheck(dialog, PAGE_LABELS), true)

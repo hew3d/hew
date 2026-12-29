@@ -1,7 +1,7 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- shell command names and protocol words. */
 /**
  * The page's half of a plugin's files and clipboard on the desktop, over
- * the shell's own commands (`preview_only/plugin_files.rs`). A path the
+ * the shell's own commands (`plugins/plugin_files.rs`). A path the
  * person picks stays in the shell: the page holds the id of the pick.
  */
 

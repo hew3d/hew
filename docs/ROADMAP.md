@@ -57,6 +57,14 @@ Codeberg, or any website, and tells you when a source has something
 newer. View in 3D turns any component or model in the Library around
 before you insert it, with part sizes and X-ray.
 
+**Plugins.** Add-ons made by other people, installed from the Hew
+plugin list or from a file. A plugin adds commands, menu items, toolbar
+buttons, windows, print pages, Shop Mode lists, and file formats, and
+can do only what you allowed when you installed it. No plugin gets a
+permission for the internet. In Chromium browsers a plugin's window can
+still send data out, and Hew warns you before you install one. The
+plugin API is 0.x and still changes between releases.
+
 **Models on your own website.** Each release includes a small viewer
 you upload to your own site next to a `.hew` file. One HTML tag shows
 the model in a 3D view that visitors can orbit and click through part
@@ -121,7 +129,9 @@ explains in plain language and leaves your geometry untouched.
 
 ### Longer-term
 - Signed Windows installers — dependent on Hew becoming "notable"
-- A plugin API, sandboxed by design
+- Plugins: signed packages, so Hew can say who made one; a way for a
+  plugin to reach a host the person approved; and tools drawn in the
+  viewport
 - Multi-user collaboration
 
 ### Maybe

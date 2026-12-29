@@ -2,12 +2,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { NO_LANG, type PluginLang } from './contributionView'
 import { cleanText, displayName } from './pluginText'
 import { errorText, PluginError, toPluginError } from './pluginError'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 describe('cleanText', () => {
   it('removes bidirectional, zero-width and control characters and tidies space', () => {

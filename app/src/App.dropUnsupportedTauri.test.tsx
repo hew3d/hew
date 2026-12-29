@@ -212,6 +212,7 @@ const invokeMock = vi.fn(async (cmd: string): Promise<unknown> => {
   switch (cmd) {
     case 'get_recents':
     case 'list_windows':
+    case 'plugin_list':
       return []
     case 'take_pending_recovery':
     case 'take_pending_window_open':
@@ -281,6 +282,7 @@ beforeEach(() => {
     switch (cmd) {
       case 'get_recents':
       case 'list_windows':
+      case 'plugin_list':
         return []
       case 'take_pending_recovery':
       case 'take_pending_window_open':
@@ -471,6 +473,7 @@ describe('the same toast and code from the other raise sites (desktop)', () => {
           return '/tmp/notes.txt'
         case 'get_recents':
         case 'list_windows':
+        case 'plugin_list':
           return []
         case 'read_file':
           return new ArrayBuffer(0)

@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[cfg(hew_preview)]
 mod plugins;
 
 use crate::stdout::print_failure_to;
@@ -525,29 +524,17 @@ pub mod code {
     pub const UNREACHABLE: &str = "unreachable";
 
     /// The plugin checks (INDEX-PLAN I19), in the order they apply.
-    #[cfg(hew_preview)]
     pub const PLUGIN_DUPLICATE: &str = "plugin_duplicate";
-    #[cfg(hew_preview)]
     pub const PLUGIN_PACKAGE: &str = "plugin_package";
-    #[cfg(hew_preview)]
     pub const PLUGIN_INVALID: &str = "plugin_invalid";
-    #[cfg(hew_preview)]
     pub const PLUGIN_ENTRY_MISMATCH: &str = "plugin_entry_mismatch";
-    #[cfg(hew_preview)]
     pub const PLUGIN_ID_TAKEN: &str = "plugin_id_taken";
-    #[cfg(hew_preview)]
     pub const PLUGIN_RESERVED_ID: &str = "plugin_reserved_id";
-    #[cfg(hew_preview)]
     pub const PLUGIN_VERSION_CHANGED: &str = "plugin_version_changed";
-    #[cfg(hew_preview)]
     pub const PLUGIN_VERSION_ORDER: &str = "plugin_version_order";
-    #[cfg(hew_preview)]
     pub const PLUGIN_API: &str = "plugin_api";
-    #[cfg(hew_preview)]
     pub const PLUGIN_NETWORK: &str = "plugin_network";
-    #[cfg(hew_preview)]
     pub const PLUGIN_REQUIRES_UNLISTED: &str = "plugin_requires_unlisted";
-    #[cfg(hew_preview)]
     pub const PLUGIN_ICON: &str = "plugin_icon";
 }
 
@@ -817,15 +804,6 @@ fn read_source(reference: &str, r: &mut Reader, result: &mut Inspection) {
         }
     };
 
-    #[cfg(not(hew_preview))]
-    if !index.plugins.is_empty() {
-        eprintln!(
-            "hew-cli: skipped {} plugin entries in {}: this is not a preview build",
-            index.plugins.len(),
-            source.canonical
-        );
-    }
-
     if index.license.as_deref().is_none_or(|l| l.trim().is_empty()) {
         r.found
             .add(code::LICENSE_MISSING, "the index states no license");
@@ -970,7 +948,6 @@ fn check_all(reference: &str, fetcher: &dyn Fetcher) -> (Vec<CheckFailure>, Stri
         return (vec![refused], String::new());
     }
     let inspection = inspect(reference, fetcher);
-    #[cfg(hew_preview)]
     if let (Some(source), Some(index)) = (&inspection.source, &inspection.index) {
         let checked = plugins::check(source, inspection.commit.as_deref(), index, fetcher);
         let mut failures = inspection.failures;
@@ -1030,7 +1007,6 @@ pub fn run_check(
 /// the checkout's `accepted.json` and `blocked.json`, so a defect is caught
 /// before a build meets it. Prints what is wrong to `out` and returns the
 /// exit code (0 none, 1 a defect). Makes no request.
-#[cfg(hew_preview)]
 pub fn run_check_lists(checkout: &Path, out: &mut dyn std::io::Write) -> i32 {
     let why = match plugins::check_lists(checkout) {
         Ok(()) => return 0,
@@ -1211,7 +1187,7 @@ fn fresh_entry(source: &SourceRef, commit: Option<String>, index: &SourceIndex) 
 /// `built` is the ISO time written to `catalog.json` (the injected clock).
 /// A source that fails keeps its snapshot from `previous` (a directory with
 /// the same layout) and is marked stale; a failure never aborts the build.
-/// A preview build also writes the plugin list, starting a new one when
+/// The build also writes the plugin list, starting a new one when
 /// `previous` holds none.
 pub fn build_catalog(
     checkout: &Path,
@@ -1236,8 +1212,6 @@ pub fn build_catalog_with(
     built: &str,
     first_plugin_list: bool,
 ) -> Result<BuildReport, BuildError> {
-    #[cfg(not(hew_preview))]
-    let _ = first_plugin_list;
     let mut references: BTreeSet<String> = read_references(checkout, "library.json")?
         .into_iter()
         .collect();
@@ -1250,9 +1224,7 @@ pub fn build_catalog_with(
         .filter_map(|s| sources::parse_source_ref(s).ok()?.into_iter().next())
         .collect();
     // Read before any request, so a bad file or a lost record costs nothing.
-    #[cfg(hew_preview)]
     let plugin_inputs = plugins::load(checkout, previous, first_plugin_list)?;
-    #[cfg(hew_preview)]
     let mut reads: BTreeMap<String, Inspection> = BTreeMap::new();
 
     let previous_catalog = previous
@@ -1304,10 +1276,8 @@ pub fn build_catalog_with(
         } else {
             report.failed.push(reference.clone());
         }
-        #[cfg(hew_preview)]
         reads.insert(reference.clone(), inspection);
     }
-    #[cfg(hew_preview)]
     let plugin_output = plugins::build(
         plugin_inputs,
         &plugin_references,
@@ -1331,7 +1301,6 @@ pub fn build_catalog_with(
     });
     write_output(out, &snapshots, &to_file_bytes(&catalog))
         .map_err(|e| BuildError::Io(format!("{}: {e}", out.display())))?;
-    #[cfg(hew_preview)]
     {
         write_plugin_output(out, &plugin_output)
             .map_err(|e| BuildError::Io(format!("{}: {e}", out.display())))?;
@@ -1342,7 +1311,6 @@ pub fn build_catalog_with(
 
 /// `plugin-list.json`, and `held.json` only while something is held (`out`
 /// may be reused).
-#[cfg(hew_preview)]
 fn write_plugin_output(out: &Path, output: &plugins::Output) -> std::io::Result<()> {
     crate::replace::write(&out.join("plugin-list.json"), &output.list)?;
     let held = out.join("held.json");

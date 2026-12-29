@@ -12,12 +12,10 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { FakeDir } from '../test/opfsFake'
 import { fakeWasm, pluginFile, treeOf } from './testKit'
 import { makeWebPluginStore, type LockProvider, type WebPluginStore } from './webPluginStore'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const GONE = 'com.example.gone'
 const KEPT = 'com.example.one'

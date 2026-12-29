@@ -27,7 +27,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { setBusy } from '../api/busyState'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { Scene } from '../wasm/loader'
@@ -185,7 +184,6 @@ const NAME = { $t: 'name' }
 describe('the name in "<name> stopped working"', () => {
   let k: Kit | undefined
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
     k = undefined
   })

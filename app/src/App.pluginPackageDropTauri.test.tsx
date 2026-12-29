@@ -29,10 +29,8 @@ vi.hoisted(() => {
   Object.defineProperty(window, '__TAURI_INTERNALS__', { value: internals, configurable: true })
 })
 
-// The Plugins switch is stored before anything loads.
 const seam = vi.hoisted(() => {
-  localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
-  return { off: false, staged: [] as string[] }
+  return { staged: [] as string[] }
 })
 
 const menubar = () => within(screen.getByTestId('menu-bar'))
@@ -272,8 +270,8 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: askMock }))
 // Stand-ins for what is behind the doors: the host does nothing, the
 // Library's Plugins side is a marker, and the installer records any call
 // that would stage a package.
-vi.mock('./preview/loaderRoots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview/loaderRoots')>()
+vi.mock('./plugins/loaderRoots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./plugins/loaderRoots')>()
   return {
     ...actual,
     loadPluginHost: async () => () => () => {},
@@ -283,10 +281,6 @@ vi.mock('./preview/loaderRoots', async (importOriginal) => {
       Side: () => <div data-testid="plugins-side-stub" />,
     },
   }
-})
-vi.mock('./preview', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./preview')>()
-  return { ...actual, loaderEnabled: (id: string) => (id === 'plugins' && seam.off ? false : actual.loaderEnabled(id)) }
 })
 vi.mock('./plugins/installer', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./plugins/installer')>()
@@ -307,7 +301,6 @@ vi.mock('./plugins/installer', async (importOriginal) => {
 })
 
 import App from './App'
-import { requiresPreview } from './test/requiresPreview'
 import * as LogStore from './log/LogStore'
 import { UnsupportedFileError } from './io/fileHost'
 import { setShowWelcome } from './settings/welcomeScreen'
@@ -355,8 +348,6 @@ function expectNothingStaged() {
 
 describe('desktop: a plugin package', () => {
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
-    seam.off = false
     seam.staged.length = 0
   })
 

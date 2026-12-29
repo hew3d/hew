@@ -1,0 +1,175 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="What Hew fetches"
+  description="The requests Hew makes for the plugin list, plugins, and Library sources: when, to whom, and what they carry."
+>
+  <div class="container privacy-page">
+    <header class="page-head">
+      <h1>What Hew fetches</h1>
+      <p class="intro">
+        The requests Hew makes for the plugin list, for plugins, and for
+        Library sources: when it makes them, who receives them, and what
+        they carry.
+      </p>
+    </header>
+
+    <div class="prose">
+      <h2>The plugin list</h2>
+      <p>
+        The Hew plugin list is one public file on GitHub, at
+        <code>raw.githubusercontent.com/hew3d/catalog</code>. It names
+        the plugins Hew can install and the versions it must turn off.
+        Hew keeps a copy on your device and asks for a new one at these
+        times:
+      </p>
+      <ul>
+        <li>
+          When Hew starts, if you have installed a plugin from the list
+          and your copy is more than six hours old.
+        </li>
+        <li>
+          When you open the Plugins side of the Library, or the Plugins
+          sheet in Shop Mode, if your copy is more than ten minutes old.
+        </li>
+        <li>When you press <strong>Refresh</strong>.</li>
+      </ul>
+      <p>
+        If you have never installed a plugin from the list and never
+        open Plugins, Hew never asks for it.
+      </p>
+
+      <h2>What the request carries</h2>
+      <p>
+        It is a plain request for a file. It carries no cookies, no
+        referrer, no account, and nothing about you, your models, or the
+        plugins you have installed. Hew sends the same request whatever
+        you have installed, so the request does not say which plugins
+        you use.
+      </p>
+      <p>
+        The desktop app identifies itself as <code>Hew</code> with its
+        version number, for example <code>Hew/1.6.0</code>, and sends
+        nothing else of its own. In a browser, the request is the
+        browser's: it carries the browser's usual headers, including the
+        browser's name and version and the address of the Hew site you
+        are using.
+      </p>
+      <p>
+        GitHub receives the request and sees what any web server sees:
+        your IP address and the time. The Hew project runs no server for
+        the list.
+      </p>
+
+      <h2>Plugin icons and packages</h2>
+      <p>
+        A plugin's package and its icon are not on the list. They stay
+        where the plugin's author publishes them, which is often GitHub
+        and can be the author's own website. Hew fetches them from there
+        with the same kind of request:
+      </p>
+      <ul>
+        <li>
+          An icon, the first time its row is shown in the plugin list.
+          Hew then keeps it.
+        </li>
+        <li>
+          A package, when you press <strong>Install</strong> or
+          <strong>Update</strong>.
+        </li>
+      </ul>
+      <p>
+        So the site that hosts a plugin sees your IP address when its
+        icon is shown to you, and again when you install it. Hew checks
+        every package against the size and SHA-256 the list recorded and
+        refuses one that differs.
+      </p>
+
+      <h2>Turning it off</h2>
+      <p>
+        Turn off <strong>Check for new and changed items</strong> in
+        Settings ▸ Plugins or Settings ▸ Folders. Hew then fetches the
+        list and the icons only when you press
+        <strong>Refresh</strong>, or when you press Install on a version
+        the list no longer offers. It fetches a package only when you
+        press Install or Update. With the setting off, updates and
+        blocks reach you only when you refresh.
+      </p>
+      <p>
+        A copy of Hew that someone hosts with outside sources turned off
+        never contacts the plugin list. It installs plugins from a file.
+      </p>
+
+      <h2>What a plugin itself can send</h2>
+      <p>
+        A plugin gets no permission for the internet. In some browsers a
+        plugin's window can still send data out, and the install sheet
+        warns you when that applies.
+        <a href="/learn/plugins/#what-a-plugin-cannot-do">What a plugin cannot do</a>
+        in the guide has the details.
+      </p>
+
+      <h2>Library sources</h2>
+      <p>
+        The same setting covers Library sources. Until you add a source
+        or open the catalog, Hew contacts no other site for the Library.
+        <strong>Browse the catalog</strong> fetches the catalog, one
+        public file in the same GitHub repository as the plugin list.
+        Once you have added a source, opening the Library looks at each
+        source you added, on the site that publishes it: GitHub, GitLab,
+        Codeberg, or the publisher's own website. It also fetches the
+        catalog again. Each of those happens at most once every six
+        hours. The requests are made the same way and carry the same
+        things as the ones above. <a href="/learn/library/#sources">Sources</a> in the
+        guide has more.
+      </p>
+
+      <h2>Other requests</h2>
+      <p>
+        This page does not cover everything Hew sends.
+        <a href="/privacy/bug-reports/">Bug reports</a> have their own
+        page. The desktop app's check for a new version is described
+        under <a href="/learn/settings/">Settings</a> in the guide, and
+        Open on Phone under
+        <a href="/learn/hew-on-your-phone/">Hew on your phone</a>.
+      </p>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .privacy-page {
+    padding-block: var(--space-2xl) var(--space-3xl);
+  }
+
+  .page-head {
+    max-width: 42rem;
+    margin-bottom: var(--space-xl);
+  }
+
+  .page-head .intro {
+    margin-top: var(--space-sm);
+    font-size: 1.0625rem;
+    color: var(--color-text-muted);
+  }
+
+  .prose {
+    max-width: 42rem;
+  }
+
+  .prose h2 {
+    margin-top: var(--space-xl);
+    font-size: 1.125rem;
+  }
+
+  .prose p {
+    color: var(--color-text-muted);
+    line-height: 1.6;
+  }
+  .prose li {
+    color: var(--color-text-muted);
+    line-height: 1.6;
+  }
+</style>

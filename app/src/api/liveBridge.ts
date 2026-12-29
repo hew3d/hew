@@ -70,7 +70,6 @@ import { getBusy, setBusy, subscribeBusy } from './busyState'
 import { pumpDocumentId, pumpEvents, registerBroadcastSink, registerEventSink, setPumpDocumentId } from './eventPump'
 import { forwardRouter, type ForwardReplyJson, type ForwardRouter } from './forwardRouter'
 import { abortCompound, beginCompound, endCompound, type OpenCompound } from './hostCompounds'
-import { behaviorEnabled } from '../preview'
 import { PURE_READ_METHODS } from './pureReads.gen'
 
 /** What a webview-side live operation answers (`hew://api-op-reply`'s body
@@ -1458,7 +1457,7 @@ export function installLiveBridge(deps: LiveBridgeDeps): () => void {
     // Where a plugin command goes: a plugin host's router, when the
     // registry turns that coupling on and a host filled the slot; else
     // nowhere, and the forward is answered `unavailable`.
-    const router = result.kind === 'pending' && behaviorEnabled('plugin-forward') ? forwardRouter() : null
+    const router = result.kind === 'pending' ? forwardRouter() : null
     if (result.kind === 'reply') {
       reply = result.frame
     } else if (result.forward.mutating && beginInFlight(scene, connId, wasmId, result.token, result.forward)) {

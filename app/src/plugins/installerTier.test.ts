@@ -5,9 +5,7 @@
 // files into the webview's own storage.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.doUnmock('@tauri-apps/api/core')

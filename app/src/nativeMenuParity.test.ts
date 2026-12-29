@@ -669,7 +669,7 @@ describe('native dialog text comes from a second table through the same generato
 
   it('the preview shell embeds a dialog file for every locale the menus have, and no production file does', () => {
     const shell = resolve(dirname(fileURLToPath(import.meta.url)), '../../shells/tauri/src-tauri/src')
-    const rs = readFileSync(resolve(shell, 'preview_only/dialog_labels.rs'), 'utf8')
+    const rs = readFileSync(resolve(shell, 'plugins/dialog_labels.rs'), 'utf8')
     const embedded = Array.from(rs.matchAll(/include_str!\("\.\.\/\.\.\/locales\/dialog\.([a-zA-Z-]+)\.json"\)/g), (m) => m[1])
     expect([...embedded].sort()).toEqual([...SHIPPED_LOCALES, PSEUDO_LOCALE].sort())
     for (const file of ['main.rs', 'menu_labels.rs']) expect(readFileSync(resolve(shell, file), 'utf8'), file).not.toContain('locales/dialog.')
@@ -945,7 +945,7 @@ describe('native menu parity \u2014 plugin items stay outside the table', () => 
     const start = source.indexOf('.on_menu_event(')
     expect(start, 'no on_menu_event in main.rs').toBeGreaterThan(-1)
     const handler = source.slice(start)
-    const arm = handler.indexOf('preview_menu::plugin_event(id, preview_menu::WALL_ON)')
+    const arm = handler.indexOf('preview_menu::is_plugin_menu_id(id)')
     const guard = handler.indexOf('!is_document_window_label(focused.label())')
     expect(arm, 'no plugin arm in on_menu_event').toBeGreaterThan(-1)
     expect(guard).toBeGreaterThan(-1)

@@ -8,7 +8,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { createRuntime, HewRefusal, type Hew } from '../../../sdk/plugin/src/core'
 import { type HostToRealm } from '../../../sdk/plugin/src/protocol'
 import { setBusy } from '../api/busyState'
@@ -846,7 +845,6 @@ describe('the plugin host, callCommand (D1 to D6)', () => {
   let consoleBatches: { level: string; text: string }[][]
 
   beforeEach((ctx) => {
-    requiresPreview(ctx, 'plugins')
     setBusy(null)
     consoleBatches = []
   })

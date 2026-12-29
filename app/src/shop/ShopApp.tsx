@@ -80,10 +80,8 @@ import { seedLocaleLengthUnit } from './localeUnits'
 import { isBetaBuild } from '../buildInfo'
 import { buildPartsSheetSections, totalPartCount } from './partsSheetModel'
 import { DocumentMenu } from './DocumentMenu'
-import { behaviorEnabled, loaderEnabled } from '../preview'
-import { usePluginsSwitch } from '../preview/usePluginsSwitch'
-import { shopPluginManager } from '../preview/loaderRoots'
-import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, WhenAppState } from '../preview/loaderRoots'
+import { shopPluginManager } from '../plugins/loaderRoots'
+import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, WhenAppState } from '../plugins/loaderRoots'
 import { ACTION_TOAST_MS } from '../toastActions'
 import { extraMenuFrom, flattenExtra, type ExtraItem } from '../panels/extraItems'
 import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from '../settings/theme'
@@ -932,17 +930,12 @@ export function ShopApp() {
     if (openSheetId !== null && shownPluginSheet === null) setOpenSheetId(null)
   }, [openSheetId, shownPluginSheet])
 
-  // ---------------------------------------------------------------- the Plugins sheet (preview)
+  // ---------------------------------------------------------------- the Plugins sheet
   // Reached from the settings menu. While it is open it takes the place of
   // the dock and the Parts sheet (or a plugin's list): portrait only hides
   // them, so the dock's wrapper keeps its layout; landscape drops its sheet.
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false)
-  usePluginsSwitch() // redraws when the switch changes
-  const pluginManager = shopPluginManager !== null && loaderEnabled('plugins') ? shopPluginManager : null
-  // Switched off with the sheet up: the dock and Parts sheet come back.
-  useEffect(() => {
-    if (pluginManager === null) setPluginManagerOpen(false)
-  }, [pluginManager])
+  const pluginManager = shopPluginManager
   const pluginUpdates = useShopUpdateCount()
   const pluginDot = pluginManager !== null && pluginUpdates > 0 ? pluginManager.UpdateDot : null
 
@@ -1445,9 +1438,7 @@ export function ShopApp() {
     })
   }, [loadBytesViaHarness])
 
-  // The plugin host, while the plugin loader is on (a Preview feature; the
-  // hook holds nothing of plugins in a production build). Opens are told to
-  // it from `applyOpenedBytes` through `pluginHost.noteOpened`.
+  // The plugin host. Opens are told to it from `applyOpenedBytes` through `pluginHost.noteOpened`.
   const docNameRef = useRef<string | null>(null)
   docNameRef.current = docName
   // The host's way to plugin menus (null while none runs or none is given),
@@ -1465,9 +1456,9 @@ export function ShopApp() {
     harness: () => (window as unknown as { __hew_shop_test?: Record<string, unknown> }).__hew_shop_test ?? null,
     // Shop takes the contributions only while the behavior is on; asked here,
     // when the window starts, not once at import.
-    onPluginUi: behaviorEnabled('plugin-contributions') ? setPluginUi : undefined,
-    onPluginPrint: behaviorEnabled('plugin-contributions') ? setPluginPrint : undefined,
-    onPluginSheets: behaviorEnabled('plugin-contributions') ? setPluginSheets : undefined,
+    onPluginUi: setPluginUi,
+    onPluginPrint: setPluginPrint,
+    onPluginSheets: setPluginSheets,
     hasDocument: () => docNameRef.current !== null,
     appState: () => shopPluginApp(activeTool, activeContext),
   })

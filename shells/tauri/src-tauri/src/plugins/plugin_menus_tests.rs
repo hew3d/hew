@@ -527,7 +527,7 @@ fn both_menu_pushes_share_the_focus_rule() {
 #[test]
 fn the_push_command_is_synchronous() {
     assert!(THIS_MODULE.contains("#[tauri::command]\npub fn plugin_set_menus("));
-    assert!(MAIN_RS.contains("preview_only::plugin_menus::plugin_set_menus,"));
+    assert!(MAIN_RS.contains("plugins::plugin_menus::plugin_set_menus,"));
 }
 
 /// With no document window open the menu holds no plugin items.
@@ -551,8 +551,8 @@ fn closing_the_last_document_window_clears_the_plugin_menus() {
 
 #[test]
 fn the_native_plugins_item_is_built_greyed() {
-    // Until the document window's first menu push says the Plugins switch is
-    // on, the command would be dropped, so the item must not be clickable.
+    // Until the document window's first menu push, the command would be
+    // dropped, so the item must not be clickable.
     // The menu cannot be built without an app, so this reads the source: the
     // item is disabled where it is built, and stays where
     // `sync_menu_state` can enable it.

@@ -4,7 +4,6 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { RemoteFetchError } from '../library/remoteFetcher'
 import { FakeDir, linkedChannels } from '../test/opfsFake'
 import {
@@ -35,7 +34,6 @@ vi.mock('../library/itemFiles', async () => {
 })
 vi.mock('../wasm/loader', () => ({ loadKernel: async () => ({}) }))
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const ID = 'com.example.one'
 const V1 = packageBytes({ version: '1.0.0' })

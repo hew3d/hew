@@ -3,9 +3,10 @@
  * production-artifact check (docs/design/shared-library-sources.md 2 decisions
  * 22-24, 4 B5, 7.1).
  *
- * Covered rules: web.production and web.preview gain `https:` in connect-src;
- * web.strict is today's production policy; desktop and probe policies do not
- * change; HEW_WEB_SOURCES=off selects strict and is a build error beside
+ * Covered rules: web.production and web.preview allow `https:` in connect-src;
+ * every shipped policy, strict included, lets a plugin window's package
+ * scripts and boot script run (GRADUATION-PLAN D44, D45); the probe policies
+ * are a probe build's alone; HEW_WEB_SOURCES=off selects strict and is a build error beside
  * HEW_PREVIEW=1; check-production-artifacts accepts a built web page that
  * equals production OR strict, each against its own baseline file, and still
  * rejects any other page; tauri.conf.json's csp is the unchanged desktop one.
@@ -37,28 +38,28 @@ const OLD_WEB_PRODUCTION =
 // The plugin realm's boot script changes with the SDK; its hash is the
 // committed one (bootArtifacts.test.ts holds the policies to it).
 const SCRIPT_HASH = `'sha256-${readFileSync(join(ROOT, 'app/src/plugins/boot/boot-1.hash'), 'utf8').trim()}'`
+// `blob:` runs a plugin window's package scripts, the hash its boot script.
+const withPlugins = (csp: string): string => csp.replace("'wasm-unsafe-eval';", `'wasm-unsafe-eval' blob: ${SCRIPT_HASH};`)
+const STRICT = withPlugins(OLD_WEB_PRODUCTION)
+const PRODUCTION = STRICT.replace("connect-src 'self' blob:;", "connect-src 'self' blob: https:;")
 
 describe('policies.json', () => {
-  it('web.production allows any https host and nothing else changed', () => {
-    expect(connectSrc(POLICIES.web.production)).toBe("connect-src 'self' blob: https:")
-    expect(POLICIES.web.production.replace(' blob: https:;', ' blob:;')).toBe(OLD_WEB_PRODUCTION)
+  it('web.production allows any https host and the plugin scripts, and nothing else', () => {
+    expect(POLICIES.web.production).toBe(PRODUCTION)
   })
 
-  it('web.preview allows any https host, keeps its script hash, and changed nothing else', () => {
-    expect(connectSrc(POLICIES.web.preview)).toBe("connect-src 'self' blob: https:")
-    expect(POLICIES.web.preview).toContain(SCRIPT_HASH)
-    expect(POLICIES.web.preview.replace(' blob: https:;', ' blob:;')).toBe(
-      // `blob:` runs a plugin window's package scripts.
-      OLD_WEB_PRODUCTION.replace("'wasm-unsafe-eval';", `'wasm-unsafe-eval' blob: ${SCRIPT_HASH};`),
-    )
+  it('web.preview equals web.production: no other Preview feature widens the policy', () => {
+    expect(POLICIES.web.preview).toBe(PRODUCTION)
   })
 
-  it("web.strict is exactly today's production policy (connect-src 'self' blob:)", () => {
-    expect(POLICIES.web.strict).toBe(OLD_WEB_PRODUCTION)
-  })
-
-  it('no web tier but production and preview allows https:, and strict has no https: anywhere in connect-src', () => {
+  it("web.strict allows the plugin scripts and no https: host (a strict build installs from a file)", () => {
+    expect(POLICIES.web.strict).toBe(STRICT)
     expect(connectSrc(POLICIES.web.strict)).not.toContain('https:')
+  })
+
+  it('desktop.production adds the plugin scripts, and desktop.preview equals it', () => {
+    expect(POLICIES.desktop.production).toContain(`script-src 'self' 'wasm-unsafe-eval' blob: ${SCRIPT_HASH};`)
+    expect(POLICIES.desktop.preview).toBe(POLICIES.desktop.production)
   })
 
   it('desktop policies and web.probe keep their connect-src (decision 24: the desktop CSP does not change)', () => {
@@ -71,7 +72,7 @@ describe('policies.json', () => {
     }
   })
 
-  it('tauri.conf.json and its baseline carry the unchanged desktop.production policy', () => {
+  it('tauri.conf.json and its baseline carry desktop.production', () => {
     const conf = JSON.parse(readFileSync(join(ROOT, 'shells/tauri/src-tauri/tauri.conf.json'), 'utf8')) as { app: { security: { csp: string } } }
     expect(conf.app.security.csp).toBe(POLICIES.desktop.production)
     expect(connectSrc(conf.app.security.csp)).toBe(DESKTOP_CONNECT)
@@ -89,7 +90,7 @@ describe('policies.json', () => {
 describe('shells/csp/policy.mjs', () => {
   it('policy("web","strict") reads the strict tier', async () => {
     const m = await load()
-    expect(m.policy('web', 'strict')).toBe(OLD_WEB_PRODUCTION)
+    expect(m.policy('web', 'strict')).toBe(STRICT)
   })
 
   it('policyForBuild picks production, preview and strict from the environment', async () => {
@@ -111,6 +112,14 @@ describe('shells/csp/policy.mjs', () => {
   it('HEW_WEB_SOURCES=off together with HEW_PREVIEW=1 is a build error', async () => {
     const m = await load()
     expect(() => m.policyForBuild('web', { HEW_WEB_SOURCES: 'off', HEW_PREVIEW: '1' })).toThrow(/HEW_WEB_SOURCES/)
+  })
+
+  it('a strict build serves a policy that runs the plugin scripts and reaches no https: host', async () => {
+    const m = await load()
+    const page = '<!doctype html><html><head>\n    <meta charset="UTF-8" />\n  </head><body></body></html>'
+    const served = m.withCspMeta(page, m.policyForBuild('web', { HEW_WEB_SOURCES: 'off' }))
+    expect(served).toContain(`blob: ${SCRIPT_HASH};`)
+    expect(served).not.toContain('https:')
   })
 
   it('the desktop shell is untouched by HEW_WEB_SOURCES', async () => {
@@ -158,6 +167,25 @@ function tempRoot(): string {
   return root
 }
 
+const PLUGIN_EXPORTS = [
+  'plugin_package_from_zip',
+  'plugin_consent',
+  'plugin_manifest_parse',
+  'plugin_hew_version_ok',
+  'plugin_install_check',
+  'plugin_grant_json',
+  'note_plugin_state',
+  'api_connection_set_grant',
+  'api_connection_begin_read_scope',
+  'api_connection_end_read_scope',
+  'plugin_grant_lines',
+  'note_ui_event',
+  'node_for_public_id',
+  'plugin_list_view',
+  'plugin_list_stage',
+]
+const DTS = ['preview_build', ...PLUGIN_EXPORTS].map((n) => `export function ${n}(): boolean;\n`).join('')
+
 /** A built app, a kernel `.d.ts` with its module, and a web page with `csp` as its policy meta (or none). */
 function fixtures(csp: string | null): { dist: string; dts: string; webDist: string } {
   const dir = mkdtempSync(join(tmpdir(), 'hew-cpa-fix-'))
@@ -165,7 +193,7 @@ function fixtures(csp: string | null): { dist: string; dts: string; webDist: str
   mkdirSync(join(dir, 'dist'))
   writeFileSync(join(dir, 'dist/index.html'), '<!doctype html><html><head><meta charset="UTF-8" /></head><body></body></html>')
   writeFileSync(join(dir, 'dist/app.js'), 'const k = "hew.settings.x"')
-  writeFileSync(join(dir, 'kernel.d.ts'), 'export function preview_build(): boolean;\n')
+  writeFileSync(join(dir, 'kernel.d.ts'), DTS)
   // The probe scan reads the kernel module beside the .d.ts: a stand-in that holds the loader text the scan wants as its control and no probe name.
   writeFileSync(join(dir, 'wasm_api_bg.wasm'), 'stand-in kernel module: manifest.json\n')
   mkdirSync(join(dir, 'web'))
@@ -174,44 +202,117 @@ function fixtures(csp: string | null): { dist: string; dts: string; webDist: str
   return { dist: join(dir, 'dist'), dts: join(dir, 'kernel.d.ts'), webDist: join(dir, 'web') }
 }
 
+function run(root: string, args: string[]) {
+  const r = spawnSync(process.execPath, [join(root, 'scripts/check-production-artifacts.mjs'), ...args], {
+    encoding: 'utf8',
+    timeout: 120_000,
+  })
+  return { status: r.status, out: `${r.stdout}\n${r.stderr}` }
+}
+
 function check(root: string, csp: string | null) {
   const f = fixtures(csp)
-  const r = spawnSync(
-    process.execPath,
-    [join(root, 'scripts/check-production-artifacts.mjs'), '--dist', f.dist, '--dts', f.dts, '--web-dist', f.webDist],
-    { encoding: 'utf8', timeout: 120_000 },
-  )
-  return { status: r.status, out: `${r.stdout}\n${r.stderr}` }
+  return run(root, ['--dist', f.dist, '--dts', f.dts, '--web-dist', f.webDist])
 }
 
 describe('check-production-artifacts on a built web page', { timeout: 90_000 }, () => {
   it('accepts a page that carries web.production', () => {
-    const r = check(tempRoot(), POLICIES.web.production)
+    const r = check(tempRoot(), PRODUCTION)
     expect(r.out).toContain('all clear')
     expect(r.status).toBe(0)
   })
 
   it('accepts a page that carries web.strict', () => {
-    const r = check(tempRoot(), OLD_WEB_PRODUCTION)
+    const r = check(tempRoot(), STRICT)
     expect(r.out).toContain('all clear')
     expect(r.status).toBe(0)
   })
 
-  it('rejects a page with the preview policy, a widened policy, and a page with none', () => {
+  it('rejects a page with the probe policy, the old policy without plugins, a widened one, and none', () => {
     const root = tempRoot()
-    const widened = OLD_WEB_PRODUCTION.replace("connect-src 'self' blob:", "connect-src 'self' blob: https: http:")
-    for (const csp of [POLICIES.web.preview, widened, "default-src *", null]) {
+    const widened = STRICT.replace("connect-src 'self' blob:", "connect-src 'self' blob: https: http:")
+    for (const csp of [POLICIES.web.probe, OLD_WEB_PRODUCTION, widened, 'default-src *', null]) {
       const r = check(root, csp)
       expect(r.status, `${csp}\n${r.out}`).toBe(1)
       expect(r.out).toMatch(/web\.(production|strict)|policy/)
     }
   })
 
+  it.each([
+    ["'unsafe-inline'"],
+    ["'unsafe-eval'"],
+    ['data:'],
+    ['https:'],
+    ["'sha256-Egx2DNg4hmltoX81gGTsHxrST87w3aygelblMpjL62Q='"],
+  ])('rejects %s in a production script-src even when the baseline agrees', (source) => {
+    const root = tempRoot()
+    const widened = PRODUCTION.replace("'wasm-unsafe-eval'", `'wasm-unsafe-eval' ${source}`)
+    const file = join(root, 'shells/csp/policies.json')
+    writeFileSync(file, readFileSync(file, 'utf8').split(PRODUCTION).join(widened))
+    writeFileSync(join(root, 'shells/csp/baseline/web.production.csp'), `${widened}\n`)
+    const r = check(root, widened)
+    expect(r.status, r.out).toBe(1)
+    expect(r.out).toContain('web.production script-src')
+  })
+
+  it('rejects a production kernel that does not export the plugin names', () => {
+    const f = fixtures(PRODUCTION)
+    writeFileSync(f.dts, 'export function preview_build(): boolean;\n')
+    const r = run(tempRoot(), ['--dist', f.dist, '--dts', f.dts, '--web-dist', f.webDist])
+    expect(r.status, r.out).toBe(1)
+    expect(r.out).toContain('plugin_consent')
+  })
+
+  // D47: a probe build is a production or preview build with HEW_PROBE=1.
+  describe('the probe', () => {
+    const PROBE_TEXT = ['plugin-probe', 'ProbeRoot', 'hewProbeReport', 'sha256-Egx2DNg4hmltoX81gGTsHxrST87w3aygelblMpjL62Q=']
+
+    it.each(PROBE_TEXT)('fails a production build whose bundle holds %s', (needle) => {
+      const f = fixtures(PRODUCTION)
+      writeFileSync(join(f.dist, 'chunk.js'), `const x = ${JSON.stringify(needle)}`)
+      const r = run(tempRoot(), ['--dist', f.dist, '--dts', f.dts, '--web-dist', f.webDist])
+      expect(r.status, r.out).toBe(1)
+      expect(r.out).toContain('chunk.js')
+    })
+
+    it.each(PROBE_TEXT)('fails a plain preview build whose bundle holds %s', (needle) => {
+      const f = fixtures(PRODUCTION)
+      const preview = fixtures(PRODUCTION).dist
+      writeFileSync(join(preview, 'chunk.js'), `const x = ${JSON.stringify(needle)}`)
+      const r = run(tempRoot(), ['--dist', f.dist, '--dts', f.dts, '--preview-dist', preview])
+      expect(r.status, r.out).toBe(1)
+      expect(r.out).toContain('chunk.js')
+    })
+
+    it('accepts a plain preview build with none of it, Preview state lines and all', () => {
+      const f = fixtures(PRODUCTION)
+      const preview = fixtures(PRODUCTION).dist
+      const { features } = JSON.parse(readFileSync(join(ROOT, 'preview-features.json'), 'utf8')) as { features: { state: string }[] }
+      writeFileSync(join(preview, 'chunk.js'), JSON.stringify(['hew.settings.', ...features.map((x) => x.state)]))
+      const r = run(tempRoot(), ['--dist', f.dist, '--dts', f.dts, '--preview-dist', preview])
+      expect(r.status, r.out).toBe(0)
+    })
+  })
+
+  it.each([
+    ['a page with no app script', null],
+    ['a build that is not a preview one', JSON.stringify(['hew.settings.'])],
+  ])('does not accept %s as the preview build', (_name, chunk) => {
+    const f = fixtures(PRODUCTION)
+    const preview = mkdtempSync(join(tmpdir(), 'hew-cpa-preview-'))
+    scratch.push(preview)
+    writeFileSync(join(preview, 'index.html'), 'x')
+    if (chunk !== null) writeFileSync(join(preview, 'chunk.js'), chunk)
+    const r = run(tempRoot(), ['--dist', f.dist, '--dts', f.dts, '--preview-dist', preview])
+    expect(r.status, r.out).toBe(1)
+    expect(r.out).toContain('probe-build')
+  })
+
   it('checks production against its own baseline: editing web.production.csp fails the run', () => {
     const root = tempRoot()
     const file = join(root, 'shells/csp/baseline/web.production.csp')
     writeFileSync(file, `${readFileSync(file, 'utf8').replace(' https:', '')}`)
-    const r = check(root, POLICIES.web.production)
+    const r = check(root, PRODUCTION)
     expect(r.status, r.out).toBe(1)
     expect(r.out).toContain('web.production.csp')
   })
@@ -220,7 +321,7 @@ describe('check-production-artifacts on a built web page', { timeout: 90_000 }, 
     const root = tempRoot()
     const file = join(root, 'shells/csp/baseline/web.strict.csp')
     writeFileSync(file, readFileSync(file, 'utf8').replace("connect-src 'self' blob:", "connect-src 'self' blob: https:"))
-    const r = check(root, OLD_WEB_PRODUCTION)
+    const r = check(root, STRICT)
     expect(r.status, r.out).toBe(1)
     expect(r.out).toContain('web.strict.csp')
   })
@@ -235,9 +336,34 @@ describe('check-production-artifacts on a built web page', { timeout: 90_000 }, 
   it('still fails on a desktop policy that differs from its baseline (guard)', () => {
     const root = tempRoot()
     const file = join(root, 'shells/csp/baseline/desktop.production.csp')
-    writeFileSync(file, readFileSync(file, 'utf8').replace('blob:;', 'blob: https:;'))
-    const r = check(root, POLICIES.web.production)
+    writeFileSync(file, readFileSync(file, 'utf8').replace("'self' ipc:", "'self' https: ipc:"))
+    const r = check(root, PRODUCTION)
     expect(r.status, r.out).toBe(1)
     expect(r.out).toContain('desktop.production')
+  })
+})
+
+// ------------------------------------------------- check-desktop-binary
+
+describe('check-desktop-binary', () => {
+  const binary = (content: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'hew-cdb-'))
+    scratch.push(dir)
+    mkdirSync(join(dir, 'release'))
+    writeFileSync(join(dir, 'release/hew'), content + ' '.repeat(1_100_000))
+    return dir
+  }
+  const run = (want: string, target: string) =>
+    spawnSync(process.execPath, [join(ROOT, 'scripts/check-desktop-binary.mjs'), '--want', want, '--target', target], { encoding: 'utf8' })
+
+  it.each(['production', 'preview'])('a %s build must hold its desktop policy', (want) => {
+    expect(run(want, binary(POLICIES.desktop[want])).status).toBe(0)
+    expect(run(want, binary("script-src 'self'")).status).toBe(1)
+    expect(run(want, binary(`script-src ${SCRIPT_HASH}`)).status).toBe(1)
+  })
+
+  it.each(['production', 'preview'])('a %s build may not hold the probe policy', (want) => {
+    expect(run(want, binary(POLICIES.desktop.probe)).status).toBe(1)
+    expect(run(want, binary(`${POLICIES.desktop[want]} ${POLICIES.desktop.probe}`)).status).toBe(1)
   })
 })

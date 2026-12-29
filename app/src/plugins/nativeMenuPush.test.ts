@@ -3,7 +3,7 @@
 /**
  * The page's push of plugin contributions to the native macOS menu: what it
  * sends (`plugin_set_menus`, whose planner is
- * `preview_only/plugin_menus.rs`), and when.
+ * `plugins/plugin_menus.rs`), and when.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'

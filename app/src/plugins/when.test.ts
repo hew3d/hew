@@ -3,10 +3,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { requiresPreview } from '../test/requiresPreview'
 import { deriveSelection, evaluateWhen, parseWhen, WHEN_IDENTIFIERS, type WhenContext } from './when'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 // The cases the manifest crate reads too; the file's `_about` key describes
 // its layout.

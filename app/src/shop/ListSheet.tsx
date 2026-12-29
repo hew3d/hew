@@ -1,14 +1,13 @@
 /**
  * ListSheet — the bottom sheet that draws a plugin's list in Shop Mode
  * (docs/design/plugins/impl/M5-PLAN.md D42 to D47), on the shared `Sheet.tsx`
- * frame. It reads an `OpenSheet` (neutral shapes in `preview/pluginUiTypes.ts`)
+ * frame. It reads an `OpenSheet` (neutral shapes in `plugins/pluginUiTypes.ts`)
  * and owns no state but its rows' press timers. `plugins/PluginListSheet.tsx`
  * is the plugin-side name for it.
  *
- * It lives here, in code every build carries, because `ShopApp.tsx` draws it
- * where it draws the Parts sheet and may import nothing of `plugins/` (the
- * preview wall); like `Sheet.tsx` and `ExtraPageRows.tsx` it is unreachable
- * in a production build, where no store is ever handed over. Every word it
+ * It lives here because `ShopApp.tsx` draws it where it draws the Parts
+ * sheet, like `Sheet.tsx` and `ExtraPageRows.tsx`, and imports nothing of
+ * `plugins/` statically. Every word it
  * says is a catalog message; the words of a list itself (its title, rows and
  * the one-line state message) come from the store as data.
  *
@@ -19,7 +18,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { useLingui } from '@lingui/react/macro'
 import { nodeKey, type NodeRef } from '../panels/treeModel'
-import type { OpenSheet, SheetRowView } from '../preview/pluginUiTypes'
+import type { OpenSheet, SheetRowView } from '../plugins/pluginUiTypes'
 import { EyeIcon, EyeOffIcon } from './icons'
 import { rowSubtitle } from './listRows'
 import type { ShopOrientation } from './orientation'

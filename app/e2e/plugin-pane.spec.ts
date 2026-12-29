@@ -1,5 +1,4 @@
 import { expect, test, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, examplePackage, installPackage, methodOf, observe, waitForState } from './helpers/pluginRealm'
 
 /**
@@ -9,7 +8,6 @@ import { bootWithPlugins, call, examplePackage, installPackage, methodOf, observ
  * Escape closing the detail view and not the Library.
  */
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 declare global {

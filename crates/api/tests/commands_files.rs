@@ -2,13 +2,13 @@
 //! plugin host performs these, for a running plugin's own connection: it
 //! sends each frame to the kernel first and acts only when the kernel
 //! answers `host_capability_missing`. So the same answer is what the live
-//! socket, `hew-cli`, an MCP agent and a connected app get in a preview
-//! build (once their params check out); production answers `preview_only`.
+//! socket, `hew-cli`, an MCP agent and a connected app get (once their
+//! params check out).
 //! The bytes of a file, and the clipboard text a plugin writes, never ride
 //! in a frame: they travel beside it from the SDK wrappers to the host.
 //! Run in both configurations.
 
-use api::preview::{self, PREVIEW_BUILD, PREVIEW_ONLY};
+use api::preview;
 use api::registry::{CommandClass, permission_table};
 use api::{
     Connection, DispatchOutcome, Grant, NoHost, Permission, Registry, Request, RequestId, Response,
@@ -130,11 +130,7 @@ fn transact(
 #[test]
 fn a_files_or_clipboard_command_from_outside_the_plugin_host_is_refused() {
     let registry = Registry::protocol_1();
-    let expected = if PREVIEW_BUILD {
-        "host_capability_missing"
-    } else {
-        PREVIEW_ONLY
-    };
+    let expected = "host_capability_missing";
     for (caller, grant) in callers() {
         let (mut conn, mut doc) = session(&registry, grant);
         let before = doc.history_generation();
@@ -157,14 +153,11 @@ fn a_files_or_clipboard_command_from_outside_the_plugin_host_is_refused() {
 }
 
 #[test]
-fn all_five_are_gated_and_only_a_preview_build_serves_them() {
+fn all_five_are_public_and_every_build_serves_them() {
     let served = Registry::protocol_1();
     for name in names() {
-        assert!(
-            preview::feature_of_command(name).is_some(),
-            "{name} is not in preview-features.json"
-        );
-        assert_eq!(served.get(name).is_some(), PREVIEW_BUILD, "{name}");
+        assert!(preview::feature_of_command(name).is_none(), "{name}");
+        assert!(served.get(name).is_some(), "{name}");
     }
 }
 
@@ -497,9 +490,8 @@ fn the_result_schemas() {
     );
 }
 
-// --------------------------------------- what only a preview build reaches
+// ------------------------------------------------- what the host is given
 
-#[cfg(hew_preview)]
 #[test]
 fn bad_files_and_clipboard_params_are_invalid_params() {
     let save = |formats: Value| json!({ "suggested_name": "a.csv", "formats": formats });
@@ -593,7 +585,6 @@ fn bad_files_and_clipboard_params_are_invalid_params() {
 /// manifest declares a format (and an empty list names none,
 /// `files_format_unknown`), what a suggested name is cleaned to, and
 /// whether a token is real.
-#[cfg(hew_preview)]
 #[test]
 fn names_formats_and_tokens_are_left_to_the_host() {
     let registry = Registry::protocol_1();
@@ -633,7 +624,6 @@ fn names_formats_and_tokens_are_left_to_the_host() {
 /// that may only look at the model, as every plugin in Shop may at most,
 /// reaches none of the five, and one permission does not stand for the
 /// other.
-#[cfg(hew_preview)]
 #[test]
 fn a_plugin_without_the_permission_is_not_permitted() {
     let viewer = [Permission::ModelRead, Permission::View];
@@ -672,7 +662,6 @@ fn a_plugin_without_the_permission_is_not_permitted() {
 }
 
 /// A host effect cannot be rehearsed.
-#[cfg(hew_preview)]
 #[test]
 fn a_dry_run_refuses_each_command() {
     let registry = Registry::protocol_1();

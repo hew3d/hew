@@ -5,14 +5,12 @@
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { requiresPreview } from '../test/requiresPreview'
 import { getCheckSources, setCheckSources } from '../settings/checkSources'
 import { installedRecord, installedRow, indexView, listedPlugin, MINUTE, offer } from './indexViewKit'
 import { PluginError } from './pluginError'
 import { ShopPluginManager } from './ShopPluginManager'
 import type { ConsentPayload, IndexOffer, IndexPlugin, IndexView, Installed, Listed, PendingView, PluginInstaller } from './types'
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 beforeEach(() => localStorage.clear())
 afterEach(() => {
   cleanup()

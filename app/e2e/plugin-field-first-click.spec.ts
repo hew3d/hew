@@ -1,5 +1,4 @@
 import { expect, test, type Page } from './helpers/test'
-import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePackage, surfaceSelector } from './helpers/pluginRealm'
 
 /**
@@ -8,7 +7,6 @@ import { bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePack
  * never one of Hew's shortcuts.
  */
 
-requiresPreview('plugins')
 test.setTimeout(120_000)
 
 const HEW_FIELD = 'input[placeholder^="Filter outliner"]'

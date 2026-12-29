@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from './helpers/test'
-import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
+import { requiresPreview } from './helpers/preview'
 import { boot, bootWithPlugins, closeLibrary, installPackage, observe, waitForState } from './helpers/pluginRealm'
 import { PLUGIN_ID, PLUGIN_NAME, makeNamedParts, partLabelsPackage, toastsSeen, watchToasts } from './helpers/partLabels'
 import { installFileStore } from './helpers/pluginStage'
@@ -16,7 +16,7 @@ import { installFileStore } from './helpers/pluginStage'
  * real pointer events.
  */
 
-requiresPreview('plugins', 'revolve')
+requiresPreview('revolve')
 test.setTimeout(240_000)
 
 const TOOLS = 'Tools'
@@ -82,7 +82,6 @@ test.describe('plugin row in a short window', () => {
   test.use({ viewport: { width: 1280, height: 600 } })
 
   test('case 1: wheel brings "Stop this plugin" into the window, a mouse click stops the plugin', async ({ page }, info) => {
-    test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
     await setUpWithPlugin(page)
     const trigger = menuButton(page, TOOLS)
     await trigger.click()
@@ -101,7 +100,6 @@ test.describe('built-in menu in a short window', () => {
   test.use({ viewport: { width: 1280, height: 400 } })
 
   test('case 3: the last row of the Tools menu is reachable by wheel and clicked', async ({ page }, info) => {
-    test.skip(isProductionShape, `${WALL_SKIP}needs the preview build`)
     await bootWithPlugins(page)
     await closeLibrary(page)
     await watchToasts(page)
@@ -120,7 +118,6 @@ test.describe('a submenu flyout near the bottom edge', () => {
   test.use({ viewport: { width: 1280, height: 400 } })
 
   test('case 2: a flyout from a low row shifts up and keeps its full height', async ({ page }, info) => {
-    test.skip(isProductionShape, `${WALL_SKIP}needs the preview build`)
     await bootWithPlugins(page)
     await closeLibrary(page)
     const trigger = menuButton(page, TOOLS)
@@ -143,7 +140,6 @@ test.describe('a submenu flyout near the bottom edge', () => {
   })
 
   test('case 5: an item of a flyout drawn from an overflowing panel takes a real mouse click', async ({ page }) => {
-    test.skip(isProductionShape, `${WALL_SKIP}needs the preview build`)
     await bootWithPlugins(page)
     await closeLibrary(page)
     const trigger = menuButton(page, TOOLS)
@@ -174,7 +170,6 @@ test.describe('a menu that fits', () => {
   test.use({ viewport: { width: 1280, height: 900 } })
 
   for (const menu of ['File', 'Draw', 'Help']) test(`case 4: the ${menu} menu has no scrollbar and keeps its size and place`, async ({ page }, info) => {
-    test.skip(isProductionShape, `${WALL_SKIP}needs the preview build`)
     await boot(page)
     await menuButton(page, menu).click()
     const metrics = await panel(page).evaluate((el) => {

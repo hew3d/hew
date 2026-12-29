@@ -2,7 +2,7 @@
 //! came from, the `blocked` field of a record, and what a block does to the
 //! store's operations.
 
-#![cfg(all(hew_preview, feature = "fs"))]
+#![cfg(feature = "fs")]
 
 mod common;
 

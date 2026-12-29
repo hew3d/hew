@@ -426,22 +426,16 @@ fn the_command_checks_its_window_and_approves_no_path() {
     assert!(!code.contains("pick_open_path"));
 }
 
-/// Registered in a preview build only, on a line of its own, so a
-/// production handler list has none of it.
+/// Registered in every build.
 #[test]
-fn the_command_is_registered_in_a_preview_build_only() {
+fn the_command_is_registered_without_a_build_gate() {
     let main = include_str!("../main.rs");
     let lines: Vec<&str> = main.lines().collect();
     let at = lines
         .iter()
-        .position(|l| l.trim() == "preview_only::plugin_pdf::plugin_view_pdf,")
+        .position(|l| l.trim() == "plugins::plugin_pdf::plugin_view_pdf,")
         .expect("registered in generate_handler!");
-    assert_eq!(lines[at - 1].trim(), "#[cfg(hew_preview)]");
-    let features = include_str!("../../../../../preview-features.json");
-    assert!(
-        features.contains("\"plugin_view_pdf\""),
-        "listed in shellCommands"
-    );
+    assert!(!lines[at - 1].trim().starts_with("#[cfg("));
 }
 
 /// No capability for the webview: the file is opened from Rust, so the

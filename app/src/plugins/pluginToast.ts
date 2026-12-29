@@ -5,7 +5,7 @@
 
 import { i18n } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
-import type { PluginToastLook, PluginToastOptions } from '../preview/pluginUiTypes'
+import type { PluginToastLook, PluginToastOptions } from './pluginUiTypes'
 import type { ToastAction } from '../toastActions'
 import { namedToast } from './errorCopy'
 import { cleanText, MAX_NAME_CHARS } from './pluginText'

@@ -21,9 +21,8 @@
 
 import { Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { LibraryNotCopied } from '../panels/library/LibraryNotCopied'
-import { paneAllowed, previewBuild } from '../preview'
-import { usePluginsSwitch } from '../preview/usePluginsSwitch'
-import { PluginsSettings } from '../preview/loaderRoots'
+import { previewBuild } from '../preview'
+import { PluginsSettings } from '../plugins/loaderRoots'
 import { PREVIEW_SETTINGS } from '../preview/copy'
 import { PreviewPane } from '../preview/PreviewPane'
 import {
@@ -461,7 +460,6 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
   onManagePlugins?: () => void
 }) {
   const { t, i18n } = useLingui()
-  usePluginsSwitch() // redraws when the switch changes: the Plugins section
   const pageRef = useRef<HTMLDivElement>(null)
   const [format, setFormat] = useState<LengthFormat>(() => getLengthUnit())
   const [theme, setTheme] = useState<ThemeSetting>(() => getThemeSetting())
@@ -545,7 +543,7 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
 
   return (
     // The mark tells Hew's plugin sheets to draw over this page.
-    <div ref={pageRef} style={pageStyle} role="dialog" aria-modal="true" aria-label={t`Settings`} data-settings-page={previewBuild ? '' : undefined}>
+    <div ref={pageRef} style={pageStyle} role="dialog" aria-modal="true" aria-label={t`Settings`} data-settings-page="">
       <div style={headerStyle}>
         <button
           style={backBtnStyle}
@@ -705,7 +703,7 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
 
           <UpdatesSection />
 
-          {previewBuild && paneAllowed('plugins') && PluginsSettings !== null && (
+          {PluginsSettings !== null && (
             <>
               <div style={sectionHeaderStyle}>
                 {t`Plugins`}
@@ -716,8 +714,10 @@ export function FluentSettingsPage({ onBack, onManagePlugins }: {
             </>
           )}
 
-          {/* The Preview switches (the Plugins one among them), which the
-              Settings window elsewhere has as its Preview tab. */}
+          {/* The switches for features still in Preview, shown in preview
+              builds only. Plugins has no switch here; its controls are the
+              Plugins section above. The Settings window has the same list
+              as its Preview tab. */}
           {previewBuild && (
             <>
               <div style={sectionHeaderStyle}>{PREVIEW_SETTINGS.heading}</div>

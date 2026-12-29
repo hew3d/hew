@@ -2,8 +2,6 @@
 //! with a fixture built here. The property tests at the end drive the
 //! reader with arbitrary bytes and with mutated valid packages.
 
-#![cfg(hew_preview)]
-
 mod common;
 
 use common::*;

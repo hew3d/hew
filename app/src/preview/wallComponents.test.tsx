@@ -66,7 +66,7 @@ describe('production build', () => {
     const { SettingsWindow } = await import('../settings/SettingsWindow')
     render(<SettingsWindow />)
     expect(screen.queryByRole('tab', { name: 'Preview' })).toBeNull()
-    expect(screen.getAllByRole('tab')).toHaveLength(9)
+    expect(screen.getAllByRole('tab')).toHaveLength(10)
   })
 
   it('SmoothSection: nothing for an object with no level; only Off for one that has a level', async () => {

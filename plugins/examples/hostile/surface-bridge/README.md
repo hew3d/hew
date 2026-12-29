@@ -9,9 +9,9 @@ table: row, expected, observed, PASS or FAIL.
 Why it exists: on Windows, WebView2 puts the shell's bridge into every
 frame, sandboxed plugin frames included, and five of its globals cannot be
 removed. Two layers make what is left inert before any plugin code runs:
-the realm boot script's step 0 (`sdk/plugin/src/frameLock.ts`), and in
-preview builds the shell's all-frames guard
-(`shells/tauri/src-tauri/src/preview_only/frame_guard.rs`), which also
+the realm boot script's step 0 (`sdk/plugin/src/frameLock.ts`), and the
+shell's all-frames guard
+(`shells/tauri/src-tauri/src/plugins/frame_guard.rs`), which also
 reaches frames a plugin makes itself. This fixture checks both on the
 built app. Plugin windows stay on for Windows desktop only if groups G, K,
 C and F all pass here and row B2 below shows no command run.
@@ -73,7 +73,7 @@ for the real shells.
    ```
 
    The menu entry appears at once. It lasts until Hew quits, and changes
-   no source file and no setting. An ordinary preview build has no
+   no source file and no setting. An ordinary build has no
    `__hew_test`, so it cannot do this.
 
 5. Open the window: Plugins menu > Surface Bridge Test. Note the main
@@ -155,7 +155,7 @@ All rows run in the plugin's window frame unless the row says otherwise.
 ## B2: the barriers under the lock, measured alone (Windows, once)
 
 This needs a build without the all-frames guard. Only a debug, test-mode
-preview build can leave it out; any other build with the switch refuses to
+probe build can leave it out; any other build with the switch refuses to
 compile.
 
 ```

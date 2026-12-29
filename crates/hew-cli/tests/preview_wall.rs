@@ -221,7 +221,7 @@ fn cli(args: &[&str]) -> (bool, String) {
 /// production build the usage text does not name it and typing it is an
 /// unknown subcommand, exactly as for a word that was never a subcommand.
 #[test]
-fn a_loader_subcommand_exists_only_in_a_preview_build() {
+fn a_gated_subcommand_exists_only_in_a_preview_build() {
     let (ok, usage) = cli(&["--help"]);
     assert!(
         ok && usage.contains("dispatch"),

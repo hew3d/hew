@@ -7,8 +7,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { previewBuild } from '../preview/build'
-import { requiresPreview } from '../test/requiresPreview'
 import { manifestJson } from './testKit'
 
 type Exports = {
@@ -20,13 +18,11 @@ type Exports = {
 let kernel: Exports
 
 beforeAll(async () => {
-  if (!previewBuild) return
   const module = await import('../wasm/pkg/wasm_api.js')
   await module.default({ module_or_path: readFileSync(join(process.cwd(), 'src/wasm/pkg/wasm_api_bg.wasm')) })
   kernel = module as unknown as Exports
 })
 
-beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
 
 const thrown = (run: () => unknown): unknown => {
   try {
