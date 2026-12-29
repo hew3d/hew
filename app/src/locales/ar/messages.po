@@ -13032,8 +13032,8 @@ msgid "That thickness is too small. Enter at least 0.001 mm."
 msgstr "تلك السماكة أصغر من اللازم. أدخل 0.001 مم على الأقل."
 
 #: src/kernelErrors.ts
-msgid "That transform would scale the object down to nothing, so it was refused."
-msgstr "سيؤدي هذا التحويل إلى تقليص حجم الكائن إلى لا شيء، لذا رُفض."
+#~ msgid "That transform would scale the object down to nothing, so it was refused."
+#~ msgstr "سيؤدي هذا التحويل إلى تقليص حجم الكائن إلى لا شيء، لذا رُفض."
 
 #: src/tools/PositionTextureTool.ts
 msgid "That value would collapse the texture tile"
@@ -13050,6 +13050,10 @@ msgstr "سيتضاعف ذلك ليتجاوز مليون جزء مكوّن معر
 #: src/kernelErrors.ts
 msgid "That would nest components deeper than Hew supports. Flatten one of the levels — explode an instance, or make it unique — before placing this one."
 msgstr "سيؤدي ذلك إلى تداخل المكوّنات بعمق أكبر مما يدعمه Hew. قم بتسوية أحد المستويات — فكك نسخة، أو اجعلها فريدة — قبل وضع هذه النسخة."
+
+#: src/kernelErrors.ts
+msgid "That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change."
+msgstr ""
 
 #: src/kernelErrors.ts
 msgid "That would stretch a picture or texture on the object so far it couldn't stay on its face, so it was refused. Try a smaller stretch."
@@ -13326,8 +13330,8 @@ msgstr "النموذج غير متاح."
 #~ msgstr "تتلامس الكائنات فقط على طول وجه أو حافة أو زاوية — يتطلب الدمج تداخلاً حقيقياً. حرّك كائناً قليلاً بحيث تتقاطع أحجامهما."
 
 #: src/kernelErrors.ts
-msgid "The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again."
-msgstr "الكائنات تتلامس فقط، أو يحتكّ بعضها ببعض على امتداد حافة أو عند زاوية، فلا يوجد مجسّم مصمت نظيف يمكن إنشاؤه. أزح أحد الكائنات قليلًا وحاول مرة أخرى."
+#~ msgid "The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again."
+#~ msgstr "الكائنات تتلامس فقط، أو يحتكّ بعضها ببعض على امتداد حافة أو عند زاوية، فلا يوجد مجسّم مصمت نظيف يمكن إنشاؤه. أزح أحد الكائنات قليلًا وحاول مرة أخرى."
 
 #: src/kernelErrors.ts
 msgid "The path doesn't start on the profile's surface. Start the path at the profile — or, on a loop, cross the profile partway along a straight run, not at a corner."
@@ -13443,6 +13447,10 @@ msgstr "تم رفض التقرير باعتباره غير صالح — تحقق
 #: src/kernelErrors.ts
 msgid "The result would be empty — the objects don't overlap that way. Check that the solids actually intersect."
 msgstr "ستكون النتيجة فارغة — الكائنات لا تتداخل بتلك الطريقة. تأكد من أن المجسّمات المصمتة تتقاطع بالفعل."
+
+#: src/kernelErrors.ts
+msgid "The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again."
+msgstr ""
 
 #: src/kernelErrorCopy/shapeCommon.ts
 msgid "The result would pass through itself."

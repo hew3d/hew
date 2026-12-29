@@ -541,7 +541,8 @@ puts an instance at the world origin. A `pose` puts it somewhere else.
 It is 12 numbers, a 3×4 matrix written row by row: the first three
 numbers of each row are the rotation and the fourth is the translation
 in meters. `{"translation": [x, y, z]}` is the short form for a move
-with no rotation. The import and the four placements are one undo
+with no rotation. The short form takes no other key: to turn the
+instance, send the 12 numbers. The import and the four placements are one undo
 entry.
 
 ```sh

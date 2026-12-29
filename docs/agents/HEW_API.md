@@ -1738,8 +1738,11 @@ Semantics notes, normative:
   combine over all of them as one undo step: a Union of all, the first
   minus the union of the rest, the intersection of all. `operands` with
   fewer than two refuses `boolean_needs_two`; `a` without `b`, or both
-  spellings at once, is a malformed request. Solids that only touch (along
-  an edge, at a corner) refuse `degenerate_contact`. An imported solid is
+  spellings at once, is a malformed request. A Union of solids
+  that only touch along an edge (edge on edge, or an edge resting on a
+  face) keeps both, as one solid of two pieces. A result that would
+  touch itself along an edge, four faces on one edge of one piece,
+  refuses `degenerate_contact`. An imported solid is
   flat only to the import tolerance: where the other operand reaches one
   of its faces that is not flat, the boolean splits that face into flat
   triangles through its own corners (their diagonals are soft), and a face
@@ -2061,7 +2064,12 @@ Semantics notes, normative:
   point, an axis direction, and an angle; `scale` takes an anchor point
   and per-axis factors (finite and nonzero; a negative factor mirrors) — every point-typed parameter accepting a
   derived-point locator (§5.3). `move` and `rotate` copy with `copy`;
-  exact schemas live in the registry. `copy: {count: n}` (the UI's
+  exact schemas live in the registry. A transform with no usable result
+  refuses `singular` and leaves the document as it was: one that would
+  scale a node down to nothing, and a move, a copy or a grid that lands
+  farther away than a number can hold (a translation of `1e308`, say).
+  `hew.component.place`, `rebase` and `explode`, `hew.array.path` and
+  `hew.library.insert` refuse a placement like that the same way. `copy: {count: n}` (the UI's
   array form) makes `n` copies at the committed step and its multiples:
   `step, 2·step, …, n·step`, `step` being the translation (or the
   rotation about the pivot). `copy: {grid: [{count, step}, …]}` (`move`
@@ -2470,8 +2478,8 @@ Semantics notes, normative:
   for runs that must not touch an installed app's.
   `hew.library.save` and `update_meta` give their `name` to the one thing
   the item holds (its only material, or its only top-level object, group
-  or component), so an insert carries it. `save` refuses an empty
-  `selection` (`invalid_params`). A `replace` of an item this build cannot
+  or component), so an insert carries it. `save` rejects an empty
+  `selection` (`-32602`). A `replace` of an item this build cannot
   read (damaged, or written by a newer Hew) keeps the old bytes beside it
   as `<file>.bak`, which the Library does not list. `update_meta` applies
   its change again if the file changes while it runs.
@@ -2741,7 +2749,8 @@ where the view can see it. See-through materials draw opaque unless
 corner (+x, −y, above). A model too
 complex for the vector pass (past its work budget) refuses a line drawing
 typed (`too_complex`) rather than hanging. Neither the triangle count nor
-the drawn lines ever refuse one.
+the drawn lines ever refuse a line drawing: the limit on triangles
+applies to `hew.print.pdf` alone, which prints a bitmap past it.
 
 **`hew.print.pdf`** composes a full print job — standard (one page, the
 view as given) or scaled (parallel projection at an exact drawing ratio,
@@ -2752,7 +2761,7 @@ as vector paths; a model the vector pass can't handle prints as a shaded
 bitmap instead, as in the interactive dialog, and the result carries a
 `pdf_line_art_bitmap` warning that says so; `style: "shaded"` rasterizes through
 the same headless software renderer `hew.view.snapshot` uses, at lower
-fidelity (no textures or antialiasing) than the live-viewport "As shown"
+fidelity (no antialiasing) than the live-viewport "As shown"
 style. Bytes return base64 inline by default, or write to `path` on a
 filesystem-capable host — the same split `hew.view.snapshot` and
 `hew.doc.export` use, for the same reason.
@@ -3367,7 +3376,8 @@ error. An empty `selection` is a params error. `scope: "own"` narrows
 each root to its own objects (§7.4). `hew.view.snapshot`'s `orient:
 "part"` renders its one selection root in the root's part frame: the
 named view (iso when none) means the frame's axes, `front` looking along
-the frame's +y, `top` along −z, `right` along −x, so a turned board
+the frame's +y, `top` along −z, `right` along −x, `iso` from the frame's
+(+x, −y, above) corner, so a turned board
 renders the same picture at any pose. It needs a selection of exactly
 one entity and no `camera` (`-32602`), and refuses `no_part_frame` for a
 root with no face.
@@ -4298,7 +4308,8 @@ for every live entry point (`dispatch --live`, `run --live`, `mcp
   items, which `hew-cli` holds. `hew-cli` first asks
   `hew.library.status {items: []}` which items the document's definitions
   name, then sends those (and any the same envelope inserts) as `items`:
-  `{id, bytes_base64, content_hash}` each. A command given `items` reads
+  `{id, bytes_base64, content_hash}` each; any other key in an entry, or
+  bytes that are not base64, is `-32602`. A command given `items` reads
   only those, so an item left out reads as missing. A `status` in the same
   transaction as the `save` that first created an item does not see that
   item, whose file is written after the reply.

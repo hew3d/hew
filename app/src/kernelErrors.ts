@@ -305,7 +305,7 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
     msg`The result would be empty — the objects don't overlap that way. Check that the solids actually intersect.`,
   SingularTransform: msg`One object's placement is scaled down to nothing, so the operation can't run.`,
   DegenerateContact:
-    msg`The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.`,
+    msg`The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again.`,
   OperandFaceNotFlat:
     msg`One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.`,
   ArrangementFailed:
@@ -323,7 +323,7 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
     msg`The cut lines up exactly with an existing face or edge, so it wouldn't create two pieces. Move the cut slightly.`,
 
   // ------------------------------------------------------- transforms
-  Singular: msg`That transform would scale the object down to nothing, so it was refused.`,
+  Singular: msg`That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.`,
   DegenerateAxis:
     msg`The rotation axis needs two distinct points. Pick a second point further from the first.`,
   DegenerateTextureFrame:

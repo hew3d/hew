@@ -267,7 +267,7 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
             "One object's placement is scaled down to nothing, so the operation can't run."
         }
         "DegenerateContact" => {
-            "The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again."
+            "The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again."
         }
         "OperandFaceNotFlat" => {
             "One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles."
@@ -290,7 +290,9 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "Degenerate" => {
             "The cut lines up exactly with an existing face or edge, so it wouldn't create two pieces. Move the cut slightly."
         }
-        "Singular" => "That transform would scale the object down to nothing, so it was refused.",
+        "Singular" => {
+            "That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change."
+        }
         "DegenerateAxis" => {
             "The rotation axis needs two distinct points. Pick a second point further from the first."
         }

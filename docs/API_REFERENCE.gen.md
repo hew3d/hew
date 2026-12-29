@@ -166,7 +166,7 @@ Copy nodes along a sketch curve or face loop, with an optional scale ramp.
 - `ambiguous_locator`
 - `reflection`
 - `unimplemented`
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -678,7 +678,7 @@ Bake an instance into world geometry.
 - `unknown_instance` — That component instance is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `cannot_explode_reflected`
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -1016,7 +1016,7 @@ Place an instance of a definition at a pose.
 
 - `unknown_entity`
 - `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 
 ### `hew.component.promote`
@@ -1163,7 +1163,7 @@ Re-express a definition in a new frame; every placement is compensated, so nothi
 - `invalid_frame` — That frame is not a valid right-handed set of axes. Give three unit-length, mutually perpendicular directions.
 - `rebase_during_session` — Finish editing the component before changing its axes.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -1798,7 +1798,7 @@ Union, subtract, or intersect two solids without touching the document; answers 
 - `mesh_too_large`
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `operand_not_solid` — Combining needs a solid on both sides. To make it solid, select it and choose Object ▸ Make Solid…
-- `degenerate_contact` — The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.
+- `degenerate_contact` — The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again.
 - `operand_face_not_flat` — One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.
 - `arrangement_failed` — Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug.
 - `result_too_thin` — The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again.
@@ -5854,7 +5854,7 @@ Mirror a selection across a plane (Flip Along an axis through its center, the or
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `too_many_occurrences` — This model has more placed parts than Hew can list at once.
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `degenerate_axis` — The rotation axis needs two distinct points. Pick a second point further from the first.
 - `degenerate_texture_frame` — That would stretch a picture or texture on the object so far it couldn't stay on its face, so it was refused. Try a smaller stretch.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
@@ -6120,7 +6120,7 @@ Translate (with copy/array forms) by vector or from→to points; ids may be path
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -6348,7 +6348,7 @@ Rotate about a pivot and axis by an angle; ids may be paths to members of one de
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -6461,7 +6461,7 @@ Scale about an anchor with per-axis factors; a negative factor mirrors. ids may 
 - `unknown_component` — That component is no longer there. The model changed since its id was read. Query the model again and use a current id.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
@@ -8183,7 +8183,7 @@ Insert a library item into the attached document, wired for idempotent re-insert
 - `unknown_library_item` — That part's Library item is no longer in the Library, so it can't be updated.
 - `load_failed` — The Library item couldn't be read, so the part wasn't updated. The Library file may be damaged.
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
-- `singular` — That transform would scale the object down to nothing, so it was refused.
+- `singular` — That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change.
 - `degenerate_axis` — The rotation axis needs two distinct points. Pick a second point further from the first.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Exit it first, then try again.
 - `profile_not_insertable`
@@ -17332,7 +17332,7 @@ Boolean intersection of two or more solids: the material in all of them.
 - `boolean_operand_not_solid` — Something in that selection isn't solid, so it can't be combined. To make it solid, select it and choose Object ▸ Make Solid…
 - `boolean_operand_empty` — That selection has no solids to combine. Pick a solid object or a group of solids.
 - `grouped_operand` — This operation can't target an object inside a group. Ungroup it, or leave the group context, first.
-- `degenerate_contact` — The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.
+- `degenerate_contact` — The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again.
 - `non_planar_input` — One of these objects has a face that isn't flat enough to combine.
 - `degenerate_input` — One of these objects has a face with no area. Use Model Health ▸ Remove degenerate faces first.
 - `operand_face_not_flat` — One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.
@@ -17921,7 +17921,7 @@ Drape a sketch's shape onto an object's faces, then engrave or emboss it.
 - `shape_needs_solid` — This needs a solid. This object has gaps.
 - `amount_out_of_range` — That amount is out of range.
 - `shape_degenerate` — That change didn't produce a valid solid. The model is unchanged.
-- `degenerate_contact` — The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.
+- `degenerate_contact` — The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again.
 - `non_planar_input` — One of these objects has a face that isn't flat enough to combine.
 - `degenerate_input` — One of these objects has a face with no area. Use Model Health ▸ Remove degenerate faces first.
 - `unknown_object` — That object is no longer there. The model changed since its id was read. Query the model again and use a current id.
@@ -18241,7 +18241,7 @@ Rejoin one seam family of split pieces as a single solid (Model Health's Rejoin 
 - `non_manifold_rim` — The edges around this opening branch off in more than one direction, so Hew can't tell where a face goes. Fix those edges by hand first.
 - `caps_overlap` — A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand.
 - `invalid` — Hew couldn't make this change without damaging the object, so nothing changed. Please send the file with Help ▸ Report Bug.
-- `degenerate_contact` — The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.
+- `degenerate_contact` — The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again.
 - `operand_face_not_flat` — One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.
 - `arrangement_failed` — Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug.
 - `result_too_thin` — The cut passes so close to a corner or edge that it would leave a piece too thin to keep. Move one of the objects a tiny bit (a hundredth of a millimeter is enough) and try again.
@@ -19416,7 +19416,7 @@ Boolean subtraction: the first solid minus every other one; a may be a path to a
 - `boolean_operand_not_solid` — Something in that selection isn't solid, so it can't be combined. To make it solid, select it and choose Object ▸ Make Solid…
 - `boolean_operand_empty` — That selection has no solids to combine. Pick a solid object or a group of solids.
 - `grouped_operand` — This operation can't target an object inside a group. Ungroup it, or leave the group context, first.
-- `degenerate_contact` — The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.
+- `degenerate_contact` — The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again.
 - `non_planar_input` — One of these objects has a face that isn't flat enough to combine.
 - `degenerate_input` — One of these objects has a face with no area. Use Model Health ▸ Remove degenerate faces first.
 - `operand_face_not_flat` — One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.
@@ -19716,7 +19716,7 @@ Boolean union of two or more solids: the material in any of them.
 - `boolean_operand_not_solid` — Something in that selection isn't solid, so it can't be combined. To make it solid, select it and choose Object ▸ Make Solid…
 - `boolean_operand_empty` — That selection has no solids to combine. Pick a solid object or a group of solids.
 - `grouped_operand` — This operation can't target an object inside a group. Ungroup it, or leave the group context, first.
-- `degenerate_contact` — The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again.
+- `degenerate_contact` — The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again.
 - `non_planar_input` — One of these objects has a face that isn't flat enough to combine.
 - `degenerate_input` — One of these objects has a face with no area. Use Model Health ▸ Remove degenerate faces first.
 - `operand_face_not_flat` — One of these objects has a face that isn't flat enough to cut. Some imported models have them. Try the cut on a different part of the object, or export the model again from the program it came from with its faces as triangles.

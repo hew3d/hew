@@ -12836,8 +12836,8 @@ msgid "That thickness is too small. Enter at least 0.001 mm."
 msgstr "Эта толщина слишком мала. Введите не меньше 0,001 мм."
 
 #: src/kernelErrors.ts
-msgid "That transform would scale the object down to nothing, so it was refused."
-msgstr "Это преобразование сожмёт объект в точку, поэтому оно отклонено."
+#~ msgid "That transform would scale the object down to nothing, so it was refused."
+#~ msgstr "Это преобразование сожмёт объект в точку, поэтому оно отклонено."
 
 #: src/tools/PositionTextureTool.ts
 msgid "That value would collapse the texture tile"
@@ -12854,6 +12854,10 @@ msgstr "Это даст больше миллиона отрисованных �
 #: src/kernelErrors.ts
 msgid "That would nest components deeper than Hew supports. Flatten one of the levels — explode an instance, or make it unique — before placing this one."
 msgstr "Это создаст вложенность компонентов глубже, чем поддерживает Hew. Сократите один уровень вложенности — разъедините экземпляр или сделайте его уникальным — прежде чем размещать этот."
+
+#: src/kernelErrors.ts
+msgid "That would shrink the object to nothing, or move it farther away than Hew can place it. Try a smaller change."
+msgstr ""
 
 #: src/kernelErrors.ts
 msgid "That would stretch a picture or texture on the object so far it couldn't stay on its face, so it was refused. Try a smaller stretch."
@@ -13122,8 +13126,8 @@ msgid "The model is unavailable."
 msgstr "Модель недоступна."
 
 #: src/kernelErrors.ts
-msgid "The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again."
-msgstr "Объекты только соприкасаются или задевают друг друга по ребру или в углу, поэтому чистое тело не получается. Сдвиньте один объект немного и повторите."
+#~ msgid "The objects only touch, or graze each other along an edge or at a corner, so there is no clean solid to make. Nudge one object a little and try again."
+#~ msgstr "Объекты только соприкасаются или задевают друг друга по ребру или в углу, поэтому чистое тело не получается. Сдвиньте один объект немного и повторите."
 
 #: src/kernelErrors.ts
 msgid "The path doesn't start on the profile's surface. Start the path at the profile — or, on a loop, cross the profile partway along a straight run, not at a corner."
@@ -13239,6 +13243,10 @@ msgstr "Отчёт отклонён как некорректный — пров
 #: src/kernelErrors.ts
 msgid "The result would be empty — the objects don't overlap that way. Check that the solids actually intersect."
 msgstr "Результат был бы пустым — объекты не пересекаются таким образом. Проверьте, что тела действительно пересекаются."
+
+#: src/kernelErrors.ts
+msgid "The result would meet itself along a single edge, so there is no clean solid to make. Nudge one object a little and try again."
+msgstr ""
 
 #: src/kernelErrorCopy/shapeCommon.ts
 msgid "The result would pass through itself."
