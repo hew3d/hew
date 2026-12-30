@@ -48,13 +48,7 @@ unmaintained = "workspace"
 # admission that a known vulnerability is shipping. The GTK3 unmaintained
 # notice (RUSTSEC-2024-0415) that once needed an entry was withdrawn
 # upstream.
-ignore = [
-    # zbus 5 stops reading from D-Bus at a header field it does not know, so
-    # another peer on the bus can cut the Linux app's connection. Fixed only
-    # in zbus 6.9; tauri-plugin-opener and tauri-plugin-single-instance
-    # still require zbus 5. Remove this entry when they move to zbus 6.
-    "RUSTSEC-2026-0724",
-]
+ignore = []
 
 # ---------------------------------------------------------------------------
 # Licenses. Hew ships under AGPL-3.0-only with a plugin exception (see LICENSE
