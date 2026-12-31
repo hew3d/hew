@@ -27,6 +27,6 @@ press.addEventListener('click', function () {
 })
 var seen = []
 window.addEventListener('keydown', function (ev) {
-  seen.push({ key: ev.key, ctrl: ev.ctrlKey, prevented: ev.defaultPrevented })
+  seen.push({ key: ev.key, ctrl: ev.ctrlKey, meta: ev.metaKey, prevented: ev.defaultPrevented })
 })
 window.report = { seen: seen, pressed: pressed }

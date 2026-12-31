@@ -26,7 +26,7 @@ var gone = make('input', 'gone')
 gone.style.width = '120px'
 var seen = []
 window.addEventListener('keydown', function (ev) {
-  seen.push({ key: ev.key, ctrl: ev.ctrlKey, prevented: ev.defaultPrevented })
+  seen.push({ key: ev.key, ctrl: ev.ctrlKey, meta: ev.metaKey, prevented: ev.defaultPrevented })
 })
 window.roots = {
   closedValue: function () {

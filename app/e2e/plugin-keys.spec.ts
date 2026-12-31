@@ -1,3 +1,4 @@
+import { isMac } from './helpers/platform'
 import { expect, test, type Frame, type Page } from './helpers/test'
 import {
   bootWithPlugins,
@@ -30,8 +31,11 @@ declare global {
 
 test.setTimeout(120_000)
 
+/** The command key: Cmd on a Mac, Ctrl elsewhere. */
+const MOD = isMac ? 'Meta' : 'Control'
+
 interface Keys {
-  seen: { key: string; ctrl: boolean; prevented: boolean }[]
+  seen: { key: string; ctrl: boolean; meta: boolean; prevented: boolean }[]
   pressed: { count: number }
 }
 
@@ -98,7 +102,7 @@ test('S19: from a view-only plugin’s window, no key changes or saves the model
   // One at a time: a redo that got through must not hide an undo that did.
   // Delete, Backspace and Cut are the person's own from the bare page (R55):
   // `plugin-menu-unfocused.spec.ts`.
-  for (const chord of ['Control+z', 'Control+Shift+Z', 'Control+y', 'Control+s', 'Control+Shift+S', 'Control+v', 'Control+n', 'Control+g']) {
+  for (const chord of ['z', 'Shift+Z', 'y', 's', 'Shift+S', 'v', 'n', 'g'].map((key) => `${MOD}+${key}`)) {
     await page.keyboard.press(chord)
     await page.waitForTimeout(SETTLE_MS)
     expect(await objectCount(page), chord).toBe(objects)
@@ -108,7 +112,7 @@ test('S19: from a view-only plugin’s window, no key changes or saves the model
   expect(downloads).toEqual([])
   await expect(page.locator(surfaceSelector(opened.pkg))).toHaveCount(1)
   // The command chords were still kept from the browser.
-  const commands = (await report(opened.frame)).seen.filter((k) => k.ctrl && k.key !== 'Control' && k.key !== 'Shift')
+  const commands = (await report(opened.frame)).seen.filter((k) => (k.ctrl || k.meta) && k.key !== MOD && k.key !== 'Shift')
   expect(commands.length).toBeGreaterThan(5)
   expect(commands.filter((k) => !k.prevented)).toEqual([])
   await expectStillHeard(page, opened)
@@ -119,17 +123,17 @@ test('with model.write, Undo and Redo from the window act on the model, Delete d
   const objects = await drawBox(page)
   await page.evaluate(() => window.__hew_test!.selectAll())
   await focusPage(opened)
-  await page.keyboard.press('Control+s')
+  await page.keyboard.press(`${MOD}+s`)
   await page.waitForTimeout(SETTLE_MS)
   expect(await objectCount(page)).toBe(objects)
   await expect(modals(page)).toHaveCount(0)
   await page.keyboard.press('Delete')
   await expect.poll(() => objectCount(page)).toBe(objects - 1)
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press(`${MOD}+z`)
   await expect.poll(() => objectCount(page)).toBe(objects)
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press(`${MOD}+z`)
   await expect.poll(() => objectCount(page)).toBe(objects - 1)
-  await page.keyboard.press('Control+Shift+Z')
+  await page.keyboard.press(`${MOD}+Shift+Z`)
   await expect.poll(() => objectCount(page)).toBe(objects)
 })
 
@@ -173,9 +177,9 @@ test('keys typed in a text field, a shadow root’s included, stay in the page',
       await field.click()
       await page.keyboard.type('r c')
       await expect.poll(() => field.evaluate((el) => (el as HTMLInputElement).value ?? el.textContent)).toContain('r')
-      await page.keyboard.press('Control+a')
+      await page.keyboard.press(`${MOD}+a`)
       await page.keyboard.press('Delete')
-      await page.keyboard.press('Control+z')
+      await page.keyboard.press(`${MOD}+z`)
       await page.waitForTimeout(SETTLE_MS)
       await expectTool(page, 'Line')
       expect(await objectCount(page)).toBe(objects)
@@ -188,7 +192,7 @@ test('keys typed in a text field, a shadow root’s included, stay in the page',
     await expectTool(page, 'Line')
   })
   const typed = (await report(frame)).seen
-  expect(typed.slice(0, before), 'the key Hew took from the bare page').toContainEqual({ key: 'l', ctrl: false, prevented: true })
+  expect(typed.slice(0, before), 'the key Hew took from the bare page').toContainEqual({ key: 'l', ctrl: false, meta: false, prevented: true })
   expect(typed.slice(before).length).toBeGreaterThan(10)
   expect(typed.slice(before).filter((k) => k.prevented), 'nothing typed in a field is prevented').toEqual([])
   await expectStillHeard(page, opened)
@@ -227,7 +231,7 @@ for (const [name, html] of Object.entries(KEYLESS)) {
     await page.waitForTimeout(SETTLE_MS)
     const before = (await report(frame)).seen.length
     await test.step('Delete, Backspace, Cut and the menu change nothing', async () => {
-      for (const key of ['Delete', 'Backspace', 'Control+x']) await page.keyboard.press(key)
+      for (const key of ['Delete', 'Backspace', `${MOD}+x`]) await page.keyboard.press(key)
       for (const command of ['edit-delete', 'edit-cut']) expect(await edit(command), command).toBe(true)
       await page.waitForTimeout(SETTLE_MS)
       expect(await objectCount(page)).toBe(objects)
@@ -247,7 +251,8 @@ for (const [name, html] of Object.entries(KEYLESS)) {
         await page.keyboard.press('ArrowRight')
         await expect(frame.locator('#other')).toBeChecked()
       }
-      if (name === 'select') {
+      // Not on a Mac, where Chromium's arrow opens the list instead.
+      if (name === 'select' && !isMac) {
         await page.keyboard.press('ArrowDown')
         await expect(own).toHaveValue('beta')
       }
@@ -259,14 +264,14 @@ for (const [name, html] of Object.entries(KEYLESS)) {
     await test.step('chords', async () => {
       // The menu's Undo is the model's: the control is no text field.
       expect(await edit('undo')).toBe(false)
-      await page.keyboard.press('Control+z')
+      await page.keyboard.press(`${MOD}+z`)
       await expect.poll(() => objectCount(page)).toBe(empty)
-      await page.keyboard.press('Control+Shift+Z')
+      await page.keyboard.press(`${MOD}+Shift+Z`)
       await expect.poll(() => objectCount(page)).toBe(objects)
-      await page.keyboard.press('Control+s')
+      await page.keyboard.press(`${MOD}+s`)
       await page.waitForTimeout(SETTLE_MS)
       await expect(modals(page)).toHaveCount(0)
-      expect((await report(frame)).seen.filter((k) => k.ctrl && k.key === 's' && !k.prevented)).toEqual([])
+      expect((await report(frame)).seen.filter((k) => (k.ctrl || k.meta) && k.key === 's' && !k.prevented)).toEqual([])
     })
     await test.step('a letter', async () => {
       await page.keyboard.press('c')
@@ -452,11 +457,11 @@ test('the focus is reported where it is: moves inside one shadow root, a closed 
     await frame.locator('#closedhost').click({ position: { x: 20, y: 10 } })
     await expect.poll(undoToField).toBe(true)
     await page.keyboard.type('r c')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(`${MOD}+a`)
     await page.waitForTimeout(SETTLE_MS)
     await expectTool(page, 'Line')
     expect(await frame.evaluate(() => (window as unknown as { roots: { closedValue(): string } }).roots.closedValue())).toBe('r c')
-    const seen = (await report(frame)).seen.filter((k) => k.key === 'a' && k.ctrl)
+    const seen = (await report(frame)).seen.filter((k) => k.key === 'a' && (k.ctrl || k.meta))
     expect(seen.length).toBeGreaterThan(0)
     expect(seen.filter((k) => k.prevented), 'Ctrl+A in the field is the field’s').toEqual([])
   })

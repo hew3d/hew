@@ -1,5 +1,9 @@
+import { isMac } from './helpers/platform'
 import { CLIPBOARD_ACCESS, expect, test, type Frame, type Page } from './helpers/test'
 import { bootWithPlugins, closeLibrary, drawBox, installPackage, objectCount, openSurface, surfacePackage, surfaceSelector, type SurfacePkg } from './helpers/pluginRealm'
+
+/** The command key: Cmd on a Mac, Ctrl elsewhere. */
+const MOD = isMac ? 'Meta' : 'Control'
 
 /**
  * Delete, Backspace and Cut from a plugin window that has the keyboard: the
@@ -73,7 +77,7 @@ async function keepRange(page: Page, { frame, pkg }: Opened): Promise<() => Prom
 }
 
 /** The keys that remove the model's selection. */
-const REMOVING = ['Delete', 'Backspace', 'Control+x']
+const REMOVING = ['Delete', 'Backspace', `${MOD}+x`]
 
 for (const command of ['edit-delete', 'edit-cut']) {
   test(`menu: ${command} with nothing focused is the model’s`, async ({ page }) => {
@@ -125,7 +129,7 @@ for (const how of ['preventDefault', 'stopPropagation'] as const) {
     for (const key of REMOVING) await page.keyboard.press(key)
     await page.waitForTimeout(SETTLE_MS)
     expect(await objectCount(page)).toBe(objects)
-    expect(await frame.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual(['Delete', 'Backspace', 'Control', 'x'])
+    expect(await frame.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual(['Delete', 'Backspace', MOD, 'x'])
   })
 }
 
@@ -133,7 +137,7 @@ test('a listener added on the window after the first key still keeps the key', a
   const { frame, objects } = await reenterByBlank(page, 'unfocused-late')
   await page.keyboard.press('Delete')
   await expect.poll(() => objectCount(page)).toBe(objects - 1)
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press(`${MOD}+z`)
   await frame.evaluate(() => addEventListener('keydown', (ev) => ev.preventDefault()))
   await page.evaluate(() => window.__hew_test!.selectAll())
   const before = await objectCount(page)
@@ -164,7 +168,7 @@ test('with a range kept in rich text, Cut is the model’s, the region is unchan
   expect(await edit(page, 'edit-cut'), 'menu Cut').toBe(false)
   expect(await edit(page, 'edit-delete'), 'menu Delete').toBe(false)
   expect(await state()).toEqual(kept)
-  await page.keyboard.press('Control+x')
+  await page.keyboard.press(`${MOD}+x`)
   await expect.poll(() => objectCount(page)).toBe(opened.objects - 1)
   expect(await state()).toEqual(kept)
 })
@@ -248,7 +252,8 @@ for (const key of ['Control+Backspace', 'Control+Delete']) {
     expect(await objectCount(page)).toBe(opened.objects)
     // The guard ends with the key: a field typed in next takes its edits.
     await opened.frame.locator('#field').click()
-    await page.keyboard.press('Control+Backspace')
+    // Deleting a word is Option+Backspace on a Mac.
+    await page.keyboard.press(isMac ? 'Alt+Backspace' : 'Control+Backspace')
     await expect(opened.frame.locator('#field')).toHaveValue('')
   })
 }
@@ -285,7 +290,7 @@ for (const control of Object.keys(KEYLESS) as (keyof typeof KEYLESS)[]) {
       await opened.frame.evaluate(() => {
         document.getElementById('own')!.focus()
         document.getElementById('own')!.addEventListener('keydown', (ev) => {
-          if (ev.key !== 'Control') document.getElementById('region')!.focus()
+          if (ev.key !== 'Control' && ev.key !== 'Meta') document.getElementById('region')!.focus()
         })
       })
       await page.keyboard.press(key)
@@ -319,8 +324,11 @@ test('with a range kept in rich text, a focused form control still answers its o
   // Type-ahead is held off until the person presses in the page (R56).
   await page.keyboard.press('g')
   await expect(frame.locator('#own')).toHaveValue('alpha')
-  await page.keyboard.press('ArrowDown')
-  await expect(frame.locator('#own')).toHaveValue('beta')
+  // Not on a Mac, where Chromium's arrow opens the list instead.
+  if (!isMac) {
+    await page.keyboard.press('ArrowDown')
+    await expect(frame.locator('#own')).toHaveValue('beta')
+  }
   await swap('radio')
   await page.keyboard.press('ArrowRight')
   await expect(frame.locator('#other')).toBeChecked()
@@ -416,7 +424,8 @@ test('a focused slider, select or radio keeps Page Up, Page Down, Home and End; 
     await expect(frame.locator('#own'), key).toHaveValue(value)
   }
   await focus(KEYLESS.select)
-  for (const [key, value] of [['End', 'gamma'], ['Home', 'alpha'], ['PageDown', 'gamma'], ['PageUp', 'alpha']]) {
+  // A Mac's closed select does not move on these.
+  for (const [key, value] of isMac ? [] : [['End', 'gamma'], ['Home', 'alpha'], ['PageDown', 'gamma'], ['PageUp', 'alpha']]) {
     await page.keyboard.press(key)
     await expect(frame.locator('#own'), key).toHaveValue(value)
   }

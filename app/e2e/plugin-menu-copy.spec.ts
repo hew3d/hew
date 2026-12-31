@@ -1,5 +1,9 @@
+import { isMac } from './helpers/platform'
 import { CLIPBOARD_ACCESS, expect, test, type Frame, type Page } from './helpers/test'
 import { bootWithPlugins, closeLibrary, drawBox, installPackage, openSurface, surfacePackage, surfaceSelector, type SurfacePkg } from './helpers/pluginRealm'
+
+/** The command key: Cmd on a Mac, Ctrl elsewhere. */
+const MOD = isMac ? 'Meta' : 'Control'
 
 /**
  * Copy in a plugin window with no text field focused (R54). The native menu
@@ -83,7 +87,7 @@ test('Ctrl+C on a kept range copies it and nothing reaches Hew', async ({ page }
   await leaveAndReturn(page, pkg)
   expect(await frame.evaluate(() => document.activeElement?.tagName)).toBe('BODY')
   await page.evaluate(() => navigator.clipboard.writeText('before'))
-  await page.keyboard.press('Control+c')
+  await page.keyboard.press(`${MOD}+c`)
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 3000 }).toBe('words')
 })
 
@@ -91,7 +95,7 @@ test('Ctrl+C with nothing selected leaves the clipboard unchanged', async ({ pag
   const { frame } = await reenterByBlank(page, 'copy-chord-none')
   await frame.evaluate(() => getSelection()!.removeAllRanges())
   await page.evaluate(() => navigator.clipboard.writeText('before'))
-  await page.keyboard.press('Control+c')
+  await page.keyboard.press(`${MOD}+c`)
   await page.waitForTimeout(500)
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('before')
 })

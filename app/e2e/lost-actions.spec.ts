@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from './helpers/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { isMac } from './helpers/platform'
 import { openShop } from './helpers/pluginStage'
 import { chooseHoldItem, HOLD_ID, HOLD_ITEM, HOLD_WRITE_ITEM, installHoldPlugin, releaseHold } from './helpers/holdPlugin'
 
@@ -18,6 +19,10 @@ import { chooseHoldItem, HOLD_ID, HOLD_ITEM, HOLD_WRITE_ITEM, installHoldPlugin,
  */
 
 test.setTimeout(150_000)
+
+/** The tap that toggles copy mode: Option on a Mac, Ctrl elsewhere. */
+const COPY_KEY = isMac ? 'Alt' : 'Control'
+const PALETTE_CHORD = isMac ? 'Meta+/' : 'Control+k'
 
 declare global {
   interface Window {
@@ -81,7 +86,7 @@ async function makeLinkedCopy(page: Page): Promise<void> {
   const top = await screenOf(page, [0.5, 0.5, 1])
   await clickAt(page, top)
   await page.mouse.move(top.x + 80, top.y, { steps: 6 })
-  await page.keyboard.press('Control')
+  await page.keyboard.press(COPY_KEY)
   await commitAtPointer(page)
   await page.waitForTimeout(150)
   await page.keyboard.press('Escape')
@@ -229,7 +234,7 @@ test('row 04: the palette lists Union and the plugin command greyed, and Enter d
   await setup(page)
   await startHold(page)
   const before = await objectCount(page)
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press(PALETTE_CHORD)
   await page.keyboard.type('union')
   const union = page.getByRole('option', { name: /Union/ }).first()
   await expect(union).toHaveAttribute('aria-disabled', 'true')
@@ -311,7 +316,7 @@ test('row 08: a second hold: R, Ctrl+Z and clicks change nothing, and the notice
   await page.keyboard.press('r')
   await expectPulse(page, pulse)
   pulse = await pulseClass(page)
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press('ControlOrMeta+z')
   await expectPulse(page, pulse)
   pulse = await pulseClass(page)
   await clickWorld(page, [0, 0, 0])
@@ -329,7 +334,7 @@ test('row 08: a second hold: R, Ctrl+Z and clicks change nothing, and the notice
 test('row 09: Settings opens from the shortcut and the guide opens from Help', async ({ page }, info) => {
   await setup(page)
   await startHold(page)
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await expect(page.getByRole('dialog').first()).toBeVisible()
   await page.screenshot({ path: info.outputPath('row-09-settings.png') })
   // Back, not Escape: Settings' Escape stands down while any floating window (the plugin's) is open.
@@ -543,7 +548,7 @@ test('row 25: after Push/Pull and Undo, typed 20 is red with the Push/Pull reaso
   await drawCube(page)
   await pushPullDrag(page)
   await commitAtPointer(page)
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press('ControlOrMeta+z')
   await page.keyboard.type('20')
   await expect(invalidValue(page)).toHaveCount(1)
   await expect(measurement(page)).toContainText('Push/Pull')
@@ -605,7 +610,7 @@ test('row 29: digits typed into a focused Outliner rename go into the field, not
   await makeLinkedCopy(page)
   const rename = await startOutlinerRename(page)
   await expect(rename).toBeFocused()
-  await rename.press('Control+a')
+  await rename.press('ControlOrMeta+a')
   await page.keyboard.type('12')
   await expect(rename).toHaveValue('12')
   await expect(measurement(page)).toHaveCount(0)
@@ -623,7 +628,7 @@ test('row 30: a copy move, then a rename elsewhere, then typed 3x is red: the co
   const top = await screenOf(page, [0.5, 0.5, 1])
   await clickAt(page, top)
   await page.mouse.move(top.x + 80, top.y, { steps: 6 })
-  await page.keyboard.press('Control')
+  await page.keyboard.press(COPY_KEY)
   await commitAtPointer(page)
   await page.waitForTimeout(150)
   await page.screenshot({ path: info.outputPath('row-30-before-rename.png') })
@@ -658,7 +663,7 @@ test('row 31: Position Texture, then deleting another object, ends it with the m
   await page.evaluate(({ box, face, mat }) => window.__hew_test!.paintFace(box, face, mat), { box: a, face: topFace!.face, mat: matId })
   await page.evaluate((id) => window.__hew_test!.selectObjects([id]), a)
   await page.waitForTimeout(150)
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press(PALETTE_CHORD)
   await page.keyboard.type('Position Texture')
   await page.keyboard.press('Enter')
   await clickWorld(page, [0.5, 0.5, 1])
