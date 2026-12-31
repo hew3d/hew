@@ -324,7 +324,7 @@ fonts. The font files are in `app/src/assets/pdf-fonts`.
 | Japanese, Hebrew, Chinese, Korean, Thai, and symbols the fonts lack (such as ✓) | Image in the app; empty boxes headless, with a `warnings` entry | None bundled |
 
 Adding a script takes two font files and one row in the face table in
-`crates/pdfwrite`. The Japanese font is chosen when Japanese ships.
+`crates/pdfwrite`. No Japanese font is bundled yet.
 
 ## Native menus
 

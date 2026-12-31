@@ -11417,10 +11417,10 @@ msgstr ""
 #: src/io/savePanel.ts
 #: src/panels/ExportDialog.tsx
 #: src/panels/GeoReferenceInfo.tsx
-#: src/panels/PrintDialog.tsx
 msgid "Scale"
 msgstr ""
 
+#: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
 msgctxt "print"
 msgid "Scale"

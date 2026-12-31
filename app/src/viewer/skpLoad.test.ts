@@ -664,8 +664,8 @@ describe('SPEC(D24): what a failed import shows', () => {
     expect(viewer.element.textContent).toContain(strings.errorDamaged)
   })
 
-  it('the embed supplies the SketchUp texts in en, de, ar and ru', () => {
-    for (const locale of ['en', 'de', 'ar', 'ru'] as const) {
+  it('the embed supplies the SketchUp texts in en, de, ar, ru and ja', () => {
+    for (const locale of ['en', 'de', 'ar', 'ru', 'ja'] as const) {
       const strings = viewerStringsFrom(EMBED_STRINGS[locale]) as ViewerStrings & { errorSkpUnsupported?: string }
       expect(strings.errorSkpUnsupported, locale).toBeTruthy()
       expect(strings.errorSkpUnsupported).not.toBe(strings.errorDamaged)

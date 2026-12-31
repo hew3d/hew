@@ -76,8 +76,8 @@ Add any of these to the <hew-viewer> tag.
                       inches in the US, Liberia and Myanmar, millimeters
                       in Japan, meters elsewhere. The units saved in a
                       SketchUp file are not used.
-  lang="de"           The viewer's language: en, de, ar or ru. Without
-                      it the page's own language decides. Other
+  lang="de"           The viewer's language: en, de, ar, ru or ja.
+                      Without it the page's own language decides. Other
                       languages get English.
   theme="dark"        light, dark or auto. The default, auto, follows
                       the visitor's system setting.

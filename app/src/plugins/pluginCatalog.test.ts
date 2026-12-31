@@ -16,8 +16,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const LOCALES = resolve(HERE, '../locales')
 const LABELS = ['Refresh', 'Retry']
 
-describe('plugin screen labels are translated (de, ar, ru)', () => {
-  it.each(['de', 'ar', 'ru'])('%s has a translation for every label', (locale) => {
+describe('plugin screen labels are translated (de, ar, ru, ja)', () => {
+  it.each(['de', 'ar', 'ru', 'ja'])('%s has a translation for every label', (locale) => {
     const entries = parsePo(readFileSync(join(LOCALES, locale, 'messages.po'), 'utf8'))
     for (const label of LABELS) {
       const found = entries.filter((e) => e.msgid === label && e.msgctxt === '')

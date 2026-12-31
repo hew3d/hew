@@ -23,6 +23,7 @@ const MENU_LOCALES: &[(&str, &str)] = &[
     ("de", include_str!("../locales/menu.de.json")),
     ("ar", include_str!("../locales/menu.ar.json")),
     ("ru", include_str!("../locales/menu.ru.json")),
+    ("ja", include_str!("../locales/menu.ja.json")),
     // Debug aid: the pseudo-locale's menu, so the native menu bar can be
     // checked like every other surface. Never offered to users.
     (

@@ -769,6 +769,7 @@ fn every_dialog_table_has_the_update_line() {
         ("de", include_str!("../../locales/dialog.de.json")),
         ("ar", include_str!("../../locales/dialog.ar.json")),
         ("ru", include_str!("../../locales/dialog.ru.json")),
+        ("ja", include_str!("../../locales/dialog.ja.json")),
         (
             "pseudo",
             include_str!("../../locales/dialog.pseudo-LOCALE.json"),

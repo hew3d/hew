@@ -1,7 +1,7 @@
 // The sliver reason of the `non_manifold_result` row: a blind push whose
 // verdict is blocked with code NonManifoldResult and this sentence shows
 // the sentence (translated), while any other NonManifoldResult keeps the
-// row's general copy. de and ar carry the approved translation.
+// row's general copy. de, ar and ja carry the approved translation.
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
@@ -17,6 +17,8 @@ const DE =
   'Wenn Sie diese Form drücken, bleibt ein schmaler Streifen, der nur entlang seiner Kanten mit dem Volumenkörper verbunden ist. Drücken Sie die kleine Form daneben ebenfalls, oder löschen Sie die Linie zwischen beiden.'
 const AR =
   'دفع هذا الشكل سيترك شريحة متصلة بالمجسّم المصمت على امتداد حوافها فقط. ادفع الشكل الصغير المجاور له أيضًا، أو امسح الخط الفاصل بينهما.'
+const JA =
+  'この形状を押し込むとエッジだけでソリッドにつながる細片が残ります。隣の小さな形状も押し込むか、間の線を消去してください。'
 
 const entries = (loc: string) =>
   parsePo(readFileSync(resolve(here, 'locales', loc, 'messages.po'), 'utf8')) as {
@@ -51,7 +53,7 @@ describe('the sliver reason', () => {
   it('ar has the approved Arabic sentence', () => {
     expect(entries('ar').find((e) => e.msgid === EN)?.msgstr).toBe(AR)
   })
-  it('ja stays untranslated', () => {
-    expect(entries('ja').find((e) => e.msgid === EN)?.msgstr).toBe('')
+  it('ja has the Japanese sentence', () => {
+    expect(entries('ja').find((e) => e.msgid === EN)?.msgstr).toBe(JA)
   })
 })

@@ -73,7 +73,7 @@ To try it before touching your own pages, copy a model into the `hew-viewer` fol
 
 **Units.** Without `units`, the visitor's region decides, taken from the first language their browser lists: feet and inches in the United States, Liberia, and Myanmar, millimeters in Japan, and meters everywhere else. A browser language that names no region gets meters. The units saved in a SketchUp file are not used.
 
-**Language.** Without `lang`, the viewer uses the language of your page, from its `<html lang="…">`. The viewer ships in English, German, Arabic, and Russian. Any other language gets English. The same choice decides whether numbers are written with a decimal point or a decimal comma.
+**Language.** Without `lang`, the viewer uses the language of your page, from its `<html lang="…">`. The viewer ships in English, German, Arabic, Russian, and Japanese. Any other language gets English. The same choice decides whether numbers are written with a decimal point or a decimal comma.
 
 **Changing an attribute later.** `poster`, `units`, `lang`, and `theme` take effect at once. `view` applies the next time a model loads. Changing `src` returns the viewer to its **View in 3D** button, or loads the new file right away when `autoload` is set.
 

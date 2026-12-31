@@ -597,7 +597,7 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
           {/* ---- controls (right, 302px) */}
           <div className="hwprint__controls" aria-busy={busy}>
             {opts.mode === 'scaled' && (
-              <Section title={t`Scale`}>
+              <Section title={t({ context: 'print', message: 'Scale' })}>
                 <Row label={t`View`} htmlFor="print-view-select">
                   <select
                     id="print-view-select"
@@ -615,9 +615,9 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
                     ))}
                   </select>
                 </Row>
-                <Row label={t`Scale`} htmlFor="print-scale-select">
+                <Row label={t({ context: 'print', message: 'Scale' })} htmlFor="print-scale-select">
                   <div className="hwprint__inline">
-                    <select id="print-scale-select" className="hwprint__select" aria-label={t`Scale`} style={{ flex: 1 }} value={scaleSelectValue} onChange={(e) => onScaleSelect(e.target.value)}>
+                    <select id="print-scale-select" className="hwprint__select" aria-label={t({ context: 'print', message: 'Scale' })} style={{ flex: 1 }} value={scaleSelectValue} onChange={(e) => onScaleSelect(e.target.value)}>
                       {scaleRows.map((r) => (
                         <option key={r.value} value={r.value}>{r.label}</option>
                       ))}

@@ -133,7 +133,7 @@ describe('a file install that cannot be made (D20)', () => {
 
   // What the kernel says: each id with its version range (installed.rs
   // check_requires), not a bare id.
-  it.each(['en', 'ar', 'ru'] as const)('links a required plugin named with its range, as the kernel words it (%s)', async (locale) => {
+  it.each(['en', 'ar', 'ru', 'ja'] as const)('links a required plugin named with its range, as the kernel words it (%s)', async (locale) => {
     const withRange = new PluginError('dependency_missing', 'This needs other plugins first: com.example.dep ^1.0, com.example.other ^2.0.')
     const f = fake([], { view: listed() })
     f.inst.stageFile.mockRejectedValue(withRange)
@@ -169,7 +169,7 @@ describe('a file install that cannot be made (D20)', () => {
 
   // A refusal at file pick is worded in the app language, as the other
   // refusals are: the translated sentence, not the kernel's English.
-  it.each(['de', 'ar', 'ru'] as const)('shows the translated refusal at file pick, not the raw English (%s)', async (locale) => {
+  it.each(['de', 'ar', 'ru', 'ja'] as const)('shows the translated refusal at file pick, not the raw English (%s)', async (locale) => {
     const refusal = new PluginError(
       'command_name_taken',
       'Another installed plugin already has a command named "com.example.collide.tool.run". Rename this plugin\'s command.',

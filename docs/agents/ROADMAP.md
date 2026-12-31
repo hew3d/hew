@@ -1461,7 +1461,7 @@ below.
   poster; the wheel, one-finger drags and pinches act on the viewer only
   while it has focus, and scroll or zoom the page otherwise. Units default by the visitor's region, strings
   come from the embed's own table (`app/src/viewer/embedStrings.ts`,
-  English, German, Arabic and Russian), and a plain "Hew" link to
+  English, German, Arabic, Russian and Japanese), and a plain "Hew" link to
   hew3d.com sits in the lower right. Hew hosts nothing, and a file named
   in `src` is public. CI holds `hew-viewer.wasm` to 900 KB gzipped,
   `hew-viewer.js` to 450 KB, `hew-viewer-skp.wasm` to 1700 KB and
@@ -2191,9 +2191,9 @@ below.
   verify gate adds Oxlint with the Lingui plugin, a catalog extraction
   check, shipped-locale completeness, a native menu label check, and a
   pseudo-locale Playwright smoke. `SHIPPED_LOCALES`
-  (`app/src/i18n/locales.ts`) lists English, German, and Arabic, the
-  Arabic one with a right-to-left layout; the Japanese catalog is not
-  offered until complete (`docs/LOCALIZATION.md`)
+  (`app/src/i18n/locales.ts`) lists English, German, Arabic, Russian,
+  and Japanese, the Arabic one with a right-to-left layout
+  (`docs/LOCALIZATION.md`)
 - User-configurable keyboard shortcuts (Settings ▸ Controls): every command
   in the `menuActionRef` id space (tools, File/Edit/Window commands, views,
   toggles, scenes) can take any number of keys, listed in the command
@@ -2265,9 +2265,8 @@ below.
   called through the instance that made it. Separately, parts outside an entered group or component dim to
   the app's values, which are faint against the dark background, in the
   viewer and the main view alike
-- **More translated languages.** German and Arabic are shipped (see
-  Application shell & UX); the Japanese catalog awaits a translator and
-  is offered once complete. The headless API, CLI, file format,
+- **More translated languages.** German, Arabic, Russian, and Japanese
+  are shipped (see Application shell & UX). The headless API, CLI, file format,
   user-typed names, and the website stay English. Comma-decimal
   measurement parsing is separate, later work
 - **Planar mirrors.** Realistic Materials reflects a studio environment,

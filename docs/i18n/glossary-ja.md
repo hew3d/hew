@@ -1,7 +1,7 @@
 # Japanese terminology
 
-Status: Translation draft for review by nonasige（のなしげ）. Japanese is not yet
-shipped. This glossary follows the public SketchUp 2024 Japanese quick-reference
+Status: Translation draft for review by nonasige（のなしげ）. Japanese ships in
+the Language picker. This glossary follows the public SketchUp 2024 Japanese quick-reference
 card for familiar tool names, while describing Hew-specific behavior in context.
 It does not claim that every term below is an official SketchUp label.
 

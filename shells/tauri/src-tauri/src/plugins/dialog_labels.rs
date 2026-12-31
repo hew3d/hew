@@ -17,6 +17,7 @@ const DIALOG_LOCALES: &[(&str, &str)] = &[
     ("de", include_str!("../../locales/dialog.de.json")),
     ("ar", include_str!("../../locales/dialog.ar.json")),
     ("ru", include_str!("../../locales/dialog.ru.json")),
+    ("ja", include_str!("../../locales/dialog.ja.json")),
     // Debug aid, as for the menu. Never offered to users.
     (
         "pseudo-LOCALE",
@@ -90,6 +91,7 @@ fn plural_category(locale: &str, n: usize) -> &'static str {
             _ if hundred >= 11 => "many",
             _ => "other",
         },
+        "ja" => "other",
         _ if n == 1 => "one",
         _ => "other",
     }
@@ -120,5 +122,6 @@ mod tests {
             .into();
         assert_eq!(ar, ["zero", "one", "two", "few", "many", "other"]);
         assert_eq!(plural_category("de", 2), "other");
+        assert_eq!(plural_category("ja", 1), "other");
     }
 }
