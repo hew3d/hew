@@ -29,10 +29,11 @@ describe('activateLocale', () => {
     await activateLocale('en')
   })
 
-  it('an unshipped catalog with empty entries falls back to English text', async () => {
+  it('loads Japanese translations and falls back to English for missing messages', async () => {
     await activateLocale('ja')
     expect(i18n.locale).toBe('ja')
-    expect(i18n._(SYSTEM_DEFAULT)).toBe('System default')
+    expect(i18n._(SYSTEM_DEFAULT)).toBe('システムの既定')
+    expect(i18n._({ id: 'test.missing', message: 'Missing translation' })).toBe('Missing translation')
     await activateLocale('en')
   })
 })
