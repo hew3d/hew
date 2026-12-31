@@ -11,6 +11,12 @@
 # fetch registry crates, which the previous kernel shares with this tree.
 # It also runs the kernel's carry_gate_stream test (HEW_CARRY_GATE_CASES sets
 # its case count, default 24) and gates the files that test writes.
+#
+# HEW_CARRY_GATE_PACKAGES, when set, is the package selection for that test
+# (cargo's `-p` flags, `-p kernel` among them). Cargo builds the kernel's
+# dependencies differently for different selections, so a caller that has just
+# tested a set of crates (scripts/verify-changed.sh) names the same set here
+# and the test binary it already built is reused.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
@@ -64,7 +70,8 @@ STREAM="$PWD/target/release-gate/stream"
 rm -rf "$STREAM"
 mkdir -p "$STREAM"
 echo "release-gate: running the carry stream (cargo test -p kernel carry_gate_stream)"
-HEW_CARRY_GATE_OUT="$STREAM" cargo test -p kernel --test all carry_gate_stream
+read -r -a CARRY_PACKAGES <<<"${HEW_CARRY_GATE_PACKAGES:--p kernel}"
+HEW_CARRY_GATE_OUT="$STREAM" cargo test "${CARRY_PACKAGES[@]}" --test all carry_gate_stream
 export HEW_CARRY_GATE_OUT="$STREAM"
 
 cd "$GATE"

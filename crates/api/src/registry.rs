@@ -292,6 +292,22 @@ pub struct Registry {
     commands: BTreeMap<String, CommandDecl>,
 }
 
+/// `serde_json::json!`, built in a function of its own. [`Registry::reference`]
+/// holds hundreds of schemas; written into its body they make one function so
+/// large that optimizing it takes minutes, because several compiler passes
+/// grow faster than a function's size. A schema that reads a local variable
+/// cannot use this and calls `serde_json::json!` itself; write every other
+/// schema there with this.
+macro_rules! schema {
+    ($($body:tt)+) => {{
+        #[inline(never)]
+        fn build() -> serde_json::Value {
+            serde_json::json!($($body)+)
+        }
+        build()
+    }};
+}
+
 /// Shorthand for a permissive object schema — the scaffold placeholder
 /// each command tightens when its conformance tests land.
 fn obj() -> serde_json::Value {
@@ -1961,7 +1977,7 @@ impl Registry {
             let cmd = commands.get_mut(name).expect("declared above");
             cmd.implemented = true;
             cmd.refusals = Vec::new();
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "events": {
@@ -1974,7 +1990,7 @@ impl Registry {
                 "required": ["events"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "subscribed": { "type": "array", "items": { "type": "string" } },
@@ -1989,13 +2005,13 @@ impl Registry {
                 .get_mut("hew.query.changes_since")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "generation": { "type": "integer", "minimum": 0 } },
                 "required": ["generation"],
                 "additionalProperties": false
             });
-            let ids = serde_json::json!({ "type": "array", "items": { "type": "string" } });
+            let ids = schema!({ "type": "array", "items": { "type": "string" } });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -2059,7 +2075,7 @@ impl Registry {
         }
         {
             let cmd = commands.get_mut("hew.meta.hello").expect("declared above");
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "protocol": { "type": "integer" },
@@ -2075,7 +2091,7 @@ impl Registry {
                 },
                 "required": ["protocol"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "protocol": { "type": "integer" },
@@ -2099,12 +2115,12 @@ impl Registry {
             let cmd = commands
                 .get_mut("hew.meta.capabilities")
                 .expect("declared above");
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "commands": {
@@ -2139,7 +2155,7 @@ impl Registry {
             // hosts name the target (§4.2). The result is deliberately an
             // empty object — attachment is connection state, not data.
             let cmd = commands.get_mut("hew.doc.attach").expect("declared above");
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "document": {
@@ -2149,7 +2165,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "document": document_info_schema() }
             });
@@ -2177,7 +2193,7 @@ impl Registry {
                 "dry_run_host_command",
                 "compute_busy",
             ];
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "label": { "type": "string" },
@@ -2212,7 +2228,7 @@ impl Registry {
                 },
                 "required": ["commands"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "results": { "type": "array" },
@@ -2232,12 +2248,12 @@ impl Registry {
                 .get_mut("hew.meta.documents")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "documents": { "type": "array", "items": document_info_schema() }
@@ -2249,12 +2265,12 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.query.scene").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "document": { "type": "object" },
@@ -2275,7 +2291,7 @@ impl Registry {
                 .get_mut("hew.query.entity")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": {
@@ -2286,7 +2302,7 @@ impl Registry {
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string" },
@@ -2302,7 +2318,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.query.faces").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "an object id; give this or path" },
@@ -2310,7 +2326,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string" },
@@ -2349,7 +2365,7 @@ impl Registry {
                 .get_mut("hew.query.raycast")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "origin": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
@@ -2377,7 +2393,7 @@ impl Registry {
                 "required": ["origin", "dir"],
                 "additionalProperties": false
             });
-            let hit = serde_json::json!({
+            let hit = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "the world object's or, for a hit inside an instance, the outermost instance's public id" },
@@ -2419,7 +2435,7 @@ impl Registry {
                 .get_mut("hew.query.measure")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "oneOf": [
                     {
@@ -2442,7 +2458,7 @@ impl Registry {
                     }
                 ]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "oneOf": [
                     {
@@ -2483,7 +2499,7 @@ impl Registry {
                 .get_mut("hew.query.resolve")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "point": {},
@@ -2498,7 +2514,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "description": "a resolved \"edge\" carries \"kind\": \"solid\" ({object,from,to}) or \"sketch\" ({id,sketch,from,to,curve})"
             });
@@ -2517,12 +2533,12 @@ impl Registry {
                 .get_mut("hew.query.context")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "stack": { "type": "array" },
@@ -2552,7 +2568,7 @@ impl Registry {
                 .get_mut("hew.query.occurrences")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "roots": {
@@ -2570,7 +2586,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "occurrences": { "type": "array", "items": occurrence_json_schema() }
@@ -2594,7 +2610,7 @@ impl Registry {
             params["properties"]["exclude"] = exclude_schema();
             params["properties"]["solids_only"] = solids_only_schema();
             cmd.params_schema = params;
-            let vec3 = serde_json::json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+            let vec3 = schema!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -2622,8 +2638,8 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.params_schema = occurrence_target_schema(false);
-            let vec3 = serde_json::json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
-            let hash = serde_json::json!({ "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256, lowercase hex" });
+            let vec3 = schema!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+            let hash = schema!({ "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256, lowercase hex" });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -2653,7 +2669,7 @@ impl Registry {
             let cmd = commands.get_mut("hew.query.mesh").expect("declared above");
             cmd.implemented = true;
             cmd.params_schema = occurrence_target_schema(true);
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "vertex_count": { "type": "integer", "minimum": 0 },
@@ -2693,7 +2709,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.params_schema = occurrence_target_schema(true);
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string" },
@@ -2716,7 +2732,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.doc.new").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "focus": window_focus_schema(),
@@ -2724,7 +2740,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "document": document_info_schema() }
             });
@@ -2737,7 +2753,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.doc.open").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "path": {
@@ -2750,7 +2766,7 @@ impl Registry {
                 "required": ["path"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "document": document_info_schema(),
@@ -2794,7 +2810,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.doc.close").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "document": { "type": "string" },
@@ -2805,7 +2821,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "closed": document_info_schema() }
             });
@@ -2821,12 +2837,12 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.doc.focus").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "document": { "type": "string" } },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "document": document_info_schema() }
             });
@@ -2841,7 +2857,7 @@ impl Registry {
             let cmd = commands.get_mut("hew.doc.save").expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Save the attached document (Save / Save As) as .hew or SketchUp .skp: the file is written, the unsaved mark cleared, and the document bound to it. `copy` writes a copy without any of that. With no `path` it re-saves in place; a document with no file yet, in a host that cannot ask where, hands the bytes back instead.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
@@ -2870,7 +2886,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "bytes_base64": { "type": "string" },
@@ -2894,12 +2910,12 @@ impl Registry {
             cmd.implemented = true;
             cmd.mutates_document = true;
             cmd.summary = "Revert to Saved: re-read the document's saved file in place, discarding every change since the last save. The undo and redo history is cleared and the document reads clean. Refuses `nothing_to_revert` when the document has no saved file or has no changes since the last save. There is no confirmation step: the caller is deliberate.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "document": { "type": "string" } },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -2951,7 +2967,7 @@ impl Registry {
                 "required": ["format"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "format": { "type": "string" },
@@ -2987,7 +3003,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.doc.import").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
@@ -3021,7 +3037,7 @@ impl Registry {
                 "required": ["path"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "report": { "type": "object" } },
                 "required": ["report"]
@@ -3034,7 +3050,7 @@ impl Registry {
             ];
         }
         {
-            let verdict = serde_json::json!({
+            let verdict = schema!({
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "enum": ["flat_sheet", "bent_sheet", "cappable", "holes", "mixed", "non_manifold"] },
@@ -3046,7 +3062,7 @@ impl Registry {
             });
             let cmd = commands.get_mut("hew.doc.health").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "objects": { "type": "array", "items": { "type": "string" }, "description": "obj_ ids to diagnose; omitted = every live object, component members included" }
@@ -3127,7 +3143,7 @@ impl Registry {
             };
             let cmd = commands.get_mut("hew.solid.cap").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "obj_ id (a world object or a component member)" },
@@ -3136,7 +3152,7 @@ impl Registry {
                 "required": ["object"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -3157,7 +3173,7 @@ impl Registry {
 
             let cmd = commands.get_mut("hew.solid.mend").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "obj_ id (a world object or a component member)" },
@@ -3170,7 +3186,7 @@ impl Registry {
                 "required": ["object"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -3219,7 +3235,7 @@ impl Registry {
                 .get_mut("hew.solid.remove_degenerate_faces")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "obj_ id (a world object or a component member)" }
@@ -3227,7 +3243,7 @@ impl Registry {
                 "required": ["object"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "removed": { "type": "integer", "description": "faces removed" }
@@ -3240,7 +3256,7 @@ impl Registry {
                 .get_mut("hew.solid.rejoin")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "family": { "type": "integer", "minimum": 0, "description": "index into the families of hew.doc.health over the whole model (the family a hew.query.occurrences row reports), resolved when the call runs; an index read from a hew.doc.health call with an objects scope may name a different family" },
@@ -3249,7 +3265,7 @@ impl Registry {
                 "required": ["family", "as"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "obj_ id of the joined solid; it keeps the largest piece's name, tags, and attributes" },
@@ -3282,7 +3298,7 @@ impl Registry {
                 .get_mut("hew.solid.delete_faces")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string" },
@@ -3296,7 +3312,7 @@ impl Registry {
                 "required": ["object"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -3318,7 +3334,7 @@ impl Registry {
                 .get_mut("hew.solid.mark_surface")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string" },
@@ -3327,7 +3343,7 @@ impl Registry {
                 "required": ["object"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -3341,7 +3357,7 @@ impl Registry {
                 .get_mut("hew.solid.thicken")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string" },
@@ -3351,7 +3367,7 @@ impl Registry {
                 "required": ["object", "distance"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string", "description": "the surface, now a solid" },
@@ -3362,7 +3378,7 @@ impl Registry {
             cmd.refusals = repair_refusals(&["not_a_flat_sheet", "thickness_too_small"]);
         }
         {
-            let geo_schema = serde_json::json!({
+            let geo_schema = schema!({
                 "type": ["object", "null"],
                 "description": "the coordinate reference system, or null when the document has none; positions are in the system's own map unit",
                 "properties": {
@@ -3392,7 +3408,7 @@ impl Registry {
             });
             let cmd = commands.get_mut("hew.geo.get").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -3413,7 +3429,7 @@ impl Registry {
                 "required": ["geo"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -3425,12 +3441,12 @@ impl Registry {
                 .get_mut("hew.doc.purge_unused")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "materials": { "type": "integer" },
@@ -3447,7 +3463,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Render the attached document to PNG, rendered by the host's software rasterizer, identically in the app and in hew-cli, optionally of a selection on a transparent background — bytes base64 by default, or a path on hosts with filesystem access.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "width": {
@@ -3530,7 +3546,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "description": "two shapes depending on whether path was given: bytes base64 inline (default), or a path plus a sidecar path for each extra pass asked for (id-buffer, depth, normals)",
                 "properties": {
@@ -3601,7 +3617,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Hidden-line drawing of the visible document, or of a selection, from a camera (crates/hlr), served identically in the app and in hew-cli: hard edges, curved-wall silhouettes, section-cut outlines, optionally dashed hidden lines — as a true-size SVG at a drawing scale (inline or written to path), or as raw segments in view-plane meters.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "camera": { "type": "object", "description": "identical vocabulary to hew.view.snapshot's camera; mutually exclusive with view and scene" },
@@ -3617,7 +3633,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "svg": { "type": "string", "description": "format svg without path" },
@@ -3645,7 +3661,7 @@ impl Registry {
             let cmd = commands.get_mut("hew.print.pdf").expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across as many pages as the drawing needs (up to 1000; beyond that print_too_many_pages) with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings. Dimensions and leader texts are not printed; warnings names them too.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "paper": { "description": "\"letter\" | \"legal\" | \"tabloid\" | \"a5\" | \"a4\" | \"a3\" (default a4) or {w_mm, h_mm}", "oneOf": [ { "type": "string" }, { "type": "object", "properties": { "w_mm": { "type": "number" }, "h_mm": { "type": "number" } }, "required": ["w_mm", "h_mm"] } ] },
@@ -3669,7 +3685,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "pdf_base64": { "type": "string", "description": "present only when path was not given" },
@@ -3695,7 +3711,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "List items in the Hew Library, optionally filtered by category, collection, or a text query.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "category": { "type": "string", "enum": ["component", "material", "model", "profile"] },
@@ -3704,7 +3720,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "folder": { "type": "string" },
@@ -3721,7 +3737,7 @@ impl Registry {
             cmd.implemented = true;
             cmd.summary =
                 "One library item's full metadata, manifest summary, and document attributes.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "item": { "type": "string", "description": "the item's id or relative path" }
@@ -3731,10 +3747,10 @@ impl Registry {
             });
             let mut result = library_item_schema();
             if let Some(props) = result.get_mut("properties") {
-                props["attrs"] = serde_json::json!({ "type": "object", "description": "the item's full document attribute dictionaries, namespace -> key -> value" });
+                props["attrs"] = schema!({ "type": "object", "description": "the item's full document attribute dictionaries, namespace -> key -> value" });
             }
             if let Some(req) = result.get_mut("required").and_then(|r| r.as_array_mut()) {
-                req.push(serde_json::json!("attrs"));
+                req.push(schema!("attrs"));
             }
             cmd.result_schema = result;
             cmd.refusals = vec!["host_capability_missing", "unknown_library_item"];
@@ -3745,7 +3761,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Insert a library item into the attached document, wired for idempotent re-insert exactly like the UI's own placement; a material item goes into the palette instead, recording no undo entry (§6.4).";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "item": { "type": "string", "description": "the item's id or relative path — exactly one of item/bytes_base64" },
@@ -3756,7 +3772,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "roots": { "type": "array", "items": { "type": "string" } },
@@ -3790,7 +3806,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Save a selection, one material, or the whole document to the library. Records no undo entry (§6.4).";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "selection": { "type": "array", "items": { "type": "string" }, "description": "node ids to save as a component item; omitted saves the whole document as a model item" },
@@ -3808,7 +3824,7 @@ impl Registry {
                 "required": ["name"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
@@ -3840,7 +3856,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Delete a library item.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "item": { "type": "string", "description": "the item's id or relative path" }
@@ -3848,7 +3864,7 @@ impl Registry {
                 "required": ["item"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "removed": { "type": "string" } },
                 "required": ["removed"]
@@ -3861,7 +3877,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Edit a library item's name, keywords, or collection in place.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "item": { "type": "string", "description": "the item's id or relative path" },
@@ -3885,12 +3901,12 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Every definition linked to a Library item, and where it stands against the item: in step, newer in the Library, changed here, changed on both sides, different, or the item missing.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "items": { "type": "array", "description": "for a host with no Library of its own (hew-cli --live fills it in): the Library items to read in place of the host's own", "items": { "type": "object", "properties": { "id": { "type": "string" }, "bytes_base64": { "type": "string" }, "content_hash": { "type": "string" } }, "required": ["id", "bytes_base64", "content_hash"], "additionalProperties": false } } },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "links": {
@@ -3922,7 +3938,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Replace linked definitions' contents with their Library items' (Update from Library): named ones, or every one the Library has newer, as one undo entry; placements keep their poses, refused parts are skipped and named.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "definitions": { "type": "array", "items": { "type": "string" }, "description": "linked definition ids to update, whatever their state — exactly one of definitions/all" },
@@ -3931,7 +3947,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            let ids = serde_json::json!({ "type": "array", "items": { "type": "string" } });
+            let ids = schema!({ "type": "array", "items": { "type": "string" } });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -3983,7 +3999,7 @@ impl Registry {
             let cmd = commands.get_mut("hew.view.camera").expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Set the live desktop viewport's camera. A host effect on the view, not a document edit (mutates_document = false: never recorded, never resyncs the document). Headless clients pass a camera per hew.view.snapshot call instead.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "camera": {
@@ -4009,7 +4025,7 @@ impl Registry {
                 "additionalProperties": false,
                 "description": "exactly one of camera or view is required"
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -4029,12 +4045,12 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Frame all visible geometry in the live viewport (View > Zoom Extents). A view effect, not a document edit (mutates_document = false).";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -4054,7 +4070,7 @@ impl Registry {
             let cmd = commands.get_mut("hew.view.units").expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Set the app's displayed length-unit format (app/src/settings/units.ts's LengthFormat) — an app-level display PREFERENCE, never document state or file-format data.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "format": {
@@ -4066,7 +4082,7 @@ impl Registry {
                 "required": ["format"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -4076,9 +4092,9 @@ impl Registry {
         // Selection and view state (docs/agents/HEW_API.md §7, "Selection
         // and view state"): `crates/api/src/commands/{selection,view}.rs`.
         {
-            let ids = || serde_json::json!({ "type": "array", "items": { "type": "string" } });
+            let ids = || schema!({ "type": "array", "items": { "type": "string" } });
             let selection_result = || {
-                serde_json::json!({
+                schema!({
                     "type": "object",
                     "properties": {
                         "ids": { "type": "array", "items": { "type": "string" }, "description": "public ids in pick order; index 0 is the primary" },
@@ -4091,14 +4107,14 @@ impl Registry {
                 })
             };
             let empty = || {
-                serde_json::json!({
+                schema!({
                     "type": "object",
                     "properties": {},
                     "additionalProperties": false
                 })
             };
             let isolation_entry = || {
-                serde_json::json!({
+                schema!({
                     "oneOf": [
                         { "type": "string", "description": "an object, group, or instance id" },
                         {
@@ -4114,7 +4130,7 @@ impl Registry {
                 })
             };
             let hidden_result = || {
-                serde_json::json!({
+                schema!({
                     "type": "object",
                     "properties": {
                         "hidden": { "type": "array", "items": { "type": "string" }, "description": "every hidden object, group, and instance" }
@@ -4134,7 +4150,7 @@ impl Registry {
                 (
                     "hew.selection.set",
                     "Change the app's selection: replace it (the default), or add, subtract, or toggle the named entities. Objects, groups, instances, sketches, guides, and annotations mix in any count. Hidden entities refuse.",
-                    serde_json::json!({
+                    schema!({
                         "type": "object",
                         "properties": {
                             "ids": { "type": "array", "items": { "type": "string" }, "maxItems": 10000, "description": "objects, groups, instances, sketches, guides, and annotations, in pick order" },
@@ -4185,7 +4201,7 @@ impl Registry {
                     "hew.view.show_all",
                     "Show every hidden object, group, and component instance. Hidden tags stay hidden.",
                     empty(),
-                    serde_json::json!({
+                    schema!({
                         "type": "object",
                         "properties": { "hidden": { "type": "array", "items": { "type": "string" }, "maxItems": 0 } },
                         "required": ["hidden"],
@@ -4254,7 +4270,7 @@ impl Registry {
                         "required": ["ids"],
                         "additionalProperties": false
                     }),
-                    serde_json::json!({
+                    schema!({
                         "type": "object",
                         "properties": {
                             "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
@@ -4272,7 +4288,7 @@ impl Registry {
                 (
                     "hew.view.enter",
                     "Converge the user's window onto a node, opening group and component sessions level by level and falling back to the in-context entry for an instance a session cannot take (unevenly scaled, or placed in a group elsewhere; a mirrored instance opens a session like any other), then select it. Give exactly one of id (an object, group, or instance in the world) or path (instances outermost first, ending at the leaf). The call answers after the window has acted on it: an empty result when it entered (the outcome arrives as context_changed, and hew.query.context reports the stack and fallback afterward), or a refusal naming why when the window declined, with the window put back where it was. Acts on the user's window, so it is solitary: it runs alone or as the only command of a transaction. Distinct from hew.context.enter, which scopes a plugin's own edits.",
-                    serde_json::json!({
+                    schema!({
                         "type": "object",
                         "properties": {
                             "id": { "type": "string", "description": "a world object, group, or instance" },
@@ -4280,7 +4296,7 @@ impl Registry {
                         },
                         "additionalProperties": false
                     }),
-                    serde_json::json!({
+                    schema!({
                         "type": "object",
                         "properties": {},
                         "additionalProperties": false
@@ -4331,12 +4347,12 @@ impl Registry {
             let cmd = commands.get_mut("hew.plugin.list").expect("declared above");
             cmd.implemented = true;
             cmd.summary = "List the plugins installed in the app: id, display name, version, where each came from (file, dir, index, git or url), whether it is turned on, and its state. A folder plugin is needs_developer_mode while developer mode is off, needs_review while the person has not yet read a change to what it asks for, checking until its folder has been compared since it started being watched (nothing of it is read before), unreadable when its record cannot be read, and blocked when the plugin list has blocked it. The list says whether a request to load a folder (hew.plugin.dev) is still waiting for the person, including while they are reading what the plugin asks for, and carries no folder path and does not say whether a plugin is running. Reads only.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "plugins": {
@@ -4370,7 +4386,7 @@ impl Registry {
             let cmd = commands.get_mut("hew.plugin.dev").expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Ask the app to show the person a request to load a plugin from a folder. Nothing is loaded, staged or read: the person picks the folder in the app's own folder picker, which opens at `path`, and reads what the plugin asks for before anything runs. The answer only says the request is waiting. Refused while developer mode is off, while another request waits, and for a while after the person dismisses one.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "minLength": 1, "description": "the plugin's folder; shown to the person and used as a starting point for the picker, never read" }
@@ -4378,7 +4394,7 @@ impl Registry {
                 "required": ["path"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "status": { "type": "string", "enum": ["awaiting_user"] }
@@ -4404,7 +4420,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "What a plugin did in the app, newest first, at most 500 entries: each state a window reported for it (enabled, activating, activated, crashed, blocked, idle, unloaded), when, in which window, and why. Reads only; the log is kept by the app and goes with the plugin when it is uninstalled.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "an installed plugin's id" }
@@ -4412,7 +4428,7 @@ impl Registry {
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "entries": {
@@ -4449,7 +4465,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "What a plugin logged to the app's console, newest first: each line's time, level (log, info, warn, error) and text, at most `limit` lines (default 200, at most 500). Reads only; the lines are kept by the app and go with the plugin when it is uninstalled.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "an installed plugin's id" },
@@ -4458,7 +4474,7 @@ impl Registry {
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "lines": {
@@ -4494,7 +4510,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Ask every window running plugins to reload a plugin loaded from a developer folder, as when its files change: its running copy stops and starts again from the folder. Only while developer mode is on, never for a plugin installed from a package, one waiting for the person to review a change, or one that stopped (that one starts again only when the person turns it off and on). At most once every two seconds per plugin. The answer only says the reload was asked for.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "an installed plugin's id" }
@@ -4502,7 +4518,7 @@ impl Registry {
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "status": { "type": "string", "enum": ["reloading"] }
@@ -4533,7 +4549,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             cmd.summary = "Ask the person using Hew to grant this plugin some of the optional permissions its manifest declares (optionalPermissions). Only a plugin can ask, from its own connection, and only right after the person used one of that plugin's actions or acted in one of its windows; Hew shows what the plugin would be able to do and the person decides. Names the plugin already holds are granted without asking. The grant applies at once to the running plugin, which receives a grant message and keeps running. After a no, the same plugin is refused for a minute. Not available in Shop Mode. Any other caller is refused host_capability_missing.";
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "permissions": {
@@ -4548,7 +4564,7 @@ impl Registry {
                 "required": ["permissions"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "granted": {
@@ -4573,13 +4589,13 @@ impl Registry {
         // plugin; any other caller is refused once its params check out.
         {
             let window = || {
-                serde_json::json!({
+                schema!({
                     "type": "string", "minLength": 1, "maxLength": 64,
                     "description": "a window id from the manifest's contributes.windows"
                 })
             };
             let none = || {
-                serde_json::json!({
+                schema!({
                     "type": "object", "properties": {}, "additionalProperties": false
                 })
             };
@@ -4611,7 +4627,7 @@ impl Registry {
                     "hew.i18n.set_locale",
                     "Choose this plugin's own language, a well-formed language tag of at most 35 characters, or null to follow Hew's language again. Stored in the plugin's own storage and kept across restarts. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.",
                     object(
-                        serde_json::json!({
+                        schema!({
                             "locale": { "type": ["string", "null"], "maxLength": 35, "description": "a language tag such as de or pt-BR, or null" }
                         }),
                         &["locale"],
@@ -4623,7 +4639,7 @@ impl Registry {
                     "hew.ui.sheet.refresh",
                     "Ask Hew to read one of this plugin's Shop Mode lists (contributes.sheets) again. The list's rows command is asked after a short pause, and only when that list is open; several calls close together make one ask. Answers {} for a sheet the manifest declares, whether or not it is open, and in the editor, which draws no sheets. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.",
                     object(
-                        serde_json::json!({
+                        schema!({
                             "sheet": { "type": "string", "minLength": 1, "maxLength": 64, "description": "a sheet id from the manifest's contributes.sheets" }
                         }),
                         &["sheet"],
@@ -4662,7 +4678,7 @@ impl Registry {
                     "Close one of this plugin's windows. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.",
                     object(serde_json::json!({ "window": window() }), &["window"]),
                     object(
-                        serde_json::json!({
+                        schema!({
                             "closed": { "type": "boolean", "description": "false when the window was not open" }
                         }),
                         &["closed"],
@@ -4714,7 +4730,7 @@ impl Registry {
                         }),
                         &["title", "fields"],
                     ),
-                    serde_json::json!({
+                    schema!({
                         "oneOf": [
                             {
                                 "type": "object",
@@ -4736,13 +4752,13 @@ impl Registry {
                     "hew.ui.open_url",
                     "Ask the person to open a web page in their browser. Hew shows the whole address and the person confirms each time, so no permission is needed. Only right after the person used one of this plugin's actions or acted in one of its windows, only http and https addresses, at most 2048 characters. Not available in Shop Mode. Any other caller is refused host_capability_missing.",
                     object(
-                        serde_json::json!({
+                        schema!({
                             "url": { "type": "string", "minLength": 1, "description": "an http or https address of at most 2048 characters" }
                         }),
                         &["url"],
                     ),
                     object(
-                        serde_json::json!({
+                        schema!({
                             "opened": { "type": "boolean", "description": "false when the person canceled" }
                         }),
                         &["opened"],
@@ -4783,7 +4799,7 @@ impl Registry {
                     "additionalProperties": false
                 })
             };
-            let none = || object(serde_json::json!({}), &[]);
+            let none = || object(schema!({}), &[]);
             let formats = |max: usize, from: &str| {
                 serde_json::json!({
                     "type": "array",
@@ -4794,12 +4810,12 @@ impl Registry {
             };
             let cancelled = || {
                 object(
-                    serde_json::json!({ "cancelled": { "type": "boolean", "enum": [true] } }),
+                    schema!({ "cancelled": { "type": "boolean", "enum": [true] } }),
                     &["cancelled"],
                 )
             };
-            let chosen = || serde_json::json!({ "type": "boolean", "enum": [false] });
-            let text = || serde_json::json!({ "type": "string" });
+            let chosen = || schema!({ "type": "boolean", "enum": [false] });
+            let text = || schema!({ "type": "string" });
             for (name, summary, params, result, extra) in [
                 (
                     "hew.files.save_target",
@@ -4836,13 +4852,13 @@ impl Registry {
                     "hew.files.write",
                     "Write a file where the person chose with hew.files.save_target. The bytes travel beside the call, never in its params, so use the SDK's hew.files.write(token, data). At most 64 MiB a file, and at most 256 MiB of one plugin's file and clipboard data in flight. On the desktop a failed write leaves an existing file as it was. Any caller but a running plugin is refused host_capability_missing.",
                     object(
-                        serde_json::json!({
+                        schema!({
                             "token": { "type": "string", "minLength": 1, "description": "from hew.files.save_target" }
                         }),
                         &["token"],
                     ),
                     object(
-                        serde_json::json!({ "saved": { "type": "boolean", "enum": [true] } }),
+                        schema!({ "saved": { "type": "boolean", "enum": [true] } }),
                         &["saved"],
                     ),
                     &[
@@ -4901,7 +4917,7 @@ impl Registry {
                     "hew.files.view_pdf",
                     "Hand a PDF this plugin made to the person: on the desktop Hew saves it to a private temporary file and opens it in the person's own PDF viewer; on the web Hew shows a save panel with the PDF format and the name filled in, and opens no tab. The bytes travel beside the call, never in its params, so use the SDK's hew.files.viewPdf({ bytes, name }). At most 64 MiB, and at most 256 MiB of one plugin's file and clipboard data in flight; bytes that do not start with %PDF- are refused. The name is cleaned and given the .pdf extension. Only right after the person acted in this plugin's menu item, button or window. The click counts for a few seconds, not the 5 minutes a hew.files.save_target token lasts. One save or PDF panel at a time per plugin. Any caller but a running plugin is refused host_capability_missing.",
                     object(
-                        serde_json::json!({
+                        schema!({
                             "name": { "type": "string", "minLength": 1, "description": "the file name for the PDF; Hew removes anything that is not a plain file name and adds .pdf" }
                         }),
                         &["name"],
@@ -4972,7 +4988,7 @@ impl Registry {
                 .get_mut("hew.entity.rename")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
@@ -4981,7 +4997,7 @@ impl Registry {
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5001,7 +5017,7 @@ impl Registry {
                 .get_mut("hew.entity.delete")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": {
@@ -5012,7 +5028,7 @@ impl Registry {
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5033,12 +5049,12 @@ impl Registry {
         }
         // `copy.linked` and the copy result's `linked` (docs/agents/PLUGINS.md
         // "Linked copies").
-        let copy_linked_schema = serde_json::json!({
+        let copy_linked_schema = schema!({
             "type": "boolean",
             "default": true,
             "description": "true (the default on the bus, whatever the app's preference): each object or group copied becomes a set of linked copies, its copies placements of one shared solid; false: independent geometry"
         });
-        let copy_wraps_schema = serde_json::json!({
+        let copy_wraps_schema = schema!({
             "type": "array",
             "description": "present whenever copy was given: each object or group the copy wrapped as a linked set (it keeps its id, now inside definition, placed by instance in its old spot); empty for linked: false or when every root already was a placement",
             "items": {
@@ -5054,7 +5070,7 @@ impl Registry {
         });
         // `ids` of move/rotate/scale: world ids, or occurrence paths to
         // members of ONE definition by ONE path (HEW_API.md §7).
-        let transform_ids_schema = serde_json::json!({
+        let transform_ids_schema = schema!({
             "type": "array",
             "minItems": 1,
             "items": occurrence_locator_schema(),
@@ -5176,7 +5192,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.entity.flip").expect("declared above");
             cmd.implemented = true;
-            let xyz = serde_json::json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+            let xyz = schema!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
             cmd.params_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -5252,7 +5268,7 @@ impl Registry {
                 "required": ["ids", "anchor", "factors"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5277,13 +5293,13 @@ impl Registry {
                 .get_mut("hew.context.enter")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5304,12 +5320,12 @@ impl Registry {
                 .get_mut("hew.context.exit")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5321,13 +5337,13 @@ impl Registry {
                 .get_mut("hew.group.create")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "members": { "type": "array", "items": { "type": "string" } } },
                 "required": ["members"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "group": { "type": "string" } },
                 "required": ["group"]
@@ -5347,13 +5363,13 @@ impl Registry {
                 .get_mut("hew.group.explode")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5365,7 +5381,7 @@ impl Registry {
                 .get_mut("hew.group.reparent")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "ids": { "type": "array", "items": { "type": "string" } },
@@ -5374,7 +5390,7 @@ impl Registry {
                 "required": ["ids"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5394,7 +5410,7 @@ impl Registry {
                 .get_mut("hew.component.create")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "members": { "type": "array", "items": { "type": "string" } },
@@ -5403,7 +5419,7 @@ impl Registry {
                 "required": ["members"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "component": { "type": "string" }, "instance": { "type": "string" } },
                 "required": ["component"]
@@ -5423,7 +5439,7 @@ impl Registry {
                 .get_mut("hew.component.place")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "component": { "type": "string" },
@@ -5432,7 +5448,7 @@ impl Registry {
                 "required": ["component"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "instance": { "type": "string" } },
                 "required": ["instance"]
@@ -5449,7 +5465,7 @@ impl Registry {
                 .get_mut("hew.component.import_definition")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "bytes_base64": {
@@ -5482,7 +5498,7 @@ impl Registry {
                 "required": ["format"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "definition": { "type": "string", "description": "the definition's cmp_ id, ready for hew.component.place" },
@@ -5515,7 +5531,7 @@ impl Registry {
                 .get_mut("hew.component.make_unique")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "instance": { "type": "string", "description": "a world placement: the same as path [instance]" },
@@ -5525,7 +5541,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "component": { "type": "string", "description": "the forked definition" },
@@ -5551,7 +5567,7 @@ impl Registry {
                 .get_mut("hew.component.promote")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "component": { "type": "string", "description": "the linked set's definition (cmp_)" },
@@ -5560,7 +5576,7 @@ impl Registry {
                 "required": ["component", "name"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "component": { "type": "string" } },
                 "required": ["component"],
@@ -5573,13 +5589,13 @@ impl Registry {
                 .get_mut("hew.component.explode")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "instance": { "type": "string" } },
                 "required": ["instance"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "objects": { "type": "array", "items": { "type": "string" } } },
                 "required": ["objects"]
@@ -5593,12 +5609,12 @@ impl Registry {
             ];
         }
         {
-            let vec3 = serde_json::json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+            let vec3 = schema!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
             let cmd = commands
                 .get_mut("hew.component.rebase")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "a definition (\"cmp_…\"), or an instance (\"ins_…\") meaning its definition" },
@@ -5609,7 +5625,7 @@ impl Registry {
                 "required": ["id", "origin", "x", "y"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "component": { "type": "string" },
@@ -5630,7 +5646,7 @@ impl Registry {
                 .get_mut("hew.component.flip_instance")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "instance": { "type": "string", "description": "a world instance (\"ins_…\")" },
@@ -5639,7 +5655,7 @@ impl Registry {
                 "required": ["instance", "axis"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "instance": { "type": "string" },
@@ -5668,7 +5684,7 @@ impl Registry {
                 "additionalProperties": false,
                 "description": "origin, x, and y are coordinates in the face frame hew.query.part_frame reports for the part without an override (after its [length, width, thickness] swap): origin an offset along that frame's axes, x and y unit, perpendicular directions in it. Give all three, or clear: true."
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
@@ -5682,14 +5698,14 @@ impl Registry {
         // hew.entity.lock / unlock (OW-1): a lock belongs to a shape, so a
         // component instance stands for its definition.
         {
-            let targets = serde_json::json!({
+            let targets = schema!({
                 "type": "array",
                 "minItems": 1,
                 "maxItems": 10000,
                 "items": { "type": "string" },
                 "description": "objects (\"obj_…\"), groups (\"grp_…\"), and component instances (\"ins_…\"); an instance stands for its definition, so every copy of it changes together"
             });
-            let lock_result = serde_json::json!({
+            let lock_result = schema!({
                 "type": "object",
                 "properties": {
                     "changed": { "type": "integer", "minimum": 0, "description": "how many objects, groups, and shapes changed state; 0 when all were already as asked (and no undo entry was made)" }
@@ -5745,7 +5761,7 @@ impl Registry {
                 .get_mut("hew.material.create")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
@@ -5777,7 +5793,7 @@ impl Registry {
                 "required": ["name"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "material": { "type": "string" } },
                 "required": ["material"]
@@ -5794,7 +5810,7 @@ impl Registry {
                 .get_mut("hew.material.paint")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "face": { "description": "a face locator {object | path, at} | {object | path, ray} | {\"$face\"}; through a path the definition's face is painted, so every copy shows it" },
@@ -5806,7 +5822,7 @@ impl Registry {
                 "required": ["material"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5832,7 +5848,7 @@ impl Registry {
                 .get_mut("hew.material.set_default")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
@@ -5841,7 +5857,7 @@ impl Registry {
                 "required": ["id", "material"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5853,7 +5869,7 @@ impl Registry {
                 .get_mut("hew.material.set_opacity")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "material": { "type": "string" },
@@ -5862,7 +5878,7 @@ impl Registry {
                 "required": ["material", "alpha"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5874,7 +5890,7 @@ impl Registry {
                 .get_mut("hew.material.set_pbr")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "material": { "type": "string" },
@@ -5884,7 +5900,7 @@ impl Registry {
                 "required": ["material", "metallic", "roughness"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5896,7 +5912,7 @@ impl Registry {
                 .get_mut("hew.material.position_texture")
                 .expect("declared above");
             cmd.implemented = true;
-            let point = serde_json::json!({
+            let point = schema!({
                 "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3
             });
             cmd.params_schema = serde_json::json!({
@@ -5918,7 +5934,7 @@ impl Registry {
                 "required": ["face"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5939,7 +5955,7 @@ impl Registry {
                 .get_mut("hew.material.replace")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "from": { "type": ["string", "null"], "description": "the material to replace; null: unpainted object bases" },
@@ -5949,7 +5965,7 @@ impl Registry {
                 "required": ["from", "to"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -5959,7 +5975,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.tag.create").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
@@ -5968,7 +5984,7 @@ impl Registry {
                 "required": ["path"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "tag": { "type": "string" } },
                 "required": ["tag"]
@@ -5981,7 +5997,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.tag.assign").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
@@ -5991,7 +6007,7 @@ impl Registry {
                 "required": ["id", "path"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6008,7 +6024,7 @@ impl Registry {
                 .get_mut("hew.tag.set_visible")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
@@ -6017,7 +6033,7 @@ impl Registry {
                 "required": ["path", "visible"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6028,13 +6044,13 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.tag.delete").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "path": { "type": "array", "items": { "type": "string" }, "minItems": 1 } },
                 "required": ["path"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6044,7 +6060,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.tag.rename").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
@@ -6053,7 +6069,7 @@ impl Registry {
                 "required": ["path", "new_path"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6063,13 +6079,13 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.guide.line").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "origin": {}, "direction": {} },
                 "required": ["origin", "direction"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "guide": { "type": "string" } },
                 "required": ["guide"]
@@ -6085,13 +6101,13 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.guide.point").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "position": {} },
                 "required": ["position"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "guide": { "type": "string" } },
                 "required": ["guide"]
@@ -6109,7 +6125,7 @@ impl Registry {
                 .get_mut("hew.guide.angular")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "origin": {},
@@ -6120,7 +6136,7 @@ impl Registry {
                 "required": ["origin", "plane_normal", "base_dir", "angle"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "guide": { "type": "string" } },
                 "required": ["guide"]
@@ -6136,12 +6152,12 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.guide.clear").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6153,7 +6169,7 @@ impl Registry {
             // section). `camera_schema`/`display_schema`/`properties_schema`
             // are the wire shapes `crates/api/src/commands/scenes.rs`
             // parses, shared across `add`/`update`/`list`'s result.
-            let camera_schema = serde_json::json!({
+            let camera_schema = schema!({
                 "type": "object",
                 "properties": {
                     "eye": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
@@ -6167,7 +6183,7 @@ impl Registry {
                 "additionalProperties": false,
                 "description": "an explicit camera to capture — no named-view shorthand, a Scene captures a concrete eye/target, not a fitted view; when omitted and the camera property is captured, falls back to the document's own saved working camera"
             });
-            let display_schema = serde_json::json!({
+            let display_schema = schema!({
                 "type": "object",
                 "properties": {
                     "grid": { "type": "boolean" },
@@ -6178,7 +6194,7 @@ impl Registry {
                 "additionalProperties": false,
                 "description": "opaque editor display toggles: stored and returned, never interpreted by the kernel"
             });
-            let properties_schema = serde_json::json!({
+            let properties_schema = schema!({
                 "type": "object",
                 "properties": {
                     "camera": { "type": "boolean" },
@@ -6190,7 +6206,7 @@ impl Registry {
                 "additionalProperties": false,
                 "description": "which of the five capturable properties to (re-)capture; each defaults to true"
             });
-            let camera_result_schema = serde_json::json!({
+            let camera_result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "eye": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
@@ -6202,7 +6218,7 @@ impl Registry {
                 },
                 "required": ["eye", "target", "up", "projection", "fov_deg", "parallel_height"]
             });
-            let section_result_schema = serde_json::json!({
+            let section_result_schema = schema!({
                 "oneOf": [
                     { "type": "null" },
                     {
@@ -6258,7 +6274,7 @@ impl Registry {
 
             let cmd = commands.get_mut("hew.scenes.list").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6284,7 +6300,7 @@ impl Registry {
                 },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
@@ -6313,7 +6329,7 @@ impl Registry {
                 "additionalProperties": false,
                 "description": "properties defaults to the Scene's currently captured set (re-capture, never widen) when omitted; with only transition_s/delay_s given, nothing is re-captured"
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6324,13 +6340,13 @@ impl Registry {
                 .get_mut("hew.scenes.rename")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "id": { "type": "string" }, "name": { "type": "string" } },
                 "required": ["id", "name"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6341,13 +6357,13 @@ impl Registry {
                 .get_mut("hew.scenes.describe")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "id": { "type": "string" }, "description": { "type": "string" } },
                 "required": ["id", "description"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6358,13 +6374,13 @@ impl Registry {
                 .get_mut("hew.scenes.remove")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6375,7 +6391,7 @@ impl Registry {
                 .get_mut("hew.scenes.reorder")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
@@ -6384,7 +6400,7 @@ impl Registry {
                 "required": ["id", "index"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6395,7 +6411,7 @@ impl Registry {
                 .get_mut("hew.scenes.apply")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"],
@@ -6416,7 +6432,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.attr.get").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "target": attr_target_schema(),
@@ -6425,7 +6441,7 @@ impl Registry {
                 "required": ["target"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({ "type": "object" });
+            cmd.result_schema = schema!({ "type": "object" });
             cmd.refusals = vec![
                 "unknown_entity",
                 "unknown_face",
@@ -6451,7 +6467,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.attr.set").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "target": attr_target_schema(),
@@ -6462,7 +6478,7 @@ impl Registry {
                 "required": ["target", "ns", "key", "value"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6498,7 +6514,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.attr.delete").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "target": attr_target_schema(),
@@ -6508,7 +6524,7 @@ impl Registry {
                 "required": ["target", "ns"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6544,12 +6560,12 @@ impl Registry {
                 .get_mut("hew.history.undo")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "expected_label": { "type": "string" } },
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6566,12 +6582,12 @@ impl Registry {
                 .get_mut("hew.history.redo")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
@@ -6583,12 +6599,12 @@ impl Registry {
                 .get_mut("hew.history.status")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
             });
-            let entry_schema = serde_json::json!({
+            let entry_schema = schema!({
                 "type": "object",
                 "properties": {
                     "label": { "type": "string" },
@@ -6623,29 +6639,29 @@ impl Registry {
         // §1.1-1.4, §7): honest schemas and refusal inventories for
         // `crates/api/src/commands/{sketch,solid}.rs`.
         {
-            let point_schema = serde_json::json!({
+            let point_schema = schema!({
                 "oneOf": [
                     { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
                     { "type": "object", "description": "a derived-point locator (HEW_API.md §5.3)" }
                 ]
             });
-            let plane_schema = serde_json::json!({
+            let plane_schema = schema!({
                 "type": "object",
                 "description": "HEW_API.md §7 plane spec: {ground:true} | {origin,normal[,x_axis]} | {face:<locator>} | {sketch:<id>}"
             });
-            let detached_schema = serde_json::json!({
+            let detached_schema = schema!({
                 "type": "boolean",
                 "description": "keep the shape detached: it joins no face or drawing on its plane, and extruding it always makes a new Object; default false. Refused (invalid params) with a {sketch} plane spec, whose own flag decides"
             });
             // What a drawing edit closed (wireframe faces): a loop on one
             // plane is a face whichever sketches hold its lines, and faces
             // that enclose a space become a solid in the same undo step.
-            let faces_closed_schema = serde_json::json!({
+            let faces_closed_schema = schema!({
                 "type": "array",
                 "items": { "type": "string" },
                 "description": "present when the edit closed a face on another plane (a loop on one plane is a face, whichever sketches hold its lines): the sketches that now hold such a face; a face a solid consumed in the same step is not listed"
             });
-            let solid_schema = serde_json::json!({
+            let solid_schema = schema!({
                 "type": "object",
                 "description": "present when the edit's faces enclosed a space and became a solid in the same undo step: the first such solid; `grew` when the shape closed against an existing solid and that solid grew (its new id is `object_id`, carrying the old one's name and tags)",
                 "properties": {
@@ -6675,7 +6691,7 @@ impl Registry {
             // documents. Every draw command's result is a `oneOf` of this
             // and `sketch_result_schema`, distinguished by which plane
             // spec variant the call actually used.
-            let touched_units_schema = serde_json::json!({
+            let touched_units_schema = schema!({
                 "type": "array",
                 "description": "the plane units the call touched: every drawing edge lying along what was drawn, then every region whose boundary carries it",
                 "items": {
@@ -6917,7 +6933,7 @@ impl Registry {
                 "hew.sketch.draw_polygon",
             ] {
                 let cmd = commands.get_mut(name).expect("declared above");
-                cmd.params_schema["properties"]["expect"] = serde_json::json!({
+                cmd.params_schema["properties"]["expect"] = schema!({
                     "type": "string",
                     "enum": ["one_region"],
                     "description": "refuse unexpected_region_count, drawing nothing, unless the result would list exactly one region. Invalid for a draw on a face, which lists none; a detached draw is counted."
@@ -6975,7 +6991,7 @@ impl Registry {
 
             // hew.sketch.units / move / rotate / scale / copy / delete —
             // the drafting-engine unit verbs (commands/draft.rs).
-            let units_param = serde_json::json!({
+            let units_param = schema!({
                 "type": "array",
                 "minItems": 1,
                 "items": { "type": "string" },
@@ -7015,7 +7031,7 @@ impl Registry {
                 .get_mut("hew.sketch.units")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "plane": {
@@ -7025,7 +7041,7 @@ impl Registry {
                 },
                 "required": ["plane"]
             });
-            let point_array = serde_json::json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+            let point_array = schema!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -7171,7 +7187,7 @@ impl Registry {
                 .get_mut("hew.solid.from_faces")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "sketches": {
@@ -7184,7 +7200,7 @@ impl Registry {
                 "required": ["sketches"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "description": "the faces enclosed a space and became a solid, one undo step; the faces' sketches lose the consumed edges (an emptied sketch is deleted)",
                 "properties": {
@@ -7201,11 +7217,11 @@ impl Registry {
             ];
         }
         {
-            let face_locator_schema = serde_json::json!({
+            let face_locator_schema = schema!({
                 "type": "object",
                 "description": "HEW_API.md §5.2 face locator: {object,at} | {object,ray} | {\"$face\":\"label#key\"}"
             });
-            let point_schema = serde_json::json!({
+            let point_schema = schema!({
                 "oneOf": [
                     { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
                     { "type": "object", "description": "a derived-point locator (HEW_API.md §5.3)" }
@@ -7216,7 +7232,7 @@ impl Registry {
                 .get_mut("hew.solid.extrude")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "region": { "type": "string", "description": "a sketch region id; with `plane`, a region unit key rgn_<hex16> from hew.sketch.units" },
@@ -7226,7 +7242,7 @@ impl Registry {
                 },
                 "required": ["distance"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -7252,7 +7268,7 @@ impl Registry {
                 .expect("declared above");
             cmd.implemented = true;
             let mut push_face = face_locator_schema.clone();
-            push_face["description"] = serde_json::json!(
+            push_face["description"] = schema!(
                 "HEW_API.md §5.2 face locator: {object | path, at} | {object | path, ray} | {\"$face\":\"label#key\"}; path (or object as {path: [...]}) is an occurrence path [instance, …, object] that reaches a definition member through a placement, every placement following (at and ray stay in the leaf's frame, the definition's coordinates, not world coordinates)"
             );
             cmd.params_schema = serde_json::json!({
@@ -7263,7 +7279,7 @@ impl Registry {
                 },
                 "required": ["face", "distance"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string", "description": "the pushed/pulled object, still standing (in-place or sub-face case)" },
@@ -7307,11 +7323,11 @@ impl Registry {
             ];
 
             let mut operand_a = occurrence_locator_schema();
-            operand_a["description"] = serde_json::json!(
+            operand_a["description"] = schema!(
                 "a world node id (obj_/grp_/ins_), or {path: [instance, …, object]}: a definition member through one placement, edited in the definition so every placement follows"
             );
             let mut operand_b = occurrence_locator_schema();
-            operand_b["description"] = serde_json::json!(
+            operand_b["description"] = schema!(
                 "a world node id; with a by path, a world object (subtract only, consumed) or {path} to a member of the same definition by the same path"
             );
             // Subtract alone takes a transient cutter beside a path `a`
@@ -7321,20 +7337,20 @@ impl Registry {
                 .as_array_mut()
                 .expect("a oneOf")
                 .extend([
-                    serde_json::json!({
+                    schema!({
                         "type": "object",
                         "properties": { "prism": { "type": "object", "description": "{plane: {origin, normal}, loops: [[[x,y,z], ...], ...], distance}: the first loop outer, the rest holes" } },
                         "required": ["prism"],
                         "additionalProperties": false
                     }),
-                    serde_json::json!({
+                    schema!({
                         "type": "object",
                         "properties": { "box": { "type": "object", "description": "{min, max, pose?}" } },
                         "required": ["box"],
                         "additionalProperties": false
                     }),
                 ]);
-            subtract_b["description"] = serde_json::json!(
+            subtract_b["description"] = schema!(
                 "a world node id; with a by path, a world object (consumed), {path} to a member of the same definition by the same path, or a transient cutter {prism} | {box} in world coordinates (no object is created)"
             );
             let boolean_params = serde_json::json!({
@@ -7353,11 +7369,11 @@ impl Registry {
             // Union and intersect with a placement operand split it from
             // its copies, so they ask first (Addendum D §5).
             let mut join_params = boolean_params.clone();
-            join_params["properties"]["unlink"] = serde_json::json!({
+            join_params["properties"]["unlink"] = schema!({
                 "type": "boolean",
                 "description": "true: a placement operand (an instance, a member by path, or a group holding one) is unlinked and exploded into plain solids, then joined; its other copies keep the shared solid. Without it such an operand refuses would_unlink. Ignored when no operand is a placement, and in a call with three or more operands, where a placement refuses boolean_operand_has_instance"
             });
-            let join_result = serde_json::json!({
+            let join_result = schema!({
                 "type": "object",
                 "properties": {
                     "result": { "type": "string", "description": "the result node: one object, or a group when the result is several pieces (a Union of operands that only touch, an Intersect of several overlaps)" },
@@ -7368,7 +7384,7 @@ impl Registry {
                 },
                 "required": ["result"]
             });
-            let boolean_result = serde_json::json!({
+            let boolean_result = schema!({
                 "type": "object",
                 "properties": {
                     "result": { "type": "string", "description": "the result node: one object, or a group when the result is several pieces (a Union of operands that only touch, a Subtract that severs, an Intersect of several overlaps)" },
@@ -7462,7 +7478,7 @@ impl Registry {
                 },
                 "required": ["object", "plane"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "positive": { "type": "string" }, "negative": { "type": "string" }, "tidied": tidied_schema() },
                 "required": ["positive", "negative"]
@@ -7506,7 +7522,7 @@ impl Registry {
                 },
                 "required": ["profile", "path"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -7542,11 +7558,11 @@ impl Registry {
             // `hew.solid` semantics notes; `commands/solid.rs`'s module
             // doc comment for the imprint-locator resolution these all
             // share).
-            let imprint_locator_schema = serde_json::json!({
+            let imprint_locator_schema = schema!({
                 "type": "object",
                 "description": "HEW_API.md §5.2 face locator ({object,at} | {object,ray} | {\"$face\":\"label#key\"}) naming a sub-face; {object,at} also picks a CHORD when the point lies on one of its lines (a chord is tried first, then the sub-face containing the point)"
             });
-            let point_or_derived_schema = serde_json::json!({
+            let point_or_derived_schema = schema!({
                 "oneOf": [
                     { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
                     { "type": "object", "description": "a derived-point locator (HEW_API.md §5.3)" }
@@ -7570,12 +7586,12 @@ impl Registry {
                 .get_mut("hew.solid.imprints")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": { "object": { "type": "string" } },
                 "required": ["object"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "imprints": {
@@ -7628,7 +7644,7 @@ impl Registry {
                 },
                 "required": ["imprint", "offset"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -7648,7 +7664,7 @@ impl Registry {
                 },
                 "required": ["imprint", "angle", "about"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -7668,7 +7684,7 @@ impl Registry {
                 },
                 "required": ["imprint", "factor", "about"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -7684,7 +7700,7 @@ impl Registry {
                 "properties": { "imprint": imprint_locator_schema },
                 "required": ["imprint"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -7694,7 +7710,7 @@ impl Registry {
 
         // ==== true-curves: blend ====
         {
-            let edge_locator_schema = serde_json::json!({
+            let edge_locator_schema = schema!({
                 "description": "HEW_API.md §5.2 edge-set locator: {object, at}, {object, from, to}, {face: <face locator>}, {face, loop_near}, or {object, all: true}",
                 "type": "object"
             });
@@ -7704,7 +7720,7 @@ impl Registry {
                 "items": edge_locator_schema,
                 "description": "solid edges to blend, all on one object"
             });
-            let corner_schema = serde_json::json!({
+            let corner_schema = schema!({
                 "type": "object",
                 "description": "a 2D corner instead of solid edges: {sketch: <sketch id>, at: [x,y,z]} for a drawn corner, or {face: <face locator>, at: [x,y,z]} for a corner of a shape drawn on a face",
                 "properties": {
@@ -7714,17 +7730,17 @@ impl Registry {
                 },
                 "required": ["at"]
             });
-            let propagate_schema = serde_json::json!({
+            let propagate_schema = schema!({
                 "type": "string",
                 "enum": ["tangent", "none"],
                 "description": "default \"tangent\": each located edge extends along the smooth chain a click on it would take; where that chain runs round the end of an earlier fillet and does not fit the size, it stops before that end"
             });
-            let stops_schema = serde_json::json!({
+            let stops_schema = schema!({
                 "type": "object",
                 "properties": { "start": { "type": "number" }, "end": { "type": "number" } },
                 "description": "meters left sharp at the start and end of the chain"
             });
-            let blend_result_schema = serde_json::json!({
+            let blend_result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -7822,7 +7838,7 @@ impl Registry {
             cmd.result_schema = blend_result_schema.clone();
             cmd.refusals = [common_refusals, vec!["angle_does_not_fit"]].concat();
 
-            let blend_face = serde_json::json!({
+            let blend_face = schema!({
                 "type": "object",
                 "description": "HEW_API.md §5.2 face locator of any face of the blend"
             });
@@ -7874,7 +7890,7 @@ impl Registry {
                 "properties": { "face": blend_face },
                 "required": ["face"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -7902,7 +7918,7 @@ impl Registry {
                 .get_mut("hew.solid.revolve")
                 .expect("declared above");
             cmd.implemented = true;
-            let point_schema = serde_json::json!({
+            let point_schema = schema!({
                 "description": "[x, y, z] or a derived-point locator (HEW_API.md §5.3)"
             });
             cmd.params_schema = serde_json::json!({
@@ -7926,7 +7942,7 @@ impl Registry {
                 },
                 "required": ["profile", "axis"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -7952,7 +7968,8 @@ impl Registry {
                 .get_mut("hew.solid.deform")
                 .expect("declared above");
             cmd.implemented = true;
-            let axis_names = serde_json::json!({ "type": "string", "enum": ["+x", "-x", "+y", "-y", "+z", "-z"] });
+            let axis_names =
+                schema!({ "type": "string", "enum": ["+x", "-x", "+y", "-y", "+z", "-z"] });
             cmd.params_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -7968,7 +7985,7 @@ impl Registry {
                 },
                 "required": ["object", "mode"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -7990,7 +8007,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.solid.loft").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "profiles": {
@@ -8012,7 +8029,7 @@ impl Registry {
                 },
                 "required": ["profiles"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -8056,15 +8073,15 @@ impl Registry {
         ] {
             let cmd = commands.get_mut(name).expect("declared above");
             let props = &mut cmd.params_schema["properties"];
-            props["name"] = serde_json::json!({
+            props["name"] = schema!({
                 "type": "string",
                 "description": "set on every node the result names, as hew.entity.rename would, in the same undo step"
             });
-            props["material"] = serde_json::json!({
+            props["material"] = schema!({
                 "type": ["string", "null"],
                 "description": "painted on every node the result names, as hew.material.paint would (each Object of a group result), in the same undo step; null unpaints"
             });
-            props["tags"] = serde_json::json!({
+            props["tags"] = schema!({
                 "type": "array",
                 "items": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
                 "description": "tag paths put on every node the result names, each as hew.tag.assign would, in the same undo step"
@@ -8074,7 +8091,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.array.path").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "nodes": { "type": "array", "items": { "type": "string" }, "description": "ids of the objects, groups or instances to copy" },
@@ -8096,7 +8113,7 @@ impl Registry {
                 },
                 "required": ["nodes", "path", "count"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "node_ids": { "type": "array", "items": { "type": "string" } } },
                 "required": ["node_ids"]
@@ -8130,7 +8147,7 @@ impl Registry {
         {
             let cmd = commands.get_mut("hew.solid.shell").expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "an object id" },
@@ -8142,7 +8159,7 @@ impl Registry {
                 },
                 "required": ["object", "thickness"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -8164,7 +8181,7 @@ impl Registry {
                 .get_mut("hew.solid.project")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "the target object id" },
@@ -8175,7 +8192,7 @@ impl Registry {
                 },
                 "required": ["object", "sketch"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object_id": { "type": "string" },
@@ -8204,7 +8221,7 @@ impl Registry {
         }
         // ==== end true-curves: offset ====
         {
-            let object_id = serde_json::json!({ "type": "string", "description": "an object id" });
+            let object_id = schema!({ "type": "string", "description": "an object id" });
             let cmd = commands
                 .get_mut("hew.object.smooth")
                 .expect("declared above");
@@ -8217,7 +8234,7 @@ impl Registry {
                 },
                 "required": ["object", "level"]
             });
-            cmd.result_schema = serde_json::json!({ "type": "object" });
+            cmd.result_schema = schema!({ "type": "object" });
             cmd.refusals = vec![
                 "amount_out_of_range",
                 "smooth_too_dense",
@@ -8230,7 +8247,7 @@ impl Registry {
                 .get_mut("hew.object.crease")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "edges": {
@@ -8243,7 +8260,7 @@ impl Registry {
                 },
                 "required": ["edges"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "edges": { "type": "integer", "description": "how many kernel edges changed" } },
                 "required": ["edges"]
@@ -8267,7 +8284,7 @@ impl Registry {
                 "properties": { "object": object_id },
                 "required": ["object"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "object_id": { "type": "string" } },
                 "required": ["object_id"]
@@ -8288,7 +8305,7 @@ impl Registry {
                 .get_mut("hew.solid.soften")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.params_schema = serde_json::json!({
+            cmd.params_schema = schema!({
                 "type": "object",
                 "properties": {
                     "object": { "type": "string", "description": "an object id" },
@@ -8296,7 +8313,7 @@ impl Registry {
                 },
                 "required": ["object", "max_angle"]
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": { "softened": { "type": "integer" } },
                 "required": ["softened"]
@@ -8345,9 +8362,9 @@ impl Registry {
         // hew.compute.* (HEW_API.md §7 "Compute"): pure computations on
         // `SolidSpec` operands (`crate::solid_spec`), served on every host.
         {
-            let xyz = serde_json::json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
-            let xy = serde_json::json!({ "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 });
-            let pose = serde_json::json!({
+            let xyz = schema!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+            let xy = schema!({ "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 });
+            let pose = schema!({
                 "type": "array", "items": { "type": "number" }, "minItems": 12, "maxItems": 12,
                 "description": "row-major 3×4; replaces the world pose; a mirroring pose refuses mirrored_pose"
             });
@@ -8408,7 +8425,7 @@ impl Registry {
                     }
                 ]
             });
-            let want = serde_json::json!({
+            let want = schema!({
                 "type": "array",
                 "items": { "type": "string", "enum": ["mesh", "topology", "measure", "shells"] },
                 "description": "the result blocks to answer; defaults to [\"measure\"]"
@@ -8434,13 +8451,15 @@ impl Registry {
                 .expect("declared above")
                 .result_schema
                 .clone();
-            mesh["properties"]["parts"]["items"]["properties"]["id"] = serde_json::json!({ "type": ["string", "null"], "description": "null on a computed mesh" });
+            mesh["properties"]["parts"]["items"]["properties"]["id"] =
+                schema!({ "type": ["string", "null"], "description": "null on a computed mesh" });
             let mut topology = commands
                 .get("hew.query.topology")
                 .expect("declared above")
                 .result_schema
                 .clone();
-            topology["properties"]["object"] = serde_json::json!({ "type": ["string", "null"], "description": "null on a computed solid" });
+            topology["properties"]["object"] =
+                schema!({ "type": ["string", "null"], "description": "null on a computed solid" });
             let blocks = |solid: bool| {
                 let mut properties = serde_json::json!({
                     "mesh": mesh.clone(),
@@ -8448,10 +8467,10 @@ impl Registry {
                     "measure": measure.clone(),
                     "shells": { "type": "integer", "minimum": 0, "description": "connected pieces in the result" }
                 });
-                let mut required = serde_json::json!([]);
+                let mut required = schema!([]);
                 if solid {
-                    properties["solid"] = serde_json::json!({ "type": "boolean", "description": "false when nothing is left (no other block then)" });
-                    required = serde_json::json!(["solid"]);
+                    properties["solid"] = schema!({ "type": "boolean", "description": "false when nothing is left (no other block then)" });
+                    required = schema!(["solid"]);
                 }
                 serde_json::json!({ "type": "object", "properties": properties, "required": required })
             };
@@ -8585,11 +8604,11 @@ impl Registry {
                 "additionalProperties": false
             });
             let mut with_centroid = measure.clone();
-            with_centroid["properties"]["centroid"] = serde_json::json!({
+            with_centroid["properties"]["centroid"] = schema!({
                 "type": ["array", "null"], "items": { "type": "number" }, "minItems": 3, "maxItems": 3,
                 "description": "the volume centroid; null for an object that is not watertight"
             });
-            with_centroid["required"] = serde_json::json!(["volume", "area", "bbox", "centroid"]);
+            with_centroid["required"] = schema!(["volume", "area", "bbox", "centroid"]);
             cmd.result_schema = with_centroid;
             cmd.refusals = solid_refusals();
             cmd.refusals.retain(|r| *r != "mesh_too_large");
@@ -8733,7 +8752,7 @@ impl Registry {
                 "required": ["paths", "axis"],
                 "additionalProperties": false
             });
-            cmd.result_schema = serde_json::json!({
+            cmd.result_schema = schema!({
                 "type": "object",
                 "properties": {
                     "applied": { "type": "number" },
@@ -8780,20 +8799,15 @@ impl Registry {
             for schema in targets.iter_mut() {
                 let properties = schema
                     .entry("properties")
-                    .or_insert_with(|| serde_json::json!({}))
+                    .or_insert_with(|| schema!({}))
                     .as_object_mut()
                     .expect("properties is an object");
                 properties.insert(
                     "generation".into(),
-                    serde_json::json!({ "type": "integer", "minimum": 0 }),
+                    schema!({ "type": "integer", "minimum": 0 }),
                 );
-                properties.insert(
-                    "epoch".into(),
-                    serde_json::json!({ "type": "integer", "minimum": 0 }),
-                );
-                let required = schema
-                    .entry("required")
-                    .or_insert_with(|| serde_json::json!([]));
+                properties.insert("epoch".into(), schema!({ "type": "integer", "minimum": 0 }));
+                let required = schema.entry("required").or_insert_with(|| schema!([]));
                 let required = required.as_array_mut().expect("required is a list");
                 required.push("generation".into());
                 required.push("epoch".into());

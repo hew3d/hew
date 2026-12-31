@@ -127,3 +127,16 @@ debug = "line-tables-only"
 # WASM payload size matters for the web shell.
 opt-level = "s"
 lto = true
+
+# What the dev server and `tauri dev` run on: the kernel modules
+# (app/scripts/build-wasm.mjs --dev) and the desktop app's hew-cli
+# (shells/tauri/scripts/stage-cli-sidecar.mjs --dev). Optimized, so the app
+# keeps its speed, but without link-time optimization, which redoes the whole
+# program on every edit, and incremental, so an edit rebuilds in seconds.
+# Nothing built with it ships.
+[profile.dev-app]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 256
+incremental = true

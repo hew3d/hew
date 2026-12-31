@@ -156,12 +156,32 @@ if has '^(crates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|clippy\.toml$|
 
     # The viewer's SketchUp loader is behind wasm-viewer's `skp` feature, which
     # the workspace steps above leave off. It is built into the second viewer
-    # module, so it runs whenever wasm-viewer is affected.
+    # module, so it runs whenever wasm-viewer is affected. Both steps keep the
+    # package selection of the steps above: cargo then reuses every crate they
+    # built, where `-p wasm-viewer` alone would compile the kernel and the API
+    # again with other features. The test step names the viewer's test files so
+    # that only they run; the crate has no unit tests or doc tests, and the
+    # step stops if it gains one.
     if grep -qx 'wasm-viewer' <<<"$AFFECTED"; then
-      step "cargo clippy -p wasm-viewer --features skp --all-targets -- -D warnings"
-      cargo clippy -p wasm-viewer --features skp --all-targets -- -D warnings
-      step "cargo test -p wasm-viewer --features skp"
-      cargo test -p wasm-viewer --features skp
+      step "cargo clippy (the same crates, with wasm-viewer's skp feature) --all-targets -- -D warnings"
+      cargo clippy "${PKGS[@]}" --features wasm-viewer/skp --all-targets -- -D warnings
+      if grep -rnE '#!?\[[^]]*test|^[[:space:]]*(//[/!]|\*|/\*\*).*```' crates/wasm-viewer/src; then
+        echo "verify-changed: FAILED — crates/wasm-viewer/src has tests of its own (above), which the next step would not run."
+        echo "Add them to that step, or move them to crates/wasm-viewer/tests."
+        exit 1
+      fi
+      VIEWER_TESTS=()
+      while IFS= read -r name; do VIEWER_TESTS+=(--test "$name"); done < <(
+        cargo metadata --no-deps --format-version 1 --offline | node -e '
+          const { packages } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+          const viewer = packages.find(pkg => pkg.name === "wasm-viewer");
+          for (const t of viewer.targets) if (t.kind.includes("test")) console.log(t.name);')
+      if [ "${#VIEWER_TESTS[@]}" -eq 0 ]; then
+        echo "verify-changed: FAILED — found no tests in crates/wasm-viewer" >&2
+        exit 1
+      fi
+      step "cargo test (wasm-viewer's tests, with its skp feature)"
+      cargo test "${PKGS[@]}" --features wasm-viewer/skp "${VIEWER_TESTS[@]}"
     fi
 
     # The preview half, for the crates the flag changes (crates/api and what
@@ -197,6 +217,7 @@ fi
 # writes, so a kernel edit, or an edit to the gate itself, runs it.
 if has '^(crates/kernel/|crates/release-gate/|scripts/release-gate\.sh$)'; then
   step "scripts/verify.sh gate (previous-release gate)"
+  if grep -qx 'kernel' <<<"${AFFECTED:-}"; then export HEW_CARRY_GATE_PACKAGES="${PKGS[*]}"; fi
   scripts/verify.sh gate
 fi
 

@@ -33,7 +33,9 @@
 // scripts/check-format-probe.mjs fails a release module that holds a probe.
 //
 // `--dev` builds skip wasm-opt (`--no-opt`), as the gate's preview builds do:
-// it is the slowest step and only a shipped module needs it. Such a build
+// it is the slowest step and only a shipped module needs it. They also use
+// the workspace's `dev-app` profile, which leaves out link-time optimization,
+// so an edit rebuilds in seconds. Such a build
 // leaves a `dev-build` mark beside the module, and a later `build` rebuilds
 // over a marked module rather than bundle an unoptimized kernel. The gate's
 // unoptimized modules carry the same mark (scripts/wasm-flavors.sh use); its
@@ -233,7 +235,7 @@ function ensureBuilt({ label, crateName, pkg, stem, flavored, features = [] }) {
       join(cratesDir, crateName),
       "--target",
       "web",
-      ...(dev ? ["--no-opt"] : []),
+      ...(dev ? ["--no-opt", "--profile", "dev-app"] : []),
       "--out-dir",
       outDir,
       // wasm-pack passes what follows `--` to cargo.

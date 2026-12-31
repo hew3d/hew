@@ -15,6 +15,9 @@
 // environment, so cargo sees it and hew-cli's `--version` reports the tag's
 // version (see crates/hew-cli/src/lib.rs). Unset, it reports the crate's.
 //
+// `--dev` builds with the workspace's `dev-app` profile, which rebuilds in
+// seconds after an edit; everything else builds the release binary that ships.
+//
 // The build flag is resolved the way tauri-policy.mjs resolves it for the
 // shell beside this sidecar: `dev` defaults to a preview build, anything else
 // to production, and HEW_PREVIEW overrides either. Pass --dev from the `dev`
@@ -33,7 +36,9 @@ const binariesDir = join(tauriDir, "src-tauri", "binaries");
 
 // The cargo environment: HEW_PREVIEW set to 1 for a preview build and absent
 // for a production one, whatever the caller's shell held (verify.sh's rule).
-const preview = previewFlag(process.env.HEW_PREVIEW, process.argv.includes("--dev"));
+const dev = process.argv.includes("--dev");
+const profile = dev ? "dev-app" : "release";
+const preview = previewFlag(process.env.HEW_PREVIEW, dev);
 const cargoEnv = { ...process.env };
 if (preview) cargoEnv.HEW_PREVIEW = "1";
 else delete cargoEnv.HEW_PREVIEW;
@@ -57,8 +62,8 @@ function run(cmd, args, env = process.env) {
   return result.stdout;
 }
 
-console.log(`[stage-cli-sidecar] building hew-cli (release, ${preview ? "preview" : "production"})…`);
-const messages = run("cargo", ["build", "--release", "-p", "hew-cli", "--message-format=json-render-diagnostics"], cargoEnv);
+console.log(`[stage-cli-sidecar] building hew-cli (${profile}, ${preview ? "preview" : "production"})…`);
+const messages = run("cargo", ["build", "--profile", profile, "-p", "hew-cli", "--message-format=json-render-diagnostics"], cargoEnv);
 // Cargo reports the actual executable, including custom target directories.
 const artifact = messages.split("\n").filter(Boolean).map(line => JSON.parse(line))
   .find(message => message.reason === "compiler-artifact" && message.target.name === "hew-cli" && message.executable);
