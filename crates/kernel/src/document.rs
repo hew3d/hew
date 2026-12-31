@@ -1082,7 +1082,7 @@ fn grow_bounds(acc: Option<(Point3, Point3)>, p: Point3) -> (Point3, Point3) {
 /// One wrap a call made: `source` (an Object or Group, same id before and
 /// after) is now the only member of `definition`, placed by `instance` in
 /// the spot `source` held. A holder of `source`'s id selects `instance`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LinkedWrap {
     pub source: NodeId,
     pub instance: InstanceId,
@@ -4428,37 +4428,39 @@ pub struct DocChange {
 }
 
 fn merge_unique<T: Copy + Ord>(into: &mut Vec<T>, from: Vec<T>) {
-    for value in from {
-        if !into.contains(&value) {
-            into.push(value);
+    crate::changes::extend_unique(into, &from);
+}
+
+/// Lists `nodes` in `change`, each kind in its own list.
+fn touch_nodes(change: &mut DocChange, nodes: impl IntoIterator<Item = NodeId>) {
+    let (mut objects, mut groups, mut instances) = (Vec::new(), Vec::new(), Vec::new());
+    for n in nodes {
+        match n {
+            NodeId::Object(o) => objects.push(o),
+            NodeId::Group(g) => groups.push(g),
+            NodeId::Instance(i) => instances.push(i),
         }
     }
+    merge_unique(&mut change.objects_touched, objects);
+    merge_unique(&mut change.groups_touched, groups);
+    merge_unique(&mut change.instances_touched, instances);
 }
 
 /// Lists linked-set definitions an operation hid (or its undo revealed)
 /// in `change`, with every member node hidden alongside each, so a
 /// consumer's per-node caches hear of those nodes too.
 fn touch_hidden_defs(change: &mut DocChange, hidden: &[HiddenDef]) {
-    for (d, nodes) in hidden {
-        merge_unique(&mut change.components_touched, vec![*d]);
-        for &n in nodes {
-            match n {
-                NodeId::Object(o) => merge_unique(&mut change.objects_touched, vec![o]),
-                NodeId::Group(g) => merge_unique(&mut change.groups_touched, vec![g]),
-                NodeId::Instance(i) => merge_unique(&mut change.instances_touched, vec![i]),
-            }
-        }
-    }
+    merge_unique(
+        &mut change.components_touched,
+        hidden.iter().map(|(d, _)| *d).collect(),
+    );
+    touch_nodes(change, hidden.iter().flat_map(|(_, nodes)| nodes).copied());
 }
 
 /// `items` without repeats, first occurrence kept, in order.
-fn unique<T: Copy + PartialEq>(items: &[T]) -> Vec<T> {
+fn unique<T: Copy + Ord>(items: &[T]) -> Vec<T> {
     let mut out: Vec<T> = Vec::with_capacity(items.len());
-    for &i in items {
-        if !out.contains(&i) {
-            out.push(i);
-        }
-    }
+    crate::changes::extend_unique(&mut out, items);
     out
 }
 
@@ -4585,31 +4587,65 @@ impl AttrElem {
     }
 }
 
-/// Whether `node` (in `doc`) is hidden from what the user visually sees —
-/// its own user-hidden flag, or any ancestor group's. Read by
+/// Whether nodes of `doc` are hidden, by their own flag or that of any group
+/// above them, where `hides` reads one node's own flag. The answer for each
+/// group passed is kept, so asking about every node of a tree reads each
+/// group once instead of climbing to the top for each node, which in a
+/// deep tree takes time in the square of its size.
+///
+/// The document must not change while one is in use.
+struct HiddenClimb<'d, F: Fn(NodeId) -> bool> {
+    doc: &'d Document,
+    hides: F,
+    known: BTreeMap<GroupId, bool>,
+    passed: Vec<GroupId>,
+}
+
+impl<'d, F: Fn(NodeId) -> bool> HiddenClimb<'d, F> {
+    fn new(doc: &'d Document, hides: F) -> Self {
+        HiddenClimb {
+            doc,
+            hides,
+            known: BTreeMap::new(),
+            passed: Vec::new(),
+        }
+    }
+
+    fn at(&mut self, node: NodeId) -> bool {
+        let mut at = node;
+        let mut hidden = false;
+        // A parent cycle (malformed data) ends the climb, not hidden: an
+        // acyclic one passes each group at most once.
+        for _ in 0..=self.doc.groups.len() {
+            if let NodeId::Group(g) = at {
+                if let Some(&known) = self.known.get(&g) {
+                    hidden = known;
+                    break;
+                }
+                self.passed.push(g);
+            }
+            if (self.hides)(at) {
+                hidden = true;
+                break;
+            }
+            match self.doc.node_parent(at) {
+                Some(g) => at = NodeId::Group(g),
+                None => break,
+            }
+        }
+        for g in self.passed.drain(..) {
+            self.known.insert(g, hidden);
+        }
+        hidden
+    }
+}
+
+/// Whether nodes of `doc` are hidden from what the user visually sees: by
+/// their own user-hidden flag, or any ancestor group's. Read by
 /// [`visible_world_bottom_center`]: an anchor derived from invisible
 /// geometry would float the VISIBLE part off the cursor (round-3 review).
-fn visibly_hidden(doc: &Document, node: NodeId) -> bool {
-    if doc.node_user_hidden(node) {
-        return true;
-    }
-    let mut cursor = doc.node_parent(node);
-    // Defensive, unreachable today: a parent cycle (malformed data) would
-    // end the climb here. Every caller runs on an extracted copy, which is
-    // acyclic, and a load cuts any cycle a file holds; an acyclic climb
-    // passes each group at most once, so the bound never fires.
-    let mut steps = 0usize;
-    while let Some(group) = cursor {
-        steps += 1;
-        if steps > doc.groups.len() {
-            break;
-        }
-        if doc.node_user_hidden(NodeId::Group(group)) {
-            return true;
-        }
-        cursor = doc.node_parent(NodeId::Group(group));
-    }
-    false
+fn visibly_hidden(doc: &Document) -> HiddenClimb<'_, impl Fn(NodeId) -> bool> {
+    HiddenClimb::new(doc, |n| doc.node_user_hidden(n))
 }
 
 /// Bottom-center anchor of `doc`'s VISIBLE world content: every non-
@@ -4627,6 +4663,7 @@ fn visibly_hidden(doc: &Document, node: NodeId) -> bool {
 /// query for where that re-origin will land — can share the identical
 /// walk instead of risking drift from a second implementation.
 fn visible_world_bottom_center(doc: &Document) -> Option<Point3> {
+    let mut visibly_hidden = visibly_hidden(doc);
     let mut lo = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut hi = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut extend = |p: Point3| {
@@ -4634,8 +4671,7 @@ fn visible_world_bottom_center(doc: &Document) -> Option<Point3> {
         hi = Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
     };
     for (oid, rec) in doc.objects.iter().filter(|(_, r)| !r.hidden) {
-        if matches!(rec.owner, ObjectOwner::World { .. })
-            && !visibly_hidden(doc, NodeId::Object(oid))
+        if matches!(rec.owner, ObjectOwner::World { .. }) && !visibly_hidden.at(NodeId::Object(oid))
         {
             for v in rec.object.vertices().values() {
                 extend(v.position);
@@ -4646,7 +4682,7 @@ fn visible_world_bottom_center(doc: &Document) -> Option<Point3> {
         .instances
         .iter()
         .filter(|(id, r)| {
-            !r.hidden && r.owner_def.is_none() && !visibly_hidden(doc, NodeId::Instance(*id))
+            !r.hidden && r.owner_def.is_none() && !visibly_hidden.at(NodeId::Instance(*id))
         })
         .map(|(_, r)| (r.pose, r.def))
         .collect();
@@ -4671,7 +4707,7 @@ fn visible_world_bottom_center(doc: &Document) -> Option<Point3> {
         for (&s, &g) in &doc.group_sketches {
             if doc.sketch_tombstoned(&s)
                 || doc.def_sketches.contains_key(&s)
-                || visibly_hidden(doc, NodeId::Group(g))
+                || visibly_hidden.at(NodeId::Group(g))
             {
                 continue;
             }
@@ -14295,19 +14331,8 @@ impl Document {
     /// document's visibility as it stands (at an open, the file's saved
     /// state; a scene's own hidden sets apply when the scene is activated).
     fn shown_placements(&self) -> Vec<(ObjectId, Transform)> {
-        let shown_in_tree = |mut node: NodeId| -> bool {
-            // A parent cycle (malformed data) ends the climb, shown.
-            for _ in 0..=self.groups.len() {
-                if self.member_node_hidden(node) {
-                    return false;
-                }
-                match self.node_parent(node) {
-                    Some(g) => node = NodeId::Group(g),
-                    None => return true,
-                }
-            }
-            true
-        };
+        let mut hidden = HiddenClimb::new(self, |n| self.member_node_hidden(n));
+        let mut shown_in_tree = |node: NodeId| !hidden.at(node);
         let mut out: Vec<(ObjectId, Transform)> = self
             .objects
             .iter()
@@ -15363,19 +15388,20 @@ impl Document {
     /// touched.
     fn apply_locks(&mut self, holders: &[LockHolder], locked: bool) -> DocChange {
         let mut change = DocChange::default();
+        let mut nodes = Vec::new();
         for &h in holders {
             match h {
                 LockHolder::Object(o) => {
                     if let Some(r) = self.objects.get_mut(o) {
                         r.locked = locked;
                     }
-                    merge_unique(&mut change.objects_touched, vec![o]);
+                    nodes.push(NodeId::Object(o));
                 }
                 LockHolder::Group(g) => {
                     if let Some(r) = self.groups.get_mut(g) {
                         r.locked = locked;
                     }
-                    merge_unique(&mut change.groups_touched, vec![g]);
+                    nodes.push(NodeId::Group(g));
                 }
                 LockHolder::Component(c) => {
                     if let Some(r) = self.components.get_mut(c) {
@@ -15386,6 +15412,7 @@ impl Document {
                 }
             }
         }
+        touch_nodes(&mut change, nodes);
         change
     }
 
@@ -16585,6 +16612,15 @@ impl Document {
                 }
             }
         }
+    }
+
+    /// The leaf objects at or beneath any of `members`, each once, in order.
+    fn leaves_of(&self, members: &[NodeId]) -> Vec<ObjectId> {
+        let all: Vec<ObjectId> = members
+            .iter()
+            .flat_map(|&m| self.leaf_objects_under(m))
+            .collect();
+        unique(&all)
     }
 
     /// Every visible group at or beneath `node` (the node itself if it is a
@@ -24210,14 +24246,7 @@ impl Document {
         // groups, and instances become the definition's direct members;
         // everything beneath a selected group is re-owned in place (parent
         // links inside the subtree survive untouched).
-        let mut leaves: Vec<ObjectId> = Vec::new();
-        for &m in members {
-            for o in self.leaf_objects_under(m) {
-                if !leaves.contains(&o) {
-                    leaves.push(o);
-                }
-            }
-        }
+        let leaves = self.leaves_of(members);
         let mut folded_instances: Vec<InstanceId> = Vec::new();
         for &m in members {
             self.collect_instances(m, &mut folded_instances);
@@ -24293,13 +24322,7 @@ impl Document {
         let mut folded: Vec<NodeId> = Vec::new();
         match owner_def {
             None => {
-                for &m in members {
-                    for o in self.leaf_objects_under(m) {
-                        if !leaves.contains(&o) {
-                            leaves.push(o);
-                        }
-                    }
-                }
+                leaves = self.leaves_of(members);
                 for &m in members {
                     self.collect_instances(m, &mut folded_instances);
                 }
@@ -25420,13 +25443,7 @@ impl Document {
             EntityRef::Instance(i) => Some(NodeId::Instance(*i)),
             _ => None,
         });
-        for n in nodes {
-            match n {
-                NodeId::Object(o) => merge_unique(&mut change.objects_touched, vec![o]),
-                NodeId::Group(g) => merge_unique(&mut change.groups_touched, vec![g]),
-                NodeId::Instance(i) => merge_unique(&mut change.instances_touched, vec![i]),
-            }
-        }
+        touch_nodes(&mut change, nodes);
         touch_hidden_defs(&mut change, hidden_defs);
         merge_unique(&mut change.instances_touched, placing_before);
         merge_unique(
@@ -32590,13 +32607,14 @@ impl Document {
         } else {
             FreezeMemo::new()
         };
+        let skipped: BTreeSet<&EntityRef> = exempt.iter().chain(&fresh).collect();
         let named = changes
             .modified
             .iter()
             .map(|r| (r, false))
             .chain(changes.removed.iter().map(|r| (r, true)));
         for (r, removed) in named {
-            if exempt.contains(&r.entity) || fresh.contains(&r.entity) {
+            if skipped.contains(&r.entity) {
                 continue;
             }
             let memo = if removed {
@@ -32620,7 +32638,7 @@ impl Document {
                 (None, Some(AttrTarget::Entity(e))) => e.clone(),
                 _ => continue,
             };
-            if exempt.contains(&entity) || fresh.contains(&entity) {
+            if skipped.contains(&entity) {
                 continue;
             }
             if let Some(f) = self.audit_entity_freeze(&entity, &mut memo) {
@@ -41194,6 +41212,91 @@ mod near_coplanar_specs;
 mod tests {
     use super::*;
     use crate::tol;
+
+    /// A tree of `shape.len()` groups, each holding one box, where group `i`
+    /// sits in the group `shape[i]` steps before it (0, or past the first,
+    /// is the top level). Groups and boxes are user-hidden or carry the
+    /// hidden tag as `marks` says.
+    fn marked_tree(shape: &[usize], marks: &[u8]) -> Document {
+        let mut doc = Document::new();
+        let mut groups: Vec<GroupId> = Vec::new();
+        for (i, &back) in shape.iter().enumerate() {
+            let mark = marks[i % marks.len()];
+            let hidden_tag = vec![vec!["off".to_string()]];
+            let parent = (back > 0 && back <= i).then(|| groups[i - back]);
+            let oid = extrude_unit_box(&mut doc);
+            let gid = doc.insert_group_record(GroupRecord {
+                members: vec![NodeId::Object(oid)],
+                parent,
+                owner_def: None,
+                hidden: false,
+                name: None,
+                tags: if mark == 1 {
+                    hidden_tag.clone()
+                } else {
+                    Vec::new()
+                },
+                locked: false,
+            });
+            doc.objects[oid].owner = ObjectOwner::World { parent: Some(gid) };
+            if mark == 2 {
+                doc.objects[oid].tags = hidden_tag;
+            }
+            if let Some(p) = parent {
+                doc.groups[p].members.push(NodeId::Group(gid));
+            }
+            doc.set_node_user_hidden(NodeId::Group(gid), mark == 3);
+            doc.set_node_user_hidden(NodeId::Object(oid), mark == 4);
+            groups.push(gid);
+        }
+        doc.set_tag_hidden(vec!["off".to_string()], true);
+        doc
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        /// Asking one [`HiddenClimb`] about every node answers as climbing
+        /// from each node does, whatever order the nodes are asked in: for
+        /// what the user hid, and for that with hidden tags.
+        #[test]
+        fn a_shared_climb_answers_as_a_climb_per_node(
+            shape in proptest::collection::vec(0..5usize, 1..24),
+            marks in proptest::collection::vec(0..9u8, 1..24),
+            backwards in proptest::bool::ANY,
+        ) {
+            let doc = marked_tree(&shape, &marks);
+            let climb = |node: NodeId, hides: &dyn Fn(NodeId) -> bool| {
+                let mut at = Some(node);
+                while let Some(n) = at {
+                    if hides(n) {
+                        return true;
+                    }
+                    at = doc.node_parent(n).map(NodeId::Group);
+                }
+                false
+            };
+            let mut nodes: Vec<NodeId> = doc.objects.keys().map(NodeId::Object).collect();
+            nodes.extend(doc.groups.keys().map(NodeId::Group));
+            if backwards {
+                nodes.reverse();
+            }
+            let mut by_user = visibly_hidden(&doc);
+            let mut by_any = HiddenClimb::new(&doc, |n| doc.member_node_hidden(n));
+            for &n in &nodes {
+                proptest::prop_assert_eq!(by_user.at(n), climb(n, &|n| doc.node_user_hidden(n)));
+                proptest::prop_assert_eq!(by_any.at(n), doc.node_effectively_hidden(n));
+            }
+            let shown: BTreeSet<ObjectId> =
+                doc.shown_placements().into_iter().map(|(o, _)| o).collect();
+            let want: BTreeSet<ObjectId> = doc
+                .objects
+                .keys()
+                .filter(|&o| !doc.node_effectively_hidden(NodeId::Object(o)))
+                .collect();
+            proptest::prop_assert_eq!(shown, want);
+        }
+    }
 
     /// Extrude the unit box from a ground-sketch rectangle.
     fn extrude_unit_box(doc: &mut Document) -> ObjectId {

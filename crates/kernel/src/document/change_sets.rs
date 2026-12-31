@@ -10,7 +10,9 @@
 //! `modified`. The match is exhaustive with no wildcard arm, so a new
 //! variant forces a decision here.
 
-use crate::changes::{AttrChange, AttrScope, ChangeRef, ChangeSet};
+use std::collections::BTreeSet;
+
+use crate::changes::{AttrChange, AttrScope, ChangeRef, ChangeSet, extend_unique};
 use crate::ids::{
     AnnotationId, ComponentId, GroupId, GuideId, InstanceId, MaterialId, ObjectId, SketchId,
 };
@@ -21,6 +23,11 @@ use super::{AnnotationReanchor, DocAction, Document, EntityRef, NodeId};
 struct Builder<'d> {
     doc: &'d Document,
     set: ChangeSet,
+    /// What `added`, `removed` and `modified` hold (by [`List`]) and what
+    /// `copied_from` holds, so a step that names a whole model is not
+    /// searched through once per entity.
+    seen: [BTreeSet<ChangeRef>; 3],
+    seen_pairs: BTreeSet<(ChangeRef, ChangeRef)>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,15 +57,19 @@ impl Builder<'_> {
     }
 
     fn put_sid(&mut self, list: List, entity: EntityRef, sid: u64) {
+        self.put_ref(list, ChangeRef { entity, sid });
+    }
+
+    fn put_ref(&mut self, list: List, r: ChangeRef) {
+        if !self.seen[list as usize].insert(r.clone()) {
+            return;
+        }
         let target = match list {
             List::Added => &mut self.set.added,
             List::Removed => &mut self.set.removed,
             List::Modified => &mut self.set.modified,
         };
-        let r = ChangeRef { entity, sid };
-        if !target.contains(&r) {
-            target.push(r);
-        }
+        target.push(r);
     }
 
     fn object(&mut self, list: List, id: ObjectId) {
@@ -174,7 +185,28 @@ impl Builder<'_> {
         }
     }
     fn union(&mut self, other: &ChangeSet) {
-        self.set.union_with(other);
+        for (list, refs) in [
+            (List::Added, &other.added),
+            (List::Removed, &other.removed),
+            (List::Modified, &other.modified),
+        ] {
+            for r in refs {
+                self.put_ref(list, r.clone());
+            }
+        }
+        for pair in &other.copied_from {
+            self.put_pair(pair.clone());
+        }
+        extend_unique(&mut self.set.attrs, &other.attrs);
+        extend_unique(&mut self.set.linked, &other.linked);
+        self.set.document |= other.document;
+        // (A full set's lists are dropped at the end of `action_changes`.)
+        self.set.full |= other.full;
+    }
+    fn put_pair(&mut self, pair: (ChangeRef, ChangeRef)) {
+        if self.seen_pairs.insert(pair.clone()) {
+            self.set.copied_from.push(pair);
+        }
     }
     /// `(new, source)` pairs for `copied_from`, resolved to stable ids.
     fn copied(&mut self, pairs: impl IntoIterator<Item = (EntityRef, EntityRef)>) {
@@ -193,9 +225,7 @@ impl Builder<'_> {
                     sid: s,
                 },
             );
-            if !self.set.copied_from.contains(&pair) {
-                self.set.copied_from.push(pair);
-            }
+            self.put_pair(pair);
         }
     }
     fn node_pairs(&mut self, pairs: &[(NodeId, NodeId)]) {
@@ -216,6 +246,8 @@ impl Document {
         let mut b = Builder {
             doc: self,
             set: ChangeSet::default(),
+            seen: Default::default(),
+            seen_pairs: BTreeSet::new(),
         };
         use List::{Added, Modified, Removed};
         match action {

@@ -9,6 +9,8 @@
 //! loses one. Hosts read it to emit `document_changed` events and to answer
 //! `hew.query.changes_since`.
 
+use std::collections::BTreeSet;
+
 use crate::document::{AttrTarget, EntityRef, HistoryOrigin, LinkedWrap};
 
 /// What moved the history.
@@ -31,14 +33,14 @@ pub enum ChangeKind {
 
 /// An entity plus the stable id it had when recorded, so a removed entity
 /// can still be named.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ChangeRef {
     pub entity: EntityRef,
     pub sid: u64,
 }
 
 /// Which dictionary an [`AttrChange`] names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AttrScope {
     /// The document's or an entity's own dictionary (`AttrChange::target`).
     Entity,
@@ -50,7 +52,7 @@ pub enum AttrScope {
 }
 
 /// One dictionary namespace a history change wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AttrChange {
     /// The owning Object (with the stable id it had when recorded) for a
     /// face or edge dictionary; `None` for [`AttrScope::Entity`].
@@ -143,9 +145,26 @@ impl ChangeSet {
     }
 }
 
-fn extend_unique<T: Clone + PartialEq>(into: &mut Vec<T>, from: &[T]) {
+/// Appends to `into` each item of `from` it does not hold yet, in order,
+/// first occurrence kept. Items `into` already repeats stay as they are.
+///
+/// A few items are looked up in the list itself; more than a few go through
+/// a set, because a step that touches a whole model names every node in it,
+/// and searching the list for each would take time in the square of the
+/// model's size.
+pub(crate) fn extend_unique<T: Clone + Ord>(into: &mut Vec<T>, from: &[T]) {
+    const FEW: usize = 8;
+    if from.len() <= FEW {
+        for item in from {
+            if !into.contains(item) {
+                into.push(item.clone());
+            }
+        }
+        return;
+    }
+    let mut seen: BTreeSet<T> = into.iter().cloned().collect();
     for item in from {
-        if !into.contains(item) {
+        if seen.insert(item.clone()) {
             into.push(item.clone());
         }
     }
@@ -294,5 +313,31 @@ impl ChangeRing {
             }
         }
         Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extend_unique;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Short and long additions alike give what searching the list for
+        /// each item gives.
+        #[test]
+        fn extend_unique_matches_a_search_per_item(
+            start in proptest::collection::vec(0..40u8, 0..40),
+            from in proptest::collection::vec(0..40u8, 0..40),
+        ) {
+            let mut want = start.clone();
+            for item in &from {
+                if !want.contains(item) {
+                    want.push(*item);
+                }
+            }
+            let mut got = start;
+            extend_unique(&mut got, &from);
+            prop_assert_eq!(got, want);
+        }
     }
 }

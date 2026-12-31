@@ -5330,33 +5330,18 @@ pub(crate) fn build_document(data: &DocSaveData) -> BuiltDocument {
     let obj_dtos: Vec<ObjectDto> = all_objects
         .iter()
         .enumerate()
-        .map(|(i, (oid, obj))| {
-            // Find base_material: check world_objects first, then def_objects.
-            let base_mat = data
-                .world_objects
-                .iter()
-                .find(|(o, _)| o == oid)
-                .map(|(_, obj)| obj.default_material)
-                .or_else(|| {
-                    data.def_objects
-                        .iter()
-                        .find(|(o, _, _)| o == oid)
-                        .map(|(_, obj, _)| obj.default_material)
-                })
-                .unwrap_or(None);
-            ObjectDto {
-                id: i as u32,
-                sid: sid_for(crate::document::EntityRef::Object(*oid)),
-                attrs: attrs_for(crate::document::EntityRef::Object(*oid)),
-                geometry: format!("geometry/obj_{i}.bin"),
-                base_material: base_mat.map(&material_dense),
-                name: data.obj_names.get(oid).cloned().flatten(),
-                tags: data.obj_tags.get(oid).cloned().unwrap_or_default(),
-                hidden: data.obj_hidden.contains(oid),
-                blends: blend_records_to_dtos(obj, &material_dense),
-                imported: data.obj_imported.contains(oid),
-                locked: data.obj_locked.contains(oid),
-            }
+        .map(|(i, (oid, obj))| ObjectDto {
+            id: i as u32,
+            sid: sid_for(crate::document::EntityRef::Object(*oid)),
+            attrs: attrs_for(crate::document::EntityRef::Object(*oid)),
+            geometry: format!("geometry/obj_{i}.bin"),
+            base_material: obj.default_material.map(&material_dense),
+            name: data.obj_names.get(oid).cloned().flatten(),
+            tags: data.obj_tags.get(oid).cloned().unwrap_or_default(),
+            hidden: data.obj_hidden.contains(oid),
+            blends: blend_records_to_dtos(obj, &material_dense),
+            imported: data.obj_imported.contains(oid),
+            locked: data.obj_locked.contains(oid),
         })
         .collect();
 

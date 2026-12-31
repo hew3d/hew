@@ -958,7 +958,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     /// After each operation: a new entry is exactly one `Commit` record;
-    /// an undo or redo that ran is exactly one record of its kind; an
+    /// an undo or redo that ran is exactly one record of its kind (a redo
+    /// after the records of what it stepped back over); an
     /// abort is one `Abort`; nothing else records. Epochs strictly
     /// increase along the ring.
     #[test]
@@ -976,8 +977,12 @@ proptest! {
                 Op::Undo if doc.redo_depth() == redo_depth + 1 => {
                     prop_assert_eq!(kinds, vec![ChangeKind::Undo], "{:?}", op);
                 }
-                Op::Redo if doc.undo_depth() == depth + 1 => {
-                    prop_assert_eq!(kinds, vec![ChangeKind::Redo], "{:?}", op);
+                // A redo first undoes, for good, the groups entered or left
+                // since the undo it reverses: one `Undo` record for each.
+                Op::Redo if doc.redo_depth() + 1 == redo_depth => {
+                    let mut want = vec![ChangeKind::Undo; depth + 1 - doc.undo_depth()];
+                    want.push(ChangeKind::Redo);
+                    prop_assert_eq!(kinds, want, "{:?}", op);
                 }
                 Op::Aborted(_) => {
                     prop_assert_eq!(kinds, vec![ChangeKind::Abort]);

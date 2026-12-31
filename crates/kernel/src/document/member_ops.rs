@@ -28,7 +28,7 @@ use crate::transform::Transform;
 
 use super::{
     CreatedClone, DocAction, DocChange, Document, DocumentError, EntityRef, MAX_COMPONENT_DEPTH,
-    NodeId, ObjectOwner, ObjectRecord, merge_unique,
+    NodeId, ObjectOwner, ObjectRecord, merge_unique, unique,
 };
 
 /// The tool of a subtract through a placement: a world Object's record,
@@ -139,15 +139,11 @@ impl Document {
         let mut instances: Vec<InstanceId> = Vec::new();
         let mut groups: Vec<GroupId> = Vec::new();
         for &node in nodes {
-            let mut leaves = Vec::new();
-            self.collect_member_leaves(node, &mut leaves);
-            merge_unique(&mut objects, leaves);
-            merge_unique(&mut instances, self.leaf_instances_under(node));
-            let mut found = Vec::new();
-            self.collect_groups(node, &mut found);
-            merge_unique(&mut groups, found);
+            self.collect_member_leaves(node, &mut objects);
+            instances.extend(self.leaf_instances_under(node));
+            self.collect_groups(node, &mut groups);
         }
-        (objects, instances, groups)
+        (unique(&objects), unique(&instances), unique(&groups))
     }
 
     /// Transform members of `component` by `t`, expressed in the
