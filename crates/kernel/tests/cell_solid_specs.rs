@@ -1647,10 +1647,12 @@ fn every_half_gable_fills_when_its_ends_second_rafter_lands() {
 /// equal, and one undo returns to the file as opened: four faces, not six.
 #[test]
 fn the_open_edges_file_fills_its_half_gables_and_makes_the_roof() {
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/open-edges.hew"
-    ))
+    let bytes = std::fs::read(
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/open-edges.hew"),
+    )
     .expect("read fixture");
     let mut doc = Document::load(&bytes).expect("load fixture");
     doc.set_torture_mode(true);

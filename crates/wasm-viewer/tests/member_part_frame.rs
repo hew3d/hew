@@ -572,8 +572,10 @@ fn spec_not_placed_when_the_object_is_not_under_a_world_instance() {
 #[test]
 fn spec_the_fixtures_parts_measure_their_true_scaled_sizes() {
     let bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../app/e2e/fixtures/viewer-parts.hew"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../../app/e2e/fixtures/viewer-parts.hew"),
     )
     .expect("viewer-parts.hew");
     let mut viewer = Viewer::new();

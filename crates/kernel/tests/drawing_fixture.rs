@@ -309,7 +309,7 @@ fn build(shift: Vec3) -> Vec<u8> {
 }
 
 fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
         .join("../../app/e2e/fixtures")
         .join(name)
 }

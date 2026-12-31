@@ -2,16 +2,16 @@
 //! a finite plane beside it is kept. (The texture placement specs live in
 //! `skp-export/tests/texture_placement_fit.rs`: they need the writer.)
 
-use std::path::Path;
-
 use kernel::Document;
 use skp_import::skpwright;
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures")
+        .join(name),
     )
     .unwrap()
 }

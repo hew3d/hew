@@ -37,8 +37,10 @@ fn open(bytes: &[u8]) -> (Document, SkpSource) {
 
 fn house() -> Vec<u8> {
     std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures/house.skp"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/house.skp"),
     )
     .unwrap()
 }

@@ -10,7 +10,6 @@
 //! above what opening any of the fixtures here needs.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kernel::Document;
@@ -42,9 +41,11 @@ unsafe impl GlobalAlloc for Capped {
 static GLOBAL: Capped = Capped;
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures")
+    .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("fixture {} unreadable: {e}", path.display()))
 }
 

@@ -19,8 +19,6 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use std::path::Path;
-
 use kernel::{
     CurveGeom, Document, ImportNode, ImportScene, ImportSceneExtra, MeshExtra, MeshRecipe,
     NO_MATERIAL, Point3,
@@ -125,8 +123,10 @@ impl Run {
 
     /// The `box.skp` fixture, a foreign file, with this as its loose run.
     fn file(self) -> Vec<u8> {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../skp-import/tests/fixtures/box.skp");
+        let path = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/box.skp");
         let mut model = skpwright::Model::parse(&std::fs::read(path).unwrap()).unwrap();
         let run = model
             .geometry

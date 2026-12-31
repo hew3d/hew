@@ -1842,9 +1842,11 @@ fn rim_touch_fixtures() -> Vec<RimTouchFixture> {
 }
 
 fn rim_touch_path(name: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures")
+    .join(name)
 }
 
 /// The committed `.hew` files each hold one object, the sheet touching

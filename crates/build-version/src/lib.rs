@@ -239,18 +239,18 @@ fn trimmed_nonempty(raw: Option<String>) -> Option<String> {
     raw.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-/// The Hew repository root, two levels above this crate's manifest.
-fn repo_root() -> Option<PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .ok()
+/// Whether the repository whose root is `top` is Hew's: it holds this crate.
+/// Asked of the folder, not compared with the path this crate was compiled
+/// at, which is another worktree's when a build folder was cloned
+/// (scripts/clone-builds.py).
+fn is_hew(top: &Path) -> bool {
+    top.join("crates/build-version/Cargo.toml").is_file()
 }
 
 /// The derived version of the checkout `dir` is in, or `None` by D6.
 fn read_derived(dir: &Path, preview: bool) -> Option<String> {
     let top = git(dir, &["rev-parse", "--show-toplevel"])?;
-    if PathBuf::from(top).canonicalize().ok()? != repo_root()? {
+    if !is_hew(Path::new(&top)) {
         return None;
     }
     if git(dir, &["rev-parse", "--is-shallow-repository"])? == "true" {
@@ -305,6 +305,14 @@ fn rerun_paths(dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// Whether a build of cargo's `PROFILE` with no exported version asks git for
+/// one. A debug build, which the tests are, does not: it would watch git, and
+/// every commit would recompile `api` with everything above it. The builds
+/// people are given export the version (the desktop wrapper and the pipeline).
+fn reads_git(profile: Option<&str>) -> bool {
+    profile != Some("debug")
+}
+
 /// For build scripts: exports `HEW_RELEASE_VERSION` and `HEW_DERIVED_VERSION`
 /// to the crate's compile as `cargo:rustc-env` lines, and prints the lines
 /// that make cargo rerun the build script when a version could change.
@@ -313,7 +321,8 @@ fn rerun_paths(dir: &Path) -> Vec<PathBuf> {
 /// exported value is the trimmed one: a whitespace-only variable is exported
 /// empty, which every reader treats as unset, the same rule `nonempty_env`
 /// and the web build apply. A derived version is computed from git only when
-/// neither variable is set and non-empty.
+/// neither variable is set and non-empty, and never in a debug build, which
+/// carries the crate's own version.
 ///
 /// # Panics
 ///
@@ -339,6 +348,10 @@ pub fn emit(preview: bool) {
         println!("cargo:rustc-env=HEW_DERIVED_VERSION={v}");
         return;
     }
+    if !reads_git(std::env::var("PROFILE").ok().as_deref()) {
+        println!("cargo:rustc-env=HEW_DERIVED_VERSION=");
+        return;
+    }
     let derived = match std::env::var("CARGO_MANIFEST_DIR") {
         Ok(dir) => {
             let dir = Path::new(&dir);
@@ -357,7 +370,14 @@ pub fn emit(preview: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_valid_derived, trimmed_nonempty};
+    use super::{is_valid_derived, reads_git, trimmed_nonempty};
+
+    #[test]
+    fn a_debug_build_does_not_follow_git() {
+        assert!(!reads_git(Some("debug")));
+        assert!(reads_git(Some("release")));
+        assert!(reads_git(None));
+    }
 
     #[test]
     fn whitespace_only_env_is_unset() {

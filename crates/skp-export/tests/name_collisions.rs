@@ -610,10 +610,12 @@ fn png_bytes() -> Vec<u8> {
 }
 
 fn jpeg_bytes() -> Vec<u8> {
-    std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../kernel/examples/sample_assets/oak.jpg"
-    ))
+    std::fs::read(
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../kernel/examples/sample_assets/oak.jpg"),
+    )
     .unwrap()
 }
 

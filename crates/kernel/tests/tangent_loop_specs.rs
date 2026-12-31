@@ -2094,7 +2094,10 @@ fn every_hew_fixture_in_the_repo_loads_under_the_stricter_validator() {
     // loads, every object passes the validator that now requires simple
     // loops and no edge with one face on both sides, and saves back to the
     // bytes it reloads from.
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../..");
     let dirs = [
         "crates/kernel/tests/fixtures",
         "crates/kernel/tests/golden",

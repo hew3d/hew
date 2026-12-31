@@ -2,13 +2,14 @@
 //! document's geo-reference, field for field.
 
 use kernel::trig;
-use std::path::Path;
 
 fn open(name: &str) -> Option<kernel::GeoReference> {
     let bytes = std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/2027")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/2027")
+        .join(name),
     )
     .unwrap();
     skp_import::import(&bytes).unwrap().scene.geo

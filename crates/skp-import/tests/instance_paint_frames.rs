@@ -15,9 +15,11 @@ use kernel::{ImportNode, ImportScene, MeshRecipe, Point3, UvFrame};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures")
+        .join(name),
     )
     .unwrap_or_else(|e| panic!("fixture {name} unreadable: {e}"))
 }

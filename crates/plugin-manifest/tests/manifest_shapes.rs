@@ -132,7 +132,7 @@ const EXPECTED_LISTED_INVALID_COUNT: usize = 92;
 const EXPECTED_GENERATED_COUNT: usize = 1;
 
 fn golden(dir: &str, file: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
         .join("tests/golden")
         .join(dir)
         .join(file)

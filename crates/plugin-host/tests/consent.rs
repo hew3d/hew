@@ -479,10 +479,12 @@ fn the_rollback_summary() {
 
 #[test]
 fn clean_text_matches_the_shared_fixture() {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/clean_text.json"
-    ))
+    let text = std::fs::read_to_string(
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/clean_text.json"),
+    )
     .unwrap();
     let cases: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
     assert!(cases.len() >= 20);

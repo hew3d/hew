@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
+fn bin_hew_cli() -> std::ffi::OsString {
+    std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo")
+}
+
 const DAE: &[u8] = include_bytes!("../../dae-import/tests/fixtures/material_texture.dae");
 
 /// Runs `hew-cli` with files limited to `blocks` blocks, so a longer write
@@ -19,7 +23,7 @@ fn cli_with_file_limit(sb: &Sandbox, blocks: u32, args: &[&str]) -> Output {
         .arg(format!(
             "trap '' XFSZ; ulimit -f {blocks}; exec \"$0\" \"$@\""
         ))
-        .arg(env!("CARGO_BIN_EXE_hew-cli"))
+        .arg(bin_hew_cli())
         .args(args);
     sb.isolate(&mut cmd);
     cmd.output().unwrap()
@@ -43,7 +47,7 @@ fn mkfifo(path: &Path) {
 
 /// Runs a `dispatch --file` that must end by itself, whatever it answers.
 fn ends_by_itself(sb: &Sandbox, file: &Path, method: &str, params: Value) -> bool {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    let mut cmd = Command::new(bin_hew_cli());
     cmd.args([
         "dispatch",
         method,
@@ -261,7 +265,7 @@ fn the_uid_probe_does_not_overwrite_what_is_already_at_its_name() {
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
         .arg("ln -s \"$1\" \"$TMPDIR/hew-uid-probe-$$\" && shift && exec \"$0\" \"$@\"")
-        .arg(env!("CARGO_BIN_EXE_hew-cli"))
+        .arg(bin_hew_cli())
         .arg(&victim)
         .args(["dispatch", "hew.query.scene", "{}", "--live"]);
     sb.isolate(&mut cmd);

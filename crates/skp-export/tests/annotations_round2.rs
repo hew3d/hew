@@ -7,7 +7,6 @@
 use kernel::{Document, NodeId, Point3, Vec3};
 use skp_export::{SkpSource, Target, WriteEnv, save};
 use skpwright::{Attributes, Dictionary, Model, Owner, Value};
-use std::path::Path;
 
 fn env() -> WriteEnv {
     WriteEnv {
@@ -244,9 +243,11 @@ fn an_instance_in_a_hidden_group_keeps_the_annotations_on_reopen() {
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures")
+        .join(name),
     )
     .unwrap()
 }

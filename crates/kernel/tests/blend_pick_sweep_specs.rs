@@ -42,7 +42,7 @@ fn recording() -> bool {
 }
 
 fn data(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
         .join("tests/golden/blend_pick_sweep")
         .join(name)
 }
@@ -280,8 +280,9 @@ fn fingerprint(doc: &Document, o: ObjectId) -> String {
 /// what it gave before.
 #[test]
 fn d6_a_file_without_picks_resizes_exactly_as_before() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden/blend_records_sides/chamfer_and_two_rounds.hew");
+    let path =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("tests/golden/blend_records_sides/chamfer_and_two_rounds.hew");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let doc = Document::load(&bytes).expect("the fixture opens");
     let o = doc.visible_object_ids()[0];

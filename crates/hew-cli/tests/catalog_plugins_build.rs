@@ -1318,14 +1318,16 @@ fn the_first_list_flag_does_not_discard_a_list_that_is_there() {
 // ------------------------------------------- the binary
 
 fn binary_build(checkout: &Path, out: &Path, more: &[&str]) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .args(["catalog", "build"])
-        .arg(checkout)
-        .arg("--out")
-        .arg(out)
-        .args(more)
-        .output()
-        .unwrap()
+    std::process::Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .args(["catalog", "build"])
+    .arg(checkout)
+    .arg("--out")
+    .arg(out)
+    .args(more)
+    .output()
+    .unwrap()
 }
 
 #[test]
@@ -1617,9 +1619,10 @@ fn a_record_written_without_locale_names_holds_nothing_for_them() {
 
 /// `plugins/examples/<folder>`, packed as it is published.
 fn example(folder: &str, version: &str) -> Package {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../plugins/examples")
-        .join(folder);
+    let root =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("../../plugins/examples")
+            .join(folder);
     let files: Vec<(&str, Vec<u8>)> = ["hew-plugin.json", "dist/background.js"]
         .into_iter()
         .map(|f| (f, std::fs::read(root.join(f)).unwrap()))

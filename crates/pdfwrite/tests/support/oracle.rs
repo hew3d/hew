@@ -9,13 +9,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Directory with the four bundled fonts' family folders.
 pub fn fonts_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../app/src/assets/pdf-fonts")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("../../app/src/assets/pdf-fonts")
 }
 
-/// A fresh scratch directory under cargo's per-target tmp dir.
+/// Where the running test program is, in this worktree's own build folder.
+/// (`env!("CARGO_TARGET_TMPDIR")` would name another worktree's when the
+/// build folder was cloned, scripts/clone-builds.py.)
+fn scratch_root() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.parent().unwrap().join("scratch")
+}
+
+/// A fresh scratch directory.
 pub fn scratch(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+    let d = scratch_root().join(format!(
         "{tag}-{}-{}",
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)

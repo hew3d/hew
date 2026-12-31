@@ -229,14 +229,14 @@ fn the_other_passes_do_not_change() {
 fn without_the_option_the_picture_is_unchanged() {
     let params = json!({ "width": SIZE, "height": SIZE, "view": "iso" });
     let omitted = render(&mut scene(true), params.clone(), None).png;
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/batch2_opaque_glass.png"
-    );
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures/batch2_opaque_glass.png");
     if std::env::var_os("REGENERATE_SNAPSHOT_REFERENCE").is_some() {
-        std::fs::write(path, &omitted).expect("write the reference");
+        std::fs::write(&path, &omitted).expect("write the reference");
     }
-    let reference = Image::decode(&std::fs::read(path).expect("the reference"));
+    let reference = Image::decode(&std::fs::read(&path).expect("the reference"));
     assert!(
         Image::decode(&omitted).rgba == reference.rgba,
         "the default picture changed"

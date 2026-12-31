@@ -167,7 +167,10 @@ fn the_plugin_module_is_not_a_preview_module() {
         .expect("main.rs declares mod plugins");
     assert!(!lines[at - 1].starts_with("#[cfg("));
     assert!(!MAIN_RS.contains("preview_only::"));
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("src");
     assert!(!src.join("preview_only").exists());
     assert!(src.join("plugins/mod.rs").exists());
 }

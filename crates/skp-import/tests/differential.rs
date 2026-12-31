@@ -9,14 +9,14 @@
 //! Import-quality gaps surfacing here get filed upstream in Skpwright, never
 //! papered over in `skp-import` (docs/agents/ROADMAP.md).
 
-use std::path::Path;
-
 use kernel::{ImportNode, ImportScene, MeshRecipe, Point3, Transform};
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures")
+    .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("fixture {} unreadable: {e}", path.display()))
 }
 
@@ -201,9 +201,11 @@ fn theater_2026_production_model_end_to_end() {
 }
 
 fn theater(file: &str) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../skpwright/corpus/third-party")
-        .join(file);
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../../skpwright/corpus/third-party")
+    .join(file);
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("skipped: no ../skpwright checkout");
         return;

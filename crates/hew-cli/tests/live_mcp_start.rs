@@ -104,14 +104,16 @@ fn start(tag: &str, script: &'static [Answer]) -> Running {
             }
         }
     });
-    let child = Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .args(["mcp", "--live"])
-        .env("HEW_RUNTIME_DIR", &dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let child = Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .args(["mcp", "--live"])
+    .env("HEW_RUNTIME_DIR", &dir)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
     Running { child, dir, socket }
 }
 

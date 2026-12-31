@@ -28,7 +28,8 @@ pub struct ShapeRow {
 }
 
 pub fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shape")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("tests/fixtures/shape")
 }
 
 fn unescape(s: &str) -> String {

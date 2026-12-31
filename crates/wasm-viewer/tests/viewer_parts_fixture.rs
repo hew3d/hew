@@ -25,7 +25,8 @@ use std::path::PathBuf;
 use wasm_api::Scene;
 
 fn fixture_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../app/e2e/fixtures/viewer-parts.hew")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("../../app/e2e/fixtures/viewer-parts.hew")
 }
 
 // ------------------------------------------------------------- generator

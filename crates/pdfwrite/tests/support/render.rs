@@ -19,7 +19,8 @@ pub const PAGE_H_PX: u32 = 96; // 1 in
 pub const CONTROL: &str = "AVATAR To Wa fi ffi 12:30 Müller Zażółć ⅜ ½ İstanbul Ελληνικά Привет";
 
 pub fn control_file() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/render/control.tsv")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("tests/fixtures/render/control.tsv")
 }
 
 /// The HTML for a string in the bundled Noto Sans Regular under

@@ -25,7 +25,9 @@ struct Method {
 }
 
 fn exported_mut_methods() -> Vec<Method> {
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("src");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&src)
         .expect("src is readable")
         .map(|e| e.expect("entry").path())
@@ -99,7 +101,9 @@ fn open_family_guarded(m: &Method) -> bool {
 /// line, comment lines left out (so a doc comment naming a guard is not
 /// a call).
 fn every_fn() -> Vec<Method> {
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("src");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&src)
         .expect("src is readable")
         .map(|e| e.expect("entry").path())

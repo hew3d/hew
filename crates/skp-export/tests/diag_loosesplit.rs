@@ -19,7 +19,6 @@
 //! test is the control (an ordinary holed face, which passes).
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use kernel::{
     Document, ImportNode, ImportScene, MeshExtra, MeshRecipe, NO_MATERIAL, NodeId, Point3,
@@ -256,7 +255,10 @@ fn circle_twice_mesh(upper_walls: bool) -> Mesh {
 }
 
 fn circle_twice_file(upper_walls: bool) -> (Vec<u8>, Vec<[f64; 3]>) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skp-import/tests/fixtures/box.skp");
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../skp-import/tests/fixtures/box.skp");
     let mut model = skpwright::Model::parse(&std::fs::read(path).unwrap()).unwrap();
     let run = model
         .geometry

@@ -24749,9 +24749,11 @@ mod tests {
 
     fn fixture_bytes(rel: &str) -> Vec<u8> {
         std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../skp-import/tests/fixtures")
-                .join(rel),
+            std::path::PathBuf::from(
+                std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+            )
+            .join("../skp-import/tests/fixtures")
+            .join(rel),
         )
         .unwrap()
     }

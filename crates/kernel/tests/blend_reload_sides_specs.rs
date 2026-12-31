@@ -259,10 +259,12 @@ fn comparable(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
 }
 
 fn golden(dir: &str, name: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden")
-        .join(dir)
-        .join(name)
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/golden")
+    .join(dir)
+    .join(name)
 }
 
 pub(crate) fn read_golden(dir: &str, name: &str) -> Vec<u8> {

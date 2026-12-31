@@ -12,8 +12,6 @@
 //! rectangle — and attributes on the block, the component and the
 //! document.
 
-use std::path::Path;
-
 use kernel::Document;
 use skpwright::{DefinitionKind, Model};
 mod common;
@@ -21,7 +19,10 @@ mod common;
 use skp_export::{Target, WriteEnv, export};
 
 fn native() -> Document {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native.hew");
+    let p = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures/native.hew");
     Document::load(&std::fs::read(p).unwrap()).unwrap()
 }
 

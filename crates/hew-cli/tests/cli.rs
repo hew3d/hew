@@ -1797,7 +1797,7 @@ fn add_a_far_box() -> (&'static str, serde_json::Value) {
 }
 
 fn skp_fixture(rel: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
         .join("../skp-import/tests/fixtures")
         .join(rel)
 }

@@ -19,10 +19,12 @@ use std::collections::BTreeSet;
 use pdfwrite::{Align, Face, FontRef, Item, PageSpec, PdfSpec, build};
 use support::pdf::Pdf;
 
-const DIR: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../app/src/assets/pdf-fonts"
-);
+fn pdf_font_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../app/src/assets/pdf-fonts")
+}
 
 /// SplitMix64: small, fixed, good enough for test input.
 struct Rng(u64);
@@ -106,7 +108,7 @@ fn random_strings_build_and_keep_the_cid_invariants() {
         "noto-sans-arabic/NotoSansArabic-Bold.ttf",
     ]
     .iter()
-    .map(|r| std::fs::read(format!("{DIR}/{r}")).unwrap())
+    .map(|r| std::fs::read(pdf_font_dir().join(r)).unwrap())
     .collect();
     let blobs: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
     let fonts = vec![

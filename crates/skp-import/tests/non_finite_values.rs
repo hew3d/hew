@@ -9,17 +9,17 @@
 //! value in the field under test, then swaps the sentinel's bytes for the
 //! non-finite value, since the writer itself is not asked to store one.
 
-use std::path::Path;
-
 use kernel::Document;
 use skp_import::skpwright;
 
 const SENTINEL: f64 = 1234.567891011;
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures")
+    .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("fixture {} unreadable: {e}", path.display()))
 }
 

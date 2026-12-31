@@ -15,7 +15,6 @@
 //! gap is pinned, not silently drifting.
 
 use kernel::Document;
-use std::path::Path;
 
 #[derive(PartialEq, Eq, Debug)]
 struct Summary {
@@ -30,9 +29,11 @@ struct Summary {
 }
 
 fn import_summary(rel: &str) -> Summary {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(rel);
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures")
+    .join(rel);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {rel}: {e}"));
     let gltf_import::GltfScene { scene, missing, .. } =
         gltf_import::import(&bytes).unwrap_or_else(|e| panic!("import {rel}: {e}"));

@@ -83,7 +83,9 @@ fn an_export_to_redirected_stdout_comes_out_intact() {
 
     // `> redirected.stl`: descriptor 1 is the file, opened at offset 0.
     let redirected = sb.root.join("redirected.stl");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    let mut cmd = Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    );
     cmd.args([
         "dispatch",
         "hew.doc.export",

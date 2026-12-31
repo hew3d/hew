@@ -23,14 +23,18 @@
 
 mod common;
 
-use std::path::Path;
-
 use common::{digest, near};
 use kernel::Document;
 use skp_export::{Target, WriteEnv, export};
 
+fn manifest_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+}
+
 fn fixtures() -> Vec<(String, Vec<u8>)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skp-import/tests/fixtures");
+    let root = manifest_dir().join("../skp-import/tests/fixtures");
     let mut out = Vec::new();
     for dir in [root.clone(), root.join("2026")] {
         let mut names: Vec<_> = std::fs::read_dir(&dir)
@@ -127,11 +131,9 @@ fn every_fixture_survives_hew_to_skp_to_hew() {
             }
         }
     }
-    let native = Document::load(
-        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native.hew"))
-            .unwrap(),
-    )
-    .unwrap();
+    let native =
+        Document::load(&std::fs::read(manifest_dir().join("tests/fixtures/native.hew")).unwrap())
+            .unwrap();
     for target in common::all_targets() {
         n += 1;
         if let Err(e) = round_trip("native.hew", &native, target) {
@@ -175,7 +177,7 @@ fn a_face_is_written_with_its_back_paint() {
     // both; SketchUp would draw an unpainted side in its back-face color),
     // and a closed solid's face, whose inside is never seen, on its front
     // only.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skp-import/tests/fixtures");
+    let root = manifest_dir().join("../skp-import/tests/fixtures");
     let names = |m: &skpwright::Model| -> Vec<(Option<String>, Option<String>)> {
         let name = |s: Option<u16>| {
             s.and_then(|s| m.material_of(s)).map(|x| match x {
@@ -229,7 +231,7 @@ fn a_stretched_components_circles_survive() {
     // The definition's members are written as groups inside it and read
     // back in the definition's own frame, so their circle claims stay:
     // the stretch is the placement's, not theirs.
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native.hew");
+    let p = manifest_dir().join("tests/fixtures/native.hew");
     let mut doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     let tops = doc.top_level_nodes();
     let block = tops
@@ -260,8 +262,7 @@ fn a_production_models_whole_export_reads_back_as_written() {
     // pieces, some closed. Written whole and read back, each piece is the
     // faces Hew wrote, turned as Hew had them. (The file sits beside the
     // Skpwright dev clone; skipped elsewhere.)
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../skpwright/corpus/third-party/theater-2017.skp");
+    let p = manifest_dir().join("../../../skpwright/corpus/third-party/theater-2017.skp");
     let Ok(bytes) = std::fs::read(&p) else {
         eprintln!("skipped: no ../skpwright checkout");
         return;

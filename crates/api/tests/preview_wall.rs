@@ -391,14 +391,23 @@ fn no_handler_string_names_a_preview_feature() {
             preview::feature_of_command(command).is_some(),
             "{command} is not a preview command: drop the {file} row (its text is public now)"
         );
-        let source = std::fs::read_to_string(format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR")))
-            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        let source = std::fs::read_to_string(
+            std::path::PathBuf::from(
+                std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+            )
+            .join("src")
+            .join(file),
+        )
+        .unwrap_or_else(|e| panic!("{file}: {e}"));
         assert!(
             source.contains(text),
             "{file} no longer says {text:?}: drop the row"
         );
     }
-    let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+    let root = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("src");
     let mut files = Vec::new();
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {

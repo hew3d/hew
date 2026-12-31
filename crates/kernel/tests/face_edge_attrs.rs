@@ -1140,8 +1140,10 @@ fn a_shared_edge_whose_faces_disagree_is_rejected() {
 
 #[test]
 fn pre_v9_files_load_without_dictionaries() {
-    let path =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/follow-me-2.hew");
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures/follow-me-2.hew");
     let doc = Document::load(&std::fs::read(path).unwrap()).unwrap();
     for id in doc.live_object_ids() {
         let o = obj(&doc, id);

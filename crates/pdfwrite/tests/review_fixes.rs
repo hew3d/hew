@@ -20,17 +20,19 @@ use pdfwrite::{
 };
 use support::pdf::Pdf;
 
-const DIR: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../app/src/assets/pdf-fonts"
-);
+fn pdf_font_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../app/src/assets/pdf-fonts")
+}
 const SANS: &str = "noto-sans/NotoSans-Regular.ttf";
 const ARABIC: &str = "noto-sans-arabic/NotoSansArabic-Regular.ttf";
 
 fn fonts_owned() -> Vec<Vec<u8>> {
     [SANS, ARABIC]
         .iter()
-        .map(|r| std::fs::read(format!("{DIR}/{r}")).unwrap())
+        .map(|r| std::fs::read(pdf_font_dir().join(r)).unwrap())
         .collect()
 }
 
@@ -60,7 +62,7 @@ fn pieces(text: &str) -> Vec<ShapedPiece> {
 fn hb_shape(font: &str, text: &str, rtl: bool) -> Option<Vec<(u16, i32, usize)>> {
     let mut cmd = Command::new("hb-shape");
     cmd.arg("--no-glyph-names")
-        .arg(format!("{DIR}/{font}"))
+        .arg(pdf_font_dir().join(font))
         .arg(text);
     if rtl {
         cmd.args(["--direction=rtl", "--script=Arab", "--language=ar"]);

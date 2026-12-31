@@ -37,8 +37,10 @@ struct Gate {
 }
 
 fn gate() -> Gate {
-    let dir = env!("CARGO_MANIFEST_DIR");
-    let tag_file = std::fs::read_to_string(format!("{dir}/previous-release.txt")).unwrap();
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    );
+    let tag_file = std::fs::read_to_string(dir.join("previous-release.txt")).unwrap();
     let mut it = tag_file.split_whitespace();
     let tag = it.next().expect("tag file names a tag").to_string();
     let tag_container: u32 = it
@@ -50,7 +52,7 @@ fn gate() -> Gate {
         it.next().is_none(),
         "previous-release.txt is `<tag> <container>`"
     );
-    let breaks_file = std::fs::read_to_string(format!("{dir}/container-breaks.txt")).unwrap();
+    let breaks_file = std::fs::read_to_string(dir.join("container-breaks.txt")).unwrap();
     let breaks: BTreeSet<u32> = breaks_file
         .lines()
         .map(str::trim)
@@ -472,7 +474,11 @@ fn the_previous_release_reads_or_is_deliberately_shut_out() {
     let g = gate();
     let files = stream();
     // 4 baselines, rich, empty, 8 loadable fixtures, 4 probe files.
-    assert!(files.len() >= 18, "the stream is missing files: {}", files.len());
+    assert!(
+        files.len() >= 18,
+        "the stream is missing files: {}",
+        files.len()
+    );
     let mut failures = Vec::new();
     let mut tally = Tally::default();
     let mut seen: BTreeSet<u32> = BTreeSet::new();

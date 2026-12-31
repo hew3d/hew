@@ -16,7 +16,6 @@
 //! the file holds one vertex, as SketchUp does.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use kernel::{Document, ImportNode, MeshRecipe, WatertightState};
 use skpwright::{Mesh, MeshEdge, MeshFace, StreamDocument};
@@ -117,7 +116,10 @@ fn twin_mesh(lo: usize, hi: usize, turn_deg: f64) -> Mesh {
 }
 
 fn twin_file(lo: usize, hi: usize, turn_deg: f64) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skp-import/tests/fixtures/box.skp");
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../skp-import/tests/fixtures/box.skp");
     let mut model = skpwright::Model::parse(&std::fs::read(path).unwrap()).unwrap();
     let run = model
         .geometry

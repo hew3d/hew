@@ -16,16 +16,21 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use common::digest;
 use kernel::{Document, NodeId};
 use skp_export::{SkpSource, Target, WriteEnv, save};
 use skpwright::{Model, Owner};
 
+fn manifest_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+}
+
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
+        manifest_dir()
             .join("../skp-import/tests/fixtures")
             .join(name),
     )
@@ -33,7 +38,7 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 fn all_fixtures() -> Vec<(String, Vec<u8>)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skp-import/tests/fixtures");
+    let root = manifest_dir().join("../skp-import/tests/fixtures");
     let mut out = Vec::new();
     for dir in [root.clone(), root.join("2026")] {
         let mut names: Vec<_> = std::fs::read_dir(&dir)
@@ -949,7 +954,7 @@ fn dictionaries_on_reused_placements_survive() {
 fn saving_again_does_not_double_annotations() {
     // A document with Hew's own dimensions and texts, written and opened
     // as a .skp: each save writes them once, in place of the last save's.
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native.hew");
+    let p = manifest_dir().join("tests/fixtures/native.hew");
     let mut doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     let free = |x: f64| kernel::Anchor {
         node: None,
@@ -982,7 +987,7 @@ fn a_definitions_guide_point_is_not_added_again_on_each_save() {
     // per placement, in the world. Each save keeps it in the definition
     // and adds none of those placements' copies to the model's own list.
     // (Each save added them all again, so the file grew with every save.)
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     let mut model = skp_export::author(&doc).model;
     // A definition placed at the top level (the merge rewrites those
@@ -1190,7 +1195,7 @@ fn a_model_guide_on_a_definitions_guide_line_is_kept() {
     // A definition's guide line and a model-level guide on the same world
     // line: the document shows two coincident guides, and each save keeps
     // both in the file (one for the definition, one for the model).
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     let mut model = skp_export::author(&doc).model;
     let (run, world) = {
@@ -1262,7 +1267,7 @@ fn a_hidden_guide_is_kept_by_a_save_back_and_a_hidden_layers_opens_tagged() {
     // save back keeps it in the file as it is. One on a hidden layer opens
     // tagged with the layer, hidden through the tag, and a save back keeps
     // the file's record of it on that layer.
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     let mut model = skp_export::author(&doc).model;
     let write = |model: &Model| {
@@ -2529,7 +2534,7 @@ fn a_tag_deleted_in_hew_moves_the_files_guide_off_its_layer() {
     // A file guide on layer "Rig" opens tagged "Rig"; deleting the tag in
     // Hew untags the guide, and the save back writes the file's record of
     // it on the default layer, so SketchUp shows it as Hew does.
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     let mut model = skp_export::author(&doc).model;
     model.layers.push(skpwright::Layer {
@@ -2582,7 +2587,7 @@ fn a_guide_segment_and_a_ray_open_with_their_stretch_and_save_back_as_they_were(
     // tick marks) and a model-level ray: each opens with its own stretch,
     // a save back keeps each once with its bounds, and a fresh write
     // writes the bounds Hew holds.
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     let mut model = skp_export::author(&doc).model;
     let run = {
@@ -2699,11 +2704,9 @@ fn a_guide_segment_and_a_ray_open_with_their_stretch_and_save_back_as_they_were(
 /// then opened as the app opens a file.
 #[test]
 fn every_release_saves_back_in_its_own() {
-    let native = Document::load(
-        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native.hew"))
-            .unwrap(),
-    )
-    .unwrap();
+    let native =
+        Document::load(&std::fs::read(manifest_dir().join("tests/fixtures/native.hew")).unwrap())
+            .unwrap();
     for release in skpwright::Release::ALL
         .into_iter()
         .chain(skpwright::Release::ARCHIVE)
@@ -2792,7 +2795,7 @@ fn a_guides_dash_opens_and_is_written_by_a_save_back_and_a_fresh_write() {
     // A file guide stippled dash-dot-dash opens with that dash, a save back
     // keeps it, and a fresh write gives each document guide its own dash
     // (short dashes for one Hew draws, as Hew draws it).
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     let mut model = skp_export::author(&doc).model;
     model.guides.push(skpwright::Guide {
@@ -2849,7 +2852,7 @@ fn a_match_photo_camera_keeps_its_image_width_ratio_and_2d_state_through_a_save_
     // and zoomed: it opens with the width (in meters) and ratio, a save
     // back writes them and the 2D state unchanged, and a camera the user
     // moved is written as a plain camera (zero width and ratio, no 2D).
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let mut doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     doc.set_camera_state(kernel::CameraState::framed(
         kernel::CameraProjection::Perspective,
@@ -2921,7 +2924,7 @@ fn a_hew_written_camera_with_a_ratio_reopens_at_its_angle_old_file_or_new() {
     // Hew writes the angle across the frame beside a ratio and marks the
     // file so; a file an earlier Hew wrote stored the vertical angle there
     // with no mark, and opens with that angle as it is.
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let mut doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     doc.set_camera_state(kernel::CameraState {
         aspect_ratio: Some(1.5),
@@ -2988,7 +2991,7 @@ fn a_files_section_and_guide_display_settings_open_and_a_save_back_keeps_every_o
     // plane with a name and a symbol. Hew holds the cut, fill and guide
     // colors; the hidden settings, the plane's name and the display bits
     // have no Hew counterpart and stay the file's.
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zoo.hew");
+    let p = manifest_dir().join("tests/fixtures/zoo.hew");
     let mut doc = Document::load(&std::fs::read(p).unwrap()).unwrap();
     doc.set_view_style(Some(kernel::ViewStyle {
         background: [10, 20, 30],

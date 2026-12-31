@@ -13,9 +13,11 @@ use proptest::prelude::*;
 // ─────────────────────────────────────── fixture helpers ─────────────────────
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures")
+    .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("read fixture {name}: {e}"))
 }
 

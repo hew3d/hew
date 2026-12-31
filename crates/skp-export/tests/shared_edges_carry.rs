@@ -29,7 +29,6 @@
 //! The helpers are copies of the ones in `resave.rs`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use kernel::{Document, NodeId};
 use skp_export::{SkpSource, Target, WriteEnv, save};
@@ -37,9 +36,11 @@ use skpwright::{Model, Owner, Value};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures")
+        .join(name),
     )
     .unwrap()
 }

@@ -14,8 +14,6 @@
 //! procedure results included, so a new placement never takes one of
 //! theirs.
 
-use std::path::Path;
-
 use kernel::{Document, NodeId, Plane, Point3};
 use skp_export::{SkpSource, Target, WriteEnv, save};
 use skpwright::Model;
@@ -39,9 +37,11 @@ fn open(bytes: &[u8]) -> (Document, SkpSource) {
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures")
+        .join(name),
     )
     .unwrap()
 }

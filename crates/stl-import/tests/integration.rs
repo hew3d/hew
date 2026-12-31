@@ -9,10 +9,12 @@ use stl_import::parse::RawTriangles;
 use stl_import::{StlError, import};
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!(
-        "{}/tests/fixtures/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    ))
+    std::fs::read(
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join(format!("tests/fixtures/{name}")),
+    )
     .unwrap_or_else(|e| panic!("reading fixture {name}: {e}"))
 }
 

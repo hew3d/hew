@@ -23,10 +23,12 @@ fn env() -> WriteEnv {
 }
 
 fn fixture() -> Vec<u8> {
-    std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../skp-import/tests/fixtures/box-component-two-instances.skp"
-    ))
+    std::fs::read(
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/box-component-two-instances.skp"),
+    )
     .unwrap()
 }
 

@@ -3,17 +3,17 @@
 //! record and keeps the file's own records Hew does not read, and a
 //! document that dropped its record writes none.
 
-use std::path::Path;
-
 use kernel::{Document, GeoReference};
 use skp_export::{SkpSource, Target, WriteEnv, save};
 use skpwright::Model;
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures/2027")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/2027")
+        .join(name),
     )
     .unwrap()
 }

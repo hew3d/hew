@@ -16,9 +16,11 @@ use kernel::{
 };
 
 fn fixture(name: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/smoothness")
-        .join(name)
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures/smoothness")
+    .join(name)
 }
 
 /// Two plain boxes overlapping by half, with no claims or soft edges.

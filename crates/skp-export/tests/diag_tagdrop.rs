@@ -10,7 +10,6 @@
 
 mod common;
 
-use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use common::sweep::{compare, open};
@@ -39,8 +38,10 @@ fn tags(doc: &Document) -> Vec<(Vec<String>, bool)> {
 
 fn fixture() -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures/2027/f-layer-folder.skp"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/2027/f-layer-folder.skp"),
     )
     .unwrap()
 }

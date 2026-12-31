@@ -21,8 +21,12 @@ use kernel::{
     WatertightState,
 };
 
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+}
+
 fn golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/representative.hew")
+    manifest_dir().join("tests/golden/representative.hew")
 }
 
 /// Build the canonical representative document used for golden testing.
@@ -491,7 +495,7 @@ fn golden_file_save_load_and_determinism() {
 }
 
 fn instance_material_golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/instance_material.hew")
+    manifest_dir().join("tests/golden/instance_material.hew")
 }
 
 /// A component placed twice, both placements painted; the first then
@@ -560,7 +564,7 @@ fn golden_instance_material_file() {
 }
 
 fn face_edge_attrs_golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/face_edge_attrs.hew")
+    manifest_dir().join("tests/golden/face_edge_attrs.hew")
 }
 
 /// A box whose top face, one side face, and two edges carry attribute
@@ -681,7 +685,7 @@ fn golden_face_edge_attrs_file() {
 }
 
 fn document_id_golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/document_id.hew")
+    manifest_dir().join("tests/golden/document_id.hew")
 }
 
 /// The face-and-edge-attributes box with a document id minted from fixed
@@ -747,7 +751,7 @@ fn geometry_v10_goldens_still_open() {
 /// compares its state with the matching builder's, except for the files in
 /// `open_only`, which must open as valid documents.
 fn older_goldens_still_open(dir: &str, version: u32, open_only: &[&str]) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(dir);
+    let dir = manifest_dir().join(dir);
     type Build = fn() -> Document;
     let cases: [(&str, Build); 4] = [
         ("representative.hew", build_representative_doc),

@@ -2,17 +2,17 @@
 //! layer folders and page extras are keyed by layer and scene index, so a
 //! deleted tag or scene must not leave them pointing at the wrong record.
 
-use std::path::Path;
-
 use kernel::{Document, GeoReference, Material, Pbr, Rgba8};
 use skp_export::{SkpSource, Target, WriteEnv, save};
 use skpwright::Model;
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures/2027")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/2027")
+        .join(name),
     )
     .unwrap()
 }
@@ -1318,8 +1318,13 @@ fn internal_number(note: &str) -> Option<String> {
 #[test]
 fn no_note_carries_an_internal_version_number() {
     let native = Document::load(
-        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native.hew"))
-            .unwrap(),
+        &std::fs::read(
+            std::path::PathBuf::from(
+                std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+            )
+            .join("tests/fixtures/native.hew"),
+        )
+        .unwrap(),
     )
     .unwrap();
     let targets: Vec<Target> = std::iter::once(Target::ByContent)

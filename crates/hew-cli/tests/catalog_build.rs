@@ -494,17 +494,19 @@ fn the_binary_builds_an_empty_catalog() {
     let out = common::scratch("out");
     // A plugin list is started only when told to.
     let first: &[&str] = &["--first-plugin-list"];
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .args([
-            "catalog",
-            "build",
-            &co.to_string_lossy(),
-            "--out",
-            &out.to_string_lossy(),
-        ])
-        .args(first)
-        .output()
-        .unwrap();
+    let result = std::process::Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .args([
+        "catalog",
+        "build",
+        &co.to_string_lossy(),
+        "--out",
+        &out.to_string_lossy(),
+    ])
+    .args(first)
+    .output()
+    .unwrap();
     assert!(
         result.status.success(),
         "{}",

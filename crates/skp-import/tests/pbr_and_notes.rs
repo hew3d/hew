@@ -1,14 +1,14 @@
 //! Physically based materials open as the material's properties, and the
 //! open report names what Hew keeps but cannot show.
 
-use std::path::Path;
-
 fn fixture(dir: &str, name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(dir)
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures")
+        .join(dir)
+        .join(name),
     )
     .unwrap()
 }

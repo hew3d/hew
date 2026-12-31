@@ -535,9 +535,11 @@ fn a_put_back_group_and_its_members_take_the_documents_locks() {
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures")
+        .join(name),
     )
     .unwrap()
 }

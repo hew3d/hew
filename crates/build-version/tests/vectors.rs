@@ -6,8 +6,13 @@ use semver::Version;
 use serde_json::Value;
 
 fn vectors() -> Vec<Value> {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors.json"))
-        .expect("vectors.json");
+    let text = std::fs::read_to_string(
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/vectors.json"),
+    )
+    .expect("vectors.json");
     serde_json::from_str::<Vec<Value>>(&text).expect("vectors.json parses")
 }
 

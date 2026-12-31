@@ -2,7 +2,6 @@
 //! Run: cargo run -p skp-import --example diag_theater
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use kernel::{ImportNode, ImportScene, MeshRecipe, Point3, Transform};
 
@@ -88,10 +87,14 @@ fn collect_tags(scene: &ImportScene, out: &mut BTreeSet<String>) {
 }
 
 fn main() {
-    let skp_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../skpwright/corpus/third-party/theater-2017.skp");
-    let dae_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../skpwright/corpus/third-party/theater-2017.dae");
+    let skp_path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../../skpwright/corpus/third-party/theater-2017.skp");
+    let dae_path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../../skpwright/corpus/third-party/theater-2017.dae");
     let skp_bytes = std::fs::read(&skp_path).expect("theater skp");
 
     // ── Stage 0: raw Skpwright model ──

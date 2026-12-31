@@ -33,10 +33,12 @@ use std::process::Command;
 
 use pdfwrite::{Align, Face, FontRef, Item, PageSpec, PdfSpec, build};
 
-const DIR: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../app/src/assets/pdf-fonts"
-);
+fn pdf_font_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../app/src/assets/pdf-fonts")
+}
 
 const SCRIPT: &str = r#"
 import sys
@@ -61,7 +63,7 @@ fn build_pdf(strings: &[&str]) -> Vec<u8> {
     ];
     let owned: Vec<Vec<u8>> = files
         .iter()
-        .map(|f| std::fs::read(format!("{DIR}/{f}")).unwrap())
+        .map(|f| std::fs::read(pdf_font_dir().join(f)).unwrap())
         .collect();
     let blobs: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
     let fonts = (0..4)
@@ -101,7 +103,10 @@ fn build_pdf(strings: &[&str]) -> Vec<u8> {
 /// (text, search counts per string), or `None` when the oracle is absent.
 fn pdfium_extract(test: &str, pdf: &[u8], strings: &[&str]) -> Option<(String, Vec<usize>)> {
     let py = std::env::var("HEW_PDFIUM_PYTHON").unwrap_or_else(|_| "python3".into());
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    // (Beside the running test program: `env!("CARGO_TARGET_TMPDIR")` would name
+    // another worktree's folder when the build folder was cloned.)
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap();
     let pdf_path = dir.join(format!("{test}-{}.pdf", std::process::id()));
     std::fs::write(&pdf_path, pdf).unwrap();
     let out = Command::new(&py)

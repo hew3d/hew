@@ -405,7 +405,9 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn no_surface_claim_is_compared_with_equality_outside_tests() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("src");
     let mut files = Vec::new();
     collect_rs(&root, &mut files);
     files.sort();

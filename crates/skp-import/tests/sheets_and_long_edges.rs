@@ -4,9 +4,11 @@
 use skpwright::{MeshEdge, MeshFace, Model};
 
 fn fixture(name: &str) -> Model {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
+    let p = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures")
+    .join(name);
     Model::read(&p).unwrap()
 }
 

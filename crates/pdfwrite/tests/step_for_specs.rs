@@ -22,13 +22,15 @@ use pdfwrite::{
     Face, FontRef, Step, builtin_encodable, resolve_context_faces, step_for, string_needs_font,
 };
 
-const DIR: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../app/src/assets/pdf-fonts"
-);
+fn pdf_font_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../app/src/assets/pdf-fonts")
+}
 
 fn read(rel: &str) -> Vec<u8> {
-    std::fs::read(format!("{DIR}/{rel}")).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    std::fs::read(pdf_font_dir().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
 /// Blob order: 0 sans regular, 1 sans bold, 2 arabic regular, 3 arabic bold.

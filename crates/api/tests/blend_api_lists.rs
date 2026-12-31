@@ -13,6 +13,12 @@ use serde_json::{Value, json};
 mod common;
 use common::*;
 
+fn manifest_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+}
+
 const MM: f64 = 1e-3;
 
 fn ids(v: &[BlendId]) -> Vec<u64> {
@@ -69,7 +75,7 @@ fn facet_of(doc: &Document, o: ObjectId, id: BlendId) -> FaceId {
 
 /// A session over the saved file `name` of the blend histories.
 fn session_over(name: &str) -> (Session, ObjectId, String) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = manifest_dir()
         .join("../kernel/tests/golden/blend_records_v33")
         .join(name);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -103,8 +109,7 @@ fn removing_a_blend_reports_the_neighbor_chamfer_it_removed() {
 
 #[test]
 fn removing_a_lone_blend_reports_empty_lists() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/curves/square-boss.json");
+    let path = manifest_dir().join("../../corpus/curves/square-boss.json");
     let model: Model = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let mut s = Session::build(&model, "square-boss");
     let o = s.doc.live_object_ids()[0];
@@ -160,8 +165,7 @@ fn kernel_effects(doc: &Document, o: ObjectId, point: Point3, distance: f64) -> 
 #[test]
 fn a_push_through_beside_blends_reports_the_blends_it_removed() {
     // The plate top pulled past the boss: the base round goes.
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/curves/square-boss.json");
+    let path = manifest_dir().join("../../corpus/curves/square-boss.json");
     let model: Model = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let mut s = Session::build(&model, "square-boss");
     let o = s.doc.live_object_ids()[0];
@@ -202,8 +206,7 @@ fn a_push_through_beside_blends_reports_the_blends_it_removed() {
 
 #[test]
 fn a_push_on_a_blend_facet_reports_lists_even_when_empty() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/curves/square-boss.json");
+    let path = manifest_dir().join("../../corpus/curves/square-boss.json");
     let model: Model = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let mut s = Session::build(&model, "square-boss");
     let o = s.doc.live_object_ids()[0];

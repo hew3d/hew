@@ -219,7 +219,9 @@ fn export_glb_opaque_plain_model_is_byte_identical_to_the_golden() {
     let doc = box_document(vec![red, blue], &[(0, 0), (1, 1)]);
     let bytes = export_glb(&doc, 0, true, false).expect("a painted box exports to glb");
 
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/opaque_plain.glb");
+    let path =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("tests/golden/opaque_plain.glb");
     if std::env::var_os("REGENERATE_GOLDEN").is_some() {
         std::fs::write(&path, &bytes).expect("write golden");
     }

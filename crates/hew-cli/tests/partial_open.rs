@@ -6,14 +6,14 @@ use hew_cli::host::CliHost;
 use kernel::Document;
 use std::path::PathBuf;
 
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+}
+
 /// The 2017 `box.skp` fixture, cut short late enough that the box still
 /// reads: it opens, flagged incomplete.
 fn cut_short_skp(tag: &str) -> (PathBuf, Vec<u8>) {
-    let full = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../skp-import/tests/fixtures/box.skp"
-    ))
-    .unwrap();
+    let full = std::fs::read(manifest_dir().join("../skp-import/tests/fixtures/box.skp")).unwrap();
     let cut = full[..full.len() * 9 / 10].to_vec();
     let path = scratch_dir(tag).join("cut.skp");
     std::fs::write(&path, &cut).unwrap();
@@ -23,11 +23,9 @@ fn cut_short_skp(tag: &str) -> (PathBuf, Vec<u8>) {
 /// `feature-pack.skp` with 64 bytes zeroed inside: its whole length is
 /// there, the reader resyncs over the damage and much of the model reads.
 fn damaged_inside_skp(tag: &str) -> (PathBuf, Vec<u8>) {
-    let mut bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../skp-import/tests/fixtures/feature-pack.skp"
-    ))
-    .unwrap();
+    let mut bytes =
+        std::fs::read(manifest_dir().join("../skp-import/tests/fixtures/feature-pack.skp"))
+            .unwrap();
     bytes[125_002..125_066].fill(0);
     let path = scratch_dir(tag).join("damaged.skp");
     std::fs::write(&path, &bytes).unwrap();
@@ -67,11 +65,8 @@ fn a_file_damaged_inside_is_not_saved_over_but_saves_to_a_named_path() {
 /// is one the split cannot take: the kernel takes none of the only mesh
 /// and the document comes up empty.
 fn rejected_mesh_skp(tag: &str) -> (PathBuf, Vec<u8>) {
-    let mut bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../skp-import/tests/fixtures/box.skp"
-    ))
-    .unwrap();
+    let mut bytes =
+        std::fs::read(manifest_dir().join("../skp-import/tests/fixtures/box.skp")).unwrap();
     let inch_metre = 39.37007874015748_f64;
     for (k, v) in [inch_metre, 0.0, inch_metre].iter().enumerate() {
         bytes[73_390 + 8 * k..73_398 + 8 * k].copy_from_slice(&v.to_le_bytes());
@@ -164,10 +159,7 @@ fn a_whole_file_still_saves_in_place_after_one_that_did_not() {
     let (cut, _) = cut_short_skp("then-whole");
     let whole = cut.with_file_name("whole.skp");
     std::fs::copy(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../skp-import/tests/fixtures/box.skp"
-        ),
+        manifest_dir().join("../skp-import/tests/fixtures/box.skp"),
         &whole,
     )
     .unwrap();

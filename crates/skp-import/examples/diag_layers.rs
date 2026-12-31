@@ -2,7 +2,6 @@
 //! Run: cargo run -p skp-import --example diag_layers
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 const TARGETS: &[&str] = &[
     "Projector",
@@ -14,8 +13,10 @@ const TARGETS: &[&str] = &[
 ];
 
 fn main() {
-    let skp_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../skpwright/corpus/third-party/theater-2017.skp");
+    let skp_path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../../skpwright/corpus/third-party/theater-2017.skp");
     let bytes = std::fs::read(&skp_path).expect("theater skp");
     let model = skpwright::Model::parse(&bytes).expect("parse");
 

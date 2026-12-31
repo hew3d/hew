@@ -16,15 +16,12 @@ const SHA_LOWER: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456
 const COMMIT_40: &str = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "tests",
-        "fixtures",
-        "index",
-        name,
-    ]
-    .iter()
-    .collect();
+    let path: PathBuf =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("tests")
+            .join("fixtures")
+            .join("index")
+            .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 

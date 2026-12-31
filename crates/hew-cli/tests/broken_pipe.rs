@@ -35,7 +35,9 @@ fn scratch_dir(tag: &str) -> PathBuf {
 }
 
 fn command(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    let mut cmd = Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    );
     cmd.args(args)
         .env_remove("HEW_LIBRARY_DIR")
         .env_remove("GITHUB_TOKEN")

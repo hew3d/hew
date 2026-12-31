@@ -24,7 +24,8 @@ use kernel::{
 };
 
 fn golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/representative.usdz")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("tests/golden/representative.usdz")
 }
 
 /// A unit-cube mesh recipe (CCW-from-outside faces) — the same fixture

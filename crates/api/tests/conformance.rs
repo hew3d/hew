@@ -30,6 +30,12 @@ use api::{Connection, DispatchOutcome, Grant, NoHost, Request, RequestId, Respon
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+fn manifest_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+}
+
 /// The registry every dispatch in this file runs against.
 static REGISTRY: std::sync::LazyLock<api::Registry> =
     std::sync::LazyLock::new(api::Registry::protocol_1);
@@ -252,7 +258,7 @@ fn expected_for_this_build(frame: &Frame) -> serde_json::Value {
 
 /// Replays one transcript file against a fresh connection + document,
 /// comparing each response structurally.
-fn replay(path: &str) {
+fn replay(path: &std::path::Path) {
     let raw = std::fs::read_to_string(path).expect("transcript file");
     let transcript: Transcript = serde_json::from_str(&raw).expect("transcript parses");
     let grant = match (&transcript.grant, transcript.profile.as_str()) {
@@ -338,10 +344,7 @@ fn replay(path: &str) {
 
 #[test]
 fn lifecycle_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/lifecycle.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/lifecycle.json"));
 }
 
 /// The §6.1 table-leg shape (`draw_circle` -> extrude via `$ref` -> rename
@@ -350,20 +353,14 @@ fn lifecycle_transcript_matches_the_golden() {
 /// canonical §4.4 error shape.
 #[test]
 fn transact_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/transact.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/transact.json"));
 }
 
 /// §6.3's context-balance rejection and §6.2's forward-`$face`-reference
 /// rejection: both `-32602`, both caught BEFORE anything runs.
 #[test]
 fn context_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/context.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/context.json"));
 }
 
 /// A restricted plugin grant (docs/agents/HEW_API.md §10): the hello echo,
@@ -371,10 +368,7 @@ fn context_transcript_matches_the_golden() {
 /// namespace rule, document binding, and path parameters.
 #[test]
 fn grants_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/grants.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/grants.json"));
 }
 
 /// Plugin-provided commands (docs/agents/HEW_API.md §10.2): validated
@@ -384,10 +378,7 @@ fn grants_transcript_matches_the_golden() {
 /// capabilities entry.
 #[test]
 fn forwarding_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/forwarding.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/forwarding.json"));
 }
 
 /// Dry runs (docs/agents/HEW_API.md §6.6): a rehearsal answers the ids a
@@ -397,10 +388,7 @@ fn forwarding_transcript_matches_the_golden() {
 /// rehearsed subtract is read back through `$ref` in the same call.
 #[test]
 fn dry_run_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/dry_run.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/dry_run.json"));
 }
 
 /// Pure computations (docs/agents/HEW_API.md §7 "Compute"): measure,
@@ -408,10 +396,7 @@ fn dry_run_transcript_matches_the_golden() {
 /// reserved rows, and refusals by name.
 #[test]
 fn compute_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/compute.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/compute.json"));
 }
 
 /// Compare-and-swap and coalescing (docs/agents/HEW_API.md §6.5): a stale
@@ -420,10 +405,7 @@ fn compute_transcript_matches_the_golden() {
 /// landing as one entry, and the clock on query results.
 #[test]
 fn cas_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/cas.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/cas.json"));
 }
 
 /// Event subscription (docs/agents/HEW_API.md §4.5) under a plugin grant
@@ -432,10 +414,7 @@ fn cas_transcript_matches_the_golden() {
 /// answers what is left.
 #[test]
 fn events_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/events.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/events.json"));
 }
 
 /// `hew.query.changes_since` (docs/agents/HEW_API.md §4.5): a commit's
@@ -443,10 +422,7 @@ fn events_transcript_matches_the_golden() {
 /// both, and `full` for a generation the history does not cover.
 #[test]
 fn changes_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/changes.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/changes.json"));
 }
 
 /// Selection and view state (docs/agents/HEW_API.md §7) on a host with
@@ -454,10 +430,7 @@ fn changes_transcript_matches_the_golden() {
 /// the kernel-served hide and hidden still answer.
 #[test]
 fn selection_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/selection.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/selection.json"));
 }
 
 /// The user's editing context from the bus (HEW_API.md §6.3) on a host
@@ -467,10 +440,7 @@ fn selection_transcript_matches_the_golden() {
 /// transaction carrying them are `-32602`.
 #[test]
 fn user_context_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/user_context.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/user_context.json"));
 }
 
 /// The model reads for parts: every placement with its path and composed
@@ -479,10 +449,7 @@ fn user_context_transcript_matches_the_golden() {
 /// refusals for an empty root list and a bare definition-member id.
 #[test]
 fn occurrences_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/occurrences.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/occurrences.json"));
 }
 
 /// The part-model reads (docs/agents/PLUGINS.md "What a row says about a
@@ -491,10 +458,7 @@ fn occurrences_transcript_matches_the_golden() {
 /// signature and the refusal for a group.
 #[test]
 fn part_model_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/part_model.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/part_model.json"));
 }
 
 /// Linked copies on the bus (docs/agents/PLUGINS.md "Linked copies"): a
@@ -503,10 +467,7 @@ fn part_model_transcript_matches_the_golden() {
 /// mirrored linked copy from a flip.
 #[test]
 fn linked_copies_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/linked_copies.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/linked_copies.json"));
 }
 
 /// Rejoin a split shape (HEW_API.md §7): a seam family read from
@@ -514,10 +475,7 @@ fn linked_copies_transcript_matches_the_golden() {
 /// family rejoined as one solid with nothing left open.
 #[test]
 fn rejoin_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/rejoin.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/rejoin.json"));
 }
 
 /// Members transformed and cut through an occurrence path
@@ -530,10 +488,7 @@ fn rejoin_transcript_matches_the_golden() {
 /// (a pose that is not its own inverse, so the conjugation order shows).
 #[test]
 fn member_transforms_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/member_transforms.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/member_transforms.json"));
 }
 
 /// Raycast through nested and mirrored placements: the occurrence path,
@@ -542,10 +497,7 @@ fn member_transforms_transcript_matches_the_golden() {
 /// unknown-entity refusals.
 #[test]
 fn raycast_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/raycast.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/raycast.json"));
 }
 
 /// Measure by id and by path: a cube's volume, area, and box, a group's
@@ -553,10 +505,7 @@ fn raycast_transcript_matches_the_golden() {
 /// legacy point pair, and the mixed-forms params error.
 #[test]
 fn measure_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/measure.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/measure.json"));
 }
 
 /// Import as a definition (docs/agents/HEW_API.md §7, document commands): a `.hew` item
@@ -565,10 +514,7 @@ fn measure_transcript_matches_the_golden() {
 /// `path` member) answer typed.
 #[test]
 fn import_definition_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/import_definition.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/import_definition.json"));
 }
 
 /// The model writes for parts: a rebase that compensates both placements
@@ -578,10 +524,7 @@ fn import_definition_transcript_matches_the_golden() {
 /// refused on an instance, and cleared.
 #[test]
 fn writes_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/writes.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/writes.json"));
 }
 
 /// Instance materials: one of two placements painted (its leaf's
@@ -590,10 +533,7 @@ fn writes_transcript_matches_the_golden() {
 /// refusing the instance scope.
 #[test]
 fn instance_materials_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/instance_materials.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/instance_materials.json"));
 }
 
 /// Face and edge attribute dictionaries (docs/agents/HEW_API.md §8) under
@@ -605,10 +545,7 @@ fn instance_materials_transcript_matches_the_golden() {
 /// namespace outside the grant, and a target naming both forms.
 #[test]
 fn face_attrs_transcript_matches_the_golden() {
-    replay(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/transcripts/face_attrs.json"
-    ));
+    replay(&manifest_dir().join("tests/transcripts/face_attrs.json"));
 }
 
 /// Notifications never produce a frame — dropped unexecuted (§4.1), so no

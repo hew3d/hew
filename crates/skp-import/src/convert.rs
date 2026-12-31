@@ -5968,7 +5968,10 @@ mod tests {
     fn an_id_in_several_runs_resolves_only_in_the_records_own() {
         use super::{Placements, Transform};
         use std::collections::BTreeMap;
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/box.skp");
+        let path = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/box.skp");
         let m = skpwright::Model::parse(&std::fs::read(path).unwrap()).unwrap();
         let mut p = Placements {
             model: &m,
@@ -6002,8 +6005,10 @@ mod tests {
     /// the model converts; it is not refused.
     #[test]
     fn definitions_all_placing_each_other_convert_with_one_warning() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/box-component-two-instances.skp");
+        let path = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/box-component-two-instances.skp");
         let mut m = skpwright::Model::parse(&std::fs::read(path).unwrap()).unwrap();
         let d = m
             .geometry

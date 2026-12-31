@@ -388,10 +388,12 @@ fn check_with_no_reference_is_a_usage_error() {
 #[test]
 fn the_binary_refuses_a_loopback_source_as_not_public() {
     let f = good();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .args(["catalog", "check", &f.reference()])
-        .output()
-        .unwrap();
+    let out = std::process::Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .args(["catalog", "check", &f.reference()])
+    .output()
+    .unwrap();
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -406,9 +408,11 @@ fn the_binary_refuses_a_loopback_source_as_not_public() {
 
 #[test]
 fn the_binary_lists_catalog_in_its_usage() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .arg("--help")
-        .output()
-        .unwrap();
+    let out = std::process::Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .arg("--help")
+    .output()
+    .unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("catalog"));
 }

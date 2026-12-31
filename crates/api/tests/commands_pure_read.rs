@@ -158,8 +158,10 @@ fn a_plugin_command_is_never_a_pure_read() {
 /// The set the app decides its refresh from is this one.
 #[test]
 fn the_apps_generated_list_is_the_flagged_set() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/api/pureReads.gen.ts");
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../app/src/api/pureReads.gen.ts");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{} is generated from the registry: {e}", path.display()));
     // Each name is a single-quoted string; other quotes in the file, an

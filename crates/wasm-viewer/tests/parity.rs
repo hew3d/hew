@@ -1429,7 +1429,8 @@ fn nested_untagged_sketches(doc: &Document, def: ComponentId) -> usize {
 }
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("../..")
 }
 
 /// Every `.hew` file under `app/` and `crates/`.

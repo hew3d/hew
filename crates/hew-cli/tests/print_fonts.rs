@@ -263,14 +263,16 @@ fn make_hew_file(dir: &Path) -> PathBuf {
 }
 
 fn dispatch_stderr(file: &Path, params: &Value) -> (String, String) {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .arg("dispatch")
-        .arg("hew.print.pdf")
-        .arg(params.to_string())
-        .arg("--file")
-        .arg(file)
-        .output()
-        .expect("hew-cli runs");
+    let out = std::process::Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .arg("dispatch")
+    .arg("hew.print.pdf")
+    .arg(params.to_string())
+    .arg("--file")
+    .arg(file)
+    .output()
+    .expect("hew-cli runs");
     assert!(out.status.success(), "{out:?}");
     (
         String::from_utf8_lossy(&out.stdout).into_owned(),

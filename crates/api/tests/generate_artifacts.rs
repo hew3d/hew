@@ -35,7 +35,7 @@ const REGEN_COMMAND: &str =
 /// The repo root, from this test binary's manifest dir
 /// (`crates/api/Cargo.toml`) up two levels.
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
         .join("../..")
         .canonicalize()
         .expect("repo root exists")

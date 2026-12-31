@@ -30,8 +30,10 @@ fn open(bytes: &[u8]) -> (Document, SkpSource) {
 #[test]
 fn a_save_back_past_the_slot_limit_saves_and_names_the_count() {
     let bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures/box.skp"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/box.skp"),
     )
     .unwrap();
     let (mut doc, src) = open(&bytes);

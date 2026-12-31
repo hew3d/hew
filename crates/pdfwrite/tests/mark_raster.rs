@@ -180,7 +180,9 @@ fn outside(a: &Gray, b: &Gray, n: usize) -> (usize, Vec<OutsidePixel>) {
 }
 
 fn neighborhood() -> usize {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/render/marks.tsv");
+    let path =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("tests/fixtures/render/marks.tsv");
     std::fs::read_to_string(path)
         .expect("fixtures/render/marks.tsv")
         .lines()

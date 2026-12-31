@@ -65,7 +65,8 @@ const PHASES: &[&str] = &["idle", "shapes", "objects", "finishing", "done", "fai
 const STEP_CAP: usize = 5_000_000;
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("../..")
 }
 
 /// Every `.skp` the specs know: the importer's fixtures (and its `2026/` and

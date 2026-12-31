@@ -7,8 +7,6 @@
 //! fixture's own bytes: a thirteenth style record is added to the file's
 //! line-style list, and two layers are pointed at a stock and a custom one.
 
-use std::path::Path;
-
 use skp_import::skpwright::{Document, Record};
 
 /// The entity id of the appended style. The reader numbers the line-style
@@ -17,10 +15,12 @@ const CUSTOM: u64 = 0x7FFF_0001;
 
 fn fixture(dir: &str, name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(dir)
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures")
+        .join(dir)
+        .join(name),
     )
     .unwrap()
 }

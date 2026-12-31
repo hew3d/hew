@@ -249,12 +249,14 @@ fn check_with_files(files: &[(&str, Value)]) -> std::process::Output {
     for (file, value) in files {
         std::fs::write(checkout.join(file), serde_json::to_vec(value).unwrap()).unwrap();
     }
-    std::process::Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .args(["catalog", "check", "--catalog"])
-        .arg(&checkout)
-        .arg("github:example/none")
-        .output()
-        .unwrap()
+    std::process::Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .args(["catalog", "check", "--catalog"])
+    .arg(&checkout)
+    .arg("github:example/none")
+    .output()
+    .unwrap()
 }
 
 fn assert_file_refused(out: &std::process::Output, file: &str) {

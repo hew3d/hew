@@ -6,7 +6,6 @@
 //! the written file holds each shell in its own run and a run is turned
 //! outward alone, without the enclosure test the first read applied.
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use kernel::Document;
 use skp_export::{SkpSource, Target, WriteEnv, save};
@@ -67,7 +66,10 @@ fn cube(m: &mut Mesh, lo: f64, hi: f64, outward: bool) {
 }
 
 fn hollow_box_file() -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skp-import/tests/fixtures/box.skp");
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../skp-import/tests/fixtures/box.skp");
     let mut m = skpwright::Model::parse(&std::fs::read(path).unwrap()).unwrap();
     let run = m
         .geometry

@@ -2,10 +2,12 @@
 //! configurations; the production one is the point.
 
 fn cli(args: &[&str]) -> (bool, String) {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .args(args)
-        .output()
-        .expect("hew-cli runs");
+    let out = std::process::Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .args(args)
+    .output()
+    .expect("hew-cli runs");
     (
         out.status.success(),
         format!(

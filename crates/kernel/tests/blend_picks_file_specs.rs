@@ -924,9 +924,11 @@ fn pinned() -> [(&'static str, Vec<(Cmd, Pick)>); 2] {
 #[ignore = "writes the pinned fixtures, once"]
 fn write_the_pinned_files_with_picks() {
     for (name, cmds) in pinned() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/golden")
-            .join(PICKS_DIR);
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/golden")
+        .join(PICKS_DIR);
         let path = dir.join(name);
         if path.exists() {
             continue;

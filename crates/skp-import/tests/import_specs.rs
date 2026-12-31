@@ -9,14 +9,14 @@
 //! `differential.rs`); `containers.rs` holds every 2026 twin to its 2017
 //! original.
 
-use std::path::Path;
-
 use kernel::{Document, ImportNode, Rgba8};
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures")
+    .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("fixture {} unreadable: {e}", path.display()))
 }
 
@@ -297,7 +297,10 @@ fn a_2026_file_cut_short_is_refused_as_damaged() {
 fn no_complete_fixture_is_called_incomplete() {
     // The whole-file grammar reads every complete 2017 file, so the note
     // never fires on one; a 2026 file never carries it.
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("tests/fixtures");
     let mut checked = 0;
     for sub in [dir.clone(), dir.join("2026")] {
         for entry in std::fs::read_dir(&sub).unwrap() {

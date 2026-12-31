@@ -17,8 +17,13 @@ use support::{
 const CHROMIUM_SAMPLE: &str = "tests/fixtures/chromium/sample.pdf";
 
 fn sample_bytes() -> Vec<u8> {
-    std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(CHROMIUM_SAMPLE))
-        .expect("committed Chromium sample")
+    std::fs::read(
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join(CHROMIUM_SAMPLE),
+    )
+    .expect("committed Chromium sample")
 }
 
 /// What the sample's HTML says: see `tests/fixtures/chromium/README.txt`.
@@ -104,8 +109,10 @@ fn reader_on_live_chromium_pdf() {
     let html = dir.join("t.html");
     let fonts = oracle::fonts_dir().canonicalize().unwrap();
     let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/chromium/sample.html"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/chromium/sample.html"),
     )
     .unwrap();
     std::fs::write(&html, src.replace("@FONTS@", &fonts.display().to_string())).unwrap();

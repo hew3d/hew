@@ -5621,8 +5621,10 @@ mod walk_tests {
     /// writer will not write, so built in memory), placed once at the root.
     fn all_place_each_other(n: usize) -> Model {
         let bytes = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../skp-import/tests/fixtures/box-component-two-instances.skp"),
+            std::path::PathBuf::from(
+                std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+            )
+            .join("../skp-import/tests/fixtures/box-component-two-instances.skp"),
         )
         .unwrap();
         let mut m = Model::parse(&bytes).unwrap();

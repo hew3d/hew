@@ -185,6 +185,52 @@ not mean a check failed.
 Only the maintainer starts a run; agents run it when asked. A failed
 instance keeps its workspace, and its path is printed.
 
+### Worktrees
+
+A new worktree can start from another checkout's finished builds, so its
+first build compiles only what differs between the two:
+
+```sh
+git worktree add ../hew-thing -b fix/thing
+cd ../hew-thing
+scripts/clone-builds.py
+```
+
+Run `scripts/clone-builds.py` once, before the worktree's first build. It
+clones every cargo build folder of the main checkout; `--from <checkout>`
+names another one. The clones are copy-on-write: they are made at once and
+take no space until files change. That needs XFS with reflink, Btrfs or
+APFS, and both checkouts on one volume. Anywhere else the script says so
+and changes nothing. It also refuses while the checkout it clones from is
+building, when the worktree already has a build folder, and when a build
+folder it would clone is a symbolic link.
+
+`scripts/warm-builds.sh` fills the build folders of the checkout you clone
+from. It compiles, without running, what the pre-merge check compiles for
+a kernel change. Run it there after that checkout moves to a new commit.
+
+A cloned test program was compiled in the other checkout, which sets one
+rule for tests: read `CARGO_MANIFEST_DIR` and `CARGO_BIN_EXE_*` with
+`std::env::var_os` when the test runs, never with `env!`. A path compiled
+in with `env!` points into the other worktree, and the test would read or
+write files there. Compile-time includes such as `include_str!` are fine.
+`scripts/ci/tests/test_clone_builds.py` enforces the rule. One
+consequence: a test program run directly, not through cargo, needs
+`CARGO_MANIFEST_DIR` set.
+
+Cargo records which files each crate was built from. The script points
+those records at the new worktree, so an edit there to a file outside a
+crate, such as a fixture or the refusal ledger, is noticed.
+
+The clone leaves out the crates that stamp the version derived from git
+(`api`, `hew`, `hew-cli`, `hew-relay`) in every profile but debug, so a
+release build recompiles them with the worktree's own stamp. A debug build
+made with cargo alone, the tests among them, reads no version from git and
+reports the crate's own, so a commit does not recompile it. A desktop
+build made through `pnpm --dir shells/tauri dev` or `build` is given the
+derived version by the wrapper, in debug too, and a commit recompiles
+those crates.
+
 ## 2. Repository layout
 
 ```
@@ -378,7 +424,14 @@ it reports that pre-release line's version. Uncommitted changes do not alter it.
 in native builds carry the derived version. Saved files, mesh exports and
 the wasm kernel's hello keep the version in the source tree. So does the
 whole build when nothing can be derived: git is missing, the clone is
-shallow, or the tree is not a checkout of this repository.
+shallow, or the tree is not a checkout of this repository. A cargo build
+in a debug profile with neither `HEW_RELEASE_VERSION` nor
+`HEW_DERIVED_VERSION` exported does not ask git either: the tests and a
+plain `cargo build -p hew-cli` report the crate's own version, so that a
+commit does not recompile `api` and everything above it. Release-profile
+builds derive. The desktop wrapper (`pnpm --dir shells/tauri dev` and
+`build`, `build --debug` included) and the pipeline derive the version
+themselves and export it, so their builds carry it in debug too.
 `HEW_RELEASE_VERSION` overrides the derived version everywhere, so leave
 it unset outside a release build. A leftover `HEW_DERIVED_VERSION` also
 wins, silently, so unset it too. The Rust build scripts derive through

@@ -2079,8 +2079,10 @@ fn playtest_pipe_tee_rounds_its_junction_from_the_tools_pick() {
     // nearest the click and expands it with tangent propagation; the loop
     // rounds at the playtest's sizes.
     let bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/playtest_pipe_tee.hew"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/playtest_pipe_tee.hew"),
     )
     .unwrap();
     let doc = kernel::Document::load(&bytes).unwrap();
@@ -2125,8 +2127,10 @@ fn face_pick_on_a_pipe_wall_facet_takes_the_nearer_rim_only() {
     // catalogue rim and refused (the playtest's tee). The wall is one
     // logical face, and its loop nearest the click is the junction.
     let bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/playtest_pipe_tee.hew"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/playtest_pipe_tee.hew"),
     )
     .unwrap();
     let doc = kernel::Document::load(&bytes).unwrap();

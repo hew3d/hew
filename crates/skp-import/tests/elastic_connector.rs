@@ -5,7 +5,7 @@
 //! unset the test skips when the corpus file is absent; with it set, a
 //! missing file fails the test.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use kernel::Document;
 
@@ -16,7 +16,7 @@ const IN_CORPUS: &str =
 fn elastic_connector_opens_as_one_watertight_object() {
     let named = std::env::var_os("HEW_ELASTIC_CONNECTOR").map(PathBuf::from);
     let path = named.clone().unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
             .join("../../../../skp-corpus")
             .join(IN_CORPUS)
     });

@@ -106,8 +106,10 @@ fn a_full_metal_is_written_as_sketchup_writes_one() {
     // `m-en-metalness.skp`: SketchUp's own file of a material with its
     // metalness turned on and nothing else changed.
     let sketchups = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures/2027/m-en-metalness.skp"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/2027/m-en-metalness.skp"),
     )
     .unwrap();
     let theirs = records(&sketchups)
@@ -136,8 +138,10 @@ fn making_a_files_material_a_full_metal_survives_the_save_back() {
     // `m-rough.skp`: a plain material with only its roughness set, so its
     // metallic factor is already 1 and says nothing.
     let bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures/2027/m-rough.skp"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/2027/m-rough.skp"),
     )
     .unwrap();
     let (mut doc, src) = open(&bytes);

@@ -431,8 +431,10 @@ fn only_the_nine_first_party_menus_take_items() {
 fn a_push_over_the_total_cap_is_refused() {
     assert_eq!(MAX_PUSH_BYTES, 256 * 1024);
     // The app's number is the same one.
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../app/src/plugins/nativeMenuPush.ts");
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../../app/src/plugins/nativeMenuPush.ts");
     let app = std::fs::read_to_string(path).expect("the app's push module");
     assert!(
         app.contains("export const MAX_NATIVE_MENU_BYTES = 256 * 1024"),

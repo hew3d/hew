@@ -6,8 +6,6 @@
 //! drew on) unmarked. A `.skp` an earlier Hew wrote, without the record,
 //! reopens with nothing marked, as before.
 
-use std::path::Path;
-
 use kernel::{
     DefRecipe, Document, ImportNode, ImportScene, ImportSceneExtra, ImportSketch, MeshRecipe,
     NodeId, ObjectId, Plane, Point3, SketchId, Transform, Vec3,
@@ -282,9 +280,11 @@ fn a_file_an_earlier_hew_wrote_reopens_with_nothing_marked() {
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures")
+        .join(name),
     )
     .unwrap()
 }

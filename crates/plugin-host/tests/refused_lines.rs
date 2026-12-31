@@ -52,7 +52,9 @@ struct Refused {
 }
 
 fn refused() -> Vec<Refused> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refused");
+    let root =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("tests/fixtures/refused");
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&root)
         .unwrap()
         .map(|e| e.unwrap().path())

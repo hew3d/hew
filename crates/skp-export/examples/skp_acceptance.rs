@@ -43,7 +43,8 @@ fn main() {
     );
     std::fs::create_dir_all(&out).unwrap();
     let third_party: Vec<PathBuf> = args.map(PathBuf::from).collect();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"));
     let fixtures = root.join("../skp-import/tests/fixtures");
     let env = WriteEnv {
         unix_time: 1_800_000_000,

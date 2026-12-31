@@ -16,8 +16,6 @@
 
 mod common;
 
-use std::path::Path;
-
 use common::{DocD, digest, near};
 use kernel::Document;
 
@@ -77,9 +75,11 @@ fn sketchup_resaves_read_back_as_the_document_hew_wrote() {
         return;
     };
     // Relative to the workspace root, where the example writes it.
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(dir);
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../..")
+    .join(dir);
     let dir = dir.as_path();
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()

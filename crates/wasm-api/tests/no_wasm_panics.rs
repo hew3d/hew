@@ -97,7 +97,9 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn wasm_reachable_code_makes_no_calls_that_panic_on_wasm() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let root =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("..");
     let mut offenders = Vec::new();
     for krate in CRATES {
         let mut files = Vec::new();

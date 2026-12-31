@@ -22,6 +22,12 @@ use proptest::prelude::*;
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
+fn manifest_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+}
+
 // ----------------------------------------------------------------- helpers
 
 /// The ground (z = 0) plane.
@@ -8367,11 +8373,8 @@ fn follow_me_makes_a_sphere_from_perpendicular_circles() {
 /// split path).
 #[test]
 fn follow_me_makes_a_sphere_from_the_maintainer_fixture() {
-    let bytes = std::fs::read(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/perpendicular-circles-2.hew"),
-    )
-    .expect("fixture reads");
+    let bytes = std::fs::read(manifest_dir().join("tests/fixtures/perpendicular-circles-2.hew"))
+        .expect("fixture reads");
     let mut doc = Document::load(&bytes).expect("fixture loads");
     let sketches = doc.sketch_ids();
     // Path = the ground circle (plane normal +z); profile = the upright one.
@@ -8530,11 +8533,8 @@ fn follow_me_path_resolution_refuses_typed_and_touches_nothing() {
 /// correct refusal, never a silent success or a broken solid (rule 4).
 #[test]
 fn follow_me_molding_around_the_maintainer_tabletop() {
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/follow-me-2.hew"
-    ))
-    .expect("read fixture");
+    let bytes =
+        std::fs::read(manifest_dir().join("tests/fixtures/follow-me-2.hew")).expect("read fixture");
     let doc = Document::load(&bytes).expect("load fixture");
 
     // The tabletop is the only world object; pick its axis-aligned faces.
@@ -11588,7 +11588,7 @@ fn reparent_refuses_cycles_stale_nodes_and_open_sessions() {
 // rim, before the cut, and the cut as saved with the six halves left apart.
 
 fn wall_merge_fixture(name: &str) -> Document {
-    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = manifest_dir().join(format!("tests/fixtures/{name}"));
     let bytes = std::fs::read(path).expect("read fixture");
     Document::load(&bytes).expect("load fixture")
 }

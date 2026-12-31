@@ -24,13 +24,15 @@ fn relay() -> Relay {
         .unwrap()
         .port();
     let addr = format!("127.0.0.1:{port}");
-    let child = Command::new(env!("CARGO_BIN_EXE_hew-relay"))
-        .args(["--listen", &addr])
-        .env_remove("HEW_RELAY_UPLOAD_KEY")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let child = Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-relay").expect("run the tests through cargo"),
+    )
+    .args(["--listen", &addr])
+    .env_remove("HEW_RELAY_UPLOAD_KEY")
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
     let relay = Relay { child, addr };
     let start = Instant::now();
     while TcpStream::connect(&relay.addr).is_err() {

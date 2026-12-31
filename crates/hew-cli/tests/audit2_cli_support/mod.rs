@@ -60,7 +60,9 @@ impl Sandbox {
     }
 
     pub fn cli(&self, args: &[&str]) -> Output {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+        let mut cmd = Command::new(
+            std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+        );
         cmd.args(args);
         self.isolate(&mut cmd);
         cmd.output().expect("run hew-cli")
@@ -384,7 +386,9 @@ pub struct Mcp {
 
 impl Mcp {
     pub fn start(sandbox: &Sandbox) -> Mcp {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+        let mut cmd = Command::new(
+            std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+        );
         cmd.args(["mcp", "--live"]);
         sandbox.isolate(&mut cmd);
         cmd.stdin(Stdio::piped())

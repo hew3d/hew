@@ -8869,9 +8869,11 @@ mod tests {
 
     #[test]
     fn no_file_association_or_link_handler_reaches_the_app_for_a_plugin() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        );
         let mut configs = 0;
-        for entry in std::fs::read_dir(root).expect("the crate folder") {
+        for entry in std::fs::read_dir(&root).expect("the crate folder") {
             let path = entry.expect("entry").path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             if !(name.starts_with("tauri") && name.ends_with(".conf.json")) {

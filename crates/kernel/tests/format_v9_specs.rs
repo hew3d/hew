@@ -262,8 +262,10 @@ fn manifest_of(bytes: &[u8]) -> serde_json::Value {
 
 fn representative_v8() -> Vec<u8> {
     std::fs::read(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/representative_v8.hew"),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures/representative_v8.hew"),
     )
     .unwrap()
 }

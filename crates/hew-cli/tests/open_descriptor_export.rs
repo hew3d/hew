@@ -13,6 +13,10 @@ use std::fs::File;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+fn bin_hew_cli() -> std::ffi::OsString {
+    std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo")
+}
+
 /// A document holding one watertight unit box, so the STL has real bytes.
 fn box_hew(sb: &Sandbox) -> std::path::PathBuf {
     let positions = vec![
@@ -80,7 +84,7 @@ fn plain_export(sb: &Sandbox, hew: &std::path::Path) -> Vec<u8> {
 }
 
 fn export_to(sb: &Sandbox, hew: &std::path::Path, dest: &str) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    let mut cmd = Command::new(bin_hew_cli());
     cmd.args([
         "dispatch",
         "hew.doc.export",
@@ -196,7 +200,7 @@ fn a_script_export_to_redirected_stdout_is_exact() {
     ];
     std::fs::write(&script, frames.map(|f| f.to_string()).join("\n")).unwrap();
     let out = sb.root.join("out.stl");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    let mut cmd = Command::new(bin_hew_cli());
     cmd.args(["run", script.to_str().unwrap()]);
     sb.isolate(&mut cmd);
     let status = cmd
@@ -244,7 +248,7 @@ fn a_later_failure_stays_out_of_an_export_holding_stdout_and_stderr() {
     std::fs::write(&script, frames.map(|f| f.to_string()).join("\n")).unwrap();
     let out = sb.root.join("out.stl");
     let file = File::create(&out).unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    let mut cmd = Command::new(bin_hew_cli());
     cmd.args(["run", script.to_str().unwrap()]);
     sb.isolate(&mut cmd);
     let status = cmd
@@ -280,7 +284,7 @@ fn mcp_frames_after_an_export_to_redirected_stdout_stay_out_of_it() {
     .join("\n")
         + "\n";
     let out = sb.root.join("out.stl");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    let mut cmd = Command::new(bin_hew_cli());
     cmd.arg("mcp");
     sb.isolate(&mut cmd);
     let mut child = cmd
@@ -322,7 +326,7 @@ fn a_second_export_to_redirected_stdout_is_exact_too() {
     ];
     std::fs::write(&script, frames.map(|f| f.to_string()).join("\n")).unwrap();
     let out = sb.root.join("out.stl");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hew-cli"));
+    let mut cmd = Command::new(bin_hew_cli());
     cmd.args(["run", script.to_str().unwrap()]);
     sb.isolate(&mut cmd);
     let got = cmd

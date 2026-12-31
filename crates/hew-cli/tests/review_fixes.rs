@@ -172,7 +172,7 @@ fn folder() -> PathBuf {
 }
 
 fn index(folder: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_hew-cli"))
+    Command::new(std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"))
         .args(["library", "index", folder.to_str().unwrap(), "--name", "X"])
         .env_remove("HEW_LIBRARY_DIR")
         .output()

@@ -15,13 +15,14 @@
 
 use kernel::{Document, Point3};
 use skp_import::skpwright::{Curve, Mesh, MeshEdge, Model, Release, StreamDocument};
-use std::path::Path;
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
+        std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("tests/fixtures")
+        .join(name),
     )
     .unwrap()
 }

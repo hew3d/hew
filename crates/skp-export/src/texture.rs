@@ -81,8 +81,10 @@ mod tests {
     fn a_textures_average_is_sketchups() {
         // house.skp's textured materials, with the average color SketchUp
         // itself stored beside each image.
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skp-import/tests/fixtures/house.skp");
+        let p = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+        )
+        .join("../skp-import/tests/fixtures/house.skp");
         let m = skpwright::Model::read(&p).unwrap();
         let mut checked = 0;
         for mat in &m.materials {

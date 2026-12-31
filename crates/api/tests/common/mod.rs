@@ -10,13 +10,14 @@ use api::{Connection, DispatchOutcome, Grant, NoHost, Request, RequestId, Respon
 use kernel::{Document, EntityRef, ObjectId, Point3};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub static REGISTRY: std::sync::LazyLock<api::Registry> =
     std::sync::LazyLock::new(api::Registry::protocol_1);
 
 pub fn corpus_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/curves")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("../../corpus/curves")
 }
 
 // ------------------------------------------------------------------ rows

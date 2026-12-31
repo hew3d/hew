@@ -934,7 +934,9 @@ fn hew_plugin_dir_overrides_the_store_location() {
 /// its consent shows the model-reading line and no warning.
 #[test]
 fn the_manifest_only_example_installs() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/manifest-only");
+    let src =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("../../plugins/examples/manifest-only");
     let package = store::read_package_dir(&src).expect("the example reads as a folder");
     assert_eq!(
         package.files.keys().map(String::as_str).collect::<Vec<_>>(),

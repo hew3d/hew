@@ -35,10 +35,12 @@ use support::pdf::{Pdf, Type0Font, Val};
 use support::pdf::{content_items, glyph_is_empty};
 use support::shape::{self, ShapeRow, carrier_flags};
 
-const DIR: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../app/src/assets/pdf-fonts"
-);
+fn pdf_font_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"),
+    )
+    .join("../../app/src/assets/pdf-fonts")
+}
 
 fn fonts_owned() -> Vec<Vec<u8>> {
     [
@@ -48,7 +50,7 @@ fn fonts_owned() -> Vec<Vec<u8>> {
         "noto-sans-arabic/NotoSansArabic-Bold.ttf",
     ]
     .iter()
-    .map(|r| std::fs::read(format!("{DIR}/{r}")).unwrap())
+    .map(|r| std::fs::read(pdf_font_dir().join(r)).unwrap())
     .collect()
 }
 

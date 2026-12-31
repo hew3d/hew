@@ -44,7 +44,8 @@ use common::*;
 const HEADER: &str = "id\toutcome\tstate_hash\tmesh_hash";
 
 fn determinism_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/determinism")
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+        .join("../../corpus/determinism")
 }
 
 // ------------------------------------------------------------------ hash

@@ -6,12 +6,14 @@
 use std::process::Command;
 
 fn check(args: &[&str]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_hew-cli"))
-        .arg("catalog")
-        .arg("check")
-        .args(args)
-        .output()
-        .unwrap();
+    let out = Command::new(
+        std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
+    )
+    .arg("catalog")
+    .arg("check")
+    .args(args)
+    .output()
+    .unwrap();
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),

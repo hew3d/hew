@@ -6,12 +6,13 @@
 //! Regenerate the expected serializations (after reviewing the change)
 //! with `REGENERATE_MANIFEST_GOLDENS=1 cargo test -p plugin-manifest`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn fixtures(dir: &str) -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden")
-        .join(dir);
+    let root =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("tests/golden")
+            .join(dir);
     let mut out: Vec<PathBuf> = std::fs::read_dir(&root)
         .expect("fixture directory")
         .map(|e| e.expect("dir entry").path())
@@ -83,7 +84,8 @@ fn invalid_manifests_fail_with_their_named_error() {
 #[test]
 fn too_many_commands_fixture_is_one_over_the_limit() {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/invalid/too-many-commands.json");
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("run the tests through cargo"))
+            .join("tests/golden/invalid/too-many-commands.json");
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let commands = value["contributes"]["commands"].as_array().unwrap();
