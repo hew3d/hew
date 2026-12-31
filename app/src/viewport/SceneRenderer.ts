@@ -1181,6 +1181,32 @@ export class SceneRenderer {
     threeScene.add(this.hoverGroup)
   }
 
+  collisionRevision = 0
+
+  visitVisibleModelMeshes(visit: (geometry: THREE.BufferGeometry, matrix: THREE.Matrix4) => void): void {
+    this.objectsGroup.updateWorldMatrix(true, true)
+    this.instancesGroup.updateWorldMatrix(true, true)
+    for (const [id, { facesMesh, group }] of this.objectGroups) {
+      if (group.visible && facesMesh.visible && !this.hiddenObjectIds.has(id)) visit(facesMesh.geometry, facesMesh.matrixWorld)
+    }
+    for (const [id, { facesMeshes, group }] of this.instanceGroups) {
+      if (!group.visible || this.hiddenInstanceIds.has(id)) continue
+      for (const mesh of facesMeshes) {
+        if (mesh.visible) visit(mesh.geometry, mesh.matrixWorld)
+      }
+    }
+    const local = new THREE.Matrix4()
+    const world = new THREE.Matrix4()
+    for (const { mesh, suppressedSlots } of this.batches.values()) {
+      if (!mesh.visible) continue
+      for (let slot = 0; slot < mesh.count; slot++) {
+        if (suppressedSlots.has(slot)) continue
+        mesh.getMatrixAt(slot, local)
+        visit(mesh.geometry, world.multiplyMatrices(mesh.matrixWorld, local))
+      }
+    }
+  }
+
   // ── Reflective materials ─────────────────────────────────────────────────
 
   private realisticMaterials = false
@@ -1233,6 +1259,7 @@ export class SceneRenderer {
   refresh(): Map<bigint, boolean> {
     bumpPickDocumentGeneration()
     this.built = true
+    this.collisionRevision++
     const ids = this.wasmScene.object_ids()
 
     // Determine which object IDs are new, existing, or removed
@@ -1297,6 +1324,7 @@ export class SceneRenderer {
    */
   refreshTouched(touched: RefreshTouched): Map<bigint, boolean> {
     bumpPickDocumentGeneration()
+    this.collisionRevision++
     const touchedObjects = touched.objectIds ?? []
     const touchedInstances = touched.instanceIds ?? []
     const touchedComponents = touched.componentIds ?? []
@@ -1537,6 +1565,7 @@ export class SceneRenderer {
    * re-materializes the placements that need per-instance state.
    */
   refreshInstances(): void {
+    this.collisionRevision++
     // Invalidate the shared member geometry cache — definition may have changed.
     this.memberGeometryCache.clear()
     this._disposeAllBatches()
@@ -4828,6 +4857,7 @@ export class SceneRenderer {
    * at full strength — the fat-line/region-fill geometry hides with the
    * solids it's drawn on top of). */
   private _applyHidden(): void {
+    this.collisionRevision++
     this._syncPlacementsShown()
     for (const [id, g] of this.objectGroups) {
       g.group.visible = this._objectDrawn(id)
@@ -5692,29 +5722,7 @@ export class SceneRenderer {
     const plane = this.sectionClipPlane
     if (plane === null) return
     const out: number[] = []
-    this.objectsGroup.updateWorldMatrix(true, true)
-    this.instancesGroup.updateWorldMatrix(true, true)
-    for (const [id, g] of this.objectGroups) {
-      if (this.hiddenObjectIds.has(id) || !g.group.visible || !g.facesMesh.visible) continue
-      cutTrianglesInto(out, g.facesMesh.geometry, g.facesMesh.matrixWorld, plane)
-    }
-    for (const [id, g] of this.instanceGroups) {
-      if (this.hiddenInstanceIds.has(id) || !g.group.visible) continue
-      for (const mesh of g.facesMeshes) {
-        if (mesh.visible) cutTrianglesInto(out, mesh.geometry, mesh.matrixWorld, plane)
-      }
-    }
-    const slot = new THREE.Matrix4()
-    const world = new THREE.Matrix4()
-    for (const b of this.batches.values()) {
-      if (!b.mesh.visible) continue
-      for (let i = 0; i < b.mesh.count; i++) {
-        if (b.suppressedSlots.has(i)) continue
-        b.mesh.getMatrixAt(i, slot)
-        world.multiplyMatrices(b.mesh.matrixWorld, slot)
-        cutTrianglesInto(out, b.mesh.geometry, world, plane)
-      }
-    }
+    this.visitVisibleModelMeshes((geometry, matrix) => cutTrianglesInto(out, geometry, matrix, plane))
     if (out.length === 0) return
     this.sectionCutLines = this.fatLines.makeSegments(new Float32Array(out), {
       color: this.sectionCutColor,

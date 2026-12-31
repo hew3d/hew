@@ -3133,6 +3133,14 @@ msgid "Click the second point."
 msgstr "Click the second point."
 
 #: src/App.tsx
+#~ msgid "Click the view to lock the mouse · W A S D walk · scroll looks · Esc exits"
+#~ msgstr "Click the view to lock the mouse · W A S D walk · scroll looks · Esc exits"
+
+#: src/App.tsx
+msgid "Click the view to lock the mouse · W A S D walk · Space jumps · hold C to crouch · scroll looks · Esc exits"
+msgstr "Click the view to lock the mouse · W A S D walk · Space jumps · hold C to crouch · scroll looks · Esc exits"
+
+#: src/App.tsx
 msgid "click the view to look with the mouse · W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits"
 msgstr "click the view to look with the mouse · W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits"
 
@@ -5255,6 +5263,13 @@ msgstr "Firefox couldn't create the 3D graphics context Hew needs (WebGL2)."
 msgid "first person"
 msgstr "first person"
 
+#: src/App.tsx
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "First Person"
+msgstr "First Person"
+
 #: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
 msgid "Fit"
@@ -5472,6 +5487,10 @@ msgstr "Forget this report…"
 #: src/settings/UnitsPane.tsx
 msgid "Format"
 msgstr "Format"
+
+#: src/palette/registry.ts
+msgid "fpp"
+msgstr "fpp"
 
 #: src/palette/registry.ts
 msgid "fps"
@@ -8228,6 +8247,10 @@ msgstr "Move sketch point"
 #: src/palette/registry.ts
 msgid "Move the camera closer to or farther from the model."
 msgstr "Move the camera closer to or farther from the model."
+
+#: src/viewport/Viewport.tsx
+msgid "Move the camera to an open space to start First Person."
+msgstr "Move the camera to an open space to start First Person."
 
 #: src/tools/MoveTool.ts
 msgid "Move the cursor the way it should go, or lock an axis with an arrow key, then type the distance."
@@ -13335,6 +13358,10 @@ msgstr "The fillet here doesn't fit after that move. Try a shorter distance."
 msgid "The fillet would cut into other geometry."
 msgstr "The fillet would cut into other geometry."
 
+#: src/viewport/Viewport.tsx
+msgid "The First Person collision engine could not start."
+msgstr "The First Person collision engine could not start."
+
 #: src/plugins/errorCopy.ts
 msgid "The folder's hew-plugin.json now names \"{id}\", another plugin. Change it back, or remove this plugin and install the folder again."
 msgstr "The folder's hew-plugin.json now names \"{id}\", another plugin. Change it back, or remove this plugin and install the folder again."
@@ -15668,6 +15695,14 @@ msgid "W"
 msgstr "W"
 
 #: src/App.tsx
+#~ msgid "W A S D walk · mouse looks · Shift faster · Esc exits"
+#~ msgstr "W A S D walk · mouse looks · Shift faster · Esc exits"
+
+#: src/App.tsx
+msgid "W A S D walk · Space jumps · hold C to crouch · mouse looks · Shift faster · Esc exits"
+msgstr "W A S D walk · Space jumps · hold C to crouch · mouse looks · Shift faster · Esc exits"
+
+#: src/App.tsx
 msgid "W S forward/back · A D strafe · E Q up/down · mouse or trackpad looks · wheel or pinch sets speed · Shift fast · Esc exits"
 msgstr "W S forward/back · A D strafe · E Q up/down · mouse or trackpad looks · wheel or pinch sets speed · Shift fast · Esc exits"
 
@@ -15704,6 +15739,10 @@ msgstr "Walk"
 msgctxt "tool"
 msgid "Walk"
 msgstr "Walk"
+
+#: src/palette/registry.ts
+msgid "Walk through the model with gravity and collisions."
+msgstr "Walk through the model with gravity and collisions."
 
 #: src/palette/registry.ts
 msgid "walkthrough"

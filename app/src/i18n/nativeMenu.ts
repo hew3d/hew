@@ -193,6 +193,7 @@ export const NATIVE_MENU_LABELS: Record<string, MessageDescriptor> = {
   'cam-position-camera': msg`Position Camera`,
   'cam-walk': msg`Walk`,
   'cam-look-around': msg`Look Around`,
+  'cam-first-person': msg`First Person`,
   'cam-fly': msg`Fly`,
   'cam-parallel-projection': msg`Parallel Projection`,
   'cam-view-top': msg`Top`,

@@ -617,6 +617,13 @@ below.
   sets the speed, Esc exits; without a lock a two-finger scroll looks and a
   click on the view locks. Right-drag no longer pans: pan is
   Shift+middle-drag or the Pan tool
+- First Person: WASD or arrows walk, Space jumps from the ground, mouse
+  looks, Shift speeds up, holding C crouches and Esc exits. Releasing C
+  stands up as soon as there is headroom. The camera falls onto the first
+  model surface below and a capsule blocks movement through walls.
+  Automatic stepping uses a 50 cm height limit and a 15 cm minimum tread
+  depth. Hidden objects do not collide. The section view only clips what
+  is drawn.
 - The working camera view (projection, field of view, eye, target, and up)
   is saved with the document and restored on load — optional and additive,
   so older files are unaffected and simply open to today's home framing
