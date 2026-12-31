@@ -187,27 +187,44 @@ instance keeps its workspace, and its path is printed.
 
 ### Worktrees
 
-A new worktree can start from another checkout's finished builds, so its
-first build compiles only what differs between the two:
+A new worktree starts from the main checkout's finished builds, so its
+first build compiles only what differs between the two. Set that up once
+per machine, on Linux or macOS:
 
 ```sh
-git worktree add ../hew-thing -b fix/thing
+scripts/setup-warm-builds.sh
+```
+
+From then on `git worktree add` clones the main checkout's build folders
+by itself, through a post-checkout git hook, and a nightly job runs
+`scripts/warm-builds.sh` in the main checkout as it stands: the job moves
+no branch and changes no source file. It runs at 05:00; `--at HH:MM`
+changes the time, and `--remove` undoes the setup. A refused clone never
+stops the worktree from being made. The hook prints the reason, and the
+clone can be run by hand later, before the worktree's first build:
+
+```sh
 cd ../hew-thing
 scripts/clone-builds.py
 ```
 
-Run `scripts/clone-builds.py` once, before the worktree's first build. It
-clones every cargo build folder of the main checkout; `--from <checkout>`
-names another one. The clones are copy-on-write: they are made at once and
-take no space until files change. That needs XFS with reflink, Btrfs or
-APFS, and both checkouts on one volume. Anywhere else the script says so
-and changes nothing. It also refuses while the checkout it clones from is
-building, when the worktree already has a build folder, and when a build
-folder it would clone is a symbolic link.
+`scripts/clone-builds.py` clones every cargo build folder of the main
+checkout; `--from <checkout>` names another one. The clones are
+copy-on-write: they are made at once and take no space until files
+change. That needs XFS with reflink, Btrfs or APFS, and both checkouts on
+one volume. Anywhere else the script says so and changes nothing. It also
+refuses while the checkout it clones from is building, when the worktree
+already has a build folder, and when a build folder it would clone is a
+symbolic link.
 
 `scripts/warm-builds.sh` fills the build folders of the checkout you clone
 from. It compiles, without running, what the pre-merge check compiles for
-a kernel change. Run it there after that checkout moves to a new commit.
+a kernel change. The nightly job covers the main checkout; run the script
+by hand after a checkout moves to a new commit and the clone is wanted
+before the next night. A first warm build, one with no `target/debug` or
+no `target/preview/debug` yet, needs 170 GB free, and a later one 50 GB.
+With less the script does nothing. `HEW_WARM_MIN_FREE_GB` overrides
+either number.
 
 A cloned test program was compiled in the other checkout, which sets one
 rule for tests: read `CARGO_MANIFEST_DIR` and `CARGO_BIN_EXE_*` with

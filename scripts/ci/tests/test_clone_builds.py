@@ -156,6 +156,14 @@ class CloneBuilds(unittest.TestCase):
             self.assertFalse((self.new / "target").exists())
 
 
+    def test_leftovers_of_a_killed_run_are_replaced(self):
+        self.add_worktree()
+        self.write(self.new / "target.cloning/junk", "x")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertTrue((self.new / "target/debug").is_dir())
+        self.assertFalse((self.new / "target/target").exists())
+        self.assertFalse((self.new / "target/junk").exists())
+
     def test_refuses_a_build_folder_that_is_a_link(self):
         self.add_worktree()
         (self.seed / "target").rename(self.root / "elsewhere")

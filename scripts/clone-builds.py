@@ -224,6 +224,8 @@ def main():
             for build in found:
                 part = here / f"{build}.cloning"
                 part.parent.mkdir(parents=True, exist_ok=True)
+                if part.exists():  # left by a run that was killed
+                    shutil.rmtree(part)
                 parts.append(part)
                 result = clone(source / build, part)
                 if result.returncode != 0:
