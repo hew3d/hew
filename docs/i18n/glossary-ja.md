@@ -1,7 +1,5 @@
 # Japanese terminology
 
-The new Japanese translations were drafted using AI and then reviewed by a human.
-
 Status: Translation draft for review by nonasige（のなしげ）. Japanese is not yet
 shipped. This glossary follows the public SketchUp 2024 Japanese quick-reference
 card for familiar tool names, while describing Hew-specific behavior in context.
