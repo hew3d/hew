@@ -15,7 +15,7 @@
  */
 
 import { Trans, useLingui } from '@lingui/react/macro'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   PROP_BIT,
   PROP_LABEL,
@@ -33,6 +33,8 @@ import { pulseBusy } from '../api/busyState'
 import { isCommandChord } from '../keymap/keymap'
 import { isRowActivationKey } from '../keymap/rowActivation'
 import { useBusyReason } from './busyReason'
+import { effectiveDecimalMark, subscribeEffectiveDecimalMark } from '../settings/decimalMark'
+import { INVALID_FIELD_STYLE } from './invalidField'
 
 export interface ScenesPanelProps {
   scenes: ScenesController
@@ -797,8 +799,9 @@ function SceneDetails({
 }
 
 /**
- * One Scene timing, in seconds. Blank = the document's own; commits on blur
- * or Enter, Escape (or text that is not a non-negative number) reverts.
+ * One Scene timing, in seconds, shown with the decimal mark. Blank = the
+ * document's own; commits on blur or Enter, Escape reverts. Text that cannot
+ * be read at a commit is kept, in red, until it is edited.
  */
 function SecondsField({
   label,
@@ -816,14 +819,29 @@ function SecondsField({
   // held draft survives both the held period and the release (D16).
   const busyRef = useRef(busy)
   busyRef.current = busy
-  const shown = value === null ? '' : String(value)
+  const mark = useSyncExternalStore(subscribeEffectiveDecimalMark, effectiveDecimalMark)
+  const shown = value === null ? '' : String(value).replace('.', mark)
   const [draft, setDraft] = useState(shown)
+  const [unreadable, setUnreadable] = useState(false)
+  const unreadableRef = useRef(unreadable)
+  unreadableRef.current = unreadable
   // Follow the Scene when it changes underneath (another field commit, a
   // document load) without stomping a draft being typed.
   const [focused, setFocused] = useState(false)
+  const followed = useRef(shown)
   useEffect(() => {
-    if (!focused && !busyRef.current) setDraft(shown)
+    if (focused || busyRef.current) return
+    // Unreadable text stays until the Scene's own value changes.
+    if (unreadableRef.current && followed.current === shown) return
+    followed.current = shown
+    setDraft(shown)
+    setUnreadable(false)
   }, [shown, focused])
+
+  const edit = (text: string): void => {
+    setDraft(text)
+    setUnreadable(false)
+  }
 
   const commit = () => {
     if (busy) {
@@ -831,7 +849,7 @@ function SecondsField({
       return
     }
     const parsed = parseSecondsInput(draft)
-    if (parsed === undefined) setDraft(shown)
+    if (parsed === undefined) setUnreadable(true)
     else onCommit(parsed)
   }
 
@@ -847,7 +865,8 @@ function SecondsField({
         value={draft}
         readOnly={busy}
         placeholder={t`Default`}
-        onChange={(e) => setDraft(e.target.value)}
+        aria-invalid={unreadable ? true : undefined}
+        onChange={(e) => edit(e.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => {
           setFocused(false)
@@ -861,7 +880,7 @@ function SecondsField({
           } else if (e.key === 'Escape') {
             e.preventDefault()
             e.stopPropagation()
-            setDraft(shown)
+            edit(shown)
           }
         }}
         style={{
@@ -875,6 +894,7 @@ function SecondsField({
           border: '1px solid var(--border-panel)',
           borderRadius: 5,
           padding: '1px 6px',
+          ...(unreadable ? INVALID_FIELD_STYLE : null),
         }}
       />
     </label>

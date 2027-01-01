@@ -6,10 +6,11 @@ import type { Snap } from '../types'
 import { sameRay, type Ray } from '../../viewport/math'
 import { parseKernelErrorCode, kernelErrorMessage } from '../../kernelErrors'
 import { draggedLength } from '../displayedValue'
-import { formatLength, formatLengthLimit, typedReadout } from '../../settings/units'
+import { formatLength, formatLengthLimit } from '../../settings/units'
 import { applyAffine3x4Linear, normalizeV3 } from '../../viewport/geoHelpers'
 import { arcSegments } from '../arcMath'
 import { getFilletSettings, setFilletProfile, toggledProfile } from '../filletSettings'
+import { noteTypedAttempt, typedEntryBlocked, typedReadout } from '../typedEntry'
 import { MIN_FILLET_SIZE, clampBlendSegments, limitedSentence, type V3 } from '../filletMath'
 import { lineParamNearRay } from '../filletGrips'
 import { blendHoverAt, kernelLength, throughInstance, toWorldPoint, type Frame, type Hover } from '../filletPick'
@@ -116,7 +117,7 @@ export class EditStageOps {
     if (blocked !== null) {
       this.c.preview.clearPreviewDrawing()
       this.refreshEditMarkers()
-      this.c.showBlocked(s.typed === '' ? formatLength(size) : typedReadout(s.typed), blocked)
+      this.c.showBlocked(s.typed === '' ? formatLength(size) : typedReadout(s.typed), typedEntryBlocked(s.typed, 'filletRound') ?? blocked)
       return
     }
     const k = 1 / s.frame.scale
@@ -131,7 +132,7 @@ export class EditStageOps {
       return
     }
     this.c.statusLine = null
-    this.c.measure(s.typed === '' ? formatLength(size) : typedReadout(s.typed))
+    this.c.measure(s.typed === '' ? formatLength(size) : typedReadout(s.typed), typedEntryBlocked(s.typed, 'filletRound'))
     this.refreshEditMarkers()
     if (this.c.slowObjects.has(s.object)) {
       this.c.preview.releaseMask(s.object)
@@ -239,6 +240,14 @@ export class EditStageOps {
   commitEdit(): void {
     const s = this.c.stage
     if (s.kind !== 'edit') return
+    // The click would use the typed size: an unreadable one stays, red.
+    if (s.typed !== '') {
+      noteTypedAttempt()
+      if (typedEntryBlocked(s.typed, 'filletRound') !== undefined) {
+        this.c.measureTyped(s.typed, 'filletRound')
+        return
+      }
+    }
     this.c.finishedAt = this.c.screen
     const asked = editSize(s)
     if (asked === null || isUnchanged(s)) {

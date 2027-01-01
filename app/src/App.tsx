@@ -9616,7 +9616,7 @@ export default function App() {
     },
     welcomeOpen: () => welcomeOpenRef.current,
     busyNow: heldNow,
-    toolCapturesKey: (key) => viewportApi.current?.isCapturingInput?.(key) ?? false,
+    toolCapturesKey: (key, code, shiftKey) => viewportApi.current?.isCapturingInput?.(key, code, shiftKey) ?? false,
   })
 
   // Mirror the View ▸ Axes / Grid / Guides toggles into the viewport. The

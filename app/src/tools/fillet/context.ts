@@ -8,7 +8,8 @@ import { type Ray } from '../../viewport/math'
 import { RetypeWindow } from '../retypeWindow'
 import { type CurveToken, isCurveInputKey } from '../curveInput'
 import { t } from '@lingui/core/macro'
-import { typedReadout } from '../../settings/units'
+import { getFilletSettings } from '../filletSettings'
+import { typedEntryBlocked, type EntryBox, typedReadout } from '../typedEntry'
 import { setFilletMeasurementLabelOverride, type FilletProfile } from '../filletSettings'
 import { FilletGrips } from '../filletGrips'
 import { FilletLabels } from '../filletLabels'
@@ -230,6 +231,17 @@ export class FilletContext {
       }
     }
     return null
+  }
+
+  /** The box a fillet's own typed size is read by: a chamfer's pair, else one length. */
+  typedBox(): EntryBox {
+    return getFilletSettings().profile.kind === 'chamfer' ? 'chamfer' : 'filletRound'
+  }
+
+  /** A typed buffer's readout, red when it cannot be read. */
+  measureTyped(buf: string, box: EntryBox): void {
+    if (buf === '') this.measure('')
+    else this.measure(typedReadout(buf), typedEntryBlocked(buf, box))
   }
 
   /** Shows `blocked` in the status bar and, in red, on the measurement box. */

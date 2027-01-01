@@ -27,6 +27,7 @@ import type { Tool, Snap, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import { getLengthUnit } from '../settings/units'
 import { eyeHeightCapturesKey, eyeHeightHandleKey } from './cameraEyeHeightVcb'
+import { openEntryClass, reportTypedEntry, typedEntryBlocked, type EntryClass, typedLengthReadout } from './typedEntry'
 import { headingFromForward, forwardFromYawPitch, walkDrag, horizontalBasis, type V3 } from './cameraWalkMath'
 
 /** Turn rate: radians of yaw per CSS pixel of horizontal drag (non-Shift). */
@@ -267,7 +268,7 @@ export class WalkTool implements Tool {
       this.onEscapeToSelect()
       return
     }
-    const { typed, committed, readout, refusal } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
+    const { typed, committed, readout, refusal, blocked } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
     this.typed = typed
     if (refusal !== null) this.onToast(refusal)
     if (committed !== null) {
@@ -280,11 +281,19 @@ export class WalkTool implements Tool {
       this.liveHeight = committed
       this.apply(this.baseEye, forwardFromYawPitch(this.baseYaw, 0))
     }
-    this.onMeasurement(readout)
+    reportTypedEntry(this.onMeasurement, readout, blocked)
   }
 
   capturingInput(): boolean {
     return this.typed !== ''
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  showTypedEntry(): void {
+    reportTypedEntry(this.onMeasurement, typedLengthReadout(this.typed, getLengthUnit()), typedEntryBlocked(this.typed, 'length'))
   }
 
   capturesKey(key: string): boolean {

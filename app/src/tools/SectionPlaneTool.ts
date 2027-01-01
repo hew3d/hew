@@ -87,8 +87,8 @@ import { facePlaneBasis, projectRayOntoAxis, rayPlaneIntersect, type V3 } from '
 import { createSectionPlane, offsetSectionPlane, type SectionPlane } from '../viewport/sectionManager'
 import type { SectionWidgetCoverage } from '../viewport/SceneRenderer'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout } from './typedEntry'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 
 export type OnSectionPlace = (origin: V3, normal: V3) => void
 export type OnSectionOffsetPreview = (plane: SectionPlane) => void
@@ -432,12 +432,6 @@ export class SectionPlaneTool implements Tool {
     return cursorDistance - baseDistance
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -448,7 +442,7 @@ export class SectionPlaneTool implements Tool {
     if (this.stage.kind === 'idle') {
       if (this._ownsRetypeKey(ev.key)) {
         if (ev.key === 'Enter') {
-          const meters = parseLengthToMeters(this.typed)
+          const meters = parseTypedLength(this.typed)
           if (meters !== null) {
             const base = this._recallBase
             this.typed = ''
@@ -462,10 +456,13 @@ export class SectionPlaneTool implements Tool {
               return
             }
             this._commitFrom(base, meters)
-          } else if (this.typed !== '') this._refuse(this.typed)
+          } else if (this.typed !== '') {
+            noteTypedAttempt()
+            this.showTypedEntry()
+          }
         } else if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
           this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-          this.onMeasurementCb(this._typedReadout())
+          this.showTypedEntry()
         }
         return
       }
@@ -478,20 +475,34 @@ export class SectionPlaneTool implements Tool {
 
     // 'offsetting' — numeric VCB, same grammar as PushPull/Slice/Move.
     if (ev.key === 'Enter') {
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null) this._commitOffsetFromTyped(meters)
-      else if (this.typed !== '') this._refuse(this.typed)
+      else if (this.typed !== '') {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       return
     }
     if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(this._typedReadout())
+      this.showTypedEntry()
     }
   }
 
   /** The typed-buffer readout, suffixed for metric formats. */
   private _typedReadout(): string {
     return typedLengthReadout(this.typed)
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  /** Report the typed buffer, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    const blocked = typedEntryBlocked(this.typed, 'length')
+    if (blocked !== undefined) this.onMeasurementCb(this._typedReadout(), { blocked })
+    else this.onMeasurementCb(this._typedReadout())
   }
 
   cancel(): void {
@@ -514,7 +525,7 @@ export class SectionPlaneTool implements Tool {
 
   private _reportOffset(delta: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(this._typedReadout())
+      this.showTypedEntry()
       return
     }
     this.onMeasurementCb(formatLength(delta))
@@ -553,10 +564,19 @@ export class SectionPlaneTool implements Tool {
     const { basePlane } = this.stage
     const delta = this._followPointer(ray)
     if (this.sweepEndOn && this.typed !== '') {
-      const meters = parseLengthToMeters(this.typed)
+      // The click would use the typed distance: an unreadable one stays, red.
+      noteTypedAttempt()
+      if (typedEntryBlocked(this.typed, 'length') !== undefined) {
+        this.showTypedEntry()
+        return
+      }
+      const meters = parseTypedLength(this.typed)
       // What does not read is refused and the sweep stays, as on Enter.
       if (meters !== null) this._commitOffsetFromTyped(meters)
-      else this._refuse(this.typed)
+      else {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       return
     }
     this.stage = { kind: 'idle' }

@@ -40,7 +40,15 @@ Choose a **Measurement system** (Metric or Imperial) and a **Length format**:
 
 This controls how every length is displayed and how bare typed numbers are interpreted. Geometry itself is always stored in meters, so switching formats never changes your model, and you can always type any unit explicitly regardless of the display setting ([full input reference](/learn/measurement-and-guides/)). The welcome screen offers the same choice as a single flat dropdown; both set the same persisted default.
 
-**How lengths read** at the top of the page shows three sample lengths, a shelf width, a door height, and a plywood thickness, written the way Hew will write them. The samples change as you change the three settings below them.
+**How lengths read** at the top of the page shows three sample lengths, a shelf width, a door height, and a plywood thickness, written the way Hew will write them. The samples change as you change the settings below them.
+
+### Decimal mark
+
+**Decimal mark** is Automatic, Period, or Comma. It sets the mark Hew writes in every length, area, and angle it shows: `2.5 m` or `2,5 m`. Automatic follows Hew's language, not your computer's region: German and Russian give Comma, and English, Arabic, and Japanese give Period. The row shows which one Automatic picked.
+
+You can type either mark in any setting. What changes with Comma is how you type a list: the values are separated by a semicolon, so a 3 by 4 rectangle is `3;4` ([typed-input rules](/learn/measurement-and-guides/#typed-input-in-full)). Changing the setting while you are partway through a tool cancels that step, as `Esc` does.
+
+The setting is kept on this computer. Plugins write numbers the way Hew's language does, whatever you choose here.
 
 ### Precision
 

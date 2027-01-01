@@ -186,10 +186,10 @@ import {
   formatPercent,
 } from './shapeInput'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
+import { isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryBox, type EntryClass, typedLengthReadout } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { behaviorEnabled } from '../preview'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import {
   evaluateStart,
   refusalGuidance,
@@ -1343,6 +1343,7 @@ export class FollowMeTool implements Tool {
         this.onToast(this._ineligibleFaceHint(instance, true))
         return
       }
+      if (this._clickUsesUnread()) return
       this._applyPendingOption(this.stage.path)
       const length = this._clickLength()
       this._commitFaceProfile(object, face, this.stage.path, this.stage.pathSource, length, length !== undefined)
@@ -1356,6 +1357,7 @@ export class FollowMeTool implements Tool {
     }
     const { sketchHandle, regionHandle } = regionHit
     const optsBefore = this.opts
+    if (this._clickUsesUnread()) return
     this._applyPendingOption(this.stage.path)
     this._armOrCommit(this.stage.path, this.stage.pathSource, sketchHandle, regionHandle, ray, optsBefore)
   }
@@ -1364,7 +1366,7 @@ export class FollowMeTool implements Tool {
    *  Enter does. */
   private _clickLength(): number | undefined {
     if (parseToken(this.typed.trim()) !== null) return undefined
-    const meters = parseLengthToMeters(this.typed)
+    const meters = parseTypedLength(this.typed)
     return meters === null || Math.abs(meters) < 1e-6 ? undefined : Math.abs(meters)
   }
 
@@ -1684,12 +1686,6 @@ export class FollowMeTool implements Tool {
     return Math.max(-total, Math.min(total, signedLen))
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (!isBareModifier(ev.key)) this.note = ''
     if (ev.key === 'Escape') {
@@ -1754,14 +1750,17 @@ export class FollowMeTool implements Tool {
         return
       }
       if (this._refusedHere()) return
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       // Blocked: the box is already red and stays so.
       if (meters !== null && this._optionsBlocked()) {
         this._reportTyped()
         return
       }
       if (meters === null) {
-        if (this.typed !== '') this._refuse(this.typed)
+        if (this.typed !== '') {
+          noteTypedAttempt()
+          this.showTypedEntry()
+        }
         return
       }
       // K2: typed entry always commits FORWARD. The signed drag-direction
@@ -1819,8 +1818,37 @@ export class FollowMeTool implements Tool {
     }
   }
 
+  /** The box the open buffer is read by. */
+  private _entryBox(): EntryBox {
+    return TWIST ? 'lengthOrShape' : 'length'
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, this._entryBox())
+  }
+
+  /** Report the typed buffer again, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    this._reportTyped()
+  }
+
+  /** A click that would use the typed buffer commits nothing when the buffer
+   *  cannot be read: the entry stays, red. */
+  private _clickUsesUnread(): boolean {
+    if (this.typed === '') return false
+    noteTypedAttempt()
+    if (typedEntryBlocked(this.typed, this._entryBox()) === undefined) return false
+    this.showTypedEntry()
+    return true
+  }
+
   /** Show the typed entry, in red when it cannot be used as things stand. */
   private _reportTyped(): void {
+    const unread = typedEntryBlocked(this.typed, this._entryBox())
+    if (unread !== undefined) {
+      this.onMeasurementCb(typedLengthReadout(this.typed), { blocked: unread })
+      return
+    }
     if (this.refused !== null && this._refusedHere()) {
       this.onMeasurementCb(typedLengthReadout(this.typed), { blocked: { code: 'TypedValueUnused', reason: this.refused.reason } })
       return
@@ -1859,7 +1887,7 @@ export class FollowMeTool implements Tool {
     return this.refused !== null && this.typed !== '' && this.typed === this.refused.text &&
       this.refused.profile === this._hoveredProfileKey() &&
       // The same digits are another length after a unit change.
-      this.refused.meters === parseLengthToMeters(this.typed)
+      this.refused.meters === parseTypedLength(this.typed)
   }
 
   /** A twist, end size or station count still in the box when the sweep is
@@ -1890,10 +1918,10 @@ export class FollowMeTool implements Tool {
     if (ev.key === 'Enter') {
       const buf = this.typed
       const token = parseToken(buf.trim())
-      const unreadable = token === null && !isZeroPercent(buf) && parseLengthToMeters(buf) === null
-      const refusal = unreadable ? refusalFor(buf) : null
-      if (refusal !== null) {
-        this.onToast(refusal) // the entry stays, for Backspace to correct
+      const unreadable = token === null && !isZeroPercent(buf) && parseTypedLength(buf) === null
+      if (unreadable && /\d/.test(buf)) {
+        noteTypedAttempt()
+        this.showTypedEntry() // the entry stays, red, for Backspace to correct
         return
       }
       this.typed = ''
@@ -1907,7 +1935,9 @@ export class FollowMeTool implements Tool {
     }
     if (isEntryKey(this.typed, ev.key, isInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(typedLengthReadout(this.typed))
+      const unread = typedEntryBlocked(this.typed, this._entryBox())
+      if (unread !== undefined) this.onMeasurementCb(typedLengthReadout(this.typed), { blocked: unread })
+      else this.onMeasurementCb(typedLengthReadout(this.typed))
     }
   }
 
@@ -2269,7 +2299,7 @@ export class FollowMeTool implements Tool {
     this.onMeasurementCb(typedLengthReadout(text), { blocked: { code: 'TypedValueUnused', reason } })
     this.profileHoverKey = null
     if (ray !== null) this._hoverProfile(ray)
-    this.refused = { profile: this._hoveredProfileKey(), text, meters: parseLengthToMeters(text), reason }
+    this.refused = { profile: this._hoveredProfileKey(), text, meters: parseTypedLength(text), reason }
   }
 
   /** Shared refusal cleanup: drop back to `fallback` (the picked path stays

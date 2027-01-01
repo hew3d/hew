@@ -24,6 +24,7 @@ import { msg } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { isTauri } from '../io/fileHost'
 import { sessionRenderProfile } from '../viewport/gpuCapability'
+import type { DecimalMarkSetting } from './decimalMark'
 
 export interface ViewSetting<T> {
   get(): T
@@ -164,6 +165,22 @@ const smoothCamera = makeSetting<boolean>(
 export const getSmoothCamera = smoothCamera.get
 export const setSmoothCamera = smoothCamera.set
 export const subscribeSmoothCamera = smoothCamera.subscribe
+
+// ---------------------------------------------------------------------------
+// Decimal mark (Automatic, Period or Comma). The readers live in
+// settings/decimalMark.ts, which re-exports these.
+// ---------------------------------------------------------------------------
+
+function parseDecimalMark(raw: unknown): DecimalMarkSetting | undefined {
+  return raw === 'auto' || raw === 'period' || raw === 'comma' ? raw : undefined
+}
+
+const decimalMark = makeSetting<DecimalMarkSetting>(
+  'hew.settings.decimalMark', 'decimalMark', 'auto', parseDecimalMark, String,
+)
+export const getDecimalMarkSetting = decimalMark.get
+export const setDecimalMarkSetting = decimalMark.set
+export const subscribeDecimalMarkSetting = decimalMark.subscribe
 
 /**
  * Whether a camera move should animate. Off when the requested duration is

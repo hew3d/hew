@@ -26,6 +26,7 @@ import type { Tool, Snap, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import { getLengthUnit } from '../settings/units'
 import { eyeHeightCapturesKey, eyeHeightHandleKey } from './cameraEyeHeightVcb'
+import { openEntryClass, reportTypedEntry, typedEntryBlocked, type EntryClass, typedLengthReadout } from './typedEntry'
 import { headingFromForward, forwardFromYawPitch, lookAroundDrag, type V3 } from './cameraWalkMath'
 
 /** Mouse-look sensitivity: radians of yaw/pitch per CSS pixel of drag.
@@ -166,7 +167,7 @@ export class LookAroundTool implements Tool {
       this.onEscapeToSelect()
       return
     }
-    const { typed, committed, readout, refusal } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
+    const { typed, committed, readout, refusal, blocked } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
     this.typed = typed
     if (refusal !== null) this.onToast(refusal)
     if (committed !== null) {
@@ -179,11 +180,19 @@ export class LookAroundTool implements Tool {
       this.eye = [this.eye[0], this.eye[1], committed]
       this.apply(this.eye, forwardFromYawPitch(this.yaw, this.pitch))
     }
-    this.onMeasurement(readout)
+    reportTypedEntry(this.onMeasurement, readout, blocked)
   }
 
   capturingInput(): boolean {
     return this.typed !== ''
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  showTypedEntry(): void {
+    reportTypedEntry(this.onMeasurement, typedLengthReadout(this.typed, getLengthUnit()), typedEntryBlocked(this.typed, 'length'))
   }
 
   capturesKey(key: string): boolean {

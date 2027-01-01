@@ -28,6 +28,7 @@ const PATHS = {
   system: <path d="M2 13L13 2M4 13H2v-2M5.5 9.5L7 11M8 7l1.5 1.5M10.5 4.5L12 6" />,
   format: <path d="M2 4h12M2 8h8M2 12h10" />,
   decimal: <><path d="M3 12h.1" /><ellipse cx="7.5" cy="8" rx="2" ry="4.2" /><ellipse cx="12.5" cy="8" rx="2" ry="4.2" /></>,
+  mark: <path d="M4.5 11h.1M11.5 11h.1M11.6 11c.1 1.6-.5 2.6-1.8 3.3" />,
   wheel: <><rect x="4.5" y="1.8" width="7" height="12.4" rx="3.5" /><path d="M8 4.5v3" /></>,
   camera: <><rect x="1.5" y="4.5" width="13" height="9" rx="1.5" /><path d="M5 4.5l1-2h4l1 2" /><circle cx="8" cy="9" r="2.5" /></>,
   hint: <path d="M2 3h12v8H8l-3 3v-3H2z" />,

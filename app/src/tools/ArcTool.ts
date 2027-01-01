@@ -49,7 +49,7 @@
  *
  * VCB : typed length entry mirrors LineTool's
  * mechanism exactly (`editLengthBuffer` builds the raw string,
- * `parseLengthToMeters` resolves it on Enter, `capturingInput()` gates when
+ * `parseTypedLength` resolves it on Enter, `capturingInput()` gates when
  * the Viewport routes keys here) but means something different at each
  * stage, since an arc has two distances to place, not one:
  *
@@ -104,10 +104,10 @@ import { facePlaneBasis } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { displayedLength, isFreePick, sagittaForDisplayedRadius } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { segmentLength, directionBetween, rehomePlaneNormal, dotV3 } from './lineInput'
 import { editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
+import { extendsEntry, isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
@@ -973,6 +973,24 @@ export class ArcTool implements Tool {
     return this.typed
   }
 
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  /** Report the typed buffer, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    this._reportText('')
+  }
+
+  /** The measurement box for `live`, or the typed buffer when one is open;
+   *  red when the typed buffer cannot be read. */
+  private _reportText(live: string): void {
+    const text = this._measurementText(live)
+    const blocked = this.typed !== '' ? typedEntryBlocked(this.typed, 'length') : undefined
+    if (blocked !== undefined) this.onMeasurementRaw(this.sep.decorate(text), { blocked })
+    else this.onMeasurementCb(text)
+  }
+
   shiftLockEngaged(): boolean {
     return this.capturingInput() && this.shiftHold.engaged
   }
@@ -1209,12 +1227,6 @@ export class ArcTool implements Tool {
     this.onMeasurementCb('')
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // Esc from idle forgets the points the cursor rested on (design §3.2).
@@ -1260,10 +1272,10 @@ export class ArcTool implements Tool {
       if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
         if (ev.key === 'Enter') {
           const buf = this.typed
-          const meters = parseLengthToMeters(buf)
-          const refusal = meters === null ? refusalFor(buf) : null
-          if (refusal !== null) {
-            this.onToast(refusal) // the entry stays, for Backspace to correct
+          const meters = parseTypedLength(buf)
+          if (meters === null && /\d/.test(buf)) {
+            noteTypedAttempt()
+            this.showTypedEntry() // the entry stays, red, for Backspace to correct
             return
           }
           this.typed = ''
@@ -1272,7 +1284,7 @@ export class ArcTool implements Tool {
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-        this.onMeasurementCb(this.typed === '' ? '' : this._typedReadout())
+        this.showTypedEntry()
         return
       }
       // Idle plane lock via arrow keys (design §5.2) — consumed by neither
@@ -1361,7 +1373,7 @@ export class ArcTool implements Tool {
       // its suffix); otherwise flash the mode name until the Viewport's
       // post-onKey pointer-move refresh replaces it with the full readout.
       if (this.typed !== '') {
-        this.onMeasurementCb(this._measurementText(''))
+        this._reportText('')
       } else {
         this.onMeasurementCb(next === 'open' ? t({ context: 'tool', message: 'Arc' }) : completionLabel(next))
       }
@@ -1370,15 +1382,18 @@ export class ArcTool implements Tool {
 
     if (ev.key === 'Enter') {
       if (this.typed === '') return
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null) this._commitTyped(meters)
-      else this._refuse(this.typed)
+      else {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       return
     }
 
     if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(this._typedReadout())
+      this.showTypedEntry()
     }
   }
 
@@ -1535,8 +1550,14 @@ export class ArcTool implements Tool {
    *  toward `cursor` when the click gives one. */
   private _commitTypedClick(cursor: V3 | null): boolean {
     // The click uses the typed value, so one it leaves in the box was refused.
-    if (this.typed !== '') noteTypedAttempt()
-    const meters = this.typed === '' ? null : parseLengthToMeters(this.typed)
+    if (this.typed !== '') {
+      noteTypedAttempt()
+      if (typedEntryBlocked(this.typed, 'length') !== undefined) {
+        this.showTypedEntry()
+        return true
+      }
+    }
+    const meters = this.typed === '' ? null : parseTypedLength(this.typed)
     if (meters === null) return false
     if (cursor !== null) {
       if (this.planeStage.kind !== 'idle') {
@@ -1790,7 +1811,7 @@ export class ArcTool implements Tool {
       const { a } = this.planeStage
       this._clearPreview()
       this._drawSegments([a, cursor], false)
-      this.onMeasurementCb(this._measurementText(formatLength(segmentLength(a, cursor))))
+      this._reportText(formatLength(segmentLength(a, cursor)))
       return
     }
 
@@ -1811,7 +1832,7 @@ export class ArcTool implements Tool {
       if (verts === null) {
         this._clearPreview()
         this._drawSegments([a, b], false)
-        this.onMeasurementCb(this._measurementText(''))
+        this._reportText('')
         return
       }
       this._clearPreview()
@@ -1826,7 +1847,7 @@ export class ArcTool implements Tool {
     if (verts === null || s === null) {
       this._clearPreview()
       this._drawSegments([a, b], false)
-      this.onMeasurementCb(this._measurementText(''))
+      this._reportText('')
       return
     }
     this._clearPreview()
@@ -2192,7 +2213,7 @@ export class ArcTool implements Tool {
       this._lastFaceCursor = cursor
       this._clearPreview()
       this._drawSegments([a, cursor], !this._faceDetached(this.faceStage.object))
-      this.onMeasurementCb(this._measurementText(formatLength(segmentLength(a, cursor))))
+      this._reportText(formatLength(segmentLength(a, cursor)))
       return
     }
 
@@ -2205,7 +2226,7 @@ export class ArcTool implements Tool {
     this._clearPreview()
     if (verts === null || s === null) {
       this._drawSegments([a, b], !this._faceDetached(this.faceStage.object))
-      this.onMeasurementCb(this._measurementText(''))
+      this._reportText('')
       return
     }
     // Preview the arc plus any completion-mode closing edges; the radius
@@ -2341,10 +2362,10 @@ export class ArcTool implements Tool {
   private _reportRadius(a: Vec2, b: Vec2, s: number): void {
     const arc = arcFromChord(a, b, s)
     if (arc === null) {
-      this.onMeasurementCb(this._measurementText(''))
+      this._reportText('')
       return
     }
-    this.onMeasurementCb(this._measurementText(radiusReadout(formatLength(arc.radius))))
+    this._reportText(radiusReadout(formatLength(arc.radius)))
   }
 
   /** Report the radius from an already-built polyline (the bare arc, no
@@ -2364,11 +2385,11 @@ export class ArcTool implements Tool {
     const p = (ab + am + bm) / 2
     const areaSq = p * (p - ab) * (p - am) * (p - bm)
     if (areaSq <= 0) {
-      this.onMeasurementCb(this._measurementText(''))
+      this._reportText('')
       return
     }
     const radius = (ab * am * bm) / (4 * Math.sqrt(areaSq))
-    this.onMeasurementCb(this._measurementText(radiusReadout(formatLength(radius))))
+    this._reportText(radiusReadout(formatLength(radius)))
   }
 
   // ------------------------------------------------------------------ preview

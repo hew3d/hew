@@ -81,7 +81,6 @@
  * zoom on any model, from a few-centimeter part to a house.
  */
 
-import { formatNumber } from '../i18n/format'
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
 import type { ClickAcquire, Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
@@ -115,9 +114,11 @@ import { withGuidePreviews } from './guidePreview'
 import { surfaceSketchTransformReports } from './draftCommit'
 import { targetStamp } from './targetStamp'
 import { editLengthBuffer, isLengthInputKey, parseDistance } from './moveInput'
-import { extendsEntry, isEntryKey, noteTypedAttempt, refusalFor, typeInto } from './typedEntry'
+import { classifyEntry, extendsEntry, isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout, shownEntry } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
-import { parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { parseTypedLength, getLengthUnit } from '../settings/units'
+import { effectiveDecimalMark, formatReadoutNumber } from '../settings/decimalMark'
+import { splitEntry, type EntryBox } from './entrySplit'
 import { rayPlaneIntersect } from '../viewport/geoHelpers'
 import { axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
@@ -126,6 +127,7 @@ import { collectLeafIds, isDraftKind, nodeEq, nodeRefFromJs, pruneDeadSelection 
 import { MAKING_TOL } from './tolerance'
 import { liveSketchLines } from './FlipTool'
 import { LockEndOnCue } from '../viewport/lockEndOn'
+import { valueListSeparator } from '../units/decimalText'
 
 /** A scale landed on `nodes`, and on `guides` when guides were carried;
  *  both become the selection. */
@@ -186,6 +188,13 @@ function editScaleBuffer(buf: string, key: string): string {
   if (key === ',') return buf + ','
   const head = /^(?:.*, *)?/.exec(buf)?.[0] ?? ''
   return head + editLengthBuffer(buf.slice(head.length), key, getLengthUnit())
+}
+
+/** The box a grip's typed entry belongs to: it decides how many values the
+ *  entry takes. */
+function gripBox(axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null): EntryBox {
+  if (axisIndex === null) return 'scaleCorner'
+  return axisIndex2 === null ? 'scaleFace' : 'scaleEdge'
 }
 
 /** A typed factor without the "times" mark of "2x" (and the space around it). */
@@ -827,6 +836,15 @@ export class ScaleTool implements Tool {
       this._reportFactors([1, 1, 1])
       this._refreshHotMarkers()
     } else if (this.stage.kind === 'dragging' && (snap !== null || this._faceGripDrag() === null)) {
+      // The click commits the typed value: text that does not read commits
+      // nothing and stays in the box.
+      if (this.typed !== '') {
+        noteTypedAttempt()
+        if (typedEntryBlocked(this.typed, gripBox(this.stage.axisIndex, this.stage.axisIndex2)) !== undefined) {
+          this._reportTyped()
+          return
+        }
+      }
       this._dragSnap = snap
       // A face grip seen end-on: the pointer cannot set the factor, so the
       // click does nothing and the drag stays open. A hovered reference sets
@@ -1770,26 +1788,28 @@ export class ScaleTool implements Tool {
       const n = parseDistance(bareFactor(value))
       return n === null ? null : typedScaleFactor(n, extent)
     }
-    const meters = parseLengthToMeters(value, getLengthUnit())
+    const meters = parseTypedLength(value, getLengthUnit())
     if (meters === null || extent < 1e-9) return null
     return typedScaleFactor(meters / extent, extent)
   }
 
   /** The driven axes a comma list fills, lower axis first (red before green
-   *  before blue, the order the readout shows). Null for a corner, which takes
-   *  no list. */
-  private _listAxes(axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null): (0 | 1 | 2)[] | null {
-    if (axisIndex === null) return null
+   *  before blue, the order the readout shows). A corner drives all three, in
+   *  the order of its box's own axes. */
+  private _listAxes(axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null): (0 | 1 | 2)[] {
+    if (axisIndex === null) return [0, 1, 2]
     if (axisIndex2 === null) return [axisIndex]
     return [Math.min(axisIndex, axisIndex2), Math.max(axisIndex, axisIndex2)] as (0 | 1 | 2)[]
   }
 
-  /** Whether the comma in `buf` separates a list. On an edge grip, which
-   *  drives two axes, it does. A face or corner grip takes one value, so there
-   *  it is a decimal mark unless `buf` cannot be read that way ("24cm,24cm"). */
-  private _isList(buf: string, axisIndex2: 0 | 1 | 2 | null): boolean {
+  /** Whether the comma in `buf` separates a list on this grip, or is one the
+   *  grip cannot take ("24cm,24cm" on a face). Otherwise it marks a decimal,
+   *  or there is none. */
+  private _isList(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null): boolean {
     if (!buf.includes(',')) return false
-    return axisIndex2 !== null || (parseDistance(bareFactor(buf)) === null && parseLengthToMeters(buf, getLengthUnit()) === null)
+    const parts = splitEntry(buf, gripBox(axisIndex, axisIndex2), effectiveDecimalMark(), getLengthUnit())
+    if (parts === null || parts.length > 1) return true
+    return parseDistance(bareFactor(parts[0])) === null && parseTypedLength(parts[0], getLengthUnit()) === null
   }
 
   /** A comma list, one value per driven axis: each part follows the single
@@ -1797,8 +1817,8 @@ export class ScaleTool implements Tool {
    *  match the axes or any part is unusable. */
   private _factorsForList(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null, boxExtent: Vec3): Vec3 | null {
     const axes = this._listAxes(axisIndex, axisIndex2)
-    const parts = buf.split(',')
-    if (axes === null || parts.length !== axes.length) return null
+    const parts = splitEntry(buf, gripBox(axisIndex, axisIndex2), effectiveDecimalMark(), getLengthUnit())
+    if (parts === null || parts.length !== axes.length) return null
     const f: Vec3 = [1, 1, 1]
     for (let i = 0; i < axes.length; i++) {
       const s = this._scalarFor(parts[i].trim(), boxExtent[axes[i]])
@@ -1808,13 +1828,11 @@ export class ScaleTool implements Tool {
     return f
   }
 
-  /** Why a comma list on this grip commits nothing, as the toast text, or
-   *  null when the buffer has no comma or is a usable list. Shown on Enter. */
+  /** Why a comma list on this grip commits nothing though it reads (a zero
+   *  factor), as the toast text, or null when the buffer has no comma or is a
+   *  usable list. Shown on Enter. */
   private _listRefusal(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null, boxExtent: Vec3): string | null {
-    if (!this._isList(buf, axisIndex2)) return null
-    if (axisIndex === null) return t`A corner grip scales all three axes by one value: type one value, without a comma.`
-    if (axisIndex2 === null) return t`A face grip scales one axis: type one value, without a comma.`
-    if (buf.split(',').length !== 2) return t`An edge grip scales two axes: type two values, separated by a comma.`
+    if (!this._isList(buf, axisIndex, axisIndex2)) return null
     if (this._factorsForList(buf, axisIndex, axisIndex2, boxExtent) === null) {
       return t`Could not read one of those values. Type a factor such as 2, or a length such as 24cm.`
     }
@@ -1887,7 +1905,7 @@ export class ScaleTool implements Tool {
     if (this.stage.kind !== 'dragging') return
     const { axisIndex, axisIndex2 } = this.stage
     if (axisIndex === null) {
-      this._report(`×${formatNumber(factors[0], { fractionDigits: 2 })}`)
+      this._report(`×${formatReadoutNumber(factors[0], { fractionDigits: 2 })}`)
       return
     }
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- axis letters are universal symbols, not copy
@@ -1895,32 +1913,51 @@ export class ScaleTool implements Tool {
     // A face's own directions have no axis letter.
     const label = this.stage.frame === null ? world.map((l) => `${l} `) : ['', '', '']
     if (axisIndex2 === null) {
-      this._report(`${label[axisIndex]}×${formatNumber(factors[axisIndex], { fractionDigits: 2 })}`)
+      this._report(`${label[axisIndex]}×${formatReadoutNumber(factors[axisIndex], { fractionDigits: 2 })}`)
       return
     }
     // Edge grip: two independently-driven axes, so show both factors.
     this._report(
-      `${label[axisIndex]}×${formatNumber(factors[axisIndex], { fractionDigits: 2 })}  ${label[axisIndex2]}×${formatNumber(factors[axisIndex2], { fractionDigits: 2 })}`,
+      `${label[axisIndex]}×${formatReadoutNumber(factors[axisIndex], { fractionDigits: 2 })}  ${label[axisIndex2]}×${formatReadoutNumber(factors[axisIndex2], { fractionDigits: 2 })}`,
     )
   }
 
+  /** Text that does not read is red for that before any other reason. */
   private _reportTyped(): void {
-    this._report(this._typedReadoutOf(this.typed))
+    const text = this._typedReadoutOf(this.typed)
+    const blocked = typedEntryBlocked(this.typed, this._typedBox())
+    if (blocked !== undefined) this.onMeasurementCb(text, { blocked })
+    else this._report(text)
+  }
+
+  /** The box of the grip in hand, or of the scale open to a retype. */
+  private _typedBox(): EntryBox {
+    const grip = this.stage.kind === 'dragging' ? this.stage : this.retype.spec
+    return grip === null ? 'scaleFace' : gripBox(grip.axisIndex, grip.axisIndex2)
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, this._typedBox())
+  }
+
+  showTypedEntry(): void {
+    this._reportTyped()
   }
 
   /** The readout of a typed buffer, as the open window shows it. */
   private _typedReadoutOf(buf: string): string {
     const grip = this.stage.kind === 'dragging' ? this.stage : this.retype.spec
-    // With no grip to say otherwise (the ended window), a comma reads as typed.
-    if (this._isList(buf, grip === null ? null : grip.axisIndex2)) {
+    // With no grip to say otherwise (the ended window), read as on a face grip.
+    const axisIndex = grip === null ? 0 : grip.axisIndex
+    if (this._isList(buf, axisIndex, grip === null ? null : grip.axisIndex2)) {
       // A comma list: each part reads as its own value (a bare factor or a length).
       return buf
         .split(',')
         .map((p) => p.trim())
-        .map((p) => (p === '' ? '' : this._isBareFactor(p) ? `×${bareFactor(p)}` : typedLengthReadout(p, getLengthUnit())))
-        .join(', ')
+        .map((p) => (p === '' ? '' : this._isBareFactor(p) ? `×${shownEntry(bareFactor(p))}` : typedLengthReadout(p, getLengthUnit())))
+        .join(`${valueListSeparator(effectiveDecimalMark())} `)
     }
-    return this._isBareFactor(buf) ? `×${bareFactor(buf)}` : typedLengthReadout(buf, getLengthUnit())
+    return this._isBareFactor(buf) ? `×${shownEntry(bareFactor(buf))}` : typedLengthReadout(buf, getLengthUnit())
   }
 
   /** Commit the scale from the typed VCB buffer, then reset to idle. A typed
@@ -1947,22 +1984,17 @@ export class ScaleTool implements Tool {
     this._commitAndArm({ nodes, guides, pivot, frame, factors, axisIndex, axisIndex2, boxExtent })
   }
 
-  /** Say why `buf` commits nothing on this grip, and return true. A comma
-   *  list is refused in the list's own terms; anything else only when it
-   *  cannot be read. */
+  /** Say why `buf` commits nothing on this grip, and return true. Text
+   *  holding a number that does not read turns red; a list that reads but
+   *  gives no scale is toasted. */
   private _refuseEntry(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null, boxExtent: Vec3): boolean {
-    if (!this._isList(buf, axisIndex2)) return this._refuseUnreadable(buf)
+    if (classifyEntry(buf, gripBox(axisIndex, axisIndex2), effectiveDecimalMark(), getLengthUnit()) !== 'readable') {
+      if (!/\d/.test(buf)) return false
+      noteTypedAttempt()
+      this._reportTyped()
+      return true
+    }
     const refusal = this._listRefusal(buf, axisIndex, axisIndex2, boxExtent)
-    if (refusal !== null) this.onToast(refusal)
-    return refusal !== null
-  }
-
-  /** Say so, and return true, when `buf` holds a number but is neither a
-   *  factor nor a length (a readable value that gives no usable factor, such
-   *  as 0, stays a quiet no-op). */
-  private _refuseUnreadable(buf: string): boolean {
-    if (parseDistance(bareFactor(buf)) !== null || parseLengthToMeters(buf, getLengthUnit()) !== null) return false
-    const refusal = refusalFor(buf)
     if (refusal !== null) this.onToast(refusal)
     return refusal !== null
   }
@@ -2028,7 +2060,7 @@ export class ScaleTool implements Tool {
   /** `_parseTypedFactors` over explicit grip axes and box extent instead of
    *  the live stage. */
   private _factorsFor(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null, boxExtent: Vec3): Vec3 | null {
-    if (this._isList(buf, axisIndex2)) return this._factorsForList(buf, axisIndex, axisIndex2, boxExtent)
+    if (this._isList(buf, axisIndex, axisIndex2)) return this._factorsForList(buf, axisIndex, axisIndex2, boxExtent)
     const s = this._scalarFor(buf, this._referenceExtent(axisIndex, axisIndex2, boxExtent))
     return s === null ? null : this._factorsForScalar(axisIndex, axisIndex2, s)
   }

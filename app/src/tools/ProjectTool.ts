@@ -26,7 +26,7 @@ import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeRef } from '../panels/treeModel'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
-import { formatLength, getLengthUnit, parseLengthToMeters, typedReadout } from '../settings/units'
+import { formatLength, getLengthUnit, parseTypedLength } from '../settings/units'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import { defaultFaceEligible, ineligibleFaceHint } from './faceDraw'
 import { buildMeshPreview } from './meshPreview'
@@ -38,7 +38,7 @@ import { t } from '@lingui/core/macro'
 import { projectSourceOf, type ProjectSource } from './projectSource'
 import { takeTouched, type TouchedIds } from './offsetShared'
 import type { PlaneUnitsScene } from './planeUnits'
-import { keptEntry } from './typedEntry'
+import { typeInto, noteTypedAttempt, openEntryClass, reportTypedEntry, typedEntryBlocked, type EntryClass, typedReadout } from './typedEntry'
 import { targetStamp } from './targetStamp'
 
 export type OnProjectCommit = (touched: TouchedIds) => void
@@ -94,6 +94,9 @@ export class ProjectTool implements Tool {
   private mode: ProjectMode = 0
   private buffer = ''
   private typedDepth = false
+  /** The depth the pointer gives, which stands in while the entry does not
+   *  read: a prefix of it is never previewed. */
+  private pointerDepth = 0
   private problem: string | null = null
   private ghost: THREE.Group | null = null
   private readonly hoverLine: LineSlot
@@ -219,7 +222,15 @@ export class ProjectTool implements Tool {
 
   private _setBuffer(text: string): void {
     this.buffer = text
-    this.onMeasurement(text === '' ? '' : typedReadout(text))
+    reportTypedEntry(this.onMeasurement, text === '' ? '' : typedReadout(text), typedEntryBlocked(text, 'length'))
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.buffer, 'length')
+  }
+
+  showTypedEntry(): void {
+    this._setBuffer(this.buffer)
   }
 
   /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
@@ -377,6 +388,15 @@ export class ProjectTool implements Tool {
   }
 
   onPointerDown(_snap: Snap | null, ray: Ray): void {
+    // The click commits the typed depth: text that does not read commits
+    // nothing and stays in the box.
+    if (this.inDepthStage && this.buffer !== '') {
+      noteTypedAttempt()
+      if (typedEntryBlocked(this.buffer, 'length') !== undefined) {
+        this._setBuffer(this.buffer)
+        return
+      }
+    }
     this.retype.close()
     if (this._endedText !== '') {
       this._endedText = ''
@@ -432,6 +452,7 @@ export class ProjectTool implements Tool {
     this.faces = faces
     this._stageSource = src
     this.depth = 0
+    this.pointerDepth = 0
     this.typedDepth = false
     this.problem = null
     this.dir = this._projectionDirection(object, src.sketch)
@@ -513,11 +534,14 @@ export class ProjectTool implements Tool {
   // ------------------------------------------------------------------ depth
 
   private _moveDepth(ray: Ray): void {
-    if (this.typedDepth || this.dir === null || this.anchor === null) return
+    if (this.dir === null || this.anchor === null) return
     const t = nearestOnLine(this.anchor, this.dir, ray)
     if (t === null) return
+    this.pointerDepth = t
+    if (this.typedDepth) return
     this.depth = t
-    this.onMeasurement(formatLength(this.depth))
+    if (this.buffer !== '') this._setBuffer(this.buffer)
+    else this.onMeasurement(formatLength(this.depth))
     this._drawGhost()
   }
 
@@ -650,12 +674,16 @@ export class ProjectTool implements Tool {
       this._enter()
       return
     }
-    this._setBuffer(editLengthBuffer(keptEntry(this.buffer, ev.key), ev.key, getLengthUnit()))
+    this._setBuffer(typeInto(this.buffer, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit())))
     if (this.inDepthStage) {
-      const meters = parseLengthToMeters(this.buffer)
+      const meters = parseTypedLength(this.buffer)
       if (meters !== null) {
         this.typedDepth = true
         this.depth = meters
+        this._drawGhost()
+      } else if (this.typedDepth) {
+        this.typedDepth = false
+        this.depth = this.pointerDepth
         this._drawGhost()
       }
     }
@@ -691,10 +719,17 @@ export class ProjectTool implements Tool {
   }
 
   private _enter(): void {
-    const meters = this.buffer === '' ? null : parseLengthToMeters(this.buffer)
+    const meters = this.buffer === '' ? null : parseTypedLength(this.buffer)
     if (this.buffer !== '' && meters === null) {
-      this.onToast('Type a depth, such as 2 mm. A negative depth embosses.')
-      this._setBuffer('')
+      // Text with a digit that does not read stays in the box, red; a lone
+      // sign or mark is cleared as it always was.
+      if (/\d/.test(this.buffer)) {
+        noteTypedAttempt()
+        this._setBuffer(this.buffer)
+      } else {
+        this.onToast('Type a depth, such as 2 mm. A negative depth embosses.')
+        this._setBuffer('')
+      }
       return
     }
     if (this.retype.isOpen && meters !== null) {

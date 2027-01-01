@@ -47,7 +47,7 @@ const CATEGORIES = ['draw', 'modify', 'inspect', 'camera', 'file', 'edit', 'view
  *  added where the preview build is under test. */
 const WEB_ITEMS: Record<string, string[]> = {
   general: ['language', 'show-welcome'],
-  units: ['units-preview', 'units-system', 'units-format', 'units-precision'],
+  units: ['units-preview', 'units-system', 'units-format', 'units-decimal-mark', 'units-precision'],
   view: ['view-zoom-speed', 'view-smooth-camera', 'view-tool-hints', 'view-tool-pointer', 'view-measurements-position'],
   editing: ['editing-copies-linked', 'editing-linked-notices'],
   appearance: ['theme'],

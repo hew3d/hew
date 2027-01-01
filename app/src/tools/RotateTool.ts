@@ -113,6 +113,7 @@
  */
 
 import { formatNumber } from '../i18n/format'
+import { formatReadoutNumber } from '../settings/decimalMark'
 import { plural, t } from '@lingui/core/macro'
 import * as THREE from 'three'
 import type { ClickAcquire, Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
@@ -164,7 +165,7 @@ import {
   editNumericBuffer,
   parseArraySpec,
 } from './moveInput'
-import { angleReadout, isEntryKey, isNumericInputKey, parseAngle, refusalFor, typeInto } from './typedEntry'
+import { angleReadout, cantReadEntry, isEntryKey, isNumericInputKey, noteTypedAttempt, openEntryClass, parseAngle, typedEntryBlocked, typeInto, type EntryBox, type EntryClass, shownList } from './typedEntry'
 import { gestureTargetsGone } from './MoveTool'
 import { targetStamp } from './targetStamp'
 import { EndedEntry, RetypeWindow, isTypedEntryKey } from './retypeWindow'
@@ -374,6 +375,23 @@ export class RotateTool implements Tool {
 
   typedEntry(): string {
     return this.typed
+  }
+
+  /** The box the open buffer is read by: an array spec only in the idle
+   *  window of a hot copy, once it holds an x or a slash, else an angle. */
+  private _entryBox(): EntryBox {
+    const array = this.stage.kind === 'idle' && this.arrayHot !== null && /[x/]/.test(this.typed)
+    return array ? 'array' : 'angle'
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, this._entryBox())
+  }
+
+  /** Report the typed buffer again, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    if (this.stage.kind === 'idle') this._reportIdle()
+    else this._reportTyped()
   }
 
   shiftLockEngaged(): boolean {
@@ -1037,12 +1055,6 @@ export class RotateTool implements Tool {
     }
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -1116,9 +1128,9 @@ export class RotateTool implements Tool {
       if (ev.key === 'Enter') {
         const buf = this.typed
         const isArray = this.arrayHot !== null && parseArraySpec(buf) !== null
-        const refusal = !isArray && parseAngle(buf) === null ? refusalFor(buf) : null
-        if (refusal !== null) {
-          this.onToast(refusal) // the entry stays, for Backspace to correct
+        if (!isArray && parseAngle(buf) === null && /\d/.test(buf)) {
+          noteTypedAttempt()
+          this._reportIdle(cantReadEntry(buf)) // the entry stays, red, for Backspace to correct
           return
         }
         this.typed = ''
@@ -1144,9 +1156,7 @@ export class RotateTool implements Tool {
       this._undoShiftForTypedKey(ev)
       if (next !== this.typed) {
         this.typed = next
-        this.onMeasurementCb(
-          this.typed === '' ? '' : /[x/]/.test(this.typed) ? this.typed.replace('x', '×') : angleReadout(this.typed),
-        )
+        this._reportIdle()
       }
       return
     }
@@ -1156,7 +1166,10 @@ export class RotateTool implements Tool {
 
     if (ev.key === 'Enter') {
       const n = parseAngle(this.typed)
-      if (n === null && this.typed !== '') this._refuse(this.typed)
+      if (n === null && this.typed !== '') {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       if (n !== null) {
         // Degrees are unitless — commit directly, no metersFromUnit conversion.
         const theta = (n * Math.PI) / 180
@@ -1324,12 +1337,24 @@ export class RotateTool implements Tool {
   /** Report the angle, prefixed with an axis tag when the axis is world-aligned. */
   private _reportAngle(deltaRad: number): void {
     const deg = (deltaRad * 180) / Math.PI
-    this.onMeasurementCb(this._decorate(`${this._axisTag()}${formatNumber(deg, { fractionDigits: 1 })}°`))
+    this.onMeasurementCb(this._decorate(`${this._axisTag()}${formatReadoutNumber(deg, { fractionDigits: 1 })}°`))
   }
 
   /** Report the in-progress typed-angle buffer (with axis tag). */
   private _reportTyped(): void {
-    this.onMeasurementCb(this._decorate(`${this._axisTag()}${angleReadout(this.typed)}`))
+    const text = this._decorate(`${this._axisTag()}${angleReadout(this.typed)}`)
+    const blocked = typedEntryBlocked(this.typed, this._entryBox())
+    if (blocked !== undefined) this.onMeasurementCb(text, { blocked })
+    else this.onMeasurementCb(text)
+  }
+
+  /** The idle box: the typed readout, red with `blocked` or when the open
+   *  entry cannot be read. */
+  private _reportIdle(blocked?: BlockedEntry): void {
+    const text = this.typed === '' ? '' : /[x/]/.test(this.typed) ? shownList(this.typed.replace('x', '×')) : angleReadout(this.typed)
+    const red = blocked ?? typedEntryBlocked(this.typed, this._entryBox())
+    if (red !== undefined) this.onMeasurementCb(text, { blocked: red })
+    else this.onMeasurementCb(text)
   }
 
   /** Prefix a "Copy" tag onto the readout while the copy toggle is on —
@@ -1734,7 +1759,7 @@ export class RotateTool implements Tool {
     const blocked: BlockedEntry = this.endedAsArray
       ? { code: 'RetypeEnded', reason: t`The copies are already placed. Click to start again.` }
       : { code: 'RetypeEnded', reason: t`Rotate already finished. Click to start again.` }
-    this.onMeasurementCb(this.endedAsArray ? text.replace(/[xX*]/g, '×') : angleReadout(text), { blocked })
+    this.onMeasurementCb(this.endedAsArray ? shownList(text.replace(/[xX*]/g, '×')) : angleReadout(text), { blocked })
   }
 
   /** The host opened or replaced the document: every handle the tool holds
@@ -1891,7 +1916,7 @@ export class RotateTool implements Tool {
 
   /** The array buffer as a readout, with the display glyph for `x`. */
   private _arrayReadout(): string {
-    return this.arrayTyped.replace('x', '×')
+    return shownList(this.arrayTyped.replace('x', '×'))
   }
 
   /** Lay `count` copies: the drawn half through cumulative affines, the

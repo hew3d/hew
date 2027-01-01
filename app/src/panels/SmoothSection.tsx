@@ -17,6 +17,7 @@ import {
   SMOOTH_LEVELS,
   bakeSmooth,
   parseSoftenDegrees,
+  readSoftenNumber,
   setSmoothLevel,
   smoothLevels,
   smoothRefusal,
@@ -27,6 +28,7 @@ import {
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { actionOffered, BAKE_SMOOTH_ACTION, SOFTEN_EDGES_ACTION } from '../curveActions'
 import { behaviorEnabled } from '../preview'
+import { INVALID_FIELD_STYLE } from './invalidField'
 
 /** The Preview wall (src/preview): without the Smooth preview, the Smooth row
  *  is only for an object that already has a level, and offers only Off. With
@@ -103,8 +105,16 @@ export function SmoothSection({ scene, docRev, objects, onGeometryChanged, onToa
     [scene, docRev, key, anySmooth],
   )
 
+  // The field's text could not be read at the last commit; the next edit clears it.
+  const [unreadable, setUnreadable] = useState(false)
+  const editDegrees = (text: string): void => {
+    setDegrees(text)
+    setUnreadable(false)
+  }
+
   useEffect(() => {
     setDegrees(String(DEFAULT_SOFTEN_DEGREES))
+    setUnreadable(false)
   }, [key])
 
   if (objects.length === 0) return null
@@ -140,6 +150,10 @@ export function SmoothSection({ scene, docRev, objects, onGeometryChanged, onToa
   }
 
   const onSoften = (): void => {
+    if (readSoftenNumber(degrees) === null) {
+      setUnreadable(true)
+      return
+    }
     const deg = parseSoftenDegrees(degrees)
     if (deg === null) {
       onToast?.('Type an angle between 1 and 179 degrees.')
@@ -212,17 +226,18 @@ export function SmoothSection({ scene, docRev, objects, onGeometryChanged, onToa
             data-soften-angle
             readOnly={busy}
             value={degrees}
-            onChange={(e) => setDegrees(e.target.value)}
+            aria-invalid={unreadable ? true : undefined}
+            onChange={(e) => editDegrees(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') { if (!busy) onSoften() }
               else if (e.key === 'Escape') {
                 // Revert without also stepping out of a group or component.
                 e.stopPropagation()
-                setDegrees(String(DEFAULT_SOFTEN_DEGREES))
+                editDegrees(String(DEFAULT_SOFTEN_DEGREES))
                 e.currentTarget.blur()
               }
             }}
-            style={{ ...CONTROL_STYLE, width: '44px' }}
+            style={{ ...CONTROL_STYLE, width: '44px', ...(unreadable ? INVALID_FIELD_STYLE : null) }}
             spellCheck={false}
           />
           <span>°</span>

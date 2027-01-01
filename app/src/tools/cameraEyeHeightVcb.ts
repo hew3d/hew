@@ -15,8 +15,9 @@
  */
 
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { isSymbolEntryKey, notPositive, refusalFor, typeInto } from './typedEntry'
-import { parseLengthToMeters, type LengthFormat, typedLengthReadout } from '../settings/units'
+import { cantReadEntry, isSymbolEntryKey, notPositive, noteTypedAttempt, typedEntryBlocked, typeInto, typedLengthReadout } from './typedEntry'
+import type { BlockedEntry } from './types'
+import { parseTypedLength, type LengthFormat } from '../settings/units'
 
 /** The keys that can open an entry. The minus is one of them so that "-1"
  *  is refused whole rather than read as the height 1 (no shortcut is bound
@@ -46,6 +47,8 @@ export interface EyeHeightKeyResult {
   refusal: string | null
   /** Status-bar measurement readout for the buffer's new contents. */
   readout: string
+  /** Present when that readout is red: text that cannot be read. */
+  blocked?: BlockedEntry
 }
 
 /** Handles one keydown against the eye-height VCB. Callers should only call
@@ -53,20 +56,27 @@ export interface EyeHeightKeyResult {
  * unconditionally from a dedicated eye-height entry point); an
  * unrecognized key is a no-op that returns `typed` unchanged. */
 export function eyeHeightHandleKey(typed: string, key: string, format: LengthFormat): EyeHeightKeyResult {
+  const shown = (next: string, refusal: string | null = null, blocked = typedEntryBlocked(next, 'length', format)): EyeHeightKeyResult => ({
+    typed: next,
+    committed: null,
+    refusal,
+    readout: typedLengthReadout(next, format),
+    ...(blocked === undefined ? {} : { blocked }),
+  })
   if (key === 'Enter') {
     // A very long number overflows to Infinity: it cannot be read as a height.
-    const parsed = parseLengthToMeters(typed)
+    const parsed = parseTypedLength(typed)
     const meters = parsed !== null && Number.isFinite(parsed) ? parsed : null
     if (meters !== null && meters > 0) return { typed: '', committed: meters, refusal: null, readout: '' }
-    const refusal = meters === null ? refusalFor(typed) : notPositive(typed)
     // A refused entry stays, so that Backspace corrects it rather than
-    // falling through to Delete.
-    const kept = refusal === null ? '' : typed
-    return { typed: kept, committed: null, refusal, readout: typedLengthReadout(kept, format) }
+    // falling through to Delete. A lone sign or mark is cleared.
+    if (meters !== null) return shown(typed, notPositive(typed))
+    if (!/\d/.test(typed)) return shown('')
+    noteTypedAttempt()
+    return shown(typed, null, cantReadEntry(typed))
   }
   if (OPENING_KEY_RE.test(key) || (typed !== '' && (isLengthInputKey(key) || isSymbolEntryKey(typed, key)))) {
-    const next = typeInto(typed, key, (b, k) => editLengthBuffer(b, k, format))
-    return { typed: next, committed: null, refusal: null, readout: typedLengthReadout(next, format) }
+    return shown(typeInto(typed, key, (b, k) => editLengthBuffer(b, k, format)))
   }
-  return { typed, committed: null, refusal: null, readout: typedLengthReadout(typed, format) }
+  return shown(typed)
 }

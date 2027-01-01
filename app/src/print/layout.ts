@@ -12,6 +12,7 @@
  *    directly onto `left/right/top/bottom`).
  */
 import { plural } from '@lingui/core/macro'
+import { effectiveDecimalMark } from '../settings/decimalMark'
 import { MM_PER_INCH, orient, type PaperSize } from './paper'
 
 export type PrintMode = 'standard' | 'scaled'
@@ -246,7 +247,8 @@ function axisGrid(extentMm: number, stepMm: number, nudgeMm: number): AxisGrid {
 
 function trimNum(v: number, decimals: number): string {
   const s = v.toFixed(decimals)
-  return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s
+  const out = s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s
+  return out.replace('.', effectiveDecimalMark())
 }
 
 const INCH_FRACTIONS: Record<number, string> = { 0.25: '¼', 0.5: '½', 0.75: '¾' }

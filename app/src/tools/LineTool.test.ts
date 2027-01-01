@@ -1007,7 +1007,8 @@ describe('LineTool — an entry that cannot be read is refused, never rewritten'
     expect(onMeasurement.mock.calls.at(-1)?.[0]).toContain(text)
     tool.onKey({ key: 'Enter' } as KeyboardEvent)
     expect(scene.draft_add_segment).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: `Can't read “${text}”.` })
   })
 })
 

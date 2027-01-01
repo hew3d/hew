@@ -46,12 +46,15 @@ describe('Precision sync from another window', () => {
     })
     vi.resetModules()
     const fresh = await import('./units')
-    await vi.waitFor(() => expect(callbacks.length).toBeGreaterThan(0))
     const cb = vi.fn()
     fresh.subscribe(cb)
     const before = fresh.getLengthUnit()
-    callbacks.forEach((h) => h({ payload: { precision: { m: 1, cm: 2, mm: 1, dec_in: 3, frac_in: 8, arch: 8 } } }))
-    expect(fresh.getPrecision('m')).toBe(1)
+    // Other settings listen on the same event and register first, so wait
+    // until the payload is heard, not until some listener exists.
+    await vi.waitFor(() => {
+      callbacks.forEach((h) => h({ payload: { precision: { m: 1, cm: 2, mm: 1, dec_in: 3, frac_in: 8, arch: 8 } } }))
+      expect(fresh.getPrecision('m')).toBe(1)
+    })
     expect(fresh.getPrecision('frac_in')).toBe(8)
     expect(fresh.getLengthUnit()).toBe(before)
     expect(cb).toHaveBeenCalled()

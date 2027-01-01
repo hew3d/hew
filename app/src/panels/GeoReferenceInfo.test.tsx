@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import type { Scene } from '../wasm/loader'
 import { GeoReferenceInfo } from './GeoReferenceInfo'
+import { setDecimalMarkSetting } from '../settings/decimalMark'
 
 function sceneWith(json: string): Scene {
   return { geo_reference_json: () => json } as unknown as Scene
@@ -38,5 +39,17 @@ describe('GeoReferenceInfo', () => {
     expect(box.textContent).toContain('2500000.5 foot')
     expect(box.textContent).toContain('90°')
     expect(box.textContent).not.toContain('Vertical datum')
+  })
+})
+
+describe('GeoReferenceInfo and the decimal mark', () => {
+  it('redraws when the mark changes', () => {
+    setDecimalMarkSetting('period')
+    renderInfo(JSON.stringify({ name: 'Oregon North', scale: 0.9999 }))
+    const box = screen.getByTestId('geo-reference-info')
+    expect(box.textContent).toContain('0.9999')
+    act(() => setDecimalMarkSetting('comma'))
+    expect(box.textContent).toContain('0,9999')
+    setDecimalMarkSetting('auto')
   })
 })

@@ -70,7 +70,7 @@ describe('OffsetTool: a click commits the typed distance', () => {
 })
 
 describe('OffsetTool: a click with an unreadable distance typed', () => {
-  it('leaves the box red and commits nothing', () => {
+  it.each(['2,5,3', '1,000.5'])('leaves the box red and commits nothing for %s', (typed) => {
     const scene = new Scene()
     makeBox(scene)
     const onMeasurement = vi.fn()
@@ -78,14 +78,14 @@ describe('OffsetTool: a click with an unreadable distance typed', () => {
     const drafted = vi.spyOn(scene, 'draft_offset_region')
     tool.onPointerDown(null, down(0.5, 0.5))
     tool.onPointerMove(null, down(0.5, 0.1))
-    for (const ch of '2,5,3') tool.onKey(key(ch))
+    for (const ch of typed) tool.onKey(key(ch))
     tool.onPointerDown(null, down(0.5, 0.1))
 
     expect(drafted).not.toHaveBeenCalled()
     expect(tool.capturingInput()).toBe(true)
     expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({
       code: 'TypedValueUnused',
-      reason: 'Couldn’t read “2,5,3”, so nothing was changed.',
+      reason: `Can't read “${typed}”.`,
     })
   })
 })

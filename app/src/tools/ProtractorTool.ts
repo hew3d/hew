@@ -86,7 +86,7 @@
  * a genuine conflict noted in the Phase 4 report.
  */
 
-import { formatNumber } from '../i18n/format'
+import { formatReadoutNumber } from '../settings/decimalMark'
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
 import type { Tool, Snap, OnMeasurement, BlockedEntry } from './types'
@@ -103,7 +103,7 @@ import {
 import { RetypeWindow } from './retypeWindow'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editNumericBuffer } from './moveInput'
-import { angleReadout, isEntryKey, isNumericInputKey, parseAngle, refusalFor, typeInto } from './typedEntry'
+import { angleReadout, isEntryKey, isNumericInputKey, noteTypedAttempt, openEntryClass, parseAngle, typedEntryBlocked, typeInto, type EntryClass } from './typedEntry'
 import {
   projectOntoPlane,
   signedAngleAboutAxis,
@@ -205,6 +205,17 @@ export class ProtractorTool implements Tool {
 
   typedEntry(): string {
     return this.typed
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'angle')
+  }
+
+  /** Report the typed angle, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    const blocked = typedEntryBlocked(this.typed, 'angle')
+    if (blocked !== undefined) this.onMeasurementCb(angleReadout(this.typed), { blocked })
+    else this.onMeasurementCb(angleReadout(this.typed))
   }
 
   shiftLockEngaged(): boolean {
@@ -567,12 +578,6 @@ export class ProtractorTool implements Tool {
     }
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -628,7 +633,10 @@ export class ProtractorTool implements Tool {
 
     if (ev.key === 'Enter') {
       const n = parseAngle(this.typed)
-      if (n === null && this.typed !== '') this._refuse(this.typed)
+      if (n === null && this.typed !== '') {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       if (n !== null) {
         this._commitFromTyped(n)
       }
@@ -637,7 +645,7 @@ export class ProtractorTool implements Tool {
 
     if (isEntryKey(this.typed, ev.key, isNumericInputKey)) {
       this.typed = typeInto(this.typed, ev.key, editNumericBuffer)
-      this.onMeasurementCb(angleReadout(this.typed))
+      this.showTypedEntry()
     }
   }
 
@@ -646,7 +654,10 @@ export class ProtractorTool implements Tool {
   private _retypeKey(ev: KeyboardEvent): void {
     if (ev.key === 'Enter') {
       const n = parseAngle(this.typed)
-      if (n === null && this.typed !== '') this._refuse(this.typed)
+      if (n === null && this.typed !== '') {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       const r = this._recall
       if (n !== null && r !== null) {
         this._retypeAngle(r, n)
@@ -655,7 +666,7 @@ export class ProtractorTool implements Tool {
     }
     if (isEntryKey(this.typed, ev.key, isNumericInputKey)) {
       this.typed = typeInto(this.typed, ev.key, editNumericBuffer)
-      this.onMeasurementCb(angleReadout(this.typed))
+      this.showTypedEntry()
     }
   }
 
@@ -827,11 +838,11 @@ export class ProtractorTool implements Tool {
 
   private _reportAngleOrTyped(angleRad: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(angleReadout(this.typed))
+      this.showTypedEntry()
       return
     }
     const deg = (angleRad * 180) / Math.PI
-    this.onMeasurementCb(`${formatNumber(deg, { fractionDigits: 1 })}°`)
+    this.onMeasurementCb(`${formatReadoutNumber(deg, { fractionDigits: 1 })}°`)
   }
 
   /**

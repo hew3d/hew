@@ -58,6 +58,16 @@ describe('FollowMeTool: a typed length and a profile click', () => {
   })
 })
 
+describe('FollowMeTool: an unreadable length typed before a profile click', () => {
+  it('sweeps nothing and the box is red', () => {
+    const { along, onToast, onMeasurement, tool } = sweep('1,000.5', false)
+    expect(along).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    expect(tool.typedEntryClass()).toBe('invalid')
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedValueUnused')
+  })
+})
+
 describe('FollowMeTool: a length a profile click refused', () => {
   function refused() {
     const made = sweep('9', true)

@@ -5,7 +5,7 @@
  */
 
 import { t } from '@lingui/core/macro'
-import { formatNumber } from '../i18n/format'
+import { formatReadoutNumber } from '../settings/decimalMark'
 
 export type PaperName = 'letter' | 'legal' | 'tabloid' | 'a5' | 'a4' | 'a3'
 export type PaperSpec = PaperName | { w_mm: number; h_mm: number }
@@ -81,7 +81,7 @@ export function paperLabel(spec: PaperSpec): string {
 }
 
 function fmtMm(v: number): string {
-  return formatNumber(v, { maxFractionDigits: 1, grouping: false })
+  return formatReadoutNumber(v, { maxFractionDigits: 1 })
 }
 
 /** Paper dimensions in the given (resolved, non-auto) orientation. */

@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import init, { Scene } from '../wasm/pkg/wasm_api.js'
 import { PushPullTool } from './PushPullTool'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -20,12 +20,10 @@ beforeAll(async () => {
   await init({ module_or_path: await readFile(resolve(here, '../wasm/pkg/wasm_api_bg.wasm')) })
 })
 
-afterEach(() => { vi.useRealTimers() })
-
 /** A ray from the side at height `z`. */
 const side = (z: number): Ray => ({ origin: [5.5, 0.5, z], direction: [-1, 0, 0] })
 
-const UNREADABLE = { code: 'TypedValueUnused', reason: 'Couldn’t read “2,5,3”, so nothing was changed.' }
+const UNREADABLE = { code: 'TypedValueUnused', reason: 'Can\'t read “2,5,3”.' }
 
 /** A unit box with a drag armed on its top face. */
 function dragging() {
@@ -60,6 +58,15 @@ describe('Push/Pull: an unreadable typed depth', () => {
     expect(t.top()).toBeCloseTo(3, 9)
   })
 
+  it('a click commits nothing from "1,000.5", which starts as a readable number', () => {
+    const t = dragging()
+    t.move(1.5)
+    t.type('1', ',', '0', '0', '0', '.', '5')
+    t.down(1.5)
+    expect(t.top()).toBeCloseTo(1, 9)
+    expect(t.blocked()?.code).toBe('TypedValueUnused')
+  })
+
   it('the digit typed after that click replaces the kept text', () => {
     const t = dragging()
     t.move(1.5)
@@ -70,12 +77,10 @@ describe('Push/Pull: an unreadable typed depth', () => {
     expect(t.top()).toBeCloseTo(3, 9)
   })
 
-  it('goes red on a pause, before any click', () => {
-    vi.useFakeTimers()
+  it('is red as it is typed, before any click', () => {
     const t = dragging()
     t.move(1.5)
     t.type('2', ',', '5', ',', '3')
-    vi.advanceTimersByTime(500)
     expect(t.blocked()).toEqual(UNREADABLE)
     t.move(1.6)
     expect(t.blocked()).toEqual(UNREADABLE)

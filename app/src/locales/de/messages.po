@@ -1632,8 +1632,8 @@ msgid "A connected tool undid history in the middle of its own batch, so the who
 msgstr "Ein verbundenes Werkzeug hat mitten in seinem eigenen Stapel Verlaufsschritte rückgängig gemacht. Daher wurde der gesamte Stapel verworfen und das Modell blieb unverändert."
 
 #: src/tools/ScaleTool.ts
-msgid "A corner grip scales all three axes by one value: type one value, without a comma."
-msgstr "Ein Eckgriff skaliert alle drei Achsen mit einem Wert: Geben Sie einen Wert ohne Komma ein."
+#~ msgid "A corner grip scales all three axes by one value: type one value, without a comma."
+#~ msgstr "Ein Eckgriff skaliert alle drei Achsen mit einem Wert: Geben Sie einen Wert ohne Komma ein."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
@@ -1644,8 +1644,8 @@ msgid "A dimension or label can't carry attributes. Put them on the object it me
 msgstr "Eine Abmessung oder Beschriftung kann keine Attribute tragen. Setzen Sie sie stattdessen auf das gemessene Objekt."
 
 #: src/tools/ScaleTool.ts
-msgid "A face grip scales one axis: type one value, without a comma."
-msgstr "Ein Flächengriff skaliert eine Achse: Geben Sie einen Wert ohne Komma ein."
+#~ msgid "A face grip scales one axis: type one value, without a comma."
+#~ msgstr "Ein Flächengriff skaliert eine Achse: Geben Sie einen Wert ohne Komma ein."
 
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
@@ -2078,8 +2078,8 @@ msgid "An earlier upload from your network hasn’t finished. Try again in a few
 msgstr ""
 
 #: src/tools/ScaleTool.ts
-msgid "An edge grip scales two axes: type two values, separated by a comma."
-msgstr "Ein Kantengriff skaliert zwei Achsen: Geben Sie zwei Werte ein, durch ein Komma getrennt."
+#~ msgid "An edge grip scales two axes: type two values, separated by a comma."
+#~ msgstr "Ein Kantengriff skaliert zwei Achsen: Geben Sie zwei Werte ein, durch ein Komma getrennt."
 
 #: src/library/sourceMessages.ts
 msgid "An item with the same file name is already in your Library."
@@ -2286,6 +2286,10 @@ msgstr "Automatisch"
 #: src/settings/ThemePane.tsx
 #~ msgid "Auto follows your OS's light/dark appearance setting."
 #~ msgstr "Automatisch folgt der Hell/Dunkel-Einstellung Ihres Betriebssystems."
+
+#: src/settings/settingsList.ts
+msgid "Automatic ({decimalMarkName})"
+msgstr "Automatisch ({decimalMarkName})"
 
 #: src/settings/settingsList.ts
 msgid "Automatically download and install updates"
@@ -2551,6 +2555,10 @@ msgstr "Lässt sich nicht schließen"
 #: src/kernelErrorCopy/blend.ts
 msgid "Can't blend this corner. Try these edges one at a time."
 msgstr "Diese Ecke kann nicht übergeblendet werden. Versuchen Sie diese Kanten einzeln."
+
+#: src/tools/typedEntry.ts
+msgid "Can't read “{shown}”."
+msgstr "„{shown}“ kann nicht gelesen werden."
 
 #: src/kernelErrorCopy/shell.ts
 msgid "Can't thicken this corner: its faces don't meet in one point."
@@ -3380,6 +3388,10 @@ msgstr "Kombinieren braucht auf beiden Seiten einen Volumenkörper. Um ihn gesch
 msgid "Combining…"
 msgstr "Wird kombiniert …"
 
+#: src/settings/settingsList.ts
+msgid "Comma"
+msgstr "Komma"
+
 #: src/i18n/nativeMenu.ts
 #~ msgid "Command copied"
 #~ msgstr "Befehl kopiert"
@@ -4003,6 +4015,10 @@ msgstr "Dezimalzoll"
 #: src/settings/units.ts
 msgid "Decimal inches (60.125\")"
 msgstr "Dezimalzoll (60.125\")"
+
+#: src/settings/settingsList.ts
+msgid "Decimal mark"
+msgstr "Dezimaltrennzeichen"
 
 #: src/panels/MaterialPalette.tsx
 #: src/panels/ScenesPanel.tsx
@@ -9820,6 +9836,10 @@ msgstr "PDF"
 msgid "pentagon"
 msgstr "Fünfeck"
 
+#: src/settings/settingsList.ts
+msgid "Period"
+msgstr "Punkt"
+
 #: src/panels/TextDialog.tsx
 msgid "Permission was denied."
 msgstr "Die Berechtigung wurde verweigert."
@@ -13461,6 +13481,14 @@ msgstr "Die beiden Enden der Linie sind derselbe Punkt. Klicken Sie auf einen zw
 msgid "The list below is from the last time Hew could read this source."
 msgstr ""
 
+#: src/settings/settingsList.ts
+msgid "The mark before a number's decimals: 2.5 m or 2,5 m. With a comma, type lists with a semicolon, like 3;4."
+msgstr "Das Zeichen vor den Nachkommastellen einer Zahl: 2.5 m oder 2,5 m. Mit Komma werden Listen mit Semikolon eingegeben, zum Beispiel 3;4."
+
+#: src/settings/FluentSettingsPage.tsx
+#~ msgid "The mark between a whole number and its decimals, e.g. 2,5 m or 2.5 m."
+#~ msgstr ""
+
 #: src/panels/RescaleConfirmDialog.tsx
 msgid "The measured distance is {measured}. Resize {scopeLabel} — every copy of it — so it becomes {typed}? Geometry outside it stays put."
 msgstr "Der gemessene Abstand beträgt {measured}. {scopeLabel} – jede Kopie davon – so skalieren, dass er {typed} beträgt? Geometrie außerhalb bleibt unverändert."
@@ -15046,8 +15074,12 @@ msgid "Type 30deg to twist it or 40% to shrink its end."
 msgstr "Geben Sie 30deg ein, um es zu verdrehen, oder 40%, um sein Ende zu verkleinern."
 
 #: src/tools/MoveTool.ts
-msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
-msgstr "Geben Sie 3x für 3 Kopien ein, 3/ zum Teilen des Abstands oder 4x,3x für ein Raster – Enter übernimmt."
+msgid "Type 3x to make 3 copies, 3/ to divide the distance, or {grid} for a grid — Enter applies."
+msgstr "Geben Sie 3x für 3 Kopien ein, 3/ zum Teilen des Abstands oder {grid} für ein Raster – Enter übernimmt."
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
+#~ msgstr "Geben Sie 3x für 3 Kopien ein, 3/ zum Teilen des Abstands oder 4x,3x für ein Raster – Enter übernimmt."
 
 #: src/tools/RotateTool.ts
 msgid "Type 3x to make 3 copies, or 3/ to divide the angle — Enter applies."
@@ -15078,6 +15110,10 @@ msgstr "Geben Sie eine Länge ein, um die gerade gezeichnete Linie anzupassen, o
 msgid "Type a length to resize the segment you just drew, or move to start the next one — double-click or Esc to finish."
 msgstr "Geben Sie eine Länge ein, um das gerade gezeichnete Segment anzupassen, oder bewegen Sie den Cursor, um das nächste zu beginnen – Doppelklick oder Esc zum Beenden."
 
+#: src/tools/fillet/spec.ts
+msgid "Type a size, like 6, or two sizes, like {pair} for a chamfer."
+msgstr "Geben Sie eine Größe ein, zum Beispiel 6, oder für eine Fase zwei Größen, zum Beispiel {pair}."
+
 #: src/tools/FollowMeTool.ts
 msgid "Type a twist (30deg), an end size (40%) or stations (8s) to redo the sweep, or click the next path."
 msgstr "Geben Sie eine Verdrehung (30deg), eine Endgröße (40%) oder Stationen (8s) ein, um den Sweep neu auszuführen, oder klicken Sie auf den nächsten Pfad."
@@ -15095,8 +15131,12 @@ msgid "Type an exact bulge to redraw the arc you just drew — or click the firs
 msgstr "Geben Sie eine genaue Wölbung ein, um den gerade gezeichneten Bogen neu zu zeichnen – oder klicken Sie auf den ersten Punkt des nächsten."
 
 #: src/tools/MoveTool.ts
-msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
-msgstr "Geben Sie einen genauen Abstand ein, um die gerade erstellte Kopie neu auszuführen, 3x für weitere Kopien, 3/ zum Teilen oder 4x,3x für ein Raster – Enter übernimmt."
+msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or {grid} for a grid — Enter applies."
+msgstr "Geben Sie einen genauen Abstand ein, um die gerade erstellte Kopie neu auszuführen, 3x für weitere Kopien, 3/ zum Teilen oder {grid} für ein Raster – Enter übernimmt."
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
+#~ msgstr "Geben Sie einen genauen Abstand ein, um die gerade erstellte Kopie neu auszuführen, 3x für weitere Kopien, 3/ zum Teilen oder 4x,3x für ein Raster – Enter übernimmt."
 
 #: src/tools/MoveTool.ts
 msgid "Type an exact distance to redo the move you just made — or click a base point to start another."
@@ -15125,6 +15165,10 @@ msgstr "Geben Sie einen genauen Radius oder Ns für N Seiten ein, um das gerade 
 #: src/tools/RectangleTool.ts
 msgid "Type exact dimensions to resize the rectangle you just drew — or click the first corner of the next one."
 msgstr "Geben Sie genaue Abmessungen ein, um das gerade gezeichnete Rechteck anzupassen – oder klicken Sie auf die erste Ecke des nächsten."
+
+#: src/tools/curveInput.ts
+msgid "Type two lengths, like {pair}."
+msgstr "Geben Sie zwei Längen ein, zum Beispiel {pair}."
 
 #: src/io/savePanel.ts
 msgid "Ultra (192 segments per turn)"

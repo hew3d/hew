@@ -1011,3 +1011,18 @@ describeEndedWindow({
     return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => tool.onPointerDown(makeSnap({ x: 9, y: 9 }), RAY) }
   },
 })
+
+describe('PolygonTool — a click with an unreadable radius typed', () => {
+  it('commits nothing and shows the entry red', () => {
+    const scene = makeWasmScene()
+    const { tool, onCommit, onToast, onMeasurement } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY) // center
+    for (const ch of '1,000.5') tool.onKey(makeKeyEvent(ch))
+    tool.onPointerDown(makeSnap({ x: 3, y: 0, z: 0 }), RAY) // rim
+    expect(scene.draft_add_segment).not.toHaveBeenCalled()
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    expect(tool.typedEntry()).toBe('1,000.5')
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedValueUnused')
+  })
+})

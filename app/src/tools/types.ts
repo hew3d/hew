@@ -449,6 +449,16 @@ export interface Tool {
   /** (optional) The value typed so far, which says what a shifted mark can
    *  mean (`viewport/shiftEntryKey.ts`). */
   typedEntry?(): string
+
+  /** (optional) Whether the open typed entry reads, could still read, or
+   *  never can (`typedEntry.openEntryClass`); null with no entry open, or an
+   *  unfinished one holding no digit. The Viewport swallows Enter on
+   *  `'unfinished'` and `'invalid'`, then calls `showTypedEntry`. */
+  typedEntryClass?(): 'readable' | 'unfinished' | 'invalid' | null
+
+  /** (optional) Report the typed buffer again, so a swallowed Enter turns an
+   *  unfinished entry red. Every tool with `typedEntryClass` has it. */
+  showTypedEntry?(): void
   /**
    * (optional) The reference edge (`referenceEdge.ts`): non-null while a
    * gesture is under way that can snap parallel to an edge the cursor rests

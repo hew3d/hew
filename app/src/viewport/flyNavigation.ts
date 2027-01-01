@@ -18,7 +18,7 @@
  */
 
 import { t } from '@lingui/core/macro'
-import { formatNumber } from '../i18n/format'
+import { formatReadoutNumber } from '../settings/decimalMark'
 import { forwardFromYawPitch, horizontalBasis, type V3 } from '../tools/cameraWalkMath'
 
 /** The six movement intents. Arrow keys alias the WASD cluster (§3.3). */
@@ -177,10 +177,10 @@ export function speedAfterScale(baseSpeedMps: number, scaleRatio: number): numbe
  */
 export function formatFlySpeed(mps: number, system: 'metric' | 'imperial'): string {
   if (system === 'imperial') {
-    const speed = formatNumber(mps / 0.3048, { maxFractionDigits: 1, grouping: false })
+    const speed = formatReadoutNumber(mps / 0.3048, { maxFractionDigits: 1 })
     return t({ comment: 'Fly speed in feet per second', message: `${speed} ft/s` })
   }
-  const speed = formatNumber(mps, { maxFractionDigits: 2, grouping: false })
+  const speed = formatReadoutNumber(mps, { maxFractionDigits: 2 })
   return t({ comment: 'Fly speed in meters per second', message: `${speed} m/s` })
 }
 

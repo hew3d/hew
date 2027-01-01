@@ -1659,8 +1659,8 @@ msgid "A connected tool undid history in the middle of its own batch, so the who
 msgstr "A connected tool undid history in the middle of its own batch, so the whole batch was discarded and the model was left unchanged."
 
 #: src/tools/ScaleTool.ts
-msgid "A corner grip scales all three axes by one value: type one value, without a comma."
-msgstr "A corner grip scales all three axes by one value: type one value, without a comma."
+#~ msgid "A corner grip scales all three axes by one value: type one value, without a comma."
+#~ msgstr "A corner grip scales all three axes by one value: type one value, without a comma."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
@@ -1671,8 +1671,8 @@ msgid "A dimension or label can't carry attributes. Put them on the object it me
 msgstr "A dimension or label can't carry attributes. Put them on the object it measures instead."
 
 #: src/tools/ScaleTool.ts
-msgid "A face grip scales one axis: type one value, without a comma."
-msgstr "A face grip scales one axis: type one value, without a comma."
+#~ msgid "A face grip scales one axis: type one value, without a comma."
+#~ msgstr "A face grip scales one axis: type one value, without a comma."
 
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
@@ -2114,8 +2114,8 @@ msgid "An earlier upload from your network hasn’t finished. Try again in a few
 msgstr "An earlier upload from your network hasn’t finished. Try again in a few minutes."
 
 #: src/tools/ScaleTool.ts
-msgid "An edge grip scales two axes: type two values, separated by a comma."
-msgstr "An edge grip scales two axes: type two values, separated by a comma."
+#~ msgid "An edge grip scales two axes: type two values, separated by a comma."
+#~ msgstr "An edge grip scales two axes: type two values, separated by a comma."
 
 #: src/library/sourceMessages.ts
 msgid "An item with the same file name is already in your Library."
@@ -2327,6 +2327,10 @@ msgstr "Auto"
 #: src/settings/ThemePane.tsx
 #~ msgid "Auto follows your OS's light/dark appearance setting."
 #~ msgstr "Auto follows your OS's light/dark appearance setting."
+
+#: src/settings/settingsList.ts
+msgid "Automatic ({decimalMarkName})"
+msgstr "Automatic ({decimalMarkName})"
 
 #: src/settings/settingsList.ts
 msgid "Automatically download and install updates"
@@ -2592,6 +2596,10 @@ msgstr "Can't be closed"
 #: src/kernelErrorCopy/blend.ts
 msgid "Can't blend this corner. Try these edges one at a time."
 msgstr "Can't blend this corner. Try these edges one at a time."
+
+#: src/tools/typedEntry.ts
+msgid "Can't read “{shown}”."
+msgstr "Can't read “{shown}”."
 
 #: src/kernelErrorCopy/shell.ts
 msgid "Can't thicken this corner: its faces don't meet in one point."
@@ -3437,6 +3445,10 @@ msgstr "Combining needs a solid on both sides. To make it solid, select it and c
 msgid "Combining…"
 msgstr "Combining…"
 
+#: src/settings/settingsList.ts
+msgid "Comma"
+msgstr "Comma"
+
 #: src/i18n/nativeMenu.ts
 #~ msgid "Command copied"
 #~ msgstr "Command copied"
@@ -4079,6 +4091,10 @@ msgstr "Decimal inches"
 #: src/settings/units.ts
 msgid "Decimal inches (60.125\")"
 msgstr "Decimal inches (60.125\")"
+
+#: src/settings/settingsList.ts
+msgid "Decimal mark"
+msgstr "Decimal mark"
 
 #: src/panels/MaterialPalette.tsx
 #: src/panels/ScenesPanel.tsx
@@ -9960,6 +9976,10 @@ msgstr "PDF"
 msgid "pentagon"
 msgstr "pentagon"
 
+#: src/settings/settingsList.ts
+msgid "Period"
+msgstr "Period"
+
 #: src/panels/TextDialog.tsx
 msgid "Permission was denied."
 msgstr "Permission was denied."
@@ -13657,6 +13677,14 @@ msgstr "The line's two ends are the same point. Click a second, different point.
 msgid "The list below is from the last time Hew could read this source."
 msgstr "The list below is from the last time Hew could read this source."
 
+#: src/settings/settingsList.ts
+msgid "The mark before a number's decimals: 2.5 m or 2,5 m. With a comma, type lists with a semicolon, like 3;4."
+msgstr "The mark before a number's decimals: 2.5 m or 2,5 m. With a comma, type lists with a semicolon, like 3;4."
+
+#: src/settings/FluentSettingsPage.tsx
+#~ msgid "The mark between a whole number and its decimals, e.g. 2,5 m or 2.5 m."
+#~ msgstr "The mark between a whole number and its decimals, e.g. 2,5 m or 2.5 m."
+
 #: src/panels/RescaleConfirmDialog.tsx
 msgid "The measured distance is {measured}. Resize {scopeLabel} — every copy of it — so it becomes {typed}? Geometry outside it stays put."
 msgstr "The measured distance is {measured}. Resize {scopeLabel} — every copy of it — so it becomes {typed}? Geometry outside it stays put."
@@ -15283,8 +15311,12 @@ msgid "Type 30deg to twist it or 40% to shrink its end."
 msgstr "Type 30deg to twist it or 40% to shrink its end."
 
 #: src/tools/MoveTool.ts
-msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
-msgstr "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
+msgid "Type 3x to make 3 copies, 3/ to divide the distance, or {grid} for a grid — Enter applies."
+msgstr "Type 3x to make 3 copies, 3/ to divide the distance, or {grid} for a grid — Enter applies."
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
+#~ msgstr "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
 
 #: src/tools/RotateTool.ts
 msgid "Type 3x to make 3 copies, or 3/ to divide the angle — Enter applies."
@@ -15319,6 +15351,10 @@ msgstr "Type a length to resize the line you just drew, or click to start a new 
 msgid "Type a length to resize the segment you just drew, or move to start the next one — double-click or Esc to finish."
 msgstr "Type a length to resize the segment you just drew, or move to start the next one — double-click or Esc to finish."
 
+#: src/tools/fillet/spec.ts
+msgid "Type a size, like 6, or two sizes, like {pair} for a chamfer."
+msgstr "Type a size, like 6, or two sizes, like {pair} for a chamfer."
+
 #: src/tools/FollowMeTool.ts
 msgid "Type a twist (30deg), an end size (40%) or stations (8s) to redo the sweep, or click the next path."
 msgstr "Type a twist (30deg), an end size (40%) or stations (8s) to redo the sweep, or click the next path."
@@ -15336,8 +15372,12 @@ msgid "Type an exact bulge to redraw the arc you just drew — or click the firs
 msgstr "Type an exact bulge to redraw the arc you just drew — or click the first point of the next one."
 
 #: src/tools/MoveTool.ts
-msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
-msgstr "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
+msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or {grid} for a grid — Enter applies."
+msgstr "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or {grid} for a grid — Enter applies."
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
+#~ msgstr "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
 
 #: src/tools/MoveTool.ts
 #~ msgid "Type an exact distance to redo the copy you just made, or 3x / 3/ for an array — Enter applies."
@@ -15370,6 +15410,10 @@ msgstr "Type an exact radius, or Ns for N sides, to redraw the polygon you just 
 #: src/tools/RectangleTool.ts
 msgid "Type exact dimensions to resize the rectangle you just drew — or click the first corner of the next one."
 msgstr "Type exact dimensions to resize the rectangle you just drew — or click the first corner of the next one."
+
+#: src/tools/curveInput.ts
+msgid "Type two lengths, like {pair}."
+msgstr "Type two lengths, like {pair}."
 
 #: src/io/savePanel.ts
 msgid "Ultra (192 segments per turn)"

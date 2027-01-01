@@ -36,6 +36,7 @@ import type { Ray } from '../viewport/math'
 import { getLengthUnit } from '../settings/units'
 import { exceedsDragThreshold } from '../viewport/dragMove'
 import { eyeHeightCapturesKey, eyeHeightHandleKey } from './cameraEyeHeightVcb'
+import { openEntryClass, reportTypedEntry, typedEntryBlocked, type EntryClass, typedLengthReadout } from './typedEntry'
 import { positionCameraClick, positionCameraDrag, type V3 } from './cameraWalkMath'
 
 /** World-space movement (meters) that counts as a drag when no screen
@@ -143,15 +144,23 @@ export class PositionCameraTool implements Tool {
       this.onEscapeToSelect()
       return
     }
-    const { typed, committed, readout, refusal } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
+    const { typed, committed, readout, refusal, blocked } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
     this.typed = typed
     if (refusal !== null) this.onToast(refusal)
     if (committed !== null) this.setEyeHeight(committed)
-    this.onMeasurement(readout)
+    reportTypedEntry(this.onMeasurement, readout, blocked)
   }
 
   capturingInput(): boolean {
     return this.typed !== ''
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  showTypedEntry(): void {
+    reportTypedEntry(this.onMeasurement, typedLengthReadout(this.typed, getLengthUnit()), typedEntryBlocked(this.typed, 'length'))
   }
 
   capturesKey(key: string): boolean {

@@ -99,9 +99,8 @@
  */
 
 import { t } from '@lingui/core/macro'
-import { formatNumber } from '../i18n/format'
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext, OnMeasurement } from './types'
+import type { BlockedEntry, Tool, Snap, EditContext, OnMeasurement } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import { screenConstantWorldHalfFromWorldPerPixel } from '../viewport/math'
@@ -130,8 +129,9 @@ import {
   type UvFrameComponents,
 } from './uvFrameMath'
 import { continuesDegreeMark, editScaleOrRotateBuffer, editLengthBuffer, isLengthInputKey, parseScaleOrRotate } from './moveInput'
-import { angleReadout, isEntryKey, isScaleOrRotateKey, typeInto } from './typedEntry'
-import { parseLengthToMeters, getLengthUnit, formatLength, typedReadout } from '../settings/units'
+import { angleReadout, isEntryKey, isScaleOrRotateKey, keepsUnreadable, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryBox, type EntryClass, typedReadout, shownEntry } from './typedEntry'
+import { effectiveDecimalMark, formatReadoutNumber } from '../settings/decimalMark'
+import { parseTypedLength, getLengthUnit, formatLength } from '../settings/units'
 
 /** `u64::MAX` as a BigInt — the "default / unpainted" sentinel (same
  *  convention `MaterialPalette`/`PaintTool` use). */
@@ -1323,10 +1323,10 @@ export class PositionTextureTool implements Tool {
    * (autorepeating) Enter on a bad buffer toasts once, then the cleared
    * buffer lets the next repeat reach the ordinary session close.
    */
-  private _refuseTyped(message: string): void {
+  private _refuseTyped(message: string, keepText = false): void {
     const s = this.session
     this.onToast(message)
-    this._resetTyped()
+    if (!keepText) this._resetTyped()
     if (s !== null && s.grab !== null && s.grab.kind === 'translate') {
       this._reportTypedOrLiveTranslate(s.grab)
     } else {
@@ -1351,6 +1351,13 @@ export class PositionTextureTool implements Tool {
     if (this._abortIfHistoryMoved()) return // ends the session itself, with no toast
     const parsed = parseScaleOrRotate(this.typed, this.typedMode)
     if (parsed === null) {
+      // Text that does not read stays in the box to be corrected.
+      // Text that does not read stays red in the box; no toast.
+      if (keepsUnreadable(this.typed, 'positionTexture', effectiveDecimalMark(), getLengthUnit())) {
+        noteTypedAttempt()
+        this.showTypedEntry()
+        return
+      }
       this._refuseTyped(t`Could not read that value — type degrees, or a scale like 2x`)
       return
     }
@@ -1417,8 +1424,14 @@ export class PositionTextureTool implements Tool {
    */
   private _commitTypedTranslate(grab: Extract<Grab, { kind: 'translate' }>): void {
     if (this._abortIfHistoryMoved()) return // ends the session itself, with no toast
-    const meters = parseLengthToMeters(this.typed)
+    const meters = parseTypedLength(this.typed)
     if (meters === null) {
+      // Text that does not read stays red in the box; no toast.
+      if (keepsUnreadable(this.typed, 'length', effectiveDecimalMark(), getLengthUnit())) {
+        noteTypedAttempt()
+        this.showTypedEntry()
+        return
+      }
       this._refuseTyped(t`Could not read that length`)
       return
     }
@@ -1444,17 +1457,42 @@ export class PositionTextureTool implements Tool {
    *  face axes and the natural tile size, never a drag's start. */
   private _reportTypedOrLiveAbsolute(kind: 'scaleRotate' | 'shear'): void {
     if (this.typed !== '') {
+      const blocked = typedEntryBlocked(this.typed, this._entryBox())
       const xMatch = /^(-?(?:\d+[.,]?\d*|[.,]\d+))x$/i.exec(this.typed)
       if (xMatch !== null) {
-        this.onMeasurementCb(`×${xMatch[1]}`)
+        this._reportRed(`×${shownEntry(xMatch[1])}`, blocked)
         return
       }
-      this.onMeasurementCb(
-        this.typedMode === 'rotate' || angleReadout(this.typed) === this.typed ? angleReadout(this.typed) : `×${this.typed}`,
+      this._reportRed(
+        this.typedMode === 'rotate' || angleReadout(this.typed) === shownEntry(this.typed) ? angleReadout(this.typed) : `×${shownEntry(this.typed)}`,
+        blocked,
       )
       return
     }
     this._reportAbsolute(kind)
+  }
+
+  /** The box's readout, red with `blocked` when the typed text cannot be read. */
+  private _reportRed(text: string, blocked: BlockedEntry | undefined): void {
+    if (blocked !== undefined) this.onMeasurementCb(text, { blocked })
+    else this.onMeasurementCb(text)
+  }
+
+  /** The box the open buffer is read by: a translate grab reads a length. */
+  private _entryBox(): EntryBox {
+    const s = this.session
+    return s !== null && s.grab !== null && s.grab.kind === 'translate' ? 'length' : 'positionTexture'
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, this._entryBox())
+  }
+
+  /** Report the typed buffer again, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    const s = this.session
+    if (s !== null && s.grab !== null && s.grab.kind === 'translate') this._reportTypedOrLiveTranslate(s.grab)
+    else this._reportTypedOrLiveAbsolute(this._typedKind())
   }
 
   /** The current ABSOLUTE state: `×scaleU angle°` for green, `×scaleV
@@ -1469,12 +1507,12 @@ export class PositionTextureTool implements Tool {
       return
     }
     if (kind === 'shear') {
-      const scaleV = formatNumber(abs.scaleV, { fractionDigits: 2 })
-      const skew = formatNumber(abs.skew * DEG, { fractionDigits: 1 })
+      const scaleV = formatReadoutNumber(abs.scaleV, { fractionDigits: 2 })
+      const skew = formatReadoutNumber(abs.skew * DEG, { fractionDigits: 1 })
       this.onMeasurementCb(t`×${scaleV}  ${skew}° skew`)
     } else {
       this.onMeasurementCb(
-        `×${formatNumber(abs.scaleU, { fractionDigits: 2 })}  ${formatNumber(abs.angle * DEG, { fractionDigits: 1 })}°`,
+        `×${formatReadoutNumber(abs.scaleU, { fractionDigits: 2 })}  ${formatReadoutNumber(abs.angle * DEG, { fractionDigits: 1 })}°`,
       )
     }
   }
@@ -1488,7 +1526,7 @@ export class PositionTextureTool implements Tool {
   /** Typed-or-live readout for the translate (red) grab. */
   private _reportTypedOrLiveTranslate(grab: Extract<Grab, { kind: 'translate' }>): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(typedReadout(this.typed))
+      this._reportRed(typedReadout(this.typed), typedEntryBlocked(this.typed, 'length'))
       return
     }
     this._reportLiveTranslate(grab)

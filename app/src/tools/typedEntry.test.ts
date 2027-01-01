@@ -96,10 +96,10 @@ describe('refusals', () => {
   })
 
   it('treats an empty texture size as missing, not unreadable', () => {
-    expect(readTextureSize('', '1')).toEqual({ kind: 'notPositive' })
-    expect(readTextureSize('1', '0')).toEqual({ kind: 'notPositive' })
-    expect(readTextureSize('1+1', '')).toEqual({ kind: 'unreadable', value: '1+1' })
-    expect(readTextureSize('600mm', '2')).toEqual({ kind: 'ok', width: 0.6, height: 2 })
+    expect(readTextureSize('', '1', 'm')).toEqual({ kind: 'notPositive' })
+    expect(readTextureSize('1', '0', 'm')).toEqual({ kind: 'notPositive' })
+    expect(readTextureSize('1+1', '', 'm')).toEqual({ kind: 'unreadable', value: '1+1' })
+    expect(readTextureSize('600mm', '2', 'm')).toEqual({ kind: 'ok', width: 0.6, height: 2 })
   })
 })
 

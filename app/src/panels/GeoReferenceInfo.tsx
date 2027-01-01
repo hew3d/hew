@@ -5,10 +5,11 @@
  * document looks as it always did.
  */
 
-import { useMemo } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useLingui } from '@lingui/react/macro'
 import type { Scene } from '../wasm/loader'
 import { formatAngle, formatMapValue, parseGeoReference } from '../geo/geoReference'
+import { effectiveDecimalMark, subscribeEffectiveDecimalMark } from '../settings/decimalMark'
 
 export interface GeoReferenceInfoProps {
   scene: Scene | null
@@ -18,6 +19,7 @@ export interface GeoReferenceInfoProps {
 
 export function GeoReferenceInfo({ scene, docRev }: GeoReferenceInfoProps) {
   const { t } = useLingui()
+  const decimalMark = useSyncExternalStore(subscribeEffectiveDecimalMark, effectiveDecimalMark)
   const geo = useMemo(
     () => (scene ? parseGeoReference(scene.geo_reference_json()) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- docRev is the invalidation signal
@@ -37,7 +39,7 @@ export function GeoReferenceInfo({ scene, docRev }: GeoReferenceInfoProps) {
   add(t`Easting`, formatMapValue(geo.easting, geo.mapUnit))
   add(t`Northing`, formatMapValue(geo.northing, geo.mapUnit))
   add(t`Height`, formatMapValue(geo.height, geo.mapUnit))
-  add(t`Scale`, String(geo.scale))
+  add(t`Scale`, String(geo.scale).replace('.', decimalMark))
   if (geo.xAxisAngle !== null) add(t`X axis`, formatAngle(geo.xAxisAngle))
 
   return (

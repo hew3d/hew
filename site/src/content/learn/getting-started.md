@@ -52,7 +52,7 @@ As you draw, notice the colored dot and label at the cursor - that's Hew calling
 
 The closed rectangle fills in as a **sketch region** — you'll see it as a Sketch in the Outliner on the right. Sketches are not full Hew objects but rather the form of a solid to come later.
 
-**Advanced: type the size directly instead of eyeballing it.** After the first corner, just type `24cm,14cm` (or `24,14` or `9.5",5.5"` or `0.24m,0.14m`) and press `Enter`. Hew is listening for input whenever a tool is active and so it will update the measurements directly and set the Sketch to that exact size. Most of the following steps will request a specific size - just type it in and it'll be recognized.
+**Advanced: type the size directly instead of eyeballing it.** After the first corner, just type `24cm,14cm` (or `24,14` or `9.5",5.5"` or `0.24m,0.14m`) and press `Enter`. If Hew shows numbers with a decimal comma, as it does in German and Russian, type a semicolon between the two: `24cm;14cm`. Hew is listening for input whenever a tool is active and so it will update the measurements directly and set the Sketch to that exact size. Most of the following steps will request a specific size - just type it in and it'll be recognized.
 
 [Precision, measurement, and guides](/learn/measurement-and-guides/) lists every accepted format.
 

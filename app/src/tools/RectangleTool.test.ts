@@ -1284,14 +1284,25 @@ describe('RectangleTool — hovering inside a standing sketch\'s fill', () => {
 // A typed value is committed as typed or not at all: no key is dropped on the
 // way to the parser, and an entry that cannot be read says so.
 describe('RectangleTool — a size that cannot be read is refused, never rewritten', () => {
-  it.each(['2,5x3,5', '2,5;3,5', '-3,5', ',5', 'x3', '3,', '3yd', '1+1'])('%s draws nothing and says why', (text) => {
+  it.each(['2,5x3,5', '2,5;3,5', ',5', 'x3', '3,', '3yd', '1+1'])('%s draws nothing and says why', (text) => {
     const scene = makeWasmScene({})
-    const { tool, onToast } = makeTool(scene)
+    const { tool, onToast, onMeasurement } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
     for (const ch of text) tool.onKey({ key: ch } as KeyboardEvent)
     tool.onKey({ key: 'Enter' } as KeyboardEvent)
     expect(scene.draft_add_segment).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: `Can't read “${text}”.` })
+  })
+
+  it('-3,5 reads but is no size: it says so', () => {
+    const scene = makeWasmScene({})
+    const { tool, onToast } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    for (const ch of '-3,5') tool.onKey({ key: ch } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(scene.draft_add_segment).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('-3,5'))
   })
 })
 
@@ -1335,5 +1346,20 @@ describe('RectangleTool — the reference edge', () => {
     // 3 mm off both lines through the anchor, each along a side.
     tool.onPointerMove(makeSnap({ x: 0.5, y: 0.003, z: 0, kind: 'on-face' }), rayThrough(0.5, 0.003))
     expect(tool.lastSnap).toBeNull()
+  })
+})
+
+describe('RectangleTool — a click with an unreadable size typed', () => {
+  it('commits nothing and shows the entry red', () => {
+    const scene = makeWasmScene({})
+    const { tool, onToast, onMeasurement } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onPointerMove(makeSnap({ x: 2, y: 2, z: 0 }), rayThrough(2, 2))
+    for (const ch of '1,2,000.5') tool.onKey({ key: ch } as KeyboardEvent)
+    tool.onPointerDown(makeSnap({ x: 2, y: 2, z: 0 }), rayThrough(2, 2))
+    expect(scene.draft_add_segment).not.toHaveBeenCalled()
+    expect(tool.capturingInput()).toBe(true)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedValueUnused')
   })
 })

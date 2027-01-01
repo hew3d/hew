@@ -217,11 +217,30 @@ layout bug. Run the app in it after any sweep of UI text.
 
 ### Numbers, units, and dates
 
-Decimal and grouping separators follow the active locale for display.
-A typed value accepts a period or a comma as the decimal mark in every
-locale. Where a box takes a list (a rectangle's two sides, a scale on two
-axes, a chamfer's two distances), the comma separates the values and the
-period is the decimal mark.
+The decimal mark in a measurement follows **Settings ▸ Units ▸ Decimal
+mark** (`settings/decimalMark.ts`), not the locale directly. The setting
+is Automatic, Period, or Comma. Automatic formats 1.5 with the active
+locale and takes Comma if the result holds a comma, so German and Russian
+give Comma and English, Arabic, and Japanese give Period. It does not
+read the OS region. Lengths, areas, volumes, and angles are written with
+that mark and without grouping. Counts of things ("1,234 objects") keep
+the active locale's format, grouping included. Plugins format numbers by
+the active locale, whatever the setting says.
+
+A typed value accepts a period or a comma as the decimal mark with either
+setting. Where a box takes a list (a rectangle's two sides, a scale on
+two or three axes, a chamfer's two distances), a semicolon always
+separates the values. A comma separates them only when the mark is a
+period; when the mark is a comma, a typed comma is the decimal mark.
+
+A hint or message that shows a list takes the example as a placeholder
+(`{pair}`, `{grid}`), which the app fills with the separator in use:
+`6,3` or `6;3`. Keep the placeholder in the translation and do not write
+a list example into the text.
+
+Catalog text that states a fixed number, such as "at least 0.001 mm", is
+written by the translator in the locale's format and does not follow the
+setting.
 
 On first launch the length unit defaults from the region: millimeters for
 Japan, meters for other metric regions, architectural feet and inches for

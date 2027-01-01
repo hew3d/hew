@@ -443,18 +443,18 @@ describe('while a plugin command holds the document', () => {
 describe('typing after a refused value', () => {
   it.each(['Look Around', 'Zoom'])('%s: the next digit replaces it', (tool) => {
     const m = mount(tool)
-    key('1', ';', 'Enter')
-    expect(text(m)).toContain('1;')
+    key('1', '.', '.', 'Enter')
+    expect(text(m)).toContain('1..')
     key('3')
     expect(text(m)).toContain('3')
-    expect(text(m)).not.toContain(';')
+    expect(text(m)).not.toContain('.')
     key('5')
     expect(text(m)).toContain('35')
   })
 
   it('Backspace still removes one character, and what follows is appended', () => {
     const m = mount('Look Around')
-    key('1', '2', ';', 'Enter', 'Backspace', '3')
-    expect(text(m)).toContain('123')
+    key('1', '2', '.', '.', 'Enter', 'Backspace', '3')
+    expect(text(m)).toContain('12.3')
   })
 })

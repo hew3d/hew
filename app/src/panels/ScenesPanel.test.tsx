@@ -10,11 +10,12 @@
  * App.tsx wires them.
  */
 import { useRef, useState } from 'react'
-import { render, screen, fireEvent, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, render, screen, fireEvent, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ScenesPanel, ScenesAddButton, useSceneRenameState } from './ScenesPanel'
 import { PROP_ALL, SCENE_COPY, driftAny, type SceneDrift, type SceneEntry } from '../scenes/scenesModel'
 import type { ScenesController } from '../scenes/useScenesController'
+import { setDecimalMarkSetting } from '../settings/decimalMark'
 
 // ---------------------------------------------------------------------------
 // Fake ScenesController — real React state so add/rename/reorder/etc. drive
@@ -299,7 +300,7 @@ describe('ScenesPanel — details expand', () => {
     expect(controller!.spies.setDelay).toHaveBeenCalledWith(1, null)
   })
 
-  it('reverts a negative or non-numeric timing without committing', () => {
+  it('keeps a negative or non-numeric timing in red without committing', () => {
     let controller: ReturnType<typeof useFakeScenesController> | undefined
     render(
       <Harness
@@ -312,11 +313,13 @@ describe('ScenesPanel — details expand', () => {
     fireEvent.change(transition, { target: { value: '-1' } })
     fireEvent.blur(transition)
     expect(controller!.spies.setTransition).not.toHaveBeenCalled()
-    expect(transition).toHaveValue('4')
+    expect(transition).toHaveValue('-1')
+    expect(transition).toHaveAttribute('aria-invalid', 'true')
     fireEvent.change(transition, { target: { value: 'soon' } })
     fireEvent.keyDown(transition, { key: 'Enter' })
     expect(controller!.spies.setTransition).not.toHaveBeenCalled()
-    expect(transition).toHaveValue('4')
+    expect(transition).toHaveValue('soon')
+    expect(transition).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('shows the stale-refs line only for the active Scene when staleRefs > 0', () => {
@@ -462,5 +465,48 @@ describe('ScenesPanel — delete confirmation', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByText('Assembled')).not.toBeInTheDocument()
+  })
+})
+
+describe('ScenesPanel — timings and the decimal mark', () => {
+  const open = (overrides: Partial<SceneEntry> = {}) => {
+    let controller: ReturnType<typeof useFakeScenesController> | undefined
+    render(<Harness initial={[entry(1, 'A', overrides)]} onController={(c) => { controller = c }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Scene details' }))
+    return { field: screen.getByLabelText('Transition (s)'), spy: () => controller!.spies.setTransition }
+  }
+
+  afterEach(() => act(() => setDecimalMarkSetting('auto')))
+
+  it.each(['abc', '1e3', '1.000,5'])('keeps "%s" in red until it is edited, committing nothing', (text) => {
+    const { field, spy } = open({ transitionS: 4 })
+    fireEvent.focus(field)
+    fireEvent.change(field, { target: { value: text } })
+    expect(field).not.toHaveAttribute('aria-invalid')
+    fireEvent.blur(field)
+    expect(spy()).not.toHaveBeenCalled()
+    expect(field).toHaveValue(text)
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.change(field, { target: { value: '2' } })
+    expect(field).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('shows and reads a comma in the Comma setting, and follows a change of the mark', () => {
+    act(() => setDecimalMarkSetting('comma'))
+    const { field, spy } = open({ transitionS: 1.25 })
+    expect(field).toHaveValue('1,25')
+    fireEvent.change(field, { target: { value: '2,5' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(spy()).toHaveBeenCalledWith(1, 2.5)
+    act(() => setDecimalMarkSetting('period'))
+    expect(field).toHaveValue('2.5')
+  })
+
+  it('reads a comma as the mark in the Period setting', () => {
+    act(() => setDecimalMarkSetting('period'))
+    const { field, spy } = open()
+    fireEvent.change(field, { target: { value: '2,5' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(spy()).toHaveBeenCalledWith(1, 2.5)
   })
 })

@@ -92,7 +92,7 @@ describe('settings-changed from another window (desktop shell)', () => {
     })
     vi.resetModules()
     const fresh = await import('./view')
-    await vi.waitFor(() => expect(callbacks).toHaveLength(9))
+    await vi.waitFor(() => expect(callbacks).toHaveLength(10))
     const handlers = callbacks
     expect(handlers.length).toBeGreaterThan(0)
     const cb = vi.fn()

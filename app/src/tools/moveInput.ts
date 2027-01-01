@@ -8,7 +8,9 @@
 
 import { i18n, type MessageDescriptor } from '@lingui/core'
 import { msg, t } from '@lingui/core/macro'
+import { effectiveDecimalMark } from '../settings/decimalMark'
 import type { LengthFormat } from '../settings/units'
+import { hasStrayListComma } from './entrySplit'
 
 /**
  * Map an arrow key to an axis index.
@@ -260,9 +262,11 @@ export function stripDegreeMark(buf: string): string {
 
 /**
  * Parse the numeric buffer to a finite number, or null unless the WHOLE
- * buffer is one number. A comma is a decimal mark, as a point is.
+ * buffer is one number. A comma is a decimal mark, as a point is, except
+ * where the comma is the setting's mark: a typed one has then arrived as `.`.
  */
 export function parseDistance(buf: string): number | null {
+  if (hasStrayListComma(buf, effectiveDecimalMark())) return null
   if (!/^-?(?:\d+[.,]?\d*|[.,]\d+)$/.test(buf)) return null
   const n = parseFloat(buf.replace(',', '.'))
   if (!isFinite(n)) return null
@@ -300,6 +304,7 @@ export function parseScaleOrRotate(
   buf: string,
   defaultMode: 'rotate' | 'scale',
 ): { mode: 'rotate' | 'scale'; value: number } | null {
+  if (hasStrayListComma(buf, effectiveDecimalMark())) return null
   const xMatch = /^(-?(?:\d+[.,]?\d*|[.,]\d+))x$/i.exec(buf.trim())
   if (xMatch !== null) {
     const n = parseFloat(xMatch[1].replace(',', '.'))
@@ -318,8 +323,8 @@ export function parseScaleOrRotate(
  * (e.g. while typing "3,4", "3x4", "3 x 4").
  *
  * Kept deliberately forgiving — this is only responsible for letting the
- * user type freely; `parseDimensions` does the real validation at commit
- * time (Enter).
+ * user type freely; `parseDimensionsToMeters` does the real validation at
+ * commit time (Enter).
  *
  * Rules:
  * - Digits 0–9 are appended.
@@ -393,45 +398,6 @@ export function editDimsBuffer(buf: string, key: string): string {
   }
 
   return buf
-}
-
-/**
- * Parse a typed dimensions buffer into `[width, depth]` (both raw
- * display-unit numbers — NOT converted to meters).
- *
- * Accepts a single value ("3" → [3, 3], a square) or two values separated by
- * a comma, `x`/`X`, or space, with optional surrounding spaces
- * ("3,4" / "3x4" / "3 x 4" → [3, 4]).
- *
- * Returns null if the buffer is empty/malformed, or if either side is not a
- * finite number > 0.
- */
-export function parseDimensions(buf: string): [number, number] | null {
-  const trimmed = buf.trim()
-  if (trimmed === '') return null
-
-  // Split on a single comma/x/X (with optional surrounding spaces) OR plain
-  // whitespace. Deliberately NOT filtering empty segments — a leading,
-  // trailing, or doubled separator (e.g. "3,", ",4", "3,,4") must produce an
-  // empty part so it's rejected below, rather than silently treated as a
-  // single value.
-  const parts = trimmed.split(/\s*[,xX]\s*|\s+/)
-
-  if (parts.length === 1) {
-    const n = parseFloat(parts[0])
-    if (!isFinite(n) || n <= 0) return null
-    return [n, n]
-  }
-
-  if (parts.length === 2) {
-    if (parts[0] === '' || parts[1] === '') return null
-    const w = parseFloat(parts[0])
-    const d = parseFloat(parts[1])
-    if (!isFinite(w) || w <= 0 || !isFinite(d) || d <= 0) return null
-    return [w, d]
-  }
-
-  return null
 }
 
 /**

@@ -51,6 +51,7 @@ const TABLE: [string, string, string | undefined, string, 'both' | 'new'][] = [
   ['units-preview', 'units', undefined, 'block', 'both'],
   ['units-system', 'units', undefined, 'dropdown', 'both'],
   ['units-format', 'units', undefined, 'dropdown', 'both'],
+  ['units-decimal-mark', 'units', undefined, 'dropdown', 'both'],
   ['units-precision', 'units', undefined, 'dropdown', 'both'],
   ['view-zoom-speed', 'view', undefined, 'slider', 'both'],
   ['view-smooth-camera', 'view', undefined, 'switch', 'both'],
@@ -77,6 +78,7 @@ const TABLE: [string, string, string | undefined, string, 'both' | 'new'][] = [
 const WITH_DEFAULT = [
   'language',
   'show-welcome',
+  'units-decimal-mark',
   'units-precision',
   'view-zoom-speed',
   'view-smooth-camera',

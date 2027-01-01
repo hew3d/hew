@@ -44,7 +44,7 @@ import { cueColors, pathHoverColors } from './FollowMeTool'
 import { pickEdgePath, edgePathPolyline, loopPolyline, polylineSegments, type PolylinePath } from './edgePathPick'
 import { pickFaceAt } from './profilePick'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
-import { notPositive, unreadableEntry, keptEntry } from './typedEntry'
+import { cantReadEntry, noteTypedAttempt, notPositive, openEntryClass, typedEntryBlocked, typeInto, type EntryClass } from './typedEntry'
 import {
   editShapeBuffer,
   isBareModifier,
@@ -56,6 +56,8 @@ import {
   formatDegrees,
   formatPercent,
 } from './shapeInput'
+import { effectiveDecimalMark } from '../settings/decimalMark'
+import { hasStrayListComma } from './entrySplit'
 import {
   FOUR_PI,
   TWO_PI,
@@ -889,9 +891,25 @@ export class DeformTool implements Tool {
     else this._showTyped(this.mode as BoxMode, this.stage.drag.amount)
   }
 
-  /** The typed buffer in the measurement box, red once Enter refused it. */
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'shape')
+  }
+
+  /** Report the typed buffer again, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    if (this.stage.kind === 'drag') this._showTyped(this.mode as BoxMode, this.stage.drag.amount)
+    else if (this.retype.spec !== null) this._showTyped(this.retype.spec.mode, this.retype.spec.amount)
+  }
+
+  /** The typed buffer in the measurement box, red once Enter refused it or
+   *  when it cannot be read. */
   private _showTyped(mode: BoxMode, current: number): void {
     const text = typedEcho(mode, this.typed, current)
+    const unread = typedEntryBlocked(this.typed, 'shape')
+    if (unread !== undefined) {
+      this.onMeasurementCb(text, { blocked: unread })
+      return
+    }
     if (this.unusable === '') {
       this.onMeasurementCb(text)
       return
@@ -908,8 +926,14 @@ export class DeformTool implements Tool {
       this.onToast(why)
       return
     }
-    const zeroTaper = mode === 'taper' && /^-?[0-9.,]+%?$/.test(this.typed) && parseFloat(this.typed.replace(',', '.')) <= 0
-    this.unusable = zeroTaper ? notPositive(this.typed) : unreadableEntry(this.typed)
+    const zeroTaper = mode === 'taper' && /^-?[0-9.,]+%?$/.test(this.typed) &&
+      !hasStrayListComma(this.typed, effectiveDecimalMark()) && parseFloat(this.typed.replace(',', '.')) <= 0
+    // An unreadable entry is red by its class; a readable one refused here
+    // gives its own red reason.
+    noteTypedAttempt()
+    if (zeroTaper) this.unusable = notPositive(this.typed)
+    else if (typedEntryBlocked(this.typed, 'shape') !== undefined) this.unusable = ''
+    else this.unusable = cantReadEntry(this.typed).reason
     this._showTyped(mode, current)
   }
 
@@ -1045,7 +1069,7 @@ export class DeformTool implements Tool {
       return
     }
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editShapeBuffer(b, k, getLengthUnit()))
       this.unusable = ''
       this._showTyped(mode, drag.amount)
     }
@@ -1088,12 +1112,13 @@ export class DeformTool implements Tool {
       return
     }
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editShapeBuffer(b, k, getLengthUnit()))
       this.unusable = ''
       const spec = this.retype.spec
-      this.onMeasurementCb(
-        spec === null ? shapeReadout(this.typed, 'angle') : typedEcho(spec.mode, this.typed, spec.amount),
-      )
+      const text = spec === null ? shapeReadout(this.typed, 'angle') : typedEcho(spec.mode, this.typed, spec.amount)
+      const unread = typedEntryBlocked(this.typed, 'shape')
+      if (unread !== undefined) this.onMeasurementCb(text, { blocked: unread })
+      else this.onMeasurementCb(text)
     }
   }
 

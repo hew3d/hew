@@ -71,7 +71,7 @@ import {
   type RevolveFrame,
   type V3,
 } from './revolveMath'
-import { keptEntry } from './typedEntry'
+import { cantReadEntry, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass } from './typedEntry'
 
 export type OnRevolveCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
@@ -121,6 +121,8 @@ export class RevolveTool implements Tool {
   private stage: Stage = { kind: 'pick-profile' }
   private readonly retype: RetypeWindow<RetypeSpec>
   private typed = ''
+  /** A buffer Enter found it reads but cannot use: red until it changes. */
+  private unused = ''
   /** A one-line confirmation ("Segments set to 24.") shown until the next
    *  pointer move or key. `noteRay` is the ray it was set under: the
    *  Viewport re-sends that ray after a key, which is not a move. */
@@ -532,7 +534,13 @@ export class RevolveTool implements Tool {
         return
       }
       const angle = parseAngleBuffer(buf)
-      if (angle === null) return
+      if (angle === null) {
+        // Text that does not read, or that no angle comes of, stays, red.
+        noteTypedAttempt()
+        this.unused = buf
+        this.showTypedEntry()
+        return
+      }
       // The buffer is spent either way: a refused angle must not prefix the
       // next one typed.
       this.typed = ''
@@ -541,18 +549,38 @@ export class RevolveTool implements Tool {
       return
     }
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
-      this.onMeasurementCb(shapeReadout(this.typed, 'angle'))
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editShapeBuffer(b, k, getLengthUnit()))
+      this.unused = ''
+      this.showTypedEntry()
     }
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'shape')
+  }
+
+  /** Report the typed angle or count, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    const unused = this.typed !== '' && this.typed === this.unused && /\d/.test(this.typed)
+    const blocked = typedEntryBlocked(this.typed, 'shape') ?? (unused ? cantReadEntry(this.typed) : undefined)
+    if (blocked !== undefined) this.onMeasurementCb(shapeReadout(this.typed, 'angle'), { blocked })
+    else this.onMeasurementCb(shapeReadout(this.typed, 'angle'))
   }
 
   private _retypeKey(ev: KeyboardEvent): void {
     if (!this.retype.isOpen) return
     if (ev.key === 'Enter') {
       const buf = this.typed
+      const token = parseShapeToken(buf)
+      // Text with a digit that cannot be used stays in the box to be fixed.
+      if (token?.kind !== 'count' && parseAngleBuffer(buf) === null && /\d/.test(buf)) {
+        noteTypedAttempt()
+        this.unused = buf
+        this.showTypedEntry()
+        return
+      }
       this.typed = ''
       this.onMeasurementCb('')
-      const token = parseShapeToken(buf)
       if (token !== null && token.kind === 'count') {
         if (!segmentsInRange(token.n)) {
           this.onToast(SEGMENTS_RANGE)
@@ -569,8 +597,9 @@ export class RevolveTool implements Tool {
       return
     }
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
-      this.onMeasurementCb(shapeReadout(this.typed, 'angle'))
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editShapeBuffer(b, k, getLengthUnit()))
+      this.unused = ''
+      this.showTypedEntry()
     }
   }
 

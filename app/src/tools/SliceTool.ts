@@ -23,7 +23,7 @@
  *         state — just whichever axis is currently selected.
  *   - The plane point follows the cursor's snapped position (so the preview
  *     quad visibly tracks the mouse); an optional typed VCB offset nudges
- *     that point along the normal (reusing `parseLengthToMeters`/
+ *     that point along the normal (reusing `parseTypedLength`/
  *     `editLengthBuffer`, format-aware via `getLengthUnit` — same pattern as
  *     TapeMeasureTool/ProtractorTool).
  *   - Click (or Enter with a typed offset) commits: the **target solid** is
@@ -86,8 +86,8 @@ import {
 } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { extendsEntry, noteTypedAttempt, refusalFor, typeInto } from './typedEntry'
-import { parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { extendsEntry, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout } from './typedEntry'
+import { parseTypedLength, getLengthUnit } from '../settings/units'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { lockHintForPick, type LockHint } from '../lock/lockModel'
 import { transformNormalThroughPose } from '../viewport/geoHelpers'
@@ -291,6 +291,23 @@ export class SliceTool implements Tool {
     return /^[0-9.,-]$/.test(key)
   }
 
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  /** Report the typed buffer again, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    if (this.lastPoint === null) this._reportTypedText()
+    else this._refreshPreview()
+  }
+
+  /** The typed readout with no plane: red when it cannot be read. */
+  private _reportTypedText(): void {
+    const blocked = typedEntryBlocked(this.typed, 'length')
+    if (blocked !== undefined) this.onMeasurementCb(this._typedReadout(), { blocked })
+    else this.onMeasurementCb(this._typedReadout())
+  }
+
   /**
    * A genuinely armed, Escape-cancelable gesture: the plane LOCK or a typed
    * offset (`onKey`'s Escape clears the buffer first, then lifts the lock,
@@ -340,13 +357,15 @@ export class SliceTool implements Tool {
     this.lastPoint = [snap.x, snap.y, snap.z]
     this.lastNormal = this._resolveNormal(snap)
     this._refreshPreview()
+    // The click would use the typed offset: an unreadable one stays, red.
+    if (this.typed !== '') {
+      noteTypedAttempt()
+      if (typedEntryBlocked(this.typed, 'length') !== undefined) {
+        this.showTypedEntry()
+        return
+      }
+    }
     this._commitAtCursor()
-  }
-
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
   }
 
   onKey(ev: KeyboardEvent): void {
@@ -399,9 +418,12 @@ export class SliceTool implements Tool {
     }
 
     if (ev.key === 'Enter') {
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null) this._commitFromTyped(meters)
-      else if (this.typed !== '') this._refuse(this.typed)
+      else if (this.typed !== '') {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       return
     }
 
@@ -410,7 +432,7 @@ export class SliceTool implements Tool {
     if ((this.capturesKey(ev.key) && ev.key !== 'Enter') || extendsEntry(this.typed, ev.key)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       // The refresh reports the readout, with its verdict.
-      if (this.lastPoint === null) this.onMeasurementCb(this._typedReadout())
+      if (this.lastPoint === null) this._reportTypedText()
       else this._refreshPreview()
     }
   }
@@ -606,7 +628,7 @@ export class SliceTool implements Tool {
   /** Effective plane point: lastPoint nudged along lastNormal by the typed offset, if any. */
   private _effectivePoint(): [number, number, number] | null {
     if (this.lastPoint === null) return null
-    const offset = parseLengthToMeters(this.typed)
+    const offset = parseTypedLength(this.typed)
     if (offset === null) return this.lastPoint
     return [
       this.lastPoint[0] + this.lastNormal[0] * offset,
@@ -713,6 +735,7 @@ export class SliceTool implements Tool {
   private _reportOffsetOrTyped(): void {
     const blocked = this.lastPickObject?.blocked
     if (this.typed === '') this.onMeasurementCb('')
+    else if (typedEntryBlocked(this.typed, 'length') !== undefined) this._reportTypedText()
     else if (blocked) this.onMeasurementCb(this._typedReadout(), { blocked: { code: 'SliceBlocked', reason: blocked.message } })
     else if (!this.misses) this.onMeasurementCb(this._typedReadout())
     else this.onMeasurementCb(this._typedReadout(), { blocked: { code: 'PlaneMissesSolid', reason: missHint() } })

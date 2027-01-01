@@ -1334,6 +1334,20 @@ describe('RotateTool — ×N / /N array copy', () => {
     expect(count).toBe(3)
   })
 
+  it('4x with a copy hot is readable and not red, and Enter makes four copies as the SketchUp form does', () => {
+    const t = makeTool()
+    commitOneCopy(t)
+
+    typeKeys(t.tool, '4x')
+    expect(t.tool.typedEntryClass()).toBe('readable')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toBeUndefined()
+    t.tool.onKey(makeKeyEvent('Enter'))
+
+    const call = t.wasmScene.duplicate_selection_array.mock.calls.at(-1)!
+    expect(thetaOfZAffine(call[2] as Float64Array)).toBeCloseTo(Math.PI / 2)
+    expect(call[3]).toBe(4)
+  })
+
   it('the leading form x3 resolves the same way (both token orders produce the same step)', () => {
     const t = makeTool()
     commitOneCopy(t)
@@ -2059,5 +2073,27 @@ describe('RotateTool — reference edge', () => {
     tool.onPointerDown(at, rayThrough(Math.cos(c), Math.sin(c)))
     const affine = (vi.mocked(wasmScene.transform_selection).mock.calls[0] as unknown[])[3] as Float64Array
     expect(Math.atan2(affine[4], affine[0])).toBeCloseTo(a, 12)
+  })
+})
+
+describe('RotateTool — the box that reads a typed entry fits what the stage can use', () => {
+  it('3x during a sweep is not an array: red, and Enter rotates nothing', () => {
+    const { tool, wasmScene, onMeasurement } = makeTool()
+    tool.onPointerMove(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), rayThrough(1, 0))
+    for (const ch of '3x') tool.onKey(makeKeyEvent(ch))
+    expect(tool.typedEntryClass()).toBe('invalid')
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toBeDefined()
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(wasmScene.transform_selection).not.toHaveBeenCalled()
+  })
+
+  it('x3 after a rotation with no copy is red: there is nothing to array', () => {
+    const { tool, onMeasurement } = makeTool()
+    runNinetyDegreeGesture(tool)
+    for (const ch of 'x3') tool.onKey(makeKeyEvent(ch))
+    expect(tool.typedEntryClass()).toBe('invalid')
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toBeDefined()
   })
 })

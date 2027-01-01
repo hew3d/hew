@@ -57,7 +57,7 @@ import { DrawPlaneCueLayer, planeCueFor, type PlaneCueSpec } from './DrawPlaneCu
 import { FaceCueLayer, type FaceCueShown, type FaceCueSource } from './FaceCueLayer'
 import { mapThroughPose } from './faceCueGeometry'
 import { pipArrowKey, type DrawPlaneState, type PlanePip } from '../tools/drawPlane'
-import { isFovEntryKey, keptEntry, noteTypedAttempt, refusalFor } from '../tools/typedEntry'
+import { cantReadEntry, isFovEntryKey, keptEntry, noteTypedAttempt, openEntryClass, reportTypedEntry, typedEntryBlocked, shownEntry } from '../tools/typedEntry'
 import { carriedGuides, soleGuideTarget } from '../tools/guideTarget'
 import { viewTurnEye, viewTurnRotation } from './viewTurn'
 import { PLANE_PIPS, cursorPlaneOf, pipClickAction, pipEnabledFor, pipWillReleaseFor, type PipContext } from './drawPlanePips'
@@ -168,7 +168,8 @@ import { rayPlaneIntersect, subV3, addV3, perpComponentV3, type V3 } from './geo
 import { readAnnotation, commitAnnotationText, initialEditorText, type AnnotationSnapshot } from './annotationEdit'
 import { collectLeafIds, isDraftKind, nodeEq, nodeKey, nodeRefFromJs, placementLabel, resolveLabel, selKey, structuralSelection, treeIndexOf, type NodeRef, type SelItem, type SelectMode } from '../panels/treeModel'
 import { selectModeFor, isModifiedSelectPress } from './selectModifiers'
-import { keyForLockedGesture } from './shiftEntryKey'
+import { translateTypedKey, typedKeyEvent, type LockedTool } from './shiftEntryKey'
+import { effectiveDecimalMark, subscribeEffectiveDecimalMark } from '../settings/decimalMark'
 import { deleteStepLabel } from './deleteLabel'
 import { baseBindingFor, desiredDragState, switchDragTo, orbitDragState, setPreciseOrbit, forceBaseAfterPress, type SwitchableDrag } from './orbitDragSwitch'
 import { MarqueeProjector, WINDOW_COVERAGE_MIN, boundsCoverage, emptyScreenBounds, normalizedRect, type MarqueeMode, type MarqueeRect, type ScreenBounds } from './marquee'
@@ -1036,7 +1037,7 @@ export interface ViewportApi {
    * Pass the pending key to honor a tool's per-key capture (Tool.capturesKey)
    * — Move's armed array window owns its buffer keys but never Space.
    */
-  isCapturingInput: (key?: string) => boolean
+  isCapturingInput: (key?: string, code?: string, shiftKey?: boolean) => boolean
   /**
    * The document changed: tell the active tool, which ends a post-commit
    * retype window that another write made stale (lost-actions D37 b). The
@@ -5612,9 +5613,10 @@ export default function Viewport({
       if (fovEntryBuffer === null) return
       const entry = fovEntryBuffer
       const parsed = parseFovEntry(entry)
-      const refusal = parsed === null ? refusalFor(entry) : null
-      if (refusal !== null) {
-        onToastRef.current?.(refusal) // the entry stays, for Backspace to correct
+      if (parsed === null && /\d/.test(entry)) {
+        // Reads but is no field of view ("0"): the entry stays, red, for
+        // Backspace to correct.
+        reportFovEntry(entry, cantReadEntry(entry))
         return
       }
       fovEntryBuffer = null
@@ -5624,6 +5626,11 @@ export default function Viewport({
         scheduleRender()
       }
       refreshFovReadout()
+    }
+
+    function reportFovEntry(entry: string, blocked = typedEntryBlocked(entry, 'fov')): void {
+      const report = onMeasurementRef.current
+      if (report) reportTypedEntry(report, shownEntry(entry), blocked)
     }
 
     function cancelFovEntry(): void {
@@ -5667,15 +5674,17 @@ export default function Viewport({
       if (!fovEntryCapturesKey(ev.key, ev.metaKey || ev.ctrlKey)) return false
       ev.preventDefault()
       if (ev.key === 'Enter') {
-        commitFovEntry()
+        const cls = openEntryClass(fovEntryBuffer ?? '', 'fov')
+        if (cls === 'invalid' || cls === 'unfinished') reportFovEntry(fovEntryBuffer ?? '')
+        else commitFovEntry()
       } else if (ev.key === 'Escape') {
         cancelFovEntry()
       } else if (ev.key === 'Backspace') {
         fovEntryBuffer = (fovEntryBuffer ?? '').slice(0, -1)
-        onMeasurementRef.current?.(fovEntryBuffer)
+        reportFovEntry(fovEntryBuffer)
       } else {
         fovEntryBuffer = keptEntry(fovEntryBuffer ?? '', ev.key) + ev.key
-        onMeasurementRef.current?.(fovEntryBuffer)
+        reportFovEntry(fovEntryBuffer)
       }
       return true
     }
@@ -8955,7 +8964,12 @@ export default function Viewport({
     }
 
     if (apiRefRef.current !== undefined) {
-      const isCapturingInput = (key?: string): boolean => {
+      const isCapturingInput = (rawKey?: string, code = '', shiftKey = false): boolean => {
+        // Asked about the key the typed entry would be handed, not the raw one.
+        const press = rawKey === undefined
+          ? undefined
+          : { key: rawKey, code, shiftKey, ctrlKey: false, metaKey: false, altKey: false }
+        const key = press && translateTypedKey(press, effectiveDecimalMark())
         // Field of View typed entry (design §2) has no Tool instance of its
         // own (see the module doc above `activeCameraTool`) but must still
         // own its keys the same way a tool mid-VCB-entry does — the App-level
@@ -8971,8 +8985,10 @@ export default function Viewport({
         // With a key, honor a tool's per-key capture (Tool.capturesKey) so
         // App-level shortcut gates (Space→Select, Delete/Backspace) agree
         // with the Viewport's own routing about which keys the tool owns.
-        if (key !== undefined && 'capturesKey' in t) {
-          return (t as { capturesKey(key: string): boolean }).capturesKey(key)
+        if (press !== undefined && 'capturesKey' in t) {
+          // The tool's branch is the one where a Shift lock reads the key.
+          const toolKey = translateTypedKey(press, effectiveDecimalMark(), t as LockedTool)
+          return (t as { capturesKey(key: string): boolean }).capturesKey(toolKey)
         }
         return 'capturingInput' in t && (t as { capturingInput(): boolean }).capturingInput()
       }
@@ -11511,6 +11527,7 @@ export default function Viewport({
       inputRecorder.recordKey('keyup', ev)
     }
     window.addEventListener('keydown', onKeyDownRecord)
+    const unsubscribeDecimalMark = subscribeEffectiveDecimalMark(() => cancelForMarkChange())
     window.addEventListener('keyup', onKeyUpRecord)
 
     // ------------------------------------------------------------------ context loss
@@ -12698,7 +12715,7 @@ export default function Viewport({
       // is the translated part.
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool ID, matched by typedValueUnusedMessage
       const toolId = lastAppliedToolNameRef.current ?? 'Select'
-      onMeasurementRef.current?.(hostBuffer, {
+      onMeasurementRef.current?.(shownEntry(hostBuffer), {
         blocked: { code: 'TypedValueUnused', reason: typedValueUnusedMessage(toolId) },
       })
     }
@@ -12786,6 +12803,20 @@ export default function Viewport({
      *  to the kernel. */
     function cancelForBusy(): void {
       if (cameraToolActive()) return
+      cancelGesture(false)
+    }
+    /** The effective decimal mark changed: a buffer typed under the old one
+     *  would now mean something else, so the gesture and every Viewport-level
+     *  buffer go. */
+    function cancelForMarkChange(): void {
+      hostBuffer = ''
+      fovEntryBuffer = null
+      cancelGesture(true)
+      refreshFovReadout()
+    }
+    /** Cancels the gesture or typed entry in progress, writing nothing to the
+     *  kernel. `endWindows` also closes a finished shape's retype window. */
+    function cancelGesture(endWindows: boolean): void {
       abortDragMove()
       clearMarquee()
       deferredTapDrag = null
@@ -12802,7 +12833,7 @@ export default function Viewport({
       // tool back to Select; a bare cancel() would leave it armed and spent.
       if (tool instanceof LibraryPlaceTool || tool instanceof PlaceImageTool) {
         tool.onKey(new KeyboardEvent('keydown', { key: 'Escape' }))
-      } else if (busyHasGestureToCancel(tool)) {
+      } else if (endWindows || busyHasGestureToCancel(tool)) {
         tool.cancel()
       }
       // A finished shape's post-commit retype window is not a gesture: a
@@ -12828,11 +12859,14 @@ export default function Viewport({
       }
       // A typed value still in its box at the next edit was refused.
       if (ev.key === 'Enter') noteTypedAttempt()
+      // What a typed entry is handed in place of `ev`: the key translated for
+      // the decimal mark. Field guards and chords go on reading `ev`.
+      const typedEv = typedKeyEvent(ev, effectiveDecimalMark()) as KeyboardEvent
       // Field of View typed entry (design §2) takes priority over everything
       // below while the Zoom camera mode is active and a digit has started
       // the buffer — mirrors how a real tool's capturesKey pre-empts the
       // bare-letter shortcuts further down.
-      if (handleFovEntryKey(ev)) {
+      if (handleFovEntryKey(typedEv)) {
         scheduleRender()
         return
       }
@@ -12841,13 +12875,26 @@ export default function Viewport({
 
       // The host buffer owns typed-entry keys, Backspace, Enter and Escape
       // while it is non-empty (D44); a focused field or dialog keeps its own.
-      if (hostBuffer !== '' && !isMod && !ev.altKey && hostBufferTakes(ev.key) && !keyboardBelongsToFieldOrDialog(ev.target)) {
+      if (hostBuffer !== '' && !isMod && !ev.altKey && hostBufferTakes(typedEv.key) && !keyboardBelongsToFieldOrDialog(ev.target)) {
         if (ev.key === 'Escape') hostBuffer = ''
         else if (ev.key === 'Backspace') hostBuffer = hostBuffer.slice(0, -1)
-        else if (ev.key !== 'Enter' && hostBuffer.length < HOST_BUFFER_MAX) hostBuffer += ev.key
+        else if (ev.key !== 'Enter' && hostBuffer.length < HOST_BUFFER_MAX) hostBuffer += typedEv.key
         ev.preventDefault()
         reportHostBuffer()
         return
+      }
+
+      // Enter on an entry that does not read is not the tool's: nothing is
+      // parsed, the armed gesture is not spent, and the box says why.
+      if (ev.key === 'Enter' && !keyboardBelongsToFieldOrDialog(ev.target)) {
+        const tool: Tool = toolController.activeTool
+        const cls = tool.typedEntryClass?.()
+        if (cls === 'invalid' || cls === 'unfinished') {
+          ev.preventDefault()
+          tool.showTypedEntry?.()
+          scheduleRender()
+          return
+        }
       }
 
       // A key that commits or ends the gesture mid-drag (a typed Enter,
@@ -13001,7 +13048,7 @@ export default function Viewport({
       }
       if (!isMod && ev.key !== 'Escape' && !fieldOrDialogOwnsKeys) {
         const activeTool = toolController.activeTool
-        const toolEv = keyForLockedGesture(ev, activeTool)
+        const toolEv = typedKeyEvent(ev, effectiveDecimalMark(), activeTool) as KeyboardEvent
         const captures = 'capturesKey' in activeTool
           ? (activeTool as { capturesKey(key: string): boolean }).capturesKey(toolEv.key)
           : 'capturingInput' in activeTool &&
@@ -13046,12 +13093,12 @@ export default function Viewport({
       // A typed-entry key nothing takes (no tool capture, no binding, not a
       // camera tool) starts the host buffer, shown blocked (D44).
       if (
-        !isMod && !ev.altKey && !isTyping && !fieldOrDialogOwnsKeys && isTypedEntryKey(ev.key) &&
+        !isMod && !ev.altKey && !isTyping && !fieldOrDialogOwnsKeys && isTypedEntryKey(typedEv.key) &&
         !cameraToolActive()
       ) {
         const chord = chordFromEvent(ev, isMac)
         if (chord === null || commandForChord(chordToString(chord)) === undefined) {
-          hostBuffer = ev.key
+          hostBuffer = typedEv.key
           ev.preventDefault()
           reportHostBuffer()
           return
@@ -13092,7 +13139,7 @@ export default function Viewport({
       if (isTyping && ev.key.startsWith('Arrow')) return
       if (!isMod && (ev.key === 'Escape' || !fieldOrDialogOwnsKeys)) {
         const activeTool = toolController.activeTool
-        activeTool.onKey(ev)
+        activeTool.onKey(typedEv)
         // The idle arrow-key plane lock (design §5.2/§6) toggles here — the
         // capturing branch above only runs once a gesture has anchored, so
         // this is where a lock's ON/OFF/switch needs its own re-poll. For a
@@ -13982,7 +14029,10 @@ export default function Viewport({
       // block, out of scope here).
       if (fovEntryBuffer !== null) return true
       const tool = toolController.activeTool
-      if ('capturesKey' in tool) return (tool as { capturesKey(key: string): boolean }).capturesKey(ev.key)
+      if ('capturesKey' in tool) {
+        const key = translateTypedKey(ev, effectiveDecimalMark(), tool as LockedTool)
+        return (tool as { capturesKey(key: string): boolean }).capturesKey(key)
+      }
       return 'capturingInput' in tool && (tool as { capturingInput(): boolean }).capturingInput()
     }
     function onFlyKeyDownCapture(ev: KeyboardEvent): void {
@@ -14220,6 +14270,7 @@ export default function Viewport({
       unsubscribeSmoothCamera()
       unsubscribeToolPointer()
       unsubscribeLengthUnit()
+      unsubscribeDecimalMark()
       disposeOriginAxes(originAxes)
       if (partAxesGroup !== null) disposePartAxes(partAxesGroup)
       rebuildPartAxesRef.current = () => { /* unmounted */ }

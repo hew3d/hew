@@ -88,7 +88,7 @@
 import { formatNumber } from '../i18n/format'
 import { plural, t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { ClickAcquire, Tool, Snap, EditContext, SnapConstraint, OnMeasurement } from './types'
+import type { BlockedEntry, ClickAcquire, Tool, Snap, EditContext, SnapConstraint, OnMeasurement } from './types'
 import { editContextEq } from './types'
 import { allFree, isDraftRef, planeOfCtx } from './planeUnits'
 import { worldFacePlane } from './faceDraw'
@@ -126,7 +126,7 @@ import {
   lockedTypedDirection,
   type ArraySpec,
 } from './moveInput'
-import { isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { cantReadEntry, classifyEntry, isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryBox, type EntryClass, typedLengthReadout, shownList } from './typedEntry'
 import { RetypeWindow, EndedEntry, isTypedEntryKey } from './retypeWindow'
 import { LandedSelection } from './landedSelection'
 import { lockedLine } from './lockedLine'
@@ -135,13 +135,15 @@ import { GuideTarget, type OnGuideCommit } from './guideTarget'
 import type { NodeRef } from '../panels/treeModel'
 import { isSketchScopedKind, nodeKindToNumber, nodeRefFromJs, pruneDeadSelection, type SelItem } from '../panels/treeModel'
 import { displayedLength, isFreePick } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { isMac, COPY_MODIFIER_LABEL } from '../platform'
 import { nextCopyState, linkedFor, type CopyState, type OnCopyModeChange } from './copyMode'
 import { getCopiesLinked } from '../settings/editing'
 import { parseLinkedResult, type LinkedWrapRef } from '../viewport/linkedWraps'
 import { DashedLink } from './dashedLink'
 import { planeStamp, targetStamp } from './targetStamp'
+import { valueListSeparator } from '../units/decimalText'
+import { effectiveDecimalMark } from '../settings/decimalMark'
 import {
   buildVertexGhost,
   commitCornerMove,
@@ -324,9 +326,10 @@ export class MoveTool implements Tool {
       }
       return t`Rows across the move — press an arrow key to change them, or type another count. Enter applies.`
     }
+    const grid = `4x${valueListSeparator(effectiveDecimalMark())}3x`
     return redoable
-      ? t`Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies.`
-      : t`Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies.`
+      ? t`Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or ${grid} for a grid — Enter applies.`
+      : t`Type 3x to make 3 copies, 3/ to divide the distance, or ${grid} for a grid — Enter applies.`
   }
 
   private stage: Stage = { kind: 'idle' }
@@ -618,7 +621,7 @@ export class MoveTool implements Tool {
     // point has no copy.
     if (this.stage.kind === 'idle' && this.retype.isOpen && this.retype.spec?.vertex === undefined) {
       this.tapped = this.copyState
-      if (this.typed !== '') this.onMeasurementCb(this._idleReadout())
+      if (this.typed !== '') this._reportIdle()
     }
     if (this.stage.kind === 'base') {
       this._reportMeasurement(this.stage.base, this.stage.dest)
@@ -935,7 +938,7 @@ export class MoveTool implements Tool {
     const reason = this.endedAsArray
       ? t`The copies are already placed. Click to start again.`
       : t`Move already finished. Click to start again.`
-    const shown = /[xX*]/.test(text) || this.endedAsArray ? text.replace(/[xX]/g, '×').replace(',', ', ') : typedLengthReadout(text)
+    const shown = /[xX*]/.test(text) || this.endedAsArray ? shownList(text.replace(/[xX]/g, '×')) : typedLengthReadout(text)
     this.onMeasurementCb(shown, { blocked: { code: 'RetypeEnded', reason } })
   }
 
@@ -961,6 +964,30 @@ export class MoveTool implements Tool {
   typedEntry(): string {
     return this.typed
   }
+
+  /** The box the open buffer is read by: an array spec only in the idle
+   *  window of a hot copy, and only for text that is or can become one and is
+   *  not a distance (`1/2` is), else a length. */
+  private _entryBox(): EntryBox {
+    if (this.stage.kind !== 'idle' || this.arrayHot === null || !/[x/]/.test(this.typed)) return 'length'
+    const mark = effectiveDecimalMark()
+    const format = getLengthUnit()
+    const array =
+      classifyEntry(this.typed, 'array', mark, format) !== 'invalid' &&
+      classifyEntry(this.typed, 'length', mark, format) !== 'readable'
+    return array ? 'array' : 'length'
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, this._entryBox())
+  }
+
+  /** Report the typed buffer again, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    if (this.stage.kind === 'base') this._reportTyped()
+    else this._reportIdle()
+  }
+
 
   shiftLockEngaged(): boolean {
     return this.stage.kind === 'base' && this.shiftAxisLock
@@ -1205,12 +1232,6 @@ export class MoveTool implements Tool {
     }
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.refusedClick = false
@@ -1253,9 +1274,9 @@ export class MoveTool implements Tool {
       if (ev.key === 'Enter') {
         const buf = this.typed
         const isArray = this.arrayHot !== null && parseArraySpec(buf) !== null
-        const refusal = !isArray && parseLengthToMeters(buf) === null ? refusalFor(buf) : null
-        if (refusal !== null) {
-          this.onToast(refusal) // the entry stays, for Backspace to correct
+        if (!isArray && parseTypedLength(buf) === null && /\d/.test(buf)) {
+          noteTypedAttempt()
+          this._reportIdle(cantReadEntry(buf)) // the entry stays, red, for Backspace to correct
           return
         }
         this.typed = ''
@@ -1265,7 +1286,7 @@ export class MoveTool implements Tool {
           this._resolveArray() // re-arms the retype window on the array
           return
         }
-        const meters = parseLengthToMeters(buf)
+        const meters = parseTypedLength(buf)
         if (meters !== null && this.retype.isOpen) this._retypeDistance(meters, buf)
         return
       }
@@ -1282,7 +1303,7 @@ export class MoveTool implements Tool {
       const next = this._editIdleBuffer(this.typed, ev.key)
       if (next !== this.typed) {
         this.typed = next
-        this.onMeasurementCb(this._idleReadout())
+        this._reportIdle()
       }
       return
     }
@@ -1311,9 +1332,12 @@ export class MoveTool implements Tool {
 
     // ── Numeric VCB ──
     if (ev.key === 'Enter') {
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null) this._commitFromTyped(meters)
-      else if (this.typed !== '') this._refuse(this.typed)
+      else if (this.typed !== '') {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       return
     }
 
@@ -1330,7 +1354,12 @@ export class MoveTool implements Tool {
    *  reason, before Enter. */
   private _reportTyped(): void {
     const readout = this._decorate(this._typedReadout())
-    const meters = parseLengthToMeters(this.typed)
+    const unread = typedEntryBlocked(this.typed, this._entryBox())
+    if (unread !== undefined) {
+      this.onMeasurementCb(readout, { blocked: unread })
+      return
+    }
+    const meters = parseTypedLength(this.typed)
     const offset = meters === null ? null : this._typedOffset(meters)
     const held = offset === null || this.stage.kind !== 'base'
       ? null
@@ -1822,8 +1851,17 @@ export class MoveTool implements Tool {
    *  display units. */
   private _idleReadout(): string {
     if (this.typed === '') return ''
-    const arrayish = /x/.test(this.typed) || (this.arrayHot !== null && /\//.test(this.typed))
-    return arrayish ? this.typed.replace(/x/g, '×').replace(',', ', ') : this._decorate(this._typedReadout())
+    const arrayish = /x/.test(this.typed) || this._entryBox() === 'array'
+    return arrayish ? shownList(this.typed.replace(/x/g, '×')) : this._decorate(this._typedReadout())
+  }
+
+  /** The idle box: the typed readout, red with `blocked` or with the
+   *  unreadable entry's own reason. */
+  private _reportIdle(blocked?: BlockedEntry): void {
+    const text = this._idleReadout()
+    const red = blocked ?? typedEntryBlocked(this.typed, this._entryBox())
+    if (red !== undefined) this.onMeasurementCb(text, { blocked: red })
+    else this.onMeasurementCb(text)
   }
 
   /**
@@ -2041,7 +2079,7 @@ export class MoveTool implements Tool {
   /** The array buffer as a readout, with the display glyph for `x` (the
    * buffer holds at most one, leading `x5` or trailing `5x`). */
   private _arrayReadout(): string {
-    return this.arrayTyped.replace(/x/g, '×').replace(',', ', ')
+    return shownList(this.arrayTyped.replace(/x/g, '×'))
   }
 
   /**

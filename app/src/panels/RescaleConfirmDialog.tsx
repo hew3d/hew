@@ -28,7 +28,7 @@
 
 import { useCallback, useEffect } from 'react'
 import { useLingui } from '@lingui/react/macro'
-import { formatNumber } from '../i18n/format'
+import { formatReadoutNumber } from '../settings/decimalMark'
 import { formatLength } from '../settings/units'
 import { isComposingKey } from '../input/keyboard'
 import { useLengthDisplay } from '../settings/useLengthDisplay'
@@ -163,7 +163,7 @@ export function RescaleConfirmDialog({
         ? t`The measured distance is ${measured}. Resize ${scopeLabel} — every copy of it — so it becomes ${typed}? Geometry outside it stays put.`
         : t`The measured distance is ${measured}. Resize ${scopeLabel} so it becomes ${typed}? Geometry outside it stays put.`
   const blockedReason = blocked === undefined ? undefined : kernelErrorMessage(blocked, blocked)
-  const factorText = formatNumber(factor, { fractionDigits: 4 })
+  const factorText = formatReadoutNumber(factor, { fractionDigits: 4 })
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (isComposingKey(e)) return

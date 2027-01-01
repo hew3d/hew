@@ -1655,8 +1655,8 @@ msgid "A connected tool undid history in the middle of its own batch, so the who
 msgstr ""
 
 #: src/tools/ScaleTool.ts
-msgid "A corner grip scales all three axes by one value: type one value, without a comma."
-msgstr ""
+#~ msgid "A corner grip scales all three axes by one value: type one value, without a comma."
+#~ msgstr ""
 
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
@@ -1667,8 +1667,8 @@ msgid "A dimension or label can't carry attributes. Put them on the object it me
 msgstr ""
 
 #: src/tools/ScaleTool.ts
-msgid "A face grip scales one axis: type one value, without a comma."
-msgstr ""
+#~ msgid "A face grip scales one axis: type one value, without a comma."
+#~ msgstr ""
 
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
@@ -2110,8 +2110,8 @@ msgid "An earlier upload from your network hasn’t finished. Try again in a few
 msgstr ""
 
 #: src/tools/ScaleTool.ts
-msgid "An edge grip scales two axes: type two values, separated by a comma."
-msgstr ""
+#~ msgid "An edge grip scales two axes: type two values, separated by a comma."
+#~ msgstr ""
 
 #: src/library/sourceMessages.ts
 msgid "An item with the same file name is already in your Library."
@@ -2323,6 +2323,10 @@ msgstr ""
 #: src/settings/ThemePane.tsx
 #~ msgid "Auto follows your OS's light/dark appearance setting."
 #~ msgstr ""
+
+#: src/settings/settingsList.ts
+msgid "Automatic ({decimalMarkName})"
+msgstr ""
 
 #: src/settings/settingsList.ts
 msgid "Automatically download and install updates"
@@ -2587,6 +2591,10 @@ msgstr ""
 
 #: src/kernelErrorCopy/blend.ts
 msgid "Can't blend this corner. Try these edges one at a time."
+msgstr ""
+
+#: src/tools/typedEntry.ts
+msgid "Can't read “{shown}”."
 msgstr ""
 
 #: src/kernelErrorCopy/shell.ts
@@ -3433,6 +3441,10 @@ msgstr ""
 msgid "Combining…"
 msgstr ""
 
+#: src/settings/settingsList.ts
+msgid "Comma"
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 #~ msgid "Command copied"
 #~ msgstr ""
@@ -4070,6 +4082,10 @@ msgstr ""
 
 #: src/settings/units.ts
 msgid "Decimal inches (60.125\")"
+msgstr ""
+
+#: src/settings/settingsList.ts
+msgid "Decimal mark"
 msgstr ""
 
 #: src/panels/MaterialPalette.tsx
@@ -9947,6 +9963,10 @@ msgstr ""
 msgid "pentagon"
 msgstr ""
 
+#: src/settings/settingsList.ts
+msgid "Period"
+msgstr ""
+
 #: src/panels/TextDialog.tsx
 msgid "Permission was denied."
 msgstr ""
@@ -13642,6 +13662,14 @@ msgstr ""
 msgid "The list below is from the last time Hew could read this source."
 msgstr ""
 
+#: src/settings/settingsList.ts
+msgid "The mark before a number's decimals: 2.5 m or 2,5 m. With a comma, type lists with a semicolon, like 3;4."
+msgstr ""
+
+#: src/settings/FluentSettingsPage.tsx
+#~ msgid "The mark between a whole number and its decimals, e.g. 2,5 m or 2.5 m."
+#~ msgstr ""
+
 #: src/panels/RescaleConfirmDialog.tsx
 msgid "The measured distance is {measured}. Resize {scopeLabel} — every copy of it — so it becomes {typed}? Geometry outside it stays put."
 msgstr ""
@@ -15261,8 +15289,12 @@ msgid "Type 30deg to twist it or 40% to shrink its end."
 msgstr ""
 
 #: src/tools/MoveTool.ts
-msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
+msgid "Type 3x to make 3 copies, 3/ to divide the distance, or {grid} for a grid — Enter applies."
 msgstr ""
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
+#~ msgstr ""
 
 #: src/tools/RotateTool.ts
 msgid "Type 3x to make 3 copies, or 3/ to divide the angle — Enter applies."
@@ -15297,6 +15329,10 @@ msgstr ""
 msgid "Type a length to resize the segment you just drew, or move to start the next one — double-click or Esc to finish."
 msgstr ""
 
+#: src/tools/fillet/spec.ts
+msgid "Type a size, like 6, or two sizes, like {pair} for a chamfer."
+msgstr ""
+
 #: src/tools/FollowMeTool.ts
 msgid "Type a twist (30deg), an end size (40%) or stations (8s) to redo the sweep, or click the next path."
 msgstr ""
@@ -15314,8 +15350,12 @@ msgid "Type an exact bulge to redraw the arc you just drew — or click the firs
 msgstr ""
 
 #: src/tools/MoveTool.ts
-msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
+msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or {grid} for a grid — Enter applies."
 msgstr ""
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
+#~ msgstr ""
 
 #: src/tools/MoveTool.ts
 #~ msgid "Type an exact distance to redo the copy you just made, or 3x / 3/ for an array — Enter applies."
@@ -15347,6 +15387,10 @@ msgstr ""
 
 #: src/tools/RectangleTool.ts
 msgid "Type exact dimensions to resize the rectangle you just drew — or click the first corner of the next one."
+msgstr ""
+
+#: src/tools/curveInput.ts
+msgid "Type two lengths, like {pair}."
 msgstr ""
 
 #: src/io/savePanel.ts

@@ -38,10 +38,10 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { rayPlaneIntersect, type V3 } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto, unreadableEntry, noteTypedAttempt } from './typedEntry'
+import { extendsEntry, isEntryKey, typeInto, noteTypedAttempt, openEntryClass, reportTypedEntry, typedEntryBlocked, type EntryClass, typedLengthReadout } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { makeFatSegments, disposeFatSegments, PREVIEW_LINE_STYLE } from '../viewport/fatLine'
 import { markSessionGhost } from './transformPreview'
 import { signedOffsetDistance, decodeOffsetLoops, loopToSegmentPairs } from './offsetMath'
@@ -265,8 +265,6 @@ export class OffsetTool implements Tool {
   private _endedText: string = ''
   /** True while the typed buffer shows red as a zero distance (D43). */
   private _zeroBlocked = false
-  /** True while the typed buffer shows red as unreadable. */
-  private _unreadableBlocked = false
   private _zeroTimer: ReturnType<typeof setTimeout> | null = null
 
   /** The offset just committed, redoable at a typed distance until the next
@@ -388,27 +386,25 @@ export class OffsetTool implements Tool {
     if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
     this._zeroTimer = null
     this._zeroBlocked = false
-    this._unreadableBlocked = false
   }
 
   /** The typed buffer reads as a distance under the tool's threshold. */
   private _typedIsZero(): boolean {
-    const m = parseLengthToMeters(this.typed)
+    const m = parseTypedLength(this.typed)
     return m !== null && Math.abs(m) < 1e-6
   }
 
-  /** The typed buffer holds a number that cannot be read. */
-  private _typedIsUnreadable(): boolean {
-    return parseLengthToMeters(this.typed) === null && refusalFor(this.typed) !== null
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
   }
 
-  /** A click, a pause, or Enter on an unreadable entry: red, nothing
-   *  applied, and the pointer's depth does not stand in for it. */
-  private _blockUnreadable(): void {
-    if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
-    this._zeroTimer = null
-    this._unreadableBlocked = true
+  showTypedEntry(): void {
     this._emitTyped()
+  }
+
+  /** The typed buffer does not read, so nothing may be committed from it. */
+  private _typedIsUnreadable(): boolean {
+    return typedEntryBlocked(this.typed, 'length') !== undefined
   }
 
   /** Show the typed buffer, red when it is a blocked zero. */
@@ -416,11 +412,8 @@ export class OffsetTool implements Tool {
     if (this._zeroBlocked) {
       const blocked: BlockedEntry = { code: 'TypedZeroDistance', reason: t`Type a distance other than 0.` }
       this.onMeasurementCb(typedLengthReadout(this.typed), { blocked })
-    } else if (this._unreadableBlocked) {
-      const blocked: BlockedEntry = { code: 'TypedValueUnused', reason: unreadableEntry(this.typed) }
-      this.onMeasurementCb(typedLengthReadout(this.typed), { blocked })
     } else {
-      this.onMeasurementCb(typedLengthReadout(this.typed))
+      reportTypedEntry(this.onMeasurementCb, typedLengthReadout(this.typed), typedEntryBlocked(this.typed, 'length'))
     }
   }
 
@@ -429,12 +422,10 @@ export class OffsetTool implements Tool {
   private _typedEdited(): void {
     this._clearZero()
     this._emitTyped()
-    if (this._typedIsZero() || this._typedIsUnreadable()) {
+    if (this._typedIsZero()) {
       this._zeroTimer = setTimeout(() => {
         this._zeroTimer = null
-        if (this.typed === '') return
-        if (this._typedIsZero()) this._blockZero()
-        else if (this._typedIsUnreadable()) this._blockUnreadable()
+        if (this.typed !== '' && this._typedIsZero()) this._blockZero()
       }, 500)
     }
   }
@@ -545,13 +536,13 @@ export class OffsetTool implements Tool {
     // The click uses the typed value, so one it leaves in the box was refused.
     noteTypedAttempt()
     if (this._typedIsUnreadable()) {
-      this._blockUnreadable()
+      this._emitTyped()
       return
     }
     const fresh = this._dragDistance(snap, ray)
     // While a number is typed, the click commits it exactly like Enter, the
     // pointer only giving the side. A typed 0 is nothing typed.
-    const typedMeters = this.typed === '' ? null : parseLengthToMeters(this.typed)
+    const typedMeters = this.typed === '' ? null : parseTypedLength(this.typed)
     if (typedMeters !== null && Math.abs(typedMeters) >= 1e-6) {
       if (fresh !== null) this.stage = { ...this.stage, distance: fresh, lastValidDistance: fresh }
       this._commitFromTyped(typedMeters)
@@ -571,12 +562,6 @@ export class OffsetTool implements Tool {
     this._commit(final)
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -592,10 +577,10 @@ export class OffsetTool implements Tool {
     if (this.stage.kind === 'idle' && this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
       if (ev.key === 'Enter') {
         const buf = this.typed
-        const meters = parseLengthToMeters(buf)
-        const refusal = meters === null ? refusalFor(buf) : null
-        if (refusal !== null) {
-          this.onToast(refusal) // the entry stays, for Backspace to correct
+        const meters = parseTypedLength(buf)
+        if (meters === null && /\d/.test(buf)) {
+          noteTypedAttempt()
+          this._emitTyped() // the entry stays, for Backspace to correct
           return
         }
         if (meters !== null && Math.abs(meters) < 1e-6) {
@@ -622,12 +607,12 @@ export class OffsetTool implements Tool {
 
     if (ev.key === 'Enter') {
       if (this.stage.blocked !== null) return
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null && Math.abs(meters) < 1e-6) this._blockZero()
       else if (meters !== null) this._commitFromTyped(meters)
       else if (this.typed !== '') {
-        if (this._typedIsUnreadable()) this._blockUnreadable()
-        this._refuse(this.typed)
+        noteTypedAttempt()
+        this._emitTyped()
       }
       return
     }

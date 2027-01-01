@@ -17,6 +17,7 @@ const ICONS: Record<SettingId, IconName> = {
   'auto-update': 'download',
   'units-system': 'system',
   'units-format': 'format',
+  'units-decimal-mark': 'mark',
   'units-precision': 'decimal',
   'view-zoom-speed': 'wheel',
   'view-smooth-camera': 'camera',

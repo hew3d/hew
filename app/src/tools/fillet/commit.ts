@@ -5,7 +5,7 @@ import { i18n } from '@lingui/core'
 import { BUSY_REFUSED } from '../../busyCard'
 import { buildTreeIndexMap, nodeKey, nodeRefFromJs, resolveLabel } from '../../panels/treeModel'
 import { parseKernelErrorCode } from '../../kernelErrors'
-import { formatLengthLimit, typedReadout } from '../../settings/units'
+import { formatLengthLimit } from '../../settings/units'
 import { inHistoryBracket } from '../transformSelection'
 import { runDraft, refreshAfterDraft } from '../draftCommit'
 import { editCurveBuffer, isCurveInputKey, type CurveToken } from '../curveInput'
@@ -22,7 +22,7 @@ import { gripsAsSet, gripsFor } from './gripChain'
 import type { BlendPreviewRequest } from './previewer'
 import type { FilletContext } from './context'
 import { effectsOf, effectsNoticeText, hasEffects, type BlendEffects } from './effectsText'
-import { keptEntry } from '../typedEntry'
+import { typeInto, typedReadout } from '../typedEntry'
 
 /** What one target of a commit blends. */
 interface Work {
@@ -390,6 +390,8 @@ export class CommitStage {
     if (key === 'Enter') {
       const typed = this.c.retypeTyped
       const token = this.c.size.parseTyped(typed)
+      // Text that does not read stays in the box to be corrected.
+      if (token === null && this.c.size.keepsTypedOnEnter(typed)) return
       this.c.retypeTyped = ''
       this.c.measure('')
       if (token === null) return
@@ -401,8 +403,8 @@ export class CommitStage {
       return
     }
     if (!isCurveInputKey(key)) return
-    this.c.retypeTyped = editCurveBuffer(keptEntry(this.c.retypeTyped, key, editCurveBuffer), key)
-    this.c.measure(this.c.retypeTyped === '' ? '' : typedReadout(this.c.retypeTyped))
+    this.c.retypeTyped = typeInto(this.c.retypeTyped, key, editCurveBuffer)
+    this.c.measureTyped(this.c.retypeTyped, this.c.typedBox())
   }
 
   retypeSize(token: CurveToken, typedText = ''): void {

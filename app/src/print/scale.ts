@@ -3,6 +3,7 @@
  * with the lengths that produced it so "1 in = 2 ft" prints as typed, plus
  * the preset ladders per unit family, custom-entry parsing, and Fit.
  */
+import { effectiveDecimalMark } from '../settings/decimalMark'
 import { LENGTH_SYSTEM_OF, formatLengthIn, parseLengthToMeters, type LengthFormat, type LengthSystem } from '../settings/units'
 
 export interface PrintScale {
@@ -76,7 +77,8 @@ export function scalePresetsFor(format: LengthFormat): PrintScale[] {
 /** "1:24" style ratio text for any scale (integers where they are close). */
 export function ratioText(s: PrintScale): string {
   const r = scaleRatio(s)
-  const near = (v: number): string => (Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : trim(v))
+  const near = (v: number): string =>
+    (Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : trim(v)).replace('.', effectiveDecimalMark())
   return r >= 1 ? `${near(r)}:1` : `1:${near(1 / r)}`
 }
 
@@ -120,12 +122,16 @@ export function parseCustomScale(paperText: string, modelText: string, format: L
   if (!(paper > 0) || !(model > 0)) return null
   const r = paper / model
   if (!opts.unbounded && (r < MIN_RATIO || r > MAX_RATIO)) return null
-  return {
-    paperMeters: paper,
-    modelMeters: model,
-    label: `${formatLengthIn(paper, format)} = ${formatLengthIn(model, format)}`,
-    kind: 'custom',
-  }
+  return relabelScale({ paperMeters: paper, modelMeters: model, label: '', kind: 'custom' }, format)
+}
+
+/** A custom or fit scale with its label written from its two lengths, so a
+ *  stored one does not keep an old decimal mark. A preset's label is the
+ *  ladder's and is left alone. */
+export function relabelScale(s: PrintScale, format: LengthFormat): PrintScale {
+  if (s.kind === 'preset') return s
+  const label = s.kind === 'fit' ? ratioText(s) : `${formatLengthIn(s.paperMeters, format)} = ${formatLengthIn(s.modelMeters, format)}`
+  return { ...s, label }
 }
 
 /**

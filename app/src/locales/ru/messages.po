@@ -1611,8 +1611,8 @@ msgid "A connected tool undid history in the middle of its own batch, so the who
 msgstr "Подключённый инструмент отменил историю посреди собственного пакета, поэтому весь пакет отменён, а модель осталась без изменений."
 
 #: src/tools/ScaleTool.ts
-msgid "A corner grip scales all three axes by one value: type one value, without a comma."
-msgstr "Угловая ручка масштабирует все три оси одним значением: введите одно значение, без запятой."
+#~ msgid "A corner grip scales all three axes by one value: type one value, without a comma."
+#~ msgstr "Угловая ручка масштабирует все три оси одним значением: введите одно значение, без запятой."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
@@ -1623,8 +1623,8 @@ msgid "A dimension or label can't carry attributes. Put them on the object it me
 msgstr "Размер или выноска не могут нести атрибуты. Разместите их на объекте, который они измеряют."
 
 #: src/tools/ScaleTool.ts
-msgid "A face grip scales one axis: type one value, without a comma."
-msgstr "Ручка грани масштабирует одну ось: введите одно значение, без запятой."
+#~ msgid "A face grip scales one axis: type one value, without a comma."
+#~ msgstr "Ручка грани масштабирует одну ось: введите одно значение, без запятой."
 
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
@@ -2053,8 +2053,8 @@ msgid "An earlier upload from your network hasn’t finished. Try again in a few
 msgstr "Предыдущая загрузка из вашей сети не завершена. Повторите попытку через несколько минут."
 
 #: src/tools/ScaleTool.ts
-msgid "An edge grip scales two axes: type two values, separated by a comma."
-msgstr "Ручка на ребре масштабирует две оси: введите два значения через запятую."
+#~ msgid "An edge grip scales two axes: type two values, separated by a comma."
+#~ msgstr "Ручка на ребре масштабирует две оси: введите два значения через запятую."
 
 #: src/library/sourceMessages.ts
 msgid "An item with the same file name is already in your Library."
@@ -2256,6 +2256,10 @@ msgstr "Авто"
 #: src/settings/ThemePane.tsx
 #~ msgid "Auto follows your OS's light/dark appearance setting."
 #~ msgstr "Режим «Авто» следует настройке светлого/тёмного оформления ОС."
+
+#: src/settings/settingsList.ts
+msgid "Automatic ({decimalMarkName})"
+msgstr "Автоматически ({decimalMarkName})"
 
 #: src/settings/settingsList.ts
 msgid "Automatically download and install updates"
@@ -2521,6 +2525,10 @@ msgstr "Нельзя закрыть"
 #: src/kernelErrorCopy/blend.ts
 msgid "Can't blend this corner. Try these edges one at a time."
 msgstr "Не удаётся скруглить этот угол. Попробуйте обработать эти рёбра по одному."
+
+#: src/tools/typedEntry.ts
+msgid "Can't read “{shown}”."
+msgstr "Не удалось прочитать «{shown}»."
 
 #: src/kernelErrorCopy/shell.ts
 msgid "Can't thicken this corner: its faces don't meet in one point."
@@ -3342,6 +3350,10 @@ msgstr "Для объединения нужно тело с обеих стор
 msgid "Combining…"
 msgstr "Объединение…"
 
+#: src/settings/settingsList.ts
+msgid "Comma"
+msgstr "Запятая"
+
 #: src/palette/CommandPalette.tsx
 msgid "Command palette"
 msgstr "Палитра команд"
@@ -3941,6 +3953,10 @@ msgstr "Десятичные дюймы"
 #: src/settings/units.ts
 msgid "Decimal inches (60.125\")"
 msgstr "Десятичные дюймы (60.125\")"
+
+#: src/settings/settingsList.ts
+msgid "Decimal mark"
+msgstr "Десятичный разделитель"
 
 #: src/panels/MaterialPalette.tsx
 #: src/panels/ScenesPanel.tsx
@@ -9688,6 +9704,10 @@ msgstr "PDF"
 msgid "pentagon"
 msgstr "пятиугольник"
 
+#: src/settings/settingsList.ts
+msgid "Period"
+msgstr "Точка"
+
 #: src/panels/TextDialog.tsx
 msgid "Permission was denied."
 msgstr "Доступ запрещён."
@@ -13309,6 +13329,14 @@ msgstr "Оба конца линии совпадают. Щёлкните вто
 msgid "The list below is from the last time Hew could read this source."
 msgstr "Список ниже — с последнего раза, когда Hew удалось прочитать этот источник."
 
+#: src/settings/settingsList.ts
+msgid "The mark before a number's decimals: 2.5 m or 2,5 m. With a comma, type lists with a semicolon, like 3;4."
+msgstr "Знак перед дробной частью числа: 2.5 m или 2,5 m. При запятой списки вводятся через точку с запятой, например 3;4."
+
+#: src/settings/FluentSettingsPage.tsx
+#~ msgid "The mark between a whole number and its decimals, e.g. 2,5 m or 2.5 m."
+#~ msgstr ""
+
 #: src/panels/RescaleConfirmDialog.tsx
 msgid "The measured distance is {measured}. Resize {scopeLabel} — every copy of it — so it becomes {typed}? Geometry outside it stays put."
 msgstr "Измеренное расстояние — {measured}. Изменить размер {scopeLabel} — каждой её копии — до {typed}? Геометрия за её пределами останется на месте."
@@ -14861,8 +14889,12 @@ msgid "Type 30deg to twist it or 40% to shrink its end."
 msgstr "Введите угол 30deg, чтобы закрутить, или размер торца 40%, чтобы уменьшить торец."
 
 #: src/tools/MoveTool.ts
-msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
-msgstr "Введите 3x, чтобы создать 3 копии, 3/, чтобы разделить расстояние, или 4x,3x для сетки — Enter применяет."
+msgid "Type 3x to make 3 copies, 3/ to divide the distance, or {grid} for a grid — Enter applies."
+msgstr "Введите 3x, чтобы создать 3 копии, 3/, чтобы разделить расстояние, или {grid} для сетки — Enter применяет."
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
+#~ msgstr "Введите 3x, чтобы создать 3 копии, 3/, чтобы разделить расстояние, или 4x,3x для сетки — Enter применяет."
 
 #: src/tools/RotateTool.ts
 msgid "Type 3x to make 3 copies, or 3/ to divide the angle — Enter applies."
@@ -14893,6 +14925,10 @@ msgstr "Введите длину, чтобы изменить размер то
 msgid "Type a length to resize the segment you just drew, or move to start the next one — double-click or Esc to finish."
 msgstr "Введите длину, чтобы изменить размер только что нарисованного отрезка, — или перейдите к началу следующего; двойной щелчок или Esc — завершить."
 
+#: src/tools/fillet/spec.ts
+msgid "Type a size, like 6, or two sizes, like {pair} for a chamfer."
+msgstr "Введите размер, например 6, или два размера для фаски, например {pair}."
+
 #: src/tools/FollowMeTool.ts
 msgid "Type a twist (30deg), an end size (40%) or stations (8s) to redo the sweep, or click the next path."
 msgstr "Введите угол закрутки (30deg), размер торца (40%) или число сечений (8s), чтобы повторить ведение, либо щёлкните следующий путь."
@@ -14910,8 +14946,12 @@ msgid "Type an exact bulge to redraw the arc you just drew — or click the firs
 msgstr "Введите точную выпуклость, чтобы перерисовать только что нарисованную дугу, — или щёлкните первую точку следующей."
 
 #: src/tools/MoveTool.ts
-msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
-msgstr "Введите точное расстояние, чтобы повторить только что сделанную копию, 3x — добавить копии, 3/ — разделить, или 4x,3x — для сетки; Enter применяет."
+msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or {grid} for a grid — Enter applies."
+msgstr "Введите точное расстояние, чтобы повторить только что сделанную копию, 3x — добавить копии, 3/ — разделить, или {grid} — для сетки; Enter применяет."
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
+#~ msgstr "Введите точное расстояние, чтобы повторить только что сделанную копию, 3x — добавить копии, 3/ — разделить, или 4x,3x — для сетки; Enter применяет."
 
 #: src/tools/MoveTool.ts
 msgid "Type an exact distance to redo the move you just made — or click a base point to start another."
@@ -14940,6 +14980,10 @@ msgstr "Введите точный радиус или Ns для N сторон
 #: src/tools/RectangleTool.ts
 msgid "Type exact dimensions to resize the rectangle you just drew — or click the first corner of the next one."
 msgstr "Введите точные размеры, чтобы изменить размер только что нарисованного прямоугольника, — или щёлкните первый угол следующего."
+
+#: src/tools/curveInput.ts
+msgid "Type two lengths, like {pair}."
+msgstr "Введите две длины, например {pair}."
 
 #: src/io/savePanel.ts
 msgid "Ultra (192 segments per turn)"

@@ -22,7 +22,7 @@ import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeRef } from '../panels/treeModel'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
-import { formatLength, getLengthUnit, parseLengthToMeters, typedReadout } from '../settings/units'
+import { formatLength, getLengthUnit, parseTypedLength } from '../settings/units'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import { defaultFaceEligible, ineligibleFaceHint } from './faceDraw'
 import { buildMeshPreview } from './meshPreview'
@@ -30,7 +30,7 @@ import { LineSlot } from './previewLines'
 import { readShapeKey } from './heldShape'
 import { cueColors, pathHoverColors } from './FollowMeTool'
 import { defaultWallThickness, disposeFill, ringFill, ringSegments, takeTouched, type TouchedIds } from './offsetShared'
-import { keptEntry } from './typedEntry'
+import { typeInto, noteTypedAttempt, openEntryClass, reportTypedEntry, typedEntryBlocked, type EntryClass, typedReadout } from './typedEntry'
 
 export type OnShellCommit = (touched: TouchedIds) => void
 export type OnToast = (message: string, code?: string) => void
@@ -51,6 +51,9 @@ export class ShellTool implements Tool {
   private readonly openShapes = new Map<bigint, string | null>()
   private thickness = 0.01
   private buffer = ''
+  /** The thickness before the entry in `buffer`: what the preview shows while
+   *  that entry does not read, so a prefix of it is never previewed. */
+  private untypedThickness = 0
   /** Why the ghost is not showing (the kernel's refusal in plain words). */
   private problem: string | null = null
   private ghost: THREE.Group | null = null
@@ -215,7 +218,16 @@ export class ShellTool implements Tool {
   }
 
   private _report(): void {
-    this.onMeasurement(this.buffer !== '' ? typedReadout(this.buffer) : this.object === null ? '' : formatLength(this.thickness))
+    const text = this.buffer !== '' ? typedReadout(this.buffer) : this.object === null ? '' : formatLength(this.thickness)
+    reportTypedEntry(this.onMeasurement, text, typedEntryBlocked(this.buffer, 'length'))
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.buffer, 'length')
+  }
+
+  showTypedEntry(): void {
+    this._report()
   }
 
   // ---------------------------------------------------------------- pointer
@@ -303,18 +315,27 @@ export class ShellTool implements Tool {
       return
     }
     if (!this.capturesKey(ev.key)) return
-    this.buffer = editLengthBuffer(keptEntry(this.buffer, ev.key), ev.key, getLengthUnit())
+    if (this.buffer === '') this.untypedThickness = this.thickness
+    this.buffer = typeInto(this.buffer, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
     this._report()
-    const meters = parseLengthToMeters(this.buffer)
-    if (meters !== null && meters !== 0) {
-      this.thickness = meters
+    const meters = parseTypedLength(this.buffer)
+    const next = meters === null ? this.untypedThickness : meters
+    if (next !== 0 && (meters !== null || next !== this.thickness)) {
+      this.thickness = next
       this._redraw()
     }
   }
 
   private _enter(): void {
     if (this.buffer !== '') {
-      const meters = parseLengthToMeters(this.buffer)
+      const meters = parseTypedLength(this.buffer)
+      // Text with a digit that does not read stays in the box, red, so
+      // nothing typed is lost; a lone sign or mark is cleared as it always was.
+      if (meters === null && /\d/.test(this.buffer)) {
+        noteTypedAttempt()
+        this._report()
+        return
+      }
       this.buffer = ''
       if (meters === null || meters === 0) {
         this.onToast('Type a wall thickness, such as 2 cm. A negative one puts the wall outside.')

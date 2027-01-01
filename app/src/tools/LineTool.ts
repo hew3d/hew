@@ -93,9 +93,9 @@ import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments, PREVIEW_LINE_STYLE, type FatSegmentsOpts } from '../viewport/fatLine'
 import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { arrowToAxis, editLengthBuffer, isLengthInputKey, pointAlong, lockedTypedDirection, nextIdlePlaneLock, axisLockColorName } from './moveInput'
-import { isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength, isFreePick } from './displayedValue'
 import { segmentLength, directionBetween, rehomePlaneNormal, dotV3 } from './lineInput'
@@ -1724,12 +1724,6 @@ export class LineTool implements Tool {
     return this.capturingInput()
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       if (this.retype.status() === 'ended') {
@@ -1810,8 +1804,11 @@ export class LineTool implements Tool {
         this._endChain()
         return
       }
-      const meters = parseLengthToMeters(this.typed)
-      if (meters === null) this._refuse(this.typed)
+      const meters = parseTypedLength(this.typed)
+      if (meters === null) {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       else if (this.retype.isOpen) this._retypeLast(meters, this.typed)
       else this._commitTyped(meters)
       return
@@ -1819,8 +1816,7 @@ export class LineTool implements Tool {
 
     if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      if (this._lastFaceCursor !== null && this._leavesFace(this._lastFaceCursor)) this._showOffFace(this._typedReadout())
-      else this.onMeasurementCb(this._typedReadout())
+      this.showTypedEntry()
     }
   }
 
@@ -1888,6 +1884,23 @@ export class LineTool implements Tool {
 
   typedEntry(): string {
     return this.typed
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  showTypedEntry(): void {
+    this._showReadout(this._typedReadout(), this._lastFaceCursor !== null && this._leavesFace(this._lastFaceCursor))
+  }
+
+  /** The measurement box, red for one reason at a time: text that does not
+   *  read comes before the point being off the face. */
+  private _showReadout(text: string, offFace: boolean): void {
+    const blocked = typedEntryBlocked(this.typed, 'length')
+    if (blocked !== undefined) this.onMeasurementRaw(this.sep.decorate(text), { blocked })
+    else if (offFace) this._showOffFace(text)
+    else this.onMeasurementCb(text)
   }
 
   shiftLockEngaged(): boolean {
@@ -2361,8 +2374,7 @@ export class LineTool implements Tool {
   private _reportMeasurement(last: V3, cursor: V3): void {
     if (this._endedText !== '') return
     const text = this.typed !== '' ? this._typedReadout() : formatLength(segmentLength(last, cursor))
-    if (this._leavesFace(cursor)) this._showOffFace(text)
-    else this.onMeasurementCb(text)
+    this._showReadout(text, this._leavesFace(cursor))
   }
 
   /**

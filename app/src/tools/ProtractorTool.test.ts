@@ -452,14 +452,15 @@ describe('ProtractorTool — a clicked angle is exactly the displayed angle', ()
 // A typed value is committed as typed or not at all: no key is dropped on the
 // way to the parser, and an entry that cannot be read says so.
 describe('ProtractorTool — an angle that cannot be read is refused, never rewritten', () => {
-  it.each(['22,5,1', '3:12', '1.2.3', '3d'])('%s places no guide and says why', (text) => {
-    const { tool, wasmScene, onToast } = makeTool()
+  it.each(['22,5,1', '3:12', '1.2.3', '3d'])('%s places no guide and shows the entry red', (text) => {
+    const { tool, wasmScene, onToast, onMeasurement } = makeTool()
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
     tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), RAY)
     for (const ch of text) tool.onKey(makeKeyEvent(ch))
     tool.onKey(makeKeyEvent('Enter'))
     expect(wasmScene.add_guide_line).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: `Can't read “${text}”.` })
   })
 })
 

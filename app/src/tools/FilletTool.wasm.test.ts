@@ -2280,6 +2280,24 @@ describe('Fillet: every Enter commits or says why not', () => {
   })
 })
 
+describe('Fillet: a click with an unreadable size typed commits nothing', () => {
+  it('on a fillet being edited: nothing is committed and the box is red', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.5)
+    const edge = h.scene.pick_solid_edge(0.5, 0.004, 10, 0, 0, -1, 0.02)!
+    h.scene.blend_edges(
+      box,
+      JSON.stringify({ edges: [String(edge.edge())], profile: { kind: 'round', radius: 0.1, segments: 6 } }),
+    )
+    click(h, down(0.5, 0.03), [100, 100])
+    const depth = h.scene.undo_depth()
+    for (const k of '1,000.5') h.tool.onKey(key(k))
+    expect(h.tool.onDoubleClick(null, down(0.5, 0.03))).toBe(true)
+    expect(h.scene.undo_depth()).toBe(depth)
+    expect(h.hooks.onMeasurement.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedValueUnused')
+  })
+})
+
 describe('Fillet: a status note outlasts the replay of the pointer after a key', () => {
   /** The ray `r` rebuilt from the camera: the same aim, a last bit off. */
   const rebuilt = (r: Ray): Ray => ({

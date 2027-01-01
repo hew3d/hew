@@ -1,7 +1,9 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- True Curves strings are not yet wrapped for translation: this file is English-only until they are */
 /** Pure helpers shared by the Fillet stages. */
 
-import { formatLengthIn, formatLengthLimit, getLengthUnit, parseLengthToMeters } from '../../settings/units'
+import { formatLengthIn, formatLengthLimit, getLengthUnit } from '../../settings/units'
+import { SOURCE_LOCALE } from '../../i18n/locales'
+import { parseLengthWith } from '../../units/lengthParse'
 import type { V3 as GeoV3 } from '../../viewport/geoHelpers'
 import type { Ray } from '../../viewport/math'
 import { type CurveToken } from '../curveInput'
@@ -10,6 +12,8 @@ import { type V3 } from '../filletMath'
 import { type Corner2d } from '../filletCorner2d'
 import { type CornerTarget } from '../filletPick'
 import type { Pick, Sized, Resolved } from './types'
+import { effectiveDecimalMark } from '../../settings/decimalMark'
+import { valueListSeparator } from '../../units/decimalText'
 
 /** A size's primary length, as the kernel's `BlendProfile::size` reads it
  *  (a chamfer's first setback); a bullnose has none. */
@@ -116,7 +120,8 @@ export function formatBuiltSize(meters: number): string {
   const exact = formatSize(meters)
   const unit = getLengthUnit()
   const decimals = (unit === 'frac_in' || unit === 'arch') && /\d[.,]\d/.test(exact)
-  const read = parseLengthToMeters(exact.replace(',', '.'))
+  // A label, not a typed buffer: either mark reads.
+  const read = parseLengthWith(exact, unit, SOURCE_LOCALE)
   return !decimals && read !== null && read <= meters + 1e-12 ? exact : formatLengthLimit(meters)
 }
 
@@ -131,7 +136,7 @@ export function tokenText(t: CurveToken): string {
     case 'length':
       return formatSize(t.meters)
     case 'pair':
-      return `${formatSize(t.a)}, ${formatSize(t.b)}`
+      return `${formatSize(t.a)}${valueListSeparator(effectiveDecimalMark())} ${formatSize(t.b)}`
     default:
       return ''
   }

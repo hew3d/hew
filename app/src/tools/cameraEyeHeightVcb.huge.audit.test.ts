@@ -6,6 +6,7 @@ describe('eye height typed too large to represent', () => {
   it('is not committed', () => {
     const r = eyeHeightHandleKey(`${'9'.repeat(306)}km`, 'Enter', 'm')
     expect(r.committed).toBeNull()
-    expect(r.refusal).toContain('Couldn’t read')
+    expect(r.refusal).toBeNull()
+    expect(r.blocked?.code).toBe('TypedValueUnused')
   })
 })

@@ -21,7 +21,11 @@
  * No three.js or DOM imports, so it is fully testable in Node.
  */
 
-import { parseLengthToMeters, type LengthFormat } from '../settings/units'
+import { effectiveDecimalMark } from '../settings/decimalMark'
+import { parseTypedLength, type LengthFormat } from '../settings/units'
+import { splitEntry, type EntryBox } from './entrySplit'
+import { t } from '@lingui/core/macro'
+import { valueListSeparator } from '../units/decimalText'
 
 export type CurveToken =
   | { kind: 'length'; meters: number }
@@ -63,11 +67,24 @@ export function editCurveBuffer(buf: string, key: string): string {
 }
 
 /** Parses the buffer. `format` is the display unit a bare number is in.
- *  `takesPair`: the box reads a comma as separating two values; where it
- *  takes one value, the comma is a decimal mark. */
+ *  `takesPair`: the box takes two values (the chamfer amount); either way
+ *  the buffer divides as `splitEntry` says. */
 export function parseCurveInput(text: string, format: LengthFormat, takesPair = true): CurveParseResult {
-  const t = takesPair ? text.trim() : text.trim().replace(/,/g, '.')
-  if (t === '') return { error: 'Type a value.' }
+  return parseCurveBox(text, format, takesPair ? 'chamfer' : 'filletRound')
+}
+
+function typeTwoLengths(): string {
+  const pair = `6${valueListSeparator(effectiveDecimalMark())}3`
+  return t`Type two lengths, like ${pair}.`
+}
+
+function parseCurveBox(text: string, format: LengthFormat, box: EntryBox): CurveParseResult {
+  if (text.trim() === '') return { error: 'Type a value.' }
+  const split = splitEntry(text, box, effectiveDecimalMark(), format)
+  if (split === null) {
+    return { error: box === 'chamfer' ? typeTwoLengths() : 'That length is not valid.' }
+  }
+  const t = split.join(',')
 
   const ramp = RAMP_RE.exec(t)
   if (ramp !== null) {
@@ -95,21 +112,21 @@ export function parseCurveInput(text: string, format: LengthFormat, takesPair = 
 
   const lengthAngle = LENGTH_ANGLE_RE.exec(t)
   if (lengthAngle !== null) {
-    const meters = parseLengthToMeters(lengthAngle[1], format)
+    const meters = parseTypedLength(lengthAngle[1], format)
     if (meters === null) return { error: 'That length is not valid.' }
     return { kind: 'lengthAngle', meters, radians: (parseFloat(lengthAngle[2]) * Math.PI) / 180 }
   }
 
   if (t.includes(',')) {
     const parts = t.split(',')
-    if (parts.length !== 2) return { error: 'Type two lengths, like 6,3.' }
-    const a = parseLengthToMeters(parts[0], format)
-    const b = parseLengthToMeters(parts[1], format)
-    if (a === null || b === null) return { error: 'Type two lengths, like 6,3.' }
+    if (parts.length !== 2) return { error: typeTwoLengths() }
+    const a = parseTypedLength(parts[0], format)
+    const b = parseTypedLength(parts[1], format)
+    if (a === null || b === null) return { error: typeTwoLengths() }
     return { kind: 'pair', a, b }
   }
 
-  const meters = parseLengthToMeters(t, format)
+  const meters = parseTypedLength(t, format)
   if (meters === null) return { error: 'That length is not valid.' }
   return { kind: 'length', meters }
 }
@@ -123,7 +140,7 @@ export type ArrayToken = Extract<CurveToken, { kind: 'count' | 'ramp' }>
  */
 export function parseArrayInput(text: string, format: LengthFormat): ArrayToken | { error: string } {
   const t = text.trim()
-  const r = /^\d+$/.test(t) ? parseCurveInput(`${t}x`, format, false) : parseCurveInput(text, format, false)
+  const r = parseCurveBox(/^\d+$/.test(t) ? `${t}x` : t, format, 'pathArray')
   if ('error' in r || r.kind === 'count' || r.kind === 'ramp') return r
   return { error: 'Type a count like 12 or 12x, or a scale like 100%→40%.' }
 }

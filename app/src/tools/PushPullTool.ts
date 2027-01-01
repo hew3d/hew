@@ -24,11 +24,11 @@ import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { pushPullBlendMessage } from './pushPullBlendErrors'
 import { effectsOf, effectsNoticeText, effectsPreviewText, type BlendEffects } from './fillet/effectsText'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto, unreadableEntry, noteTypedAttempt } from './typedEntry'
+import { extendsEntry, isEntryKey, typeInto, noteTypedAttempt, openEntryClass, reportTypedEntry, typedEntryBlocked, type EntryClass, typedLengthReadout } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength } from './displayedValue'
 import { readHealthReport } from '../health/healthReport'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { buildSweptPrismPreview, clearPreview } from './transformPreview'
 import { cueColors } from './FollowMeTool'
 import {
@@ -364,8 +364,6 @@ export class PushPullTool implements Tool {
   private _endedText: string = ''
   /** True while the typed buffer shows red as a zero distance (D43). */
   private _zeroBlocked = false
-  /** True while the typed buffer shows red as unreadable. */
-  private _unreadableBlocked = false
   private _zeroTimer: ReturnType<typeof setTimeout> | null = null
 
   /** The push/pull just committed, redoable at a typed distance until the
@@ -537,27 +535,25 @@ export class PushPullTool implements Tool {
     if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
     this._zeroTimer = null
     this._zeroBlocked = false
-    this._unreadableBlocked = false
   }
 
   /** The typed buffer reads as a distance under the tool's threshold. */
   private _typedIsZero(): boolean {
-    const m = parseLengthToMeters(this.typed)
+    const m = parseTypedLength(this.typed)
     return m !== null && Math.abs(m) < 1e-6
   }
 
-  /** The typed buffer holds a number that cannot be read. */
-  private _typedIsUnreadable(): boolean {
-    return parseLengthToMeters(this.typed) === null && refusalFor(this.typed) !== null
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
   }
 
-  /** A click, a pause, or Enter on an unreadable entry: red, nothing
-   *  applied, and the pointer's depth does not stand in for it. */
-  private _blockUnreadable(): void {
-    if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
-    this._zeroTimer = null
-    this._unreadableBlocked = true
+  showTypedEntry(): void {
     this._emitTyped()
+  }
+
+  /** The typed buffer does not read, so nothing may be committed from it. */
+  private _typedIsUnreadable(): boolean {
+    return typedEntryBlocked(this.typed, 'length') !== undefined
   }
 
   /** Show the typed buffer, red when it is a blocked zero. */
@@ -565,11 +561,8 @@ export class PushPullTool implements Tool {
     if (this._zeroBlocked) {
       const blocked: BlockedEntry = { code: 'TypedZeroDistance', reason: t`Type a distance other than 0.` }
       this.onMeasurementCb(this._typedReadout(), { blocked })
-    } else if (this._unreadableBlocked) {
-      const blocked: BlockedEntry = { code: 'TypedValueUnused', reason: unreadableEntry(this.typed) }
-      this.onMeasurementCb(this._typedReadout(), { blocked })
     } else {
-      this.onMeasurementCb(this._typedReadout())
+      reportTypedEntry(this.onMeasurementCb, this._typedReadout(), typedEntryBlocked(this.typed, 'length'))
     }
   }
 
@@ -578,12 +571,10 @@ export class PushPullTool implements Tool {
   private _typedEdited(): void {
     this._clearZero()
     this._emitTyped()
-    if (this._typedIsZero() || this._typedIsUnreadable()) {
+    if (this._typedIsZero()) {
       this._zeroTimer = setTimeout(() => {
         this._zeroTimer = null
-        if (this.typed === '') return
-        if (this._typedIsZero()) this._blockZero()
-        else if (this._typedIsUnreadable()) this._blockUnreadable()
+        if (this.typed !== '' && this._typedIsZero()) this._blockZero()
       }, 500)
     }
   }
@@ -625,10 +616,12 @@ export class PushPullTool implements Tool {
   onDoubleClick(_snap: Snap | null, _ray: Ray): boolean {
     const stage = this.stage
     this._hoverTarget = null
-    if (stage.kind === 'dragging' && this._typedIsUnreadable()) {
+    if (stage.kind === 'dragging' && this.typed !== '') {
       noteTypedAttempt()
-      this._blockUnreadable()
-      return true
+      if (this._typedIsUnreadable()) {
+        this._emitTyped()
+        return true
+      }
     }
     this.typed = ''
     this._clearZero()
@@ -1132,7 +1125,7 @@ export class PushPullTool implements Tool {
       // The click uses the typed value, so one it leaves in the box was refused.
       noteTypedAttempt()
       if (this._typedIsUnreadable()) {
-        this._blockUnreadable()
+        this._emitTyped()
         return
       }
 
@@ -1146,7 +1139,7 @@ export class PushPullTool implements Tool {
       // like Enter (the ghost and the cue already show the typed depth), the
       // pointer only signing it. A typed 0 (or less than the commit
       // threshold) is nothing typed: the click commits the pointer depth.
-      const typedMeters = this.typed === '' ? null : parseLengthToMeters(this.typed)
+      const typedMeters = this.typed === '' ? null : parseTypedLength(this.typed)
       if (typedMeters !== null && Math.abs(typedMeters) >= 1e-6) {
         this.stage = { ...this.stage, distance: raw }
         this._commitTypedOrShowBlock(typedMeters)
@@ -1181,12 +1174,6 @@ export class PushPullTool implements Tool {
     }
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -1211,10 +1198,10 @@ export class PushPullTool implements Tool {
     if (this.stage.kind === 'idle' && this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
       if (ev.key === 'Enter') {
         const buf = this.typed
-        const meters = parseLengthToMeters(buf)
-        const refusal = meters === null ? refusalFor(buf) : null
-        if (refusal !== null) {
-          this.onToast(refusal) // the entry stays, for Backspace to correct
+        const meters = parseTypedLength(buf)
+        if (meters === null && /\d/.test(buf)) {
+          noteTypedAttempt()
+          this._emitTyped() // the entry stays, for Backspace to correct
           return
         }
         if (meters !== null && Math.abs(meters) < 1e-6) {
@@ -1239,7 +1226,7 @@ export class PushPullTool implements Tool {
       }
       // Judge the typed retype before Enter, as a drag's typed depth is. A
       // stale window is not judged: Enter will say it is stale.
-      const meters = this.typed === '' ? null : parseLengthToMeters(this.typed)
+      const meters = this.typed === '' ? null : parseTypedLength(this.typed)
       this._retypeBlocked = meters === null || !this.retype.isCurrent ? null : this._retypeVerdict(meters)
       return
     }
@@ -1248,12 +1235,12 @@ export class PushPullTool implements Tool {
 
     // ── Numeric VCB ──
     if (ev.key === 'Enter') {
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null && Math.abs(meters) < 1e-6) this._blockZero()
       else if (meters !== null) this._commitTypedOrShowBlock(meters)
       else if (this.typed !== '') {
-        if (this._typedIsUnreadable()) this._blockUnreadable()
-        this._refuse(this.typed)
+        noteTypedAttempt()
+        this._emitTyped()
       }
       return
     }
@@ -1452,7 +1439,7 @@ export class PushPullTool implements Tool {
    *  dragged one. */
   private _ghostDepth(distance: number): number {
     if (this.typed === '') return distance
-    const meters = parseLengthToMeters(this.typed)
+    const meters = parseTypedLength(this.typed)
     return meters === null ? distance : this._typedSigned(meters, distance)
   }
 
@@ -1461,7 +1448,7 @@ export class PushPullTool implements Tool {
    *  number, nothing while it holds none, else the click's depth. */
   private _verdictAtPending(snap: Snap | null, distance: number): string | null {
     if (this.typed !== '') {
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       return meters === null ? null : this._verdictAt(this._typedSigned(meters, distance), true)
     }
     return this._verdictAt(this._clickDepth(snap, distance), true)

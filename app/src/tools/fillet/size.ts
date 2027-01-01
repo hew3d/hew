@@ -4,9 +4,11 @@
 import type { Snap } from '../types'
 import { sameRay, type Ray } from '../../viewport/math'
 import { kernelErrorMessage } from '../../kernelErrors'
-import { formatLength, getLengthUnit, typedReadout } from '../../settings/units'
+import { formatLength, getLengthUnit } from '../../settings/units'
 import { draggedLength } from '../displayedValue'
 import { parseCurveInput, type CurveToken } from '../curveInput'
+import { effectiveDecimalMark } from '../../settings/decimalMark'
+import { keepsUnreadable, noteTypedAttempt, typedReadout } from '../typedEntry'
 import { getFilletSettings, setFilletSegmentsOverride } from '../filletSettings'
 import { MIN_FILLET_SIZE, clampBlendSegments, clampCornerSegments, type V3 } from '../filletMath'
 import { closestOnPolyline, gripStateIsActive, lineParamNearRay, movedHandle, pointAtLength, sameGrip, withHandle, withStop, type GripId, type GripMarker } from '../filletGrips'
@@ -36,10 +38,22 @@ export class SizeStage {
   parseTyped(text: string, takesPair = getFilletSettings().profile.kind === 'chamfer'): CurveToken | null {
     const parsed = parseCurveInput(text, getLengthUnit(), takesPair)
     if ('error' in parsed) {
-      this.c.hooks.onToast(parsed.error)
+      // Text that does not read stays in the box, red, and raises no toast.
+      if (this.keepsTypedOnEnter(text, takesPair)) {
+        noteTypedAttempt()
+        this.c.measureTyped(text, takesPair ? 'chamfer' : 'filletRound')
+      } else {
+        this.c.hooks.onToast(parsed.error)
+      }
       return null
     }
     return parsed
+  }
+
+  /** Whether a typed buffer that did not parse keeps its text (see
+   *  `keepsUnreadable`). Same box choice as `parseTyped`. */
+  keepsTypedOnEnter(text: string, takesPair = getFilletSettings().profile.kind === 'chamfer'): boolean {
+    return keepsUnreadable(text, takesPair ? 'chamfer' : 'filletRound', effectiveDecimalMark(), getLengthUnit())
   }
 
   applyTypedToPreview(s: ArmedStage): void {
@@ -193,7 +207,8 @@ export class SizeStage {
     if (s.active.kind !== 'radius' && s.gripTyped !== '') {
       // A typed length sets the active grip; the pick stays armed.
       const token = this.parseTyped(s.gripTyped, false)
-      if (token === null || token.kind !== 'length') {
+      if (token === null) return
+      if (token.kind !== 'length') {
         this.c.hooks.onToast('Type one length for the grip, like 150.')
         return
       }

@@ -881,14 +881,27 @@ describe('CircleTool — X-ray: a hidden point that is no part of the face, clic
 // A typed value is committed as typed or not at all: no key is dropped on the
 // way to the parser, and an entry that cannot be read says so.
 describe('CircleTool — a radius that cannot be read is refused, never rewritten', () => {
-  it.each(['48s', '2,5,3', '3yd'])('%s draws nothing and says why', (text) => {
+  it.each(['48s', '2,5,3', '3yd'])('%s draws nothing and shows the entry red', (text) => {
     const scene = makeWasmScene()
-    const { tool, onToast } = makeTool(scene)
+    const { tool, onToast, onMeasurement } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 1, y: 2, z: 0 }), RAY)
     for (const ch of text) tool.onKey(makeKeyEvent(ch))
     tool.onKey(makeKeyEvent('Enter'))
     expect(scene.draft_add_segment).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: `Can't read “${text}”.` })
+  })
+
+  it('a click with an unreadable radius typed commits nothing and shows the entry red', () => {
+    const scene = makeWasmScene()
+    const { tool, onToast, onMeasurement } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 1, y: 2, z: 0 }), RAY)
+    for (const ch of '1,000.5') tool.onKey(makeKeyEvent(ch))
+    tool.onPointerDown(makeSnap({ x: 4, y: 8, z: 0 }), RAY)
+    expect(scene.draft_add_segment).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    expect(tool.typedEntry()).toBe('1,000.5')
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedValueUnused')
   })
 })
 

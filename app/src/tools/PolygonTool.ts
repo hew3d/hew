@@ -76,7 +76,7 @@
  *
  * VCB: the circumradius is a SINGLE length (unlike Rectangle's W x D), so
  * typed entry mirrors CircleTool's single-length VCB style
- * (editPolygonBuffer/parseLengthToMeters) — extended with the `<n>s`
+ * (editPolygonBuffer/parseTypedLength) — extended with the `<n>s`
  * side-count grammar (editPolygonBuffer/parsePolygonSideCount).
  */
 
@@ -91,9 +91,9 @@ import { circlePolygonGround, circlePolygonFace, facePlaneBasis } from '../viewp
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { displayedLength, isFreePick } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { editPolygonBuffer, isPolygonInputKey, parsePolygonSideCount, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
+import { extendsEntry, isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import type { SketchTarget } from './sketchGesture'
@@ -820,6 +820,18 @@ export class PolygonTool implements Tool {
     return this.typed
   }
 
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'polygon')
+  }
+
+  /** Report the typed buffer, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    const text = this.typed === '' ? '' : this._typedReadout()
+    const blocked = typedEntryBlocked(this.typed, 'polygon')
+    if (blocked !== undefined) this.onMeasurementRaw(this.sep.decorate(text), { blocked })
+    else this.onMeasurementCb(text)
+  }
+
   shiftLockEngaged(): boolean {
     return this.capturingInput() && this.shiftHold.engaged
   }
@@ -1103,12 +1115,6 @@ export class PolygonTool implements Tool {
     this.onMeasurementCb('')
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // Esc from idle forgets the points the cursor rested on (design §3.2).
@@ -1156,10 +1162,10 @@ export class PolygonTool implements Tool {
         if (ev.key === 'Enter') {
           const buf = this.typed
           const n = parsePolygonSideCount(buf)
-          const meters = n === null ? parseLengthToMeters(buf) : null
-          const refusal = n === null && meters === null ? refusalFor(buf) : null
-          if (refusal !== null) {
-            this.onToast(refusal) // the entry stays, for Backspace to correct
+          const meters = n === null ? parseTypedLength(buf) : null
+          if (n === null && meters === null && /\d/.test(buf)) {
+            noteTypedAttempt()
+            this.showTypedEntry() // the entry stays, red, for Backspace to correct
             return
           }
           this.typed = ''
@@ -1169,7 +1175,7 @@ export class PolygonTool implements Tool {
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editPolygonBuffer(b, k, getLengthUnit()))
-        this.onMeasurementCb(this.typed === '' ? '' : this._typedReadout())
+        this.showTypedEntry()
         return
       }
       // Idle plane lock via arrow keys (design §5.2) — consumed by neither
@@ -1264,9 +1270,12 @@ export class PolygonTool implements Tool {
       }
 
       // Otherwise, a length — the circumradius.
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null) this._commitTyped(meters)
-      else this._refuse(this.typed)
+      else {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       return
     }
 
@@ -1274,7 +1283,7 @@ export class PolygonTool implements Tool {
     // into the buffer.
     if (isEntryKey(this.typed, ev.key, isPolygonInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editPolygonBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(this._typedReadout())
+      this.showTypedEntry()
     }
   }
 
@@ -1370,7 +1379,7 @@ export class PolygonTool implements Tool {
   /** Report the live circumradius measurement from center to the cursor. */
   private _reportMeasurement(center: V3, cursor: V3): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(this._typedReadout())
+      this.showTypedEntry()
       return
     }
     const radius = Math.hypot(cursor[0] - center[0], cursor[1] - center[1], cursor[2] - center[2])
@@ -1560,7 +1569,7 @@ export class PolygonTool implements Tool {
       this.typed = typed
       this._lastPlaneCursor = _lastPlaneCursor
       this._lastFaceCursor = _lastFaceCursor
-      if (typed !== '') this.onMeasurementCb(this._typedReadout())
+      if (typed !== '') this.showTypedEntry()
     }
   }
 
@@ -1568,7 +1577,13 @@ export class PolygonTool implements Tool {
    *  does. `cursor` (when the click gives one) says which way the rim points. */
   private _commitTypedClick(cursor: V3 | null): boolean {
     // The click uses the typed value, so one it leaves in the box was refused.
-    if (this.typed !== '') noteTypedAttempt()
+    if (this.typed !== '') {
+      noteTypedAttempt()
+      if (typedEntryBlocked(this.typed, 'polygon') !== undefined) {
+        this.showTypedEntry()
+        return true
+      }
+    }
     const count = parsePolygonSideCount(this.typed)
     if (count !== null) {
       // The click then commits its own radius with the typed count.
@@ -1578,7 +1593,7 @@ export class PolygonTool implements Tool {
       this.onMeasurementCb('')
       return false
     }
-    const meters = parseLengthToMeters(this.typed)
+    const meters = parseTypedLength(this.typed)
     if (meters === null || Math.abs(meters) < DEGENERATE_RADIUS_M) return false
     if (cursor !== null) {
       if (this.planeStage.kind === 'anchored') this._lastPlaneCursor = cursor

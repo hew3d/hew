@@ -14,7 +14,9 @@
  */
 
 import { plural, t } from '@lingui/core/macro'
-import { formatNumber, intlLocale } from '../i18n/format'
+import { intlLocale } from '../i18n/format'
+import { formatReadoutNumber, readoutLocale } from '../settings/decimalMark'
+import { formatNumberIn } from '../units/numberFormat'
 import type {
   LibraryCategory,
   LibraryFileEntry,
@@ -484,7 +486,7 @@ export function formatBytes(bytes: number): string {
 }
 
 function round1(n: number): string {
-  return formatNumber(Math.round(n * 10) / 10, { fractionDigits: 1 })
+  return formatNumberIn(readoutLocale(), Math.round(n * 10) / 10, { fractionDigits: 1 })
 }
 
 /** The detail pane's mono metadata line, e.g. `4 solids · 2 materials · 1.2
@@ -501,7 +503,7 @@ export function metadataLine(item: LibraryItem): string {
 /** Meters formatted to at most 2 decimal places, trailing zeros trimmed
  * (`0.60` → `0.6`, `1.00` → `1`). */
 function formatMeters(m: number): string {
-  const rounded = formatNumber(Math.round(m * 100) / 100, { maxFractionDigits: 2 })
+  const rounded = formatReadoutNumber(Math.round(m * 100) / 100, { maxFractionDigits: 2 })
   return t`${rounded} m`
 }
 

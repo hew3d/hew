@@ -5,7 +5,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { getBusy } from '../api/busyState'
 import { busyBlocks } from '../busy/commandClass'
 import { settingsPageOpen } from '../settingsEscape'
-import { resolveKeydown, type DispatchContext } from './dispatch'
+import { resolveKeydown, type CapturesKey, type DispatchContext } from './dispatch'
 import { commandForChord, currentKeymap, subscribeKeymap, type Keymap } from './keymap'
 import { nativeChord } from './nativeMenu'
 
@@ -19,7 +19,7 @@ export interface KeymapDispatchOptions {
   welcomeOpen?: () => boolean
   /** Read on every keydown: the active tool claims `key` for its typed
    *  measurement. */
-  toolCapturesKey?: (key: string) => boolean
+  toolCapturesKey?: CapturesKey
   /** A plugin command holds the document; read on every keydown. Defaults
    *  to the busy store. */
   busyNow?: () => boolean
@@ -43,7 +43,7 @@ export function dispatchContext(o: KeymapDispatchOptions): DispatchContext {
     nativeMenu: o.nativeMenu,
     welcomeOpen: o.welcomeOpen?.() ?? false,
     settingsOpen: settingsPageOpen(),
-    toolCapturesKey: (key) => o.toolCapturesKey?.(key) ?? false,
+    toolCapturesKey: (...asked) => o.toolCapturesKey?.(...asked) ?? false,
     dialogOpen: dialogOwnsKeyboard,
     commandForChord,
     nativeChord,

@@ -55,7 +55,7 @@ A loop of lines becomes a face as long as it lies on one plane, even when each l
 1. Click to set the first corner.
 2. Click again to set the opposite corner.
 
-**Exact dimensions:** after the first click, type both dimensions separated by a comma or an `x` (`2m,1m`, `50 x 30`, `3',18"`) and press `Enter`. A single value makes a square. The first number is the width across the surface you're drawing on and the second is the height up it; on the ground and other flat surfaces that means along the red axis, then the green. The Measurements box shows the pair in the same order while you drag, and writes a typed pair the same way: after the comma, what you type next shows behind the `×`. The rectangle grows in the direction your cursor was heading; if the cursor hasn't moved since the click (a click on a snapped guide intersection, say), it grows right and up as you see the face from outside — toward +X and +Y on a horizontal one.
+**Exact dimensions:** after the first click, type both dimensions separated by a comma or an `x` (`2m,1m`, `50 x 30`, `3',18"`) and press `Enter`. If your [decimal mark](/learn/settings/#decimal-mark) is a comma, separate them with a semicolon or an `x` (`2m;1m`); a comma there is the decimal mark. A single value makes a square. The first number is the width across the surface you're drawing on and the second is the height up it; on the ground and other flat surfaces that means along the red axis, then the green. The Measurements box shows the pair in the same order while you drag, and writes a typed pair the same way: after the separator, what you type next shows behind the `×`. The rectangle grows in the direction your cursor was heading; if the cursor hasn't moved since the click (a click on a snapped guide intersection, say), it grows right and up as you see the face from outside — toward +X and +Y on a horizontal one.
 
 A click works the same way: what the Measurements box shows when you click the second corner is exactly what you get, as if you had typed it, unless the click snapped onto existing geometry, which keeps its exact point.
 
@@ -242,7 +242,7 @@ Not every visible point lends lines. In a floor plan that would put two lines th
 
 There's no input box to click, and none appears. With a tool mid-gesture, start typing: what you type appears in the Measurements box, `Enter` commits, `Backspace` edits. Every length-driven tool accepts:
 
-- A bare number, read in your current display unit (`1.5` = 1.5 m in Meters mode, 1.5" in an imperial mode).
+- A bare number, read in your current display unit (`1.5` = 1.5 m in Meters mode, 1.5" in an imperial mode). `1,5` is the same number.
 - An explicit unit that overrides the display unit: `mm`, `cm`, `m`, `km`, `in`, `ft` — `250mm`, `3.5cm`, `6"`, `2'`.
 - Feet-inches-fractions, SketchUp style: `5'3"`, `5' 3-1/2"`, `3 1/2"`, `5/8"`.
 

@@ -41,7 +41,6 @@
 import { msg, plural, t } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { isTauri } from '../io/fileHost'
-import { intlLocale } from '../i18n/format'
 import { SOURCE_LOCALE } from '../i18n/locales'
 import {
   DECIMAL_PRECISIONS,
@@ -59,6 +58,10 @@ import {
   type Precision,
 } from '../units/lengthFormat'
 import { parseBareNumberWith, parseLengthWith, stripApproxPrefix } from '../units/lengthParse'
+import { hasStrayListComma, splitEntry } from '../tools/entrySplit'
+import { effectiveDecimalMark, readoutLocale, subscribeEffectiveDecimalMark } from './decimalMark'
+import { formatNumberIn } from '../units/numberFormat'
+import { fieldText } from '../units/decimalText'
 import { formatAreaWith, formatVolumeWith } from '../units/measureFormat'
 
 export { DEFAULT_PRECISION, LENGTH_SYSTEM_OF, PRECISION_OPTIONS } from '../units/lengthFormat'
@@ -214,7 +217,12 @@ export function setLengthUnit(format: LengthFormat): void {
   broadcastTauri({ lengthUnit: format })
 }
 
-/** Subscribe to format changes (local + cross-window). Returns an unsubscribe fn. */
+// A new decimal mark rewrites every readout, so what redraws on this channel
+// hears of it too.
+subscribeEffectiveDecimalMark(() => notify())
+
+/** Subscribe to what changes a readout: the format, its precision or the
+ * decimal mark (local + cross-window). Returns an unsubscribe fn. */
 export function subscribe(cb: (format: LengthFormat) => void): () => void {
   subscribers.add(cb)
   return () => subscribers.delete(cb)
@@ -351,29 +359,29 @@ function precisionOr(format: LengthFormat, precision: Precision | undefined): Pr
 
 /**
  * Convert meters to `format` and render as text (units/lengthFormat.ts), in
- * the active locale. `precision` defaults to the saved choice for the format.
+ * the effective decimal mark. `precision` defaults to the saved choice for the format.
  */
 export function formatLengthIn(
   meters: number,
   format: LengthFormat,
   precision?: Precision,
 ): string {
-  return formatLengthWith(meters, format, precisionOr(format, precision), intlLocale())
+  return formatLengthWith(meters, format, precisionOr(format, precision), readoutLocale())
 }
 
 // ---------------------------------------------------------------------------
 // Area and volume (display only; the kernel is in meters)
 // ---------------------------------------------------------------------------
 
-/** An area (square meters) as text in the display system and the active
- * locale (units/measureFormat.ts). */
+/** An area (square meters) as text in the display system, with the
+ * effective decimal mark (units/measureFormat.ts). */
 export function formatAreaIn(m2: number, format: LengthFormat, precision?: Precision): string {
-  return formatAreaWith(m2, format, precisionOr(format, precision), intlLocale())
+  return formatAreaWith(m2, format, precisionOr(format, precision), readoutLocale())
 }
 
 /** A volume (cubic meters), the same way. */
 export function formatVolumeIn(m3: number, format: LengthFormat, precision?: Precision): string {
-  return formatVolumeWith(m3, format, precisionOr(format, precision), intlLocale())
+  return formatVolumeWith(m3, format, precisionOr(format, precision), readoutLocale())
 }
 
 /** Format meters using the CURRENT singleton format. */
@@ -400,8 +408,7 @@ export function formatLengthLimitIn(meters: number, format: LengthFormat): strin
   const base = format === 'm' || format === 'dec_in' ? 3 : format === 'cm' ? 2 : 1
   let decimals = base
   while (decimals < 6 && floorTo(value, 10 ** -decimals) < 0.99 * value) decimals += 1
-  const shown = floorTo(value, 10 ** -decimals).toFixed(decimals)
-  const trimmed = shown.includes('.') ? shown.replace(/0+$/, '').replace(/\.$/, '') : shown
+  const trimmed = formatNumberIn(readoutLocale(), floorTo(value, 10 ** -decimals), { maxFractionDigits: decimals, grouping: false })
   return format === 'dec_in' ? `${trimmed}"` : `${trimmed} ${UNIT_SUFFIX[format]}`
 }
 
@@ -480,30 +487,40 @@ export function typedPairReadout(buf: string, format: LengthFormat = getLengthUn
 /**
  * Parse a typed length string to meters: `parseLengthWith`
  * (units/lengthParse.ts, which documents the grammar), reading a bare number
- * in `format` (default: the current format). `.` and `,` are both decimal
- * marks here; in a box that takes a pair the comma separates it instead
- * (`parseDimensionsToMeters` splits before reading).
+ * in `format` (default: the current format). This is the entry for field
+ * text: it is translated for the effective decimal mark first (`fieldText`),
+ * so a `;` does not read where the comma is the mark. A tool's typed buffer
+ * goes to `parseTypedLength`.
  */
 export function parseLengthToMeters(
   input: string,
   format: LengthFormat = getLengthUnit(),
 ): number | null {
-  return parseLengthWith(input, format, SOURCE_LOCALE)
+  const text = fieldText(input, effectiveDecimalMark())
+  return text === null ? null : parseLengthWith(text, format, SOURCE_LOCALE)
+}
+
+/**
+ * `parseLengthToMeters` for a tool's typed buffer, which is canonical and is
+ * not translated: where the comma is the decimal mark a typed comma has
+ * already arrived as `.`, so a `,` left here was typed as `;` and the text
+ * does not read.
+ */
+export function parseTypedLength(
+  buf: string,
+  format: LengthFormat = getLengthUnit(),
+): number | null {
+  if (hasStrayListComma(buf, effectiveDecimalMark())) return null
+  return parseLengthWith(buf, format, SOURCE_LOCALE)
 }
 
 /**
  * Parse a typed dimensions string (Rectangle VCB) into `[width, depth]` in
- * METERS. Each component goes through `parseLengthToMeters`, so components
- * may carry explicit units and mix them freely — "1cm,100mm", "5',23\"" —
- * regardless of the current display format.
- *
- * The component separator is a comma or `x`/`X` (whitespace can't be the
- * primary separator because it is part of the length grammar itself:
- * "5' 3\"", "1 cm" — `editDimsBuffer` follows the same rule and never
- * treats a typed space as the separator). A single component is a square.
- * As a fallback, two whitespace-separated components ("3 4", "1cm 2cm") are
- * accepted when the whole string doesn't parse as one length — preserving
- * the legacy space-separated form.
+ * METERS. The buffer splits as `splitEntry` says for a Rectangle: on a comma,
+ * `x`/`X`, or a space where the text is not one length. Each component goes
+ * through `parseTypedLength`, so components may carry explicit units and
+ * mix them freely — "1cm,100mm", "5',23\"" — regardless of the current
+ * display format. A single component is a square.
  *
  * Returns null if the string is empty/malformed or any component is not a
  * finite length > 0.
@@ -512,37 +529,11 @@ export function parseDimensionsToMeters(
   input: string,
   format: LengthFormat = getLengthUnit(),
 ): [number, number] | null {
-  const trimmed = stripApproxPrefix(input)
-  if (trimmed === '') return null
-
-  const componentPair = (a: string, b: string): [number, number] | null => {
-    if (a === '' || b === '') return null
-    const w = parseLengthToMeters(a, format)
-    const d = parseLengthToMeters(b, format)
-    if (w === null || d === null || !isFinite(w) || !isFinite(d) || w <= 0 || d <= 0) return null
-    return [w, d]
-  }
-
-  // Explicit separator first — unambiguous. Deliberately NOT filtering empty
-  // segments — a leading/trailing/doubled separator ("3,", ",4", "3,,4")
-  // must produce an empty part so it's rejected, rather than silently
-  // treated as a single value.
-  const parts = trimmed.split(/\s*[,xX]\s*/)
-  if (parts.length > 2) return null
-  if (parts.length === 2) return componentPair(parts[0], parts[1])
-
-  // Single component: a square ("3", "1cm", "5' 3\"").
-  const single = parseLengthToMeters(trimmed, format)
-  if (single !== null) {
-    if (!isFinite(single) || single <= 0) return null
-    return [single, single]
-  }
-
-  // Legacy space-separated pair ("3 4"), including self-delimited unit
-  // components ("1cm 2cm").
-  const wsParts = trimmed.split(/\s+/)
-  if (wsParts.length === 2) return componentPair(wsParts[0], wsParts[1])
-  return null
+  const parts = splitEntry(stripApproxPrefix(input), 'rectangle', effectiveDecimalMark(), format)
+  if (parts === null) return null
+  const [w, d = w] = parts.map((p) => parseTypedLength(p, format))
+  if (w === null || d === null || !isFinite(w) || !isFinite(d) || w <= 0 || d <= 0) return null
+  return [w, d]
 }
 
 // ---------------------------------------------------------------------------

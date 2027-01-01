@@ -10,6 +10,9 @@ import { cornerMaxSetback, cornerRadiusFromSetback } from '../filletCorner2d'
 import { gripStateIsActive, handlesForSpec, type GripState } from '../filletGrips'
 import type { Amount, SolidTarget, CornerArm, ArmTarget, Pick, Sized, Resolved, ArmedStage, EditStage } from './types'
 import { sizeOf, scaledSized } from './helpers'
+import { effectiveDecimalMark } from '../../settings/decimalMark'
+import { valueListSeparator } from '../../units/decimalText'
+import { t } from '@lingui/core/macro'
 
 /** Turns an amount into a size for the profile, or says why not. */
 export function resolve(primary: ArmTarget, amountIn: Amount, profile: FilletProfile): Resolved | { error: string } {
@@ -28,7 +31,8 @@ export function resolve(primary: ArmTarget, amountIn: Amount, profile: FilletPro
   const theta = primary.kind === 'solid' ? primary.anchor.theta : primary.theta
   const typed = amount.src === 'typed' ? amount.token : null
   if (typed !== null && typed.kind !== 'length' && typed.kind !== 'pair' && typed.kind !== 'lengthAngle') {
-    return { error: 'Type a size, like 6, or two sizes, like 6,3 for a chamfer.' }
+    const pair = `6${valueListSeparator(effectiveDecimalMark())}3`
+    return { error: t`Type a size, like 6, or two sizes, like ${pair} for a chamfer.` }
   }
   switch (profile.kind) {
     case 'round':
@@ -112,7 +116,7 @@ export function sizeToTry(asked: number, max: number): number | null {
 export function fittedNote(fit: Fit, sized: Sized): string {
   const size =
     sized.kind === 'chamfer' && sized.asymmetric
-      ? `${formatLengthLimit(sized.a)}, ${formatLengthLimit(sized.b)}`
+      ? `${formatLengthLimit(sized.a)}${valueListSeparator(effectiveDecimalMark())} ${formatLengthLimit(sized.b)}`
       : formatLengthLimit(sizeOf(sized) ?? fit.max)
   const noun = sized.kind === 'shape' ? 'profile' : sized.kind
   const article = /^(8|(11|18)(?!\d))/.test(size) ? 'an' : 'a'

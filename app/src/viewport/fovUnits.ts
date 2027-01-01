@@ -18,6 +18,9 @@
  * so `focalMmToFovDeg(fovDegToFocalMm(x)) === x` within 1e-9.
  */
 
+import { effectiveDecimalMark } from '../settings/decimalMark'
+import { hasStrayListComma } from '../tools/entrySplit'
+
 /** Half the 35mm-equivalent frame's relevant dimension — see the module
  * doc for the derivation. A convention, not a law; every call site that
  * needs it goes through the two functions below rather than inlining it. */
@@ -77,7 +80,7 @@ const MM_RE = new RegExp(`^(${NUMBER})\\s*mm$`)
  */
 export function parseFovEntry(buffer: string): ParsedFovEntry | null {
   const trimmed = buffer.trim()
-  if (trimmed.length === 0) return null
+  if (trimmed.length === 0 || hasStrayListComma(trimmed, effectiveDecimalMark())) return null
   const lower = trimmed.toLowerCase()
 
   const mm = MM_RE.exec(lower)

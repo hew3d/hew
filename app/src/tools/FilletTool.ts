@@ -30,7 +30,6 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { Tool, Snap, EditContext } from './types'
 import { editContextEq } from './types'
 import { sameRay, type Ray } from '../viewport/math'
-import { typedReadout } from '../settings/units'
 import { idleRetypeCapturesKey } from './retypeWindow'
 import { editCurveBuffer, isCurveInputKey } from './curveInput'
 import {
@@ -54,7 +53,7 @@ import { SizeStage } from './fillet/size'
 import { PreviewStage } from './fillet/preview'
 import { CommitStage } from './fillet/commit'
 import { EditStageOps } from './fillet/edit'
-import { keptEntry } from './typedEntry'
+import { noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryBox, type EntryClass, typedReadout } from './typedEntry'
 
 export type { FilletHooks, FilletOptions } from './fillet/types'
 export { FACE_MASK_MAX_TRIANGLES, CLAMPED_RAIL_COLOR, SLOW_PREVIEW_MS, SLOW_PREVIEW_HINT } from './fillet/constants'
@@ -491,9 +490,44 @@ export class FilletTool implements Tool {
     }
   }
 
+  /** The typed buffer this stage reads, with the box that reads it. */
+  private _openTyped(): { buf: string; box: EntryBox } | null {
+    const s = this.c.stage
+    if (s.kind === 'armed') {
+      if (s.gripTyped !== '' && s.active.kind !== 'radius') return { buf: s.gripTyped, box: 'filletRound' }
+      if (s.typed !== '') return { buf: s.typed, box: this.c.typedBox() }
+    }
+    if (s.kind === 'edit' && s.typed !== '') return { buf: s.typed, box: 'filletRound' }
+    if (this.c.retypeTyped !== '') return { buf: this.c.retypeTyped, box: this.c.typedBox() }
+    return null
+  }
+
+  typedEntryClass(): EntryClass | null {
+    const open = this._openTyped()
+    return open === null ? null : openEntryClass(open.buf, open.box)
+  }
+
+  /** Report the open typed buffer again, red when it cannot be read. */
+  showTypedEntry(): void {
+    const open = this._openTyped()
+    if (open !== null) this.c.measureTyped(open.buf, open.box)
+  }
+
+  /** A click that would use the typed size commits nothing while that size
+   *  cannot be read: the entry stays, red (ruling 6). */
+  private _clickBlockedByTyped(): boolean {
+    const open = this._openTyped()
+    if (open === null) return false
+    noteTypedAttempt()
+    if (typedEntryBlocked(open.buf, open.box) === undefined) return false
+    this.c.measureTyped(open.buf, open.box)
+    return true
+  }
+
   /** The first click of a double armed the edge at the last size (or
    *  entered an edit); the double commits it as it stands. */
   onDoubleClick(_snap: Snap | null, _ray: Ray): boolean {
+    if (this._clickBlockedByTyped()) return true
     const s = this.c.stage
     if (s.kind === 'armed') {
       if (currentAmount(s) === null) return false
@@ -557,15 +591,16 @@ export class FilletTool implements Tool {
       if (s.active.kind !== 'radius') {
         // A length for the active grip; the blend's own size is untouched.
         if (isCurveInputKey(key)) {
-          s.gripTyped = editCurveBuffer(keptEntry(s.gripTyped, key, editCurveBuffer), key)
-          this.c.measure(s.gripTyped === '' ? this.c.size.gripReadout(s) : typedReadout(s.gripTyped))
+          s.gripTyped = typeInto(s.gripTyped, key, editCurveBuffer)
+          if (s.gripTyped === '') this.c.measure(this.c.size.gripReadout(s))
+          else this.c.measureTyped(s.gripTyped, 'filletRound')
           this.c.size.refreshGripMarkers()
         }
         return
       }
       if (isCurveInputKey(key)) {
-        s.typed = editCurveBuffer(keptEntry(s.typed, key, editCurveBuffer), key)
-        this.c.measure(s.typed === '' ? '' : typedReadout(s.typed))
+        s.typed = typeInto(s.typed, key, editCurveBuffer)
+        this.c.measureTyped(s.typed, this.c.typedBox())
         this.c.size.applyTypedToPreview(s)
       }
       return
@@ -583,8 +618,8 @@ export class FilletTool implements Tool {
         return
       }
       if (isCurveInputKey(key)) {
-        s.typed = editCurveBuffer(keptEntry(s.typed, key, editCurveBuffer), key)
-        this.c.measure(s.typed === '' ? '' : typedReadout(s.typed))
+        s.typed = typeInto(s.typed, key, editCurveBuffer)
+        this.c.measureTyped(s.typed, 'filletRound')
         this.c.edit.drawEditPreview()
       }
       return

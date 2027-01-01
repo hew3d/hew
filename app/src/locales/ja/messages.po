@@ -1660,8 +1660,8 @@ msgid "A connected tool undid history in the middle of its own batch, so the who
 msgstr "接続されたツールが自身のバッチの途中で履歴を元に戻したため、バッチ全体を破棄しました。モデルは変更していません。"
 
 #: src/tools/ScaleTool.ts
-msgid "A corner grip scales all three axes by one value: type one value, without a comma."
-msgstr "角のグリップは3軸を同じ比率で拡大縮小します。カンマを使わず値を1つ入力してください。"
+#~ msgid "A corner grip scales all three axes by one value: type one value, without a comma."
+#~ msgstr "角のグリップは3軸を同じ比率で拡大縮小します。カンマを使わず値を1つ入力してください。"
 
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
@@ -1672,8 +1672,8 @@ msgid "A dimension or label can't carry attributes. Put them on the object it me
 msgstr "寸法やラベルには属性を付けられません。代わりに、測定対象のオブジェクトに付けてください。"
 
 #: src/tools/ScaleTool.ts
-msgid "A face grip scales one axis: type one value, without a comma."
-msgstr "面のグリップは1軸を拡大縮小します。カンマを使わず値を1つ入力してください。"
+#~ msgid "A face grip scales one axis: type one value, without a comma."
+#~ msgstr "面のグリップは1軸を拡大縮小します。カンマを使わず値を1つ入力してください。"
 
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
@@ -2116,8 +2116,8 @@ msgid "An earlier upload from your network hasn’t finished. Try again in a few
 msgstr "同じネットワークからの前回のアップロードが完了していません。数分後にお試しください。"
 
 #: src/tools/ScaleTool.ts
-msgid "An edge grip scales two axes: type two values, separated by a comma."
-msgstr "エッジのグリップは2軸を拡大縮小します。値を2つ、カンマで区切って入力してください。"
+#~ msgid "An edge grip scales two axes: type two values, separated by a comma."
+#~ msgstr "エッジのグリップは2軸を拡大縮小します。値を2つ、カンマで区切って入力してください。"
 
 #: src/library/sourceMessages.ts
 msgid "An item with the same file name is already in your Library."
@@ -2329,6 +2329,10 @@ msgstr "自動"
 #: src/settings/ThemePane.tsx
 #~ msgid "Auto follows your OS's light/dark appearance setting."
 #~ msgstr "「自動」ではOSのライト／ダーク設定に従います。"
+
+#: src/settings/settingsList.ts
+msgid "Automatic ({decimalMarkName})"
+msgstr "自動（{decimalMarkName}）"
 
 #: src/settings/settingsList.ts
 msgid "Automatically download and install updates"
@@ -2594,6 +2598,10 @@ msgstr "閉じられません"
 #: src/kernelErrorCopy/blend.ts
 msgid "Can't blend this corner. Try these edges one at a time."
 msgstr "この角を滑らかにつなげません。エッジを1本ずつ処理してください。"
+
+#: src/tools/typedEntry.ts
+msgid "Can't read “{shown}”."
+msgstr "「{shown}」を読み取れません。"
 
 #: src/kernelErrorCopy/shell.ts
 msgid "Can't thicken this corner: its faces don't meet in one point."
@@ -3439,6 +3447,10 @@ msgstr "結合には両方ともソリッドが必要です。ソリッドにす
 msgid "Combining…"
 msgstr "結合中…"
 
+#: src/settings/settingsList.ts
+msgid "Comma"
+msgstr "カンマ"
+
 #: src/i18n/nativeMenu.ts
 #~ msgid "Command copied"
 #~ msgstr ""
@@ -4081,6 +4093,10 @@ msgstr "小数インチ"
 #: src/settings/units.ts
 msgid "Decimal inches (60.125\")"
 msgstr "小数インチ (60.125\")"
+
+#: src/settings/settingsList.ts
+msgid "Decimal mark"
+msgstr "小数点の記号"
 
 #: src/panels/MaterialPalette.tsx
 #: src/panels/ScenesPanel.tsx
@@ -9961,6 +9977,10 @@ msgstr "PDF"
 msgid "pentagon"
 msgstr "五角形"
 
+#: src/settings/settingsList.ts
+msgid "Period"
+msgstr "ピリオド"
+
 #: src/panels/TextDialog.tsx
 msgid "Permission was denied."
 msgstr "許可されませんでした。"
@@ -13658,6 +13678,14 @@ msgstr "線の両端が同じ点です。別の点をクリックしてくださ
 msgid "The list below is from the last time Hew could read this source."
 msgstr "以下はこの配布元を最後に読み取れたときの一覧です。"
 
+#: src/settings/settingsList.ts
+msgid "The mark before a number's decimals: 2.5 m or 2,5 m. With a comma, type lists with a semicolon, like 3;4."
+msgstr "数値の小数部分の前に置く記号です（2.5 m または 2,5 m）。カンマにすると、リストはセミコロンで区切って入力します（例: 3;4）。"
+
+#: src/settings/FluentSettingsPage.tsx
+#~ msgid "The mark between a whole number and its decimals, e.g. 2,5 m or 2.5 m."
+#~ msgstr ""
+
 #: src/panels/RescaleConfirmDialog.tsx
 msgid "The measured distance is {measured}. Resize {scopeLabel} — every copy of it — so it becomes {typed}? Geometry outside it stays put."
 msgstr "測定した距離は{measured}です。{scopeLabel}とそのすべてのコピーを{typed}になるようサイズ変更しますか？その外側の形状は移動しません。"
@@ -15278,8 +15306,12 @@ msgid "Type 30deg to twist it or 40% to shrink its end."
 msgstr "30deg と入力するとねじり、40% と入力すると終端を縮小します。"
 
 #: src/tools/MoveTool.ts
-msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
-msgstr "3x で3個コピー、3/ で距離を等分、4x,3x で格子状に配置します。Enter で適用します。"
+msgid "Type 3x to make 3 copies, 3/ to divide the distance, or {grid} for a grid — Enter applies."
+msgstr "3x で3個コピー、3/ で距離を等分、{grid} で格子状に配置します。Enter で適用します。"
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type 3x to make 3 copies, 3/ to divide the distance, or 4x,3x for a grid — Enter applies."
+#~ msgstr "3x で3個コピー、3/ で距離を等分、4x,3x で格子状に配置します。Enter で適用します。"
 
 #: src/tools/RotateTool.ts
 msgid "Type 3x to make 3 copies, or 3/ to divide the angle — Enter applies."
@@ -15314,6 +15346,10 @@ msgstr "長さを入力して直前の線の長さを変更するか、クリッ
 msgid "Type a length to resize the segment you just drew, or move to start the next one — double-click or Esc to finish."
 msgstr "長さを入力すると直前に描いた線分のサイズを変更し、移動すると次の線分を描き始めます。ダブルクリックまたはEscで終了します。"
 
+#: src/tools/fillet/spec.ts
+msgid "Type a size, like 6, or two sizes, like {pair} for a chamfer."
+msgstr "サイズを1つ（例: 6）入力します。面取りでは2つ（例: {pair}）入力できます。"
+
 #: src/tools/FollowMeTool.ts
 msgid "Type a twist (30deg), an end size (40%) or stations (8s) to redo the sweep, or click the next path."
 msgstr "ねじれ（30deg）、終端サイズ（40%）、測点数（8s）を入力してスイープをやり直すか、次のパスをクリックします。"
@@ -15331,8 +15367,12 @@ msgid "Type an exact bulge to redraw the arc you just drew — or click the firs
 msgstr "膨らみの値を入力して直前の円弧を描き直すか、次の円弧の始点をクリックしてください。"
 
 #: src/tools/MoveTool.ts
-msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
-msgstr "距離を入力すると直前のコピーをやり直します。3x でコピーを追加、3/ で距離を等分、4x,3x で格子状に配置します。Enter で適用します。"
+msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or {grid} for a grid — Enter applies."
+msgstr "距離を入力すると直前のコピーをやり直します。3x でコピーを追加、3/ で距離を等分、{grid} で格子状に配置します。Enter で適用します。"
+
+#: src/tools/MoveTool.ts
+#~ msgid "Type an exact distance to redo the copy you just made, 3x to add copies, 3/ to divide it, or 4x,3x for a grid — Enter applies."
+#~ msgstr "距離を入力すると直前のコピーをやり直します。3x でコピーを追加、3/ で距離を等分、4x,3x で格子状に配置します。Enter で適用します。"
 
 #: src/tools/MoveTool.ts
 #~ msgid "Type an exact distance to redo the copy you just made, or 3x / 3/ for an array — Enter applies."
@@ -15365,6 +15405,10 @@ msgstr "半径または辺数（N辺なら Ns）を入力して直前のポリ�
 #: src/tools/RectangleTool.ts
 msgid "Type exact dimensions to resize the rectangle you just drew — or click the first corner of the next one."
 msgstr "寸法を入力して直前の長方形のサイズを変更するか、次の長方形の最初の角をクリックしてください。"
+
+#: src/tools/curveInput.ts
+msgid "Type two lengths, like {pair}."
+msgstr "長さを2つ入力します（例: {pair}）。"
 
 #: src/io/savePanel.ts
 msgid "Ultra (192 segments per turn)"

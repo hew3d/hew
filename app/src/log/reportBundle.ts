@@ -55,8 +55,15 @@ import { t } from '@lingui/core/macro'
 import { enabledFeatureIds, previewBuild } from '../preview'
 import { plural } from '@lingui/core/macro'
 import * as diagnosticLog from './diagnosticLog'
-import { formatNumber } from '../i18n/format'
+import { readoutLocale } from '../settings/decimalMark'
+import { formatNumberIn } from '../units/numberFormat'
 import type { InputEvent } from '../recording/inputRecorder'
+import {
+  effectiveDecimalMark,
+  getDecimalMarkSetting,
+  type DecimalMark,
+  type DecimalMarkSetting,
+} from '../settings/decimalMark'
 import { analyzeRecording, canCompress, gzipChunks, yieldTask, type ImportedFile } from './reportImports'
 import { getFailedOpen, type FailedOpen } from './failedOpen'
 
@@ -231,10 +238,10 @@ export function formatBytes(n: number): string {
 function displayBytes(n: number): string {
   if (n < 1024) return t`${n} B`
   if (n < 1024 * 1024) {
-    const kb = formatNumber(n / 1024, { fractionDigits: 1 })
+    const kb = formatNumberIn(readoutLocale(), n / 1024, { fractionDigits: 1 })
     return t`${kb} KB`
   }
-  const mb = formatNumber(n / (1024 * 1024), { fractionDigits: 1 })
+  const mb = formatNumberIn(readoutLocale(), n / (1024 * 1024), { fractionDigits: 1 })
   return t`${mb} MB`
 }
 
@@ -279,6 +286,9 @@ export interface ReportSystemInfo {
    *  set by `i18n/activate.ts`), so a report written in another language
    *  arrives with that context. Empty when unknown. */
   locale: string
+  /** The Decimal mark setting, and the mark it resolves to. */
+  decimalMarkSetting: DecimalMarkSetting
+  decimalMark: DecimalMark
   /** `true` on a preview build (the Preview wall, src/preview). Absent otherwise. */
   preview?: true
   /** The Preview features switched on in this window. Present with `preview`. */
@@ -310,7 +320,11 @@ export function gatherSystemInfo(appVersion: string, platform: string): ReportSy
   } catch {
     locale = ''
   }
-  const info: ReportSystemInfo = { appVersion, platform, os, gpu, userAgent, locale }
+  const info: ReportSystemInfo = {
+    appVersion, platform, os, gpu, userAgent, locale,
+    decimalMarkSetting: getDecimalMarkSetting(),
+    decimalMark: effectiveDecimalMark(),
+  }
   // A preview build stamps itself, so such a report is recognizable at a
   // glance. Production adds nothing. The keys sit inside `system`, which the
   // intake service reads by name and otherwise ignores.

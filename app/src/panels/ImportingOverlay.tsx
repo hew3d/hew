@@ -19,6 +19,8 @@ import type React from 'react'
 import { plural, t } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { formatNumber } from '../i18n/format'
+import { readoutLocale } from '../settings/decimalMark'
+import { formatNumberIn } from '../units/numberFormat'
 import { getBusyPulse, subscribeBusyPulse } from '../api/busyState'
 
 /**
@@ -77,7 +79,7 @@ function formatCount(n: number): string {
 
 function formatBytes(n: number): string {
   if (n >= 1_000_000_000) {
-    const gb = formatNumber(n / 1_000_000_000, { fractionDigits: 1 })
+    const gb = formatNumberIn(readoutLocale(), n / 1_000_000_000, { fractionDigits: 1 })
     return t`${gb} GB`
   }
   if (n >= 1_000_000) {

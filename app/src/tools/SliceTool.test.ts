@@ -410,3 +410,24 @@ describe('SliceTool — setEditContext aborts an armed gesture on a genuine chan
     expect(tool.hasArmedGesture()).toBe(true)
   })
 })
+
+describe('SliceTool — a click with an unreadable offset typed', () => {
+  it('slices nothing and shows the entry red', () => {
+    const preview = new THREE.Group()
+    const onSliceCommitted = vi.fn()
+    const onToast = vi.fn()
+    const onMeasurement = vi.fn()
+    const wasmScene = {
+      face_plane: vi.fn(() => { throw new Error('not a face') }),
+      pick_face: vi.fn(() => makeFacePick(3n, 4n)),
+      slice_object: vi.fn(() => new BigUint64Array([10n, 11n])),
+    } as unknown as WasmScene
+    const tool = new SliceTool(wasmScene, preview, onSliceCommitted, onToast, onMeasurement)
+    for (const ch of '1,000.5') tool.onKey(makeKeyEvent(ch))
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    expect(wasmScene.slice_object).not.toHaveBeenCalled()
+    expect(onSliceCommitted).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedValueUnused')
+  })
+})

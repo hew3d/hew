@@ -4,6 +4,8 @@
  * geo_reference_json()` is the source, `hew.geo.set` the way to change it.
  */
 
+import { formatReadoutNumber } from '../settings/decimalMark'
+
 export interface GeoReference {
   name: string
   description: string
@@ -59,14 +61,13 @@ export function parseGeoReference(json: string): GeoReference | null {
 
 /** A map position or height to the precision a survey grid needs, with the unit's name when it has one. */
 export function formatMapValue(value: number, unit: string): string {
-  // oxlint-disable-next-line lingui/no-unlocalized-strings -- a locale tag, not copy
-  const text = value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 3 })
+  const text = formatReadoutNumber(value, { maxFractionDigits: 3 })
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- a number, a space and the file's own unit name
   return unit ? `${text} ${unit}` : text
 }
 
 /** The x axis angle in degrees, to two places. */
 export function formatAngle(radians: number): string {
-  // oxlint-disable-next-line lingui/no-unlocalized-strings -- a locale tag and the degree sign, not copy
-  return `${((radians * 180) / Math.PI).toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 2 })}°`
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- the degree sign, not copy
+  return `${formatReadoutNumber((radians * 180) / Math.PI, { maxFractionDigits: 2 })}°`
 }

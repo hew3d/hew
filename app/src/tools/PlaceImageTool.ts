@@ -42,10 +42,11 @@ import { cameraView } from './viewPlaneInference'
 import { getDrawingAxes } from './drawingAxes'
 import { FacePickCache, worldFacePlane, snapOnObjectBoundary } from './faceDraw'
 import { t } from '@lingui/core/macro'
-import { formatNumber } from '../i18n/format'
+import { formatNumberIn } from '../units/numberFormat'
+import { effectiveDecimalMark, readoutLocale } from '../settings/decimalMark'
 import { nextIdlePlaneLock, editLengthBuffer, isLengthInputKey, axisLockColorName } from './moveInput'
-import { isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout } from './typedEntry'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
 import type { ImageFormatCode } from './imageInfo'
@@ -101,8 +102,8 @@ export const PICTURE_MAX_SIDE_M = 1e6
  *  up to a quadrillion, scientific notation past that (so a typed `1e300`
  *  does not print 300 digits). */
 function metersText(m: number): string {
-  if (m >= 1e15) return m.toExponential(2).replace('e+', 'e')
-  return formatNumber(m, { maxFractionDigits: 3 })
+  if (m >= 1e15) return m.toExponential(2).replace('e+', 'e').replace('.', effectiveDecimalMark())
+  return formatNumberIn(readoutLocale(), m, { maxFractionDigits: 3 })
 }
 
 /** The plane a picture lies on, with the picture's own axes: `u` along its
@@ -382,7 +383,7 @@ export class PlaceImageTool implements Tool {
    *  Enter refuses it (`refuseBadSize`), never falls back to the cursor. */
   private typedWidth(): number | null {
     if (this.typed === '') return null
-    const meters = parseLengthToMeters(this.typed)
+    const meters = parseTypedLength(this.typed)
     if (meters === null || !Number.isFinite(meters)) return null
     return Math.abs(meters)
   }
@@ -418,7 +419,7 @@ export class PlaceImageTool implements Tool {
     if (rect === null) this.hideGhost()
     else this.drawGhost(frame, rect.origin, rect.width, rect.height)
     // The buffer owns the readout while it holds anything.
-    if (this.typed !== '') this.onMeasurementCb(typedLengthReadout(this.typed))
+    if (this.typed !== '') this.showTypedEntry()
     else this.onMeasurementCb(rect === null ? '' : formatLength(rect.width))
   }
 
@@ -443,6 +444,10 @@ export class PlaceImageTool implements Tool {
     const typed = this.typedWidth()
     // The click uses the typed width, so one it leaves in the box was refused.
     if (this.typed !== '') noteTypedAttempt()
+    if (this.typed !== '' && typedEntryBlocked(this.typed, 'length') !== undefined) {
+      this.showTypedEntry()
+      return
+    }
     if (typed !== null && this.refuseBadSize(typed)) return
     const rect = pictureRect(frame, corner, cursor, this.aspect, typed)
     // A second click on the corner itself has no size: stay anchored.
@@ -450,10 +455,15 @@ export class PlaceImageTool implements Tool {
     this.commit(frame, rect.origin, rect.width)
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  /** Report the typed width, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    const blocked = typedEntryBlocked(this.typed, 'length')
+    if (blocked !== undefined) this.onMeasurementCb(typedLengthReadout(this.typed), { blocked })
+    else this.onMeasurementCb(typedLengthReadout(this.typed))
   }
 
   onKey(ev: KeyboardEvent): void {
@@ -484,7 +494,10 @@ export class PlaceImageTool implements Tool {
     }
     if (ev.key === 'Enter') {
       const typed = this.typedWidth()
-      if (typed === null && this.typed !== '') this._refuse(this.typed)
+      if (typed === null && this.typed !== '') {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       if (typed === null || this.refuseBadSize(typed)) return
       const { frame, corner } = this.stage
       const rect = pictureRect(frame, corner, this.lastCursor ?? corner, this.aspect, typed)

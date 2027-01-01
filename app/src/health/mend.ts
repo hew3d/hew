@@ -9,6 +9,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { describedErrorCodes, kernelErrorMessage, parseKernelErrorCode } from '../kernelErrors'
 import { MEND } from './healthCopy'
 import { getLengthSystem, parseLengthToMeters } from '../settings/units'
+import { effectiveDecimalMark } from '../settings/decimalMark'
 import { batchSummary, type BatchOp, type BatchResult } from './healthBatch'
 import { canCloseRow, classifyRow, type HealthRow } from './healthReport'
 
@@ -454,7 +455,8 @@ export function mendToast(result: BatchResult): string {
 
 // --------------------------------------------------------- merge distance
 
-const trimZeros = (x: number): string => x.toFixed(9).replace(/0+$/, '').replace(/\.$/, '')
+const trimZeros = (x: number): string =>
+  x.toFixed(9).replace(/0+$/, '').replace(/\.$/, '').replace('.', effectiveDecimalMark())
 
 /** A merge distance for the field: millimeters (inches in imperial) with
  *  three significant digits, since the usual length display rounds a few

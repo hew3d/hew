@@ -86,7 +86,10 @@ export interface KeyInput {
   seq: number
   t: number
   gesture: number
+  /** The raw key, before any typed-entry translation. */
   key: string
+  /** The physical key (`KeyboardEvent.code`). */
+  code: string
   mods: Mods
 }
 
@@ -199,5 +202,5 @@ export function recordCamera(
 /** Record a key event. A no-op unless active. */
 export function recordKey(kind: KeyInput['kind'], e: KeyboardEvent): void {
   if (!active) return
-  events.push({ kind, ...stamp(), key: e.key, mods: mods(e) })
+  events.push({ kind, ...stamp(), key: e.key, code: e.code, mods: mods(e) })
 }

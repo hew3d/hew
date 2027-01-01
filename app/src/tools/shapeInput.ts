@@ -18,9 +18,14 @@
 
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import type { LengthFormat } from '../settings/units'
+import { effectiveDecimalMark } from '../settings/decimalMark'
+import { hasStrayListComma } from './entrySplit'
+import { displayBuffer } from '../units/decimalText'
 
-/** A typed number, `.` or `,` marking the decimals. */
-const toNumber = (text: string): number => parseFloat(text.replace(',', '.'))
+/** A typed number, `.` or `,` marking the decimals. Where the comma is the
+ *  setting's mark a typed one has arrived as `.`, and a `,` does not read. */
+const toNumber = (text: string): number =>
+  hasStrayListComma(text, effectiveDecimalMark()) ? NaN : parseFloat(text.replace(',', '.'))
 
 /** A parsed suffix token. `null` from `parseShapeToken` means the buffer is a
  *  bare number (or empty/incomplete), which each tool reads in its own way. */
@@ -101,7 +106,7 @@ export function isBareModifier(key: string): boolean {
  *  either, so a tool can say why it was not taken. */
 export function isZeroPercent(buf: string): boolean {
   const p = PERCENT_RE.exec(buf)
-  return p !== null && !(toNumber(p[1]) > 0)
+  return p !== null && toNumber(p[1]) <= 0
 }
 
 /** An angle in the buffer: `90°`, `90d`, `90deg`, or a bare number read as degrees. */
@@ -125,19 +130,20 @@ export function parseRatioBuffer(buf: string): number | null {
 /** Readout for the measurements box: a bare number gets the unit its tool
  *  reads it as (`°` or `%`); a buffer with its own suffix shows as typed. */
 export function shapeReadout(buf: string, bare: 'angle' | 'percent'): string {
-  if (buf === '' || !BARE_RE.test(buf)) return buf
-  return bare === 'angle' ? `${buf}°` : `${buf}%`
+  const shown = displayBuffer(buf, effectiveDecimalMark())
+  if (buf === '' || !BARE_RE.test(buf)) return shown
+  return bare === 'angle' ? `${shown}°` : `${shown}%`
 }
 
 /** Degrees for display: whole numbers plain, otherwise one decimal. */
 export function formatDegrees(radians: number): string {
   const deg = (radians * 180) / Math.PI
   const r = Math.round(deg * 10) / 10
-  return Number.isInteger(r) ? `${r}°` : `${r.toFixed(1)}°`
+  return Number.isInteger(r) ? `${r}°` : `${r.toFixed(1).replace('.', effectiveDecimalMark())}°`
 }
 
 /** Percent for display, same rounding rule. */
 export function formatPercent(ratio: number): string {
   const r = Math.round(ratio * 1000) / 10
-  return Number.isInteger(r) ? `${r}%` : `${r.toFixed(1)}%`
+  return Number.isInteger(r) ? `${r}%` : `${r.toFixed(1).replace('.', effectiveDecimalMark())}%`
 }

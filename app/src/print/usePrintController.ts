@@ -22,12 +22,13 @@ import { waitForPrintImages, type PrintPageModel } from './PrintDocument'
 import { MANY_PAGES_WARNING, PREVIEW_DPI, pageCountText, type PrintLayout } from './layout'
 import { matchNamedPaper, paperLabel, paperSize, orient, type PaperSpec } from './paper'
 import { defaultPrintOptions, fitScaleFor, planPrintJob, printDocName, type PrintJob, type PrintOptions, type PrintPlan, type PrintPlanContext, type SceneSource } from './printJob'
-import { parseCustomScale, sameScale, scaleDisplay, scalePresetsFor, scaleRatio, type PrintScale } from './scale'
+import { parseCustomScale, relabelScale, sameScale, scaleDisplay, scalePresetsFor, scaleRatio, type PrintScale } from './scale'
 import type { PrintHost } from './printHost'
 import { getPrintPrefs, setPrintPrefs, type PrintPrefs } from '../settings/print'
 import { getLengthUnit, type LengthFormat } from '../settings/units'
 import { regionFromLocale } from '../shop/localeUnits'
 import { intlLocale } from '../i18n/format'
+import { effectiveDecimalMark, subscribeEffectiveDecimalMark } from '../settings/decimalMark'
 import { todayText } from './todayText'
 import { defaultPaperForRegion } from './paper'
 
@@ -211,16 +212,16 @@ function prefsToOptions(prefs: PrintPrefs, format: LengthFormat): PrintOptions {
     scaleBar: scaled.scaleBar,
     hiddenDashed: scaled.hiddenDashed,
     cutList: prefs.cutList,
-    // A stored preset carries its label from whenever it was saved; show
-    // it as the ladder labels it today (the ratio is what is stored).
-    scale: relabelPreset(scaled.scale ?? base.scale, format),
+    // A stored scale carries its label from whenever it was saved; label it
+    // as it reads today (the two lengths are what is stored).
+    scale: relabel(scaled.scale ?? base.scale, format),
     extent: scaled.extent,
     view: scaled.view,
   }
 }
 
-function relabelPreset(scale: PrintScale, format: LengthFormat): PrintScale {
-  if (scale.kind !== 'preset') return scale
+function relabel(scale: PrintScale, format: LengthFormat): PrintScale {
+  if (scale.kind !== 'preset') return relabelScale(scale, format)
   const match = scalePresetsFor(format).find((p) => sameScale(p, scale))
   return match ?? scale
 }
@@ -473,12 +474,14 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   // The effective "Cut list page" value (C5): the saved setting, unless a whole-paper set is live.
   const cutListOn = view.cutListBox === 'saved' ? opts.cutList : view.cutListBox === 'on'
   // Cut-list rows (when on) — their page count feeds the job's numbering.
+  // Their lengths are written with the decimal mark, so it rebuilds them.
+  const decimalMark = useSyncExternalStore(subscribeEffectiveDecimalMark, effectiveDecimalMark)
   const cutRows = useMemo(() => {
     if (!cutListOn) return []
     const scene = getScene()
     return scene === null ? [] : cutListRows(scene, format)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cutListOn, format, revision])
+  }, [cutListOn, format, decimalMark, revision])
   // Planning can fail transiently: a Selection extent or a Scene's hidden
   // set measures through a print pass on the scene, and a preview render's
   // own pass may be mid-flight at that instant (passes are exclusive). Such
@@ -977,6 +980,12 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     }
     return now()
   }, [])
+  // A change of the decimal mark rewrites the chosen scale's label.
+  useEffect(
+    () => subscribeEffectiveDecimalMark(() => setOptsState((o) => ({ ...o, scale: relabel(o.scale, format) }))),
+    [format],
+  )
+
   const doPrint = useCallback(() => commitThen('print', printNow), [commitThen, printNow])
   const doPrintFallback = useCallback(() => commitThen('fallback', printFallbackNow), [commitThen, printFallbackNow])
   const doSavePdf = useCallback(() => commitThen('pdf', saveNow), [commitThen, saveNow])

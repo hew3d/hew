@@ -11,6 +11,8 @@
  */
 
 import { plural, t } from '@lingui/core/macro'
+import { fieldText } from '../units/decimalText'
+import { effectiveDecimalMark } from '../settings/decimalMark'
 
 export const PROP_CAMERA = 1
 export const PROP_HIDDEN_NODES = 2
@@ -183,14 +185,16 @@ function parseSeconds(v: unknown): number | null {
 
 /**
  * Text typed into a timing field -> seconds. Blank = `null` (the document's
- * own); a finite non-negative number = that many seconds; anything else is
- * `undefined` (invalid: the field reverts).
+ * own); digits with at most one decimal mark = that many seconds; anything
+ * else is `undefined` (invalid: the field turns red).
  */
 export function parseSecondsInput(text: string): number | null | undefined {
   const trimmed = text.trim()
   if (trimmed === '') return null
-  const n = Number(trimmed)
-  return Number.isFinite(n) && n >= 0 ? n : undefined
+  const read = fieldText(trimmed, effectiveDecimalMark())
+  if (read === null || !/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(read)) return undefined
+  const n = Number(read.replace(',', '.'))
+  return Number.isFinite(n) ? n : undefined
 }
 
 export function parseScenesJson(json: string): SceneEntry[] {

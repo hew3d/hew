@@ -726,14 +726,15 @@ describe('SectionPlaneTool — the pointer cannot move a sweep seen straight on'
     expect((onOffsetCommit.mock.calls[0][0] as SectionPlane).origin[2]).toBeCloseTo(-0.4, 9)
   })
 
-  it('a second click with an unreadable distance says so and keeps the sweep', () => {
-    const { tool, onOffsetCommit, onToggle, onToast } = makeTool({ currentPlane: plane })
+  it('a second click with an unreadable distance turns the entry red and keeps the sweep', () => {
+    const { tool, onOffsetCommit, onToggle, onToast, onMeasurement } = makeTool({ currentPlane: plane })
     tool.onPointerDown(null, topRay(1))
     for (const k of ['2', ',', '5', ',', '3']) tool.onKey(key(k))
     tool.onPointerDown(null, topRay(2))
     expect(onOffsetCommit).not.toHaveBeenCalled()
     expect(onToggle).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: "Can't read “2,5,3”." })
     expect(tool.capturingInput()).toBe(true)
   })
 

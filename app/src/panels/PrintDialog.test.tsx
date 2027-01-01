@@ -22,7 +22,7 @@
  * {name})` finds them the same way it would a native toggle button; Paper /
  * View / Scale / Pages stay native `<select>`s.
  */
-import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PrintDialog, type PrintDialogProps } from './PrintDialog'
 import type { ViewportApi } from '../viewport/Viewport'
@@ -36,6 +36,7 @@ import { fitRatioFor, DEFAULT_TITLE_BLOCK_MM } from '../print/layout'
 import { fitScale, sameScale, scalePresetsFor } from '../print/scale'
 import { buildPrintPdf } from '../print/pdf'
 import { setLengthUnit, setPrecision } from '../settings/units'
+import { setDecimalMarkSetting } from '../settings/decimalMark'
 import type { AnnotationDrawing } from '../viewport/SceneRenderer'
 
 vi.mock('../print/pdf', () => ({
@@ -341,6 +342,18 @@ describe('PrintDialog', () => {
     expect(screen.getAllByTestId('print-preview-page')).toHaveLength(before + 1)
   })
 
+  it('rebuilds the cut list when the decimal mark changes', () => {
+    setDecimalMarkSetting('period')
+    mockCutListRows.mockReturnValue([{ label: 'Leg', qty: 1, l: '1.5 m', w: '2 m', h: '3 m' }])
+    renderDialog({ getScene: () => ({} as unknown as WasmScene) })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Cut list page/ }))
+    mockCutListRows.mockReturnValue([{ label: 'Leg', qty: 1, l: '1,5 m', w: '2 m', h: '3 m' }])
+    act(() => setDecimalMarkSetting('comma'))
+    const texts = Array.from(document.querySelectorAll('[data-testid=print-preview-page] text')).map((e) => e.textContent)
+    setDecimalMarkSetting('auto')
+    expect(texts).toContain('1,5 m')
+  })
+
   it('sizes the cut list on the REAL page geometry: a tiled Scaled job with the band reserved reports one consistent "of N" on every page', async () => {
     // 25 rows: 25 fit a full-height Letter drawing area (244 mm) but only 24
     // fit the tiled one (234 mm, overlap band reserved) — so the count must
@@ -413,6 +426,18 @@ describe('PrintDialog', () => {
     clickChip('print-mode', 'Scaled')
     await waitFor(() => expect(summaryAttr()).toContain('1 page'), { timeout: 3000 })
     expect(calls).toBeGreaterThanOrEqual(2)
+  })
+
+  it('rebuilds a stored custom scale\'s label from its two lengths', () => {
+    const prefs = getPrintPrefs()
+    setPrintPrefs({
+      ...prefs,
+      lastMode: 'scaled',
+      scaled: { ...prefs.scaled, scale: { paperMeters: 0.025, modelMeters: 0.3, label: 'an old label', kind: 'custom' } },
+    })
+    renderDialog()
+    expect(dialogRoot().textContent).toContain('0.025 m = 0.3 m')
+    expect(dialogRoot().textContent).not.toContain('an old label')
   })
 
   it('shows a stored preset with the ladder\'s CURRENT label (an old “1\" = 1\'-0\"” reads “1\" = 1\'”)', () => {

@@ -21,6 +21,8 @@ import { useEffect, useRef, useState } from 'react'
 import { t } from '@lingui/core/macro'
 import { useLingui } from '@lingui/react/macro'
 import { compactCount, formatNumber } from '../i18n/format'
+import { readoutLocale } from '../settings/decimalMark'
+import { formatNumberIn } from '../units/numberFormat'
 import { getSnapshot, subscribe, type RenderStatsSnapshot } from '../viewport/renderStats'
 
 // Snapshots arrive at most every NOTIFY_INTERVAL_MS (250ms) while renders
@@ -85,7 +87,7 @@ export function RenderStatsReadout() {
   const triangles = compactCount(snap.triangles)
   const geometries = formatNumber(snap.geometries, { grouping: false })
   const textures = formatNumber(snap.textures, { grouping: false })
-  const cpuMs = formatNumber(snap.cpuMs, { fractionDigits: 1 })
+  const cpuMs = formatNumberIn(readoutLocale(), snap.cpuMs, { fractionDigits: 1 })
   const fps = formatNumber(Math.round(snap.fps ?? 0), { grouping: false })
   return (
     <span style={containerStyle} title={title}>

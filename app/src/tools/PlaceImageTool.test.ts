@@ -474,3 +474,15 @@ describe('PlaceImageTool: a width a click refused', () => {
     expect(tool.debugState().typed).toBe('2')
   })
 })
+
+describe('PlaceImageTool — a click with an unreadable width typed', () => {
+  it('places nothing and shows the entry red', () => {
+    const { tool, place, toast, measure } = makeTool()
+    tool.onPointerDown(ground(0, 0), down(0, 0))
+    for (const k of '1,000.5') tool.onKey(key(k))
+    tool.onPointerDown(ground(3, 5), down(3, 5))
+    expect(place).not.toHaveBeenCalled()
+    expect(toast).not.toHaveBeenCalled()
+    expect(measure.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedValueUnused')
+  })
+})

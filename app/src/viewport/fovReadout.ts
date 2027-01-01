@@ -12,7 +12,7 @@
  * active, or under parallel projection — no lens to report).
  */
 import { t } from '@lingui/core/macro'
-import { formatNumber } from '../i18n/format'
+import { formatReadoutNumber } from '../settings/decimalMark'
 import { fovDegToFocalMm } from './fovUnits'
 
 /** Formats a fovDeg value in BOTH units (camera-playtest2.md §1): degrees
@@ -24,8 +24,8 @@ import { fovDegToFocalMm } from './fovUnits'
  * see `parseFovEntry`'s doc (fovUnits.ts) for why clamping happens before
  * this ever runs. */
 export function formatFov(fovDeg: number): string {
-  const degrees = formatNumber(fovDeg, { fractionDigits: 1, grouping: false })
-  const focalMm = formatNumber(fovDegToFocalMm(fovDeg), { fractionDigits: 1, grouping: false })
+  const degrees = formatReadoutNumber(fovDeg, { fractionDigits: 1 })
+  const focalMm = formatReadoutNumber(fovDegToFocalMm(fovDeg), { fractionDigits: 1 })
   return t`${degrees}° · ${focalMm} mm`
 }
 

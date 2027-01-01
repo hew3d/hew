@@ -21,8 +21,30 @@
  */
 
 import { t } from '@lingui/core/macro'
-import { parseLengthToMeters } from '../settings/units'
-import { editDimsBuffer, editLengthBuffer, parseDistance, stripDegreeMark } from './moveInput'
+import { effectiveDecimalMark, type DecimalMark } from '../settings/decimalMark'
+import {
+  getLengthUnit,
+  parseLengthToMeters,
+  typedLengthReadout as rawLengthReadout,
+  typedPairReadout as rawPairReadout,
+  typedReadout as rawReadout,
+  type LengthFormat,
+} from '../settings/units'
+import { displayBuffer, valueListSeparator } from '../units/decimalText'
+import type { BlockedEntry, OnMeasurement } from './types'
+import { SOURCE_LOCALE } from '../i18n/locales'
+import { splitEntry, type EntryBox } from './entrySplit'
+import { parseLengthWith } from '../units/lengthParse'
+import {
+  editDimsBuffer,
+  editLengthBuffer,
+  parseArraySpec,
+  parseDistance,
+  parsePolygonSideCount,
+  stripDegreeMark,
+} from './moveInput'
+
+export { splitEntry, type EntryBox }
 
 /** True when `key` belongs to the entry in `buf`: everything the grammar
  *  takes (`isGrammarKey`), and any other printable character once an entry is
@@ -125,9 +147,37 @@ export function parseAngle(buf: string): number | null {
   return parseDistance(stripDegreeMark(buf))
 }
 
+/** A canonical buffer as the box shows it, with the effective decimal mark. */
+export function shownEntry(buf: string): string {
+  return displayBuffer(buf, effectiveDecimalMark())
+}
+
+/** A buffer that is a list, as the box shows it: its values joined with the
+ *  setting's list separator. */
+export function shownList(buf: string): string {
+  const separator = `${valueListSeparator(effectiveDecimalMark())} `
+  return buf.split(',').map((part) => shownEntry(part.trim())).join(separator)
+}
+
+// The readouts of settings/units, which read the canonical buffer, shown with
+// the effective mark. The unit suffixes and `×` they add hold no mark.
+
+export function typedReadout(buf: string, format: LengthFormat = getLengthUnit()): string {
+  return shownEntry(rawReadout(buf, format))
+}
+
+export function typedLengthReadout(buf: string, format: LengthFormat = getLengthUnit()): string {
+  return shownEntry(rawLengthReadout(buf, format))
+}
+
+export function typedPairReadout(buf: string, format: LengthFormat = getLengthUnit()): string {
+  return shownEntry(rawPairReadout(buf, format))
+}
+
 /** The readout of an angle buffer: the degree sign unless one was typed. */
 export function angleReadout(buf: string): string {
-  return stripDegreeMark(buf) !== buf.trim() ? buf : `${buf}°`
+  const shown = shownEntry(buf)
+  return stripDegreeMark(buf) !== buf.trim() ? shown : `${shown}°`
 }
 
 /** The refusal for an entry that does not parse. */
@@ -142,7 +192,8 @@ export function refusalFor(value: string): string | null {
 }
 
 /** The refusal for a size that reads but is zero or negative. */
-export function notPositive(value: string): string {
+export function notPositive(buf: string): string {
+  const value = shownEntry(buf)
   return t`“${value}” needs a size greater than zero, so nothing was changed.`
 }
 
@@ -162,13 +213,130 @@ export type TextureSize =
   | { kind: 'unreadable'; value: string }
   | { kind: 'notPositive' }
 
-/** The two world-size boxes of a new texture, in meters unless a unit is
- *  typed. An empty box is a missing size, not unreadable text. */
-export function readTextureSize(widthText: string, heightText: string): TextureSize {
-  const width = parseLengthToMeters(widthText, 'm')
-  const height = parseLengthToMeters(heightText, 'm')
+/** The two world-size boxes of a new texture: a bare number is in `unit`,
+ *  and a unit typed in the box wins. An empty box is a missing size, not
+ *  unreadable text. */
+export function readTextureSize(widthText: string, heightText: string, unit: LengthFormat): TextureSize {
+  const width = parseLengthToMeters(widthText, unit)
+  const height = parseLengthToMeters(heightText, unit)
   if (width === null && widthText.trim() !== '') return { kind: 'unreadable', value: widthText }
   if (height === null && heightText.trim() !== '') return { kind: 'unreadable', value: heightText }
   if (width === null || height === null || width <= 0 || height <= 0) return { kind: 'notPositive' }
   return { kind: 'ok', width, height }
+}
+
+export type EntryClass = 'readable' | 'unfinished' | 'invalid'
+
+// oxlint-disable lingui/no-unlocalized-strings -- regex source, not copy
+const NUMBER = String.raw`(?:\d+\.?\d*|\.\d+)`
+const SHAPE_RE = new RegExp(`^(?:-?${NUMBER}(?:°|deg|d|%)?|\\d+s)$`)
+const PATH_ARRAY_RE = new RegExp(
+  `^(?:\\d+\\s*[x*]?|[x*]\\s*\\d+|-?${NUMBER}\\s*%\\s*(?:→|->|>)\\s*-?${NUMBER}\\s*%)$`,
+  'i',
+)
+const FACTOR_X_RE = new RegExp(`^-?${NUMBER}x$`, 'i')
+const FACETS_RE = /^\d+\s*s$/i
+const FOV_RE = new RegExp(`^${NUMBER}\\s*(?:deg|°|mm)?$`, 'i')
+// oxlint-enable lingui/no-unlocalized-strings
+
+/** Whether the grammar of `box` reads the value at `index` of a split
+ *  buffer. The value it gives is not judged. */
+function readsPart(part: string, box: EntryBox, index: number, format: LengthFormat): boolean {
+  const length = (): boolean => parseLengthWith(part, format, SOURCE_LOCALE) !== null
+  const shape = (): boolean => SHAPE_RE.test(part)
+  switch (box) {
+    case 'length':
+    case 'rectangle':
+      return length()
+    case 'angle':
+      return parseAngle(part) !== null
+    case 'polygon':
+      return parsePolygonSideCount(part) !== null || length()
+    case 'shape':
+      return shape()
+    case 'lengthOrShape':
+      return shape() || length()
+    case 'scaleEdge':
+    case 'scaleFace':
+    case 'scaleCorner':
+      return parseDistance(part.trim().replace(/\s*x$/i, '')) !== null || length()
+    case 'chamfer':
+      return length() || (index === 1 && /^-?(?:\d+\.?\d*|\.\d+)\s*(?:°|deg)$/i.test(part))
+    case 'filletRound':
+      return FACETS_RE.test(part) || length()
+    case 'array':
+      return parseArraySpec(part) !== null
+    case 'pathArray':
+      return PATH_ARRAY_RE.test(part)
+    case 'positionTexture':
+      return FACTOR_X_RE.test(part) || parseAngle(part) !== null
+    case 'fov':
+      return FOV_RE.test(part)
+  }
+}
+
+function reads(buf: string, box: EntryBox, mark: DecimalMark, format: LengthFormat): boolean {
+  const parts = splitEntry(buf, box, mark, format)
+  // A facet count alone, never one half of a chamfer's pair.
+  if (box === 'chamfer' && parts?.length === 1 && FACETS_RE.test(parts[0].trim())) return true
+  return parts !== null && parts.every((part, i) => readsPart(part.trim(), box, i, format))
+}
+
+/** Text that finishes some unfinished entry: digits, fraction and unit
+ *  endings, the rest of a degree word or a ramp, and further list values. */
+// oxlint-disable lingui/no-unlocalized-strings -- grammar endings, not copy
+const COMPLETIONS = [
+  '0', '1', '/2', '1/2', '"', 'm', 't', 'n', '%', 's', 'x', '1x',
+  'g', 'eg', 'ee', 'e', 'ree', '1%', '>1%', '->1%', ',1', ',1,1', '1,1',
+]
+// oxlint-enable lingui/no-unlocalized-strings
+
+/** Whether `buf` already reads, could still read with more typing, or never
+ *  can. Judges grammar only, not value. */
+export function classifyEntry(buf: string, box: EntryBox, mark: DecimalMark, format: LengthFormat): EntryClass {
+  if (reads(buf, box, mark, format)) return 'readable'
+  return COMPLETIONS.some((more) => reads(buf + more, box, mark, format)) ? 'unfinished' : 'invalid'
+}
+
+/** Whether a refused entry keeps its text: it holds a digit and does not
+ *  read. A lone sign or mark is cleared on Enter as it always was, and a
+ *  value refusal (a reading entry) clears too. */
+export function keepsUnreadable(buf: string, box: EntryBox, mark: DecimalMark, format: LengthFormat): boolean {
+  return /\d/.test(buf) && classifyEntry(buf, box, mark, format) !== 'readable'
+}
+
+/** The red entry for `buf`: the one sentence every box shows for text it
+ *  cannot read, quoting what the box shows. Use it directly only where a
+ *  parser refuses text its grammar reads and the tool has no message of its
+ *  own; every other report goes through `typedEntryBlocked`. */
+export function cantReadEntry(buf: string): BlockedEntry {
+  const shown = shownEntry(buf)
+  return { code: 'TypedValueUnused', reason: t`Can't read “${shown}”.` }
+}
+
+/** What a report of the typed buffer `buf` passes as `blocked`, or undefined
+ *  when it is not red: invalid text is red on the keystroke; unfinished text
+ *  with a digit is red once an attempt has used it (`noteTypedAttempt`) and
+ *  until the next key that edits a buffer. A click that would use the value
+ *  calls `noteTypedAttempt`, then commits nothing if this returns an entry. */
+export function typedEntryBlocked(buf: string, box: EntryBox, format: LengthFormat = getLengthUnit()): BlockedEntry | undefined {
+  if (buf === '') return undefined
+  const cls = classifyEntry(buf, box, effectiveDecimalMark(), format)
+  if (cls === 'readable' || (cls === 'unfinished' && !(attempted && /\d/.test(buf)))) return undefined
+  return cantReadEntry(buf)
+}
+
+/** A tool's `typedEntryClass`: null with no entry open, and null for an
+ *  unfinished entry that holds no digit (`-`, `.`), which Enter treats as it
+ *  always has. */
+export function openEntryClass(buf: string, box: EntryBox, format: LengthFormat = getLengthUnit()): EntryClass | null {
+  if (buf === '') return null
+  const cls = classifyEntry(buf, box, effectiveDecimalMark(), format)
+  return cls === 'unfinished' && !/\d/.test(buf) ? null : cls
+}
+
+/** Report a typed buffer's readout, red when `blocked` is given. */
+export function reportTypedEntry(report: OnMeasurement, text: string, blocked: BlockedEntry | undefined): void {
+  if (blocked === undefined) report(text)
+  else report(text, { blocked })
 }

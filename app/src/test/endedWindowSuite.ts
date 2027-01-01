@@ -479,7 +479,12 @@ export function describeEndedArrayWindow(spec: EndedArraySpec): void {
         expect(lastBlocked(f.onMeasurement)).toBeUndefined()
         f.onMeasurement.mockClear()
         typeKeys(f.tool, '3x')
-        expect(blockedCalls(f.onMeasurement)).toEqual([])
+        // What is typed now belongs to whatever the press started: nothing is
+        // red, except where that is a live gesture that cannot use "3x", and
+        // then only for the text itself, never for the window that ended.
+        for (const [, o] of blockedCalls(f.onMeasurement)) {
+          expect(o?.blocked).toEqual({ code: 'TypedValueUnused', reason: 'Can\'t read “3x”.' })
+        }
       }
     })
 

@@ -38,6 +38,10 @@ files altogether says so under **Changed**.
 - API and `hew-cli`: `hew.doc.save` and `hew.doc.export` take the formats `skp2021` to `skp2027`, beside `skp2013` to `skp2020` and `skp3` to `skp8`. `hew.doc.export` returns `simplified` and `writer_notes`, as `hew.doc.save` does.
 - API and `hew-cli`: `hew.print.pdf` embeds the same fonts. Text that no font covers prints as empty boxes, and the result names it in a new `warnings` field: `[{"code": "pdf_text_not_drawn", "strings": […]}]`. `hew-cli dispatch` also prints one line on stderr.
 - API and `hew-cli`: `hew.print.pdf` draws Japanese text from the same installed fonts, where it used to print empty boxes. On a machine with no usable Japanese font it still prints boxes and names the text under `warnings`.
+- **Settings ▸ Units ▸ Decimal mark**: Automatic, Period, or Comma. With Comma, Hew writes numbers with a comma, `2,5 m`, in the Measurements box, Object Info, dimensions, and print labels, and a typed list takes a semicolon: a 3 by 4 rectangle is `3;4`. Automatic follows Hew's language, not the computer's region: German and Russian give Comma, and English, Arabic, and Japanese give Period. The setting is kept on each computer. Plugins keep writing numbers the way Hew's language does.
+- A Scale corner grip takes three typed values, `1,2,3`, for x, y, and z. One value still scales all three together. ([#137])
+- A semicolon separates the values of a typed list with either decimal mark: `3;4` in Rectangle, `2;3` on a Scale edge grip, `4x;3x` for a grid of copies.
+- The decimal key on a numeric keypad types a decimal mark in the Measurements box on every keyboard layout.
 - Move picks up a drawn corner: with nothing selected, click an endpoint of a drawing and the lines meeting there follow. (@mumpelmat)
 - Snap parallel to a reference edge: rest the cursor on an edge for a second during a move, a rotation, or a shape, and snap along it. The drawing tools also snap square to it. (@mumpelmat)
 - Settings has a search box on Windows, on Linux, and in the browser. It finds a setting by its name, its description, or one of its choices, and a shortcut command by its name or its keys, then opens the page and highlights what you picked. `Ctrl+F` or `Ctrl+E` puts the cursor in it.
@@ -90,6 +94,11 @@ files altogether says so under **Changed**.
 - While Settings is open on Windows, on Linux, or in the browser, tool keys and command shortcuts do nothing to the model. Command Palette, Close Window, and Settings keep their shortcuts, and a command chosen from the palette closes Settings before it runs. A file dropped on the window closes Settings and opens.
 - **Check for new and changed items** is in **Settings ▸ Library** only. On the Mac it used to be on the Plugins tab as well.
 - Messages that point to a setting name its new place: **Settings ▸ Server** for the Open on Phone server and **Settings ▸ Library** for the Library folder and the plugin list check.
+- A typed value Hew can't read turns red in the Measurements box while you type it, with "Can't read “1.2.3”." under it, and `Enter` does nothing. The message that appeared after `Enter` is gone. An unfinished entry, such as `3,` in Rectangle, turns red when you press `Enter`. Field of view and eye height entries do the same.
+- A number typed with two marks, such as `1,000.5` or `1,000,000`, is red. Hew does not read thousands separators. Where the tool takes a list, the text is read as that list: `1,000.5` in Rectangle is still 1 by 0.5.
+- A typed chamfer of `2,5,30deg` is red. It was read as 2.5 at 30°; type `2.5,30deg`.
+- The two texture size fields read a bare number in the display unit, and start at 1 m written in that unit. A bare number used to be meters.
+- A Scene's seconds field reads `2,5`, and no longer reads `1e3`. Text it can't read stays in the field in red; it used to be replaced by the old value. The Soften degrees field turns red the same way, with no message.
 
 ### Fixed
 

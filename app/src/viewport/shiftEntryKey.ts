@@ -11,6 +11,7 @@
  * format with a digit already entered.
  */
 
+import type { DecimalMark } from '../settings/decimalMark'
 import type { Tool } from '../tools/types'
 import { getLengthUnit, LENGTH_SYSTEM_OF } from '../settings/units'
 
@@ -32,18 +33,77 @@ export function shiftedEntryKey(key: string, code: string, marks = false): strin
   return null
 }
 
-/** `ev` as the active tool should read it: the typed-value key in place of a
- *  shifted character while the tool's Shift lock is engaged, else `ev`. */
-export function keyForLockedGesture(
-  ev: KeyboardEvent, tool: Pick<Tool, 'shiftLockEngaged' | 'typedEntry'>,
-): KeyboardEvent {
-  if (!ev.shiftKey || tool.shiftLockEngaged?.() !== true) return ev
+/** The character the Shift lock of `tool` makes of `ev`, or null where the
+ *  key stands as it is. */
+function lockedKey(
+  ev: Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey'>, tool: LockedTool,
+): string | null {
+  if (!ev.shiftKey || tool.shiftLockEngaged?.() !== true) return null
   const typed = tool.typedEntry?.() ?? ''
   // Feet already entered: the US quote key means the inches after them.
-  if (ev.code === 'Quote' && ev.key === '"' && typed.includes("'")) return ev
+  if (ev.code === 'Quote' && ev.key === '"' && typed.includes("'")) return null
   const marks = LENGTH_SYSTEM_OF[getLengthUnit()] === 'imperial' && /[0-9]/.test(typed)
-  const key = shiftedEntryKey(ev.key, ev.code, marks)
+  return shiftedEntryKey(ev.key, ev.code, marks)
+}
+
+/** `ev` as the active tool should read it: the typed-value key in place of a
+ *  shifted character while the tool's Shift lock is engaged, else `ev`. */
+export function keyForLockedGesture(ev: KeyboardEvent, tool: LockedTool): KeyboardEvent {
+  const key = lockedKey(ev, tool)
   return key === null
     ? ev
     : new KeyboardEvent('keydown', { key, code: ev.code, shiftKey: true, repeat: ev.repeat, cancelable: true })
+}
+
+/** What a tool or a Viewport-level entry receives for a key press: the raw
+ *  event's fields with `key` translated. */
+export interface TypedKey {
+  key: string
+  code: string
+  shiftKey: boolean
+  ctrlKey: boolean
+  metaKey: boolean
+  altKey: boolean
+  repeat: boolean
+  target: EventTarget | null
+  preventDefault(): void
+  stopPropagation(): void
+}
+
+/** The tool of a capturing branch, whose Shift lock the key may be under. */
+export type LockedTool = Pick<Tool, 'shiftLockEngaged' | 'typedEntry'>
+
+/** The key a typed entry should see for raw key press `ev`. `tool` is given
+ *  in the capturing branch only. The caller leaves a field's or dialog's keys
+ *  alone. */
+export function translateTypedKey(
+  ev: Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>,
+  mark: DecimalMark,
+  tool?: LockedTool | null,
+): string {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return ev.key
+  const key = (tool ? lockedKey(ev, tool) : null) ?? ev.key
+  // The keypad's decimal key is a decimal point whatever the layout prints
+  // on it. With NumLock off it is a named key and stays one.
+  if ((ev.code === 'NumpadDecimal' || ev.code === 'NumpadComma') && (key === '.' || key === ',')) return '.'
+  // ";" separates list values in every setting, so a comma the mark setting
+  // reads as the decimal mark is only one that was typed as a comma.
+  if (key === ';') return ','
+  return mark === ',' && key === ',' ? '.' : key
+}
+
+/** `ev` as a typed entry receives it. */
+export function typedKeyEvent(ev: KeyboardEvent, mark: DecimalMark, tool?: LockedTool | null): TypedKey {
+  return {
+    key: translateTypedKey(ev, mark, tool),
+    code: ev.code,
+    shiftKey: ev.shiftKey,
+    ctrlKey: ev.ctrlKey,
+    metaKey: ev.metaKey,
+    altKey: ev.altKey,
+    repeat: ev.repeat,
+    target: ev.target,
+    preventDefault: () => ev.preventDefault(),
+    stopPropagation: () => ev.stopPropagation(),
+  }
 }

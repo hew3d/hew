@@ -118,3 +118,29 @@ describe('SmoothSection', () => {
     expect(container).toBeEmptyDOMElement()
   })
 })
+
+describe('SmoothSection — text that is not a number', () => {
+  it.each(['abc', '', '1.000,5'])('turns the field red for "%s", with no toast, until it is edited', (ctx_text) => {
+    const { scene, onToast } = setup({}, [1n])
+    const field = screen.queryByRole('textbox', { name: 'Soften angle in degrees' })
+    if (field === null) return // Soften is not offered in this build
+    fireEvent.change(field, { target: { value: ctx_text } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveValue(ctx_text)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(scene.soften_by_angle).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: '30' } })
+    expect(field).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('a number out of range keeps its toast and is not red', () => {
+    const { onToast } = setup({}, [1n])
+    const field = screen.queryByRole('textbox', { name: 'Soften angle in degrees' })
+    if (field === null) return
+    fireEvent.change(field, { target: { value: '-5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(onToast).toHaveBeenCalledWith('Type an angle between 1 and 179 degrees.')
+    expect(field).not.toHaveAttribute('aria-invalid')
+  })
+})

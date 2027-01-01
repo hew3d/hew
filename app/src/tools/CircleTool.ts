@@ -54,7 +54,7 @@
  *
  * VCB: the radius is a SINGLE length (unlike Rectangle's W x D), so typed
  * entry mirrors LineTool's single-length VCB style (editLengthBuffer /
- * parseLengthToMeters), not Rectangle's editDimsBuffer/parseDimensions.
+ * parseTypedLength), not Rectangle's editDimsBuffer/parseDimensionsToMeters.
  */
 
 import { t } from '@lingui/core/macro'
@@ -68,9 +68,9 @@ import { circlePolygonGround, circlePolygonFace, facePlaneBasis } from '../viewp
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { displayedLength, isFreePick } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { editLengthBuffer, isLengthInputKey, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto, noteTypedAttempt } from './typedEntry'
+import { extendsEntry, isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
@@ -783,6 +783,18 @@ export class CircleTool implements Tool {
     return this.typed
   }
 
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  /** Report the typed buffer, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    const text = this.typed === '' ? '' : this._typedReadout()
+    const blocked = typedEntryBlocked(this.typed, 'length')
+    if (blocked !== undefined) this.onMeasurementRaw(this.sep.decorate(text), { blocked })
+    else this.onMeasurementCb(text)
+  }
+
   shiftLockEngaged(): boolean {
     return this.capturingInput() && this.shiftHold.engaged
   }
@@ -1088,12 +1100,6 @@ export class CircleTool implements Tool {
     this.onMeasurementCb('')
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // Esc from idle forgets the points the cursor rested on (design §3.2).
@@ -1139,10 +1145,10 @@ export class CircleTool implements Tool {
       if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
         if (ev.key === 'Enter') {
           const buf = this.typed
-          const meters = parseLengthToMeters(buf)
-          const refusal = meters === null ? refusalFor(buf) : null
-          if (refusal !== null) {
-            this.onToast(refusal) // the entry stays, for Backspace to correct
+          const meters = parseTypedLength(buf)
+          if (meters === null && /\d/.test(buf)) {
+            noteTypedAttempt()
+            this.showTypedEntry() // the entry stays, red, for Backspace to correct
             return
           }
           this.typed = ''
@@ -1151,7 +1157,7 @@ export class CircleTool implements Tool {
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-        this.onMeasurementCb(this.typed === '' ? '' : this._typedReadout())
+        this.showTypedEntry()
         return
       }
       // Idle plane lock via arrow keys (design §5.2) — consumed by neither
@@ -1229,16 +1235,19 @@ export class CircleTool implements Tool {
 
     if (ev.key === 'Enter') {
       if (this.typed === '') return
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null) this._commitTyped(meters)
-      else this._refuse(this.typed)
+      else {
+        noteTypedAttempt()
+        this.showTypedEntry()
+      }
       return
     }
 
     // Feed digits, dot, separators, Backspace into the buffer
     if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(this._typedReadout())
+      this.showTypedEntry()
     }
   }
 
@@ -1332,7 +1341,7 @@ export class CircleTool implements Tool {
   /** Report the live radius measurement from center to the cursor. */
   private _reportMeasurement(center: V3, cursor: V3): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(this._typedReadout())
+      this.showTypedEntry()
       return
     }
     const radius = Math.hypot(cursor[0] - center[0], cursor[1] - center[1], cursor[2] - center[2])
@@ -1494,7 +1503,7 @@ export class CircleTool implements Tool {
       this.typed = typed
       this._lastPlaneCursor = _lastPlaneCursor
       this._lastFaceCursor = _lastFaceCursor
-      if (typed !== '') this.onMeasurementCb(this._typedReadout())
+      if (typed !== '') this.showTypedEntry()
     }
   }
 
@@ -1502,8 +1511,14 @@ export class CircleTool implements Tool {
    *  does. `cursor` (when the click gives one) says which way the rim points. */
   private _commitTypedClick(cursor: V3 | null): boolean {
     // The click uses the typed value, so one it leaves in the box was refused.
-    if (this.typed !== '') noteTypedAttempt()
-    const meters = parseLengthToMeters(this.typed)
+    if (this.typed !== '') {
+      noteTypedAttempt()
+      if (typedEntryBlocked(this.typed, 'length') !== undefined) {
+        this.showTypedEntry()
+        return true
+      }
+    }
+    const meters = parseTypedLength(this.typed)
     if (meters === null || Math.abs(meters) < 1e-7) return false
     if (cursor !== null) {
       if (this.planeStage.kind === 'anchored') this._lastPlaneCursor = cursor

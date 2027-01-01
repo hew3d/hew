@@ -56,7 +56,7 @@ import {
   type LoftSource,
 } from './loftMath'
 import { loftUsesUpOutlines } from '../preview/loftOutlines'
-import { keptEntry } from './typedEntry'
+import { cantReadEntry, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, shownEntry } from './typedEntry'
 
 export type OnLoftCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
@@ -92,6 +92,8 @@ export class LoftTool implements Tool {
   private offsets: number[] = []
   private stations = 0
   private typed = ''
+  /** A buffer Enter found it reads but cannot use: red until it changes. */
+  private unused = ''
 
   /** Original vertices of each profile in oriented order from the automatic
    *  start (from `loft_start_points` with no offsets). */
@@ -352,15 +354,35 @@ export class LoftTool implements Tool {
         this._refresh()
         return
       }
-      if (this.typed !== '') return
+      if (this.typed !== '') {
+        // Only a station count is used here; anything else stays, red.
+        noteTypedAttempt()
+        this.unused = this.typed
+        this.showTypedEntry()
+        return
+      }
       this._commit()
       return
     }
     if (this.typed === '' && !/^[0-9]$/.test(ev.key)) return
     if (isShapeInputKey(ev.key)) {
-      this.typed = editShapeBuffer(keptEntry(this.typed, ev.key), ev.key, getLengthUnit())
-      this.onMeasurementCb(this.typed)
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editShapeBuffer(b, k, getLengthUnit()))
+      this.unused = ''
+      this.showTypedEntry()
     }
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'shape')
+  }
+
+  /** Report the typed count, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    const unused = this.typed !== '' && this.typed === this.unused && /\d/.test(this.typed)
+    const blocked = typedEntryBlocked(this.typed, 'shape') ?? (unused ? cantReadEntry(this.typed) : undefined)
+    const shown = shownEntry(this.typed)
+    if (blocked !== undefined) this.onMeasurementCb(shown, { blocked })
+    else this.onMeasurementCb(shown)
   }
 
   private _takeBackLast(): void {

@@ -57,9 +57,11 @@ import type { V3 } from '../viewport/geoHelpers'
 import { rectangleCorners, faceRectangleCorners, facePlaneBasis, rectangleDimensionAxes, defaultGrowthSigns } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
-import { formatLength, parseDimensionsToMeters, parseLengthToMeters, typedPairReadout } from '../settings/units'
+import { formatLength, getLengthUnit, parseDimensionsToMeters, parseTypedLength } from '../settings/units'
+import { effectiveDecimalMark } from '../settings/decimalMark'
+import { splitEntry } from './entrySplit'
 import { editDimsBuffer, nextIdlePlaneLock, axisLockColorName, arrowToAxis } from './moveInput'
-import { extendsEntry, isEntryKey, notPositive, refusalFor, typeDims, noteTypedAttempt } from './typedEntry'
+import { extendsEntry, isEntryKey, notPositive, typeDims, noteTypedAttempt, openEntryClass, typedEntryBlocked, type EntryClass, typedPairReadout } from './typedEntry'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
 import { runDraft, addDraftLoop, refreshAfterDraft, refreshAfterUndone, draftTargetFromSketchTarget, faceDrawsDetached } from './draftCommit'
@@ -1130,10 +1132,30 @@ export class RectangleTool implements Tool {
   /** Say why a typed size could not be committed: unreadable, or readable
    *  but not a size. */
   private _refuse(entry: string): void {
-    const parts = entry.trim().split(/\s*[,xX]\s*/)
-    const readable = parts.length <= 2 && parts.every((p) => parseLengthToMeters(p) !== null)
-    const refusal = readable ? notPositive(entry) : refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
+    const parts = splitEntry(entry, 'rectangle', effectiveDecimalMark(), getLengthUnit())
+    const readable = parts !== null && parts.every((p) => parseTypedLength(p) !== null)
+    if (readable) {
+      this.onToast(notPositive(entry))
+      return
+    }
+    noteTypedAttempt()
+    this._showTyped(entry)
+  }
+
+  /** The box showing a typed size, red when it does not read. */
+  private _showTyped(buf: string): void {
+    const text = typedPairReadout(buf)
+    const blocked = typedEntryBlocked(buf, 'rectangle')
+    if (blocked !== undefined) this.onMeasurementRaw(this.sep.decorate(text), { blocked })
+    else this.onMeasurementCb(text)
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed || this.retypeTyped, 'rectangle')
+  }
+
+  showTypedEntry(): void {
+    this._showTyped(this.typed || this.retypeTyped)
   }
 
   onKey(ev: KeyboardEvent): void {
@@ -1190,7 +1212,8 @@ export class RectangleTool implements Tool {
           return
         }
         this.retypeTyped = typeDims(this.retypeTyped, ev.key)
-        this.onMeasurementCb(this.retypeTyped === '' ? '' : typedPairReadout(this.retypeTyped))
+        if (this.retypeTyped === '') this.onMeasurementCb('')
+        else this._showTyped(this.retypeTyped)
         return
       }
       // Idle plane lock via arrow keys (design §5.2) — consumed by neither
@@ -1283,7 +1306,7 @@ export class RectangleTool implements Tool {
     // the buffer (editDimsBuffer applies the grammar rules).
     if (isEntryKey(this.typed, ev.key, isDimsBufferKey)) {
       this.typed = typeDims(this.typed, ev.key)
-      this.onMeasurementCb(typedPairReadout(this.typed))
+      this._showTyped(this.typed)
     }
   }
 
@@ -1436,7 +1459,7 @@ export class RectangleTool implements Tool {
   /** Report the live W × D measurement. */
   private _reportMeasurement(width: number, depth: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(typedPairReadout(this.typed))
+      this._showTyped(this.typed)
       return
     }
     this.onMeasurementCb(`${formatLength(width)} × ${formatLength(depth)}`)
@@ -1518,7 +1541,7 @@ export class RectangleTool implements Tool {
       this.typed = typed
       this._lastPlaneCursor = _lastPlaneCursor
       this._lastFaceCursor = _lastFaceCursor
-      if (typed !== '') this.onMeasurementCb(typedPairReadout(typed))
+      if (typed !== '') this._showTyped(typed)
     }
   }
 
@@ -1527,6 +1550,11 @@ export class RectangleTool implements Tool {
   private _commitTypedClick(cursor: V3 | null): boolean {
     // The click uses the typed value, so one it leaves in the box was refused.
     if (this.typed !== '') noteTypedAttempt()
+    // Text that does not read: the click commits nothing.
+    if (typedEntryBlocked(this.typed, 'rectangle') !== undefined) {
+      this._showTyped(this.typed)
+      return true
+    }
     const dims = parseDimensionsToMeters(this.typed)
     if (dims === null) return false
     if (cursor !== null) {

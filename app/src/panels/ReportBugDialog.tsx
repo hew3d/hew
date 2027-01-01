@@ -25,7 +25,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { msg, t } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { Trans, useLingui } from '@lingui/react/macro'
-import { formatNumber } from '../i18n/format'
+import { readoutLocale } from '../settings/decimalMark'
+import { formatNumberIn } from '../units/numberFormat'
 import {
   compressReportUpload,
   describeReport,
@@ -323,10 +324,10 @@ function afterPaint(): Promise<void> {
 function formatBytes(n: number): string {
   if (n < 1024) return t`${n} B`
   if (n < 1024 * 1024) {
-    const kb = formatNumber(n / 1024, { fractionDigits: 1 })
+    const kb = formatNumberIn(readoutLocale(), n / 1024, { fractionDigits: 1 })
     return t`${kb} KB`
   }
-  const mb = formatNumber(n / (1024 * 1024), { fractionDigits: 1 })
+  const mb = formatNumberIn(readoutLocale(), n / (1024 * 1024), { fractionDigits: 1 })
   return t`${mb} MB`
 }
 

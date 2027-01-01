@@ -858,6 +858,17 @@ describe('MoveTool — ×N / /N array copy', () => {
     expect(t.tool.statusHint()).toContain('3/')
   })
 
+  it('4x is readable, is not red, and Enter makes the array as it does', () => {
+    const t = makeTool()
+    commitOneCopy(t)
+    typeKeys(t.tool, '4x')
+    expect(t.tool.typedEntryClass()).toBe('readable')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toBeUndefined()
+    t.tool.onKey(makeKeyEvent('Enter'))
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.scene.duplicate_selection_array).toHaveBeenCalledTimes(2)
+  })
+
   it('the SketchUp trailing form 3x + Enter resolves exactly like x3', () => {
     const t = makeTool()
     commitOneCopy(t)
@@ -2306,13 +2317,14 @@ describe('MoveTool — locked items are left behind', () => {
 // A typed value is committed as typed or not at all: no key is dropped on the
 // way to the parser, and an entry that cannot be read says so.
 describe('MoveTool — a distance that cannot be read is refused, never rewritten', () => {
-  it.each(['2,5,3', '3yd', '48s'])('%s moves nothing and says why', (text) => {
-    const { tool, scene, onToast } = makeTool()
+  it.each(['2,5,3', '3yd', '48s'])('%s moves nothing and shows the entry red', (text) => {
+    const { tool, scene, onToast, onMeasurement } = makeTool()
     beginGestureLockedX(tool)
     typeKeys(tool, text)
     tool.onKey(makeKeyEvent('Enter'))
     expect(scene.transform_selection).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: `Can't read “${text}”.` })
   })
 })
 
@@ -2335,14 +2347,16 @@ describe('MoveTool — keys after the commit', () => {
     const t = moved()
     typeKeys(t.tool, '3x')
     t.tool.onKey(makeKeyEvent('Enter'))
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('3x'))
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: "Can't read “3x”." })
   })
 
   it('a refused entry stays, so Backspace corrects it instead of deleting', () => {
     const t = moved()
     typeKeys(t.tool, '2,5,3')
     t.tool.onKey(makeKeyEvent('Enter'))
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('2,5,3'))
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: "Can't read “2,5,3”." })
     expect(t.tool.capturesKey('Backspace')).toBe(true)
     t.tool.onKey(makeKeyEvent('Backspace'))
     t.tool.onKey(makeKeyEvent('Backspace'))
@@ -2388,4 +2402,44 @@ describeEndedArrayWindow({
   name: 'Move',
   message: 'The copies are already placed. Click to start again.',
   make: () => moveEndedFixture(true),
+})
+
+describe('MoveTool — the box that reads a typed entry fits what the stage can use', () => {
+  function commitOneCopy(t: ReturnType<typeof makeTool>): void {
+    t.tool.onKey(makeKeyEvent('Alt'))
+    beginGestureLockedX(t.tool)
+    typeKeys(t.tool, '2')
+    t.tool.onKey(makeKeyEvent('Enter'))
+  }
+
+  it.each(['1/2', '6-3/4', '5\'1/2"'])('%s in the retype window with a copy hot is a distance', (text) => {
+    const t = makeTool()
+    commitOneCopy(t)
+    typeKeys(t.tool, text)
+    expect(t.tool.typedEntryClass()).toBe('readable')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toBeUndefined()
+    t.tool.onKey(makeKeyEvent('Enter'))
+    expect(t.scene.duplicate_selection_array).toHaveBeenCalledTimes(2)
+    expect(t.onToast).not.toHaveBeenCalled()
+  })
+
+  it('3x during a move is not an array: red, and Enter moves nothing', () => {
+    const t = makeTool()
+    beginGestureLockedX(t.tool)
+    typeKeys(t.tool, '3x')
+    expect(t.tool.typedEntryClass()).toBe('invalid')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toBeDefined()
+    t.tool.onKey(makeKeyEvent('Enter'))
+    expect(t.scene.transform_selection).not.toHaveBeenCalled()
+  })
+
+  it('x3 after a move with no copy is red: there is nothing to array', () => {
+    const t = makeTool()
+    beginGestureLockedX(t.tool)
+    typeKeys(t.tool, '2')
+    t.tool.onKey(makeKeyEvent('Enter'))
+    typeKeys(t.tool, 'x3')
+    expect(t.tool.typedEntryClass()).toBe('invalid')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toBeDefined()
+  })
 })

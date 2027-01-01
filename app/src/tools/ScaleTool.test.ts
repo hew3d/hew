@@ -1327,27 +1327,52 @@ describe('ScaleTool — typing one value per driven axis (comma list)', () => {
     const t = grab(FACE)
     typeIn(t.tool, '2,3,4')
 
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('face grip'))
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: 'Can\'t read “2,3,4”.' })
   })
 
-  // A corner is uniform only: one value, never a comma list (no three-value
-  // corner entry). Any list on the corner commits nothing and says why.
-  it('corner grip: a two-value factor list commits nothing and says why', () => {
+  // A corner takes one value, which scales uniformly, or three, which scale
+  // the box's axes in order.
+  it.each(['2,3,4', '24cm,24cm,24cm'])('corner grip: %s scales each axis by its own value', (text) => {
     const CORNER: [number, number, number] = [3, 6, 4] // the max corner
     const t = grab(CORNER)
-    typeIn(t.tool, '2,3,4')
+    typeIn(t.tool, text)
 
-    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('corner grip'))
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+    expect(t.onToast).not.toHaveBeenCalled()
+    const a = lastAffine(t.wasmScene)
+    const want = text === '2,3,4' ? [2, 3, 4] : [0.24 / 3, 0.24 / 6, 0.24 / 4]
+    expect(a[0]).toBeCloseTo(want[0], 9)
+    expect(a[5]).toBeCloseTo(want[1], 9)
+    expect(a[10]).toBeCloseTo(want[2], 9)
   })
 
-  it('corner grip: a two-length list commits nothing and says why', () => {
-    const CORNER: [number, number, number] = [3, 6, 4]
-    const t = grab(CORNER)
-    typeIn(t.tool, '24cm,24cm')
+  it('corner grip: two values with a comma are one decimal factor', () => {
+    const t = grab([3, 6, 4])
+    typeIn(t.tool, '2,3')
+
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(2.3, 9)
+    expect(a[5]).toBeCloseTo(2.3, 9)
+    expect(a[10]).toBeCloseTo(2.3, 9)
+  })
+
+  it.each(['24cm,24cm', '2,3,4,5'])('corner grip: %s commits nothing and says why', (text) => {
+    const t = grab([3, 6, 4])
+    typeIn(t.tool, text)
 
     expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('corner grip'))
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: `Can't read “${text}”.` })
+  })
+
+  it.each(['1,000,000'])('corner grip: %s commits nothing and says why', (text) => {
+    const t = grab([3, 6, 4])
+    typeIn(t.tool, text)
+
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+    expect(t.onToast).toHaveBeenCalledTimes(1)
   })
 
   it('corner grip: a single value still scales uniformly', () => {
@@ -1509,15 +1534,15 @@ describe('ScaleTool — a factor that cannot be read is refused, never rewritten
   it.each(['1+1', '3yd'])('%s on a face grip scales nothing and says why', (text) => {
     const t = enterOnFaceGrip(text)
     expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: `Can't read “${text}”.` })
   })
 
-  // A comma is the list separator, so the refusal speaks of the list.
   it('2,3,4 on a face grip scales nothing and says why', () => {
     const t = enterOnFaceGrip('2,3,4')
     expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
-    expect(t.onToast).toHaveBeenCalledTimes(1)
-    expect(t.onToast).toHaveBeenCalledWith('A face grip scales one axis: type one value, without a comma.')
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: 'Can\'t read “2,3,4”.' })
   })
 })
 
@@ -1567,7 +1592,8 @@ describe('ScaleTool — a list is never rewritten and a refused one can be corre
     type(t.tool, text)
     key(t.tool, 'Enter')
     expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
-    expect(t.onToast).toHaveBeenCalledTimes(1)
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: `Can't read “${text}”.` })
   })
 
   it('2x,3x is two factors and reads as two factors', () => {
@@ -1595,7 +1621,8 @@ describe('ScaleTool — a list is never rewritten and a refused one can be corre
     type(t.tool, '4,5,') // a letter here would be a shortcut
     key(t.tool, 'Enter')
     expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
-    expect(t.onToast).toHaveBeenCalledTimes(1)
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'TypedValueUnused', reason: 'Can\'t read “4,5,”.' })
     key(t.tool, 'Backspace')
     key(t.tool, 'Enter')
     expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(2)
@@ -1636,4 +1663,18 @@ describeEndedWindow({
       press: () => t.tool.onPointerDown(makeSnap({ x: 50, y: 50, z: 50 }), rayAt([50, 50, 50])), // empty space: grabs no grip
     }
   },
+})
+
+describe('ScaleTool — a click with an unreadable factor typed', () => {
+  it('commits nothing and shows the entry red', () => {
+    const ID = 9n
+    const t = makeTool([{ kind: 'object', id: ID } as NodeRef], makeBoxObjectsGroup(ID, [0, 0, 0], [3, 6, 4]))
+    const at: [number, number, number] = [3, 6, 4]
+    t.tool.onPointerDown(makeSnap({ x: at[0], y: at[1], z: at[2] }), rayAt(at))
+    for (const ch of '1,000.5') t.tool.onKey({ key: ch } as KeyboardEvent)
+    t.tool.onPointerDown(makeSnap({ x: 4, y: 8, z: 5 }), rayAt([4, 8, 5]))
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+    expect(t.tool.capturingInput()).toBe(true)
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedValueUnused')
+  })
 })

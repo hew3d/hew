@@ -11,7 +11,6 @@ import {
   isPolygonInputKey,
   parseArraySpec,
   parseDistance,
-  parseDimensions,
   parsePolygonSideCount,
   parseScaleOrRotate,
   pointAlong,
@@ -447,46 +446,6 @@ describe('editDimsBuffer', () => {
   it('ignores unknown keys', () => {
     expect(editDimsBuffer('3', 'a')).toBe('3')
     expect(editDimsBuffer('3', 'Enter')).toBe('3')
-  })
-})
-
-describe('parseDimensions', () => {
-  it('parses a single value as a square', () => {
-    expect(parseDimensions('3')).toEqual([3, 3])
-    expect(parseDimensions('2.5')).toEqual([2.5, 2.5])
-  })
-
-  it('parses comma-separated values', () => {
-    expect(parseDimensions('3,4')).toEqual([3, 4])
-  })
-
-  it('parses x-separated values', () => {
-    expect(parseDimensions('3x4')).toEqual([3, 4])
-    expect(parseDimensions('3X4')).toEqual([3, 4])
-  })
-
-  it('parses space-separated values with surrounding spaces', () => {
-    expect(parseDimensions('3 x 4')).toEqual([3, 4])
-    expect(parseDimensions('3 4')).toEqual([3, 4])
-    expect(parseDimensions(' 3 , 4 ')).toEqual([3, 4])
-  })
-
-  it('returns null for empty/malformed input', () => {
-    expect(parseDimensions('')).toBeNull()
-    expect(parseDimensions('   ')).toBeNull()
-    expect(parseDimensions(',')).toBeNull()
-    expect(parseDimensions('x')).toBeNull()
-    expect(parseDimensions('3,')).toBeNull()
-    expect(parseDimensions('3,4,5')).toBeNull()
-  })
-
-  it('returns null for non-positive or non-finite sides', () => {
-    expect(parseDimensions('0')).toBeNull()
-    expect(parseDimensions('-3')).toBeNull()
-    expect(parseDimensions('3,0')).toBeNull()
-    expect(parseDimensions('3,-4')).toBeNull()
-    expect(parseDimensions('abc')).toBeNull()
-    expect(parseDimensions('3,abc')).toBeNull()
   })
 })
 

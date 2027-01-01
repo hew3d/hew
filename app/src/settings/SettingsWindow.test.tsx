@@ -185,7 +185,8 @@ describe('the Units tab', () => {
     expect(screen.getByRole('combobox', { name: /Measurement system/ })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: /Length format/ })).toBeInTheDocument()
     expect(screen.getByLabelText('Precision')).toBeInTheDocument()
-    expect(screen.getAllByRole('combobox')).toHaveLength(3)
+    expect(screen.getByLabelText('Decimal mark')).toBeInTheDocument()
+    expect(screen.getAllByRole('combobox')).toHaveLength(4)
   })
 
   it('Precision lists Exact first, with choices that follow the format', () => {

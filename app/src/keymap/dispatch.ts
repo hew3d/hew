@@ -30,6 +30,17 @@ import { isComposingKey } from '../input/keyboard'
 import { chordFromEvent, chordToString, hasCommandModifier } from './chord'
 import { JS_FIRST } from './nativeMenu'
 
+/** Asks whether a typed entry takes a key. `code` and `shiftKey` come with a
+ *  key they can change the typed character of: a shifted or keypad one. */
+export type CapturesKey = (key: string, code?: string, shiftKey?: boolean) => boolean
+
+/** `ctx.toolCapturesKey` for `ev`. */
+function capturedByTool(ev: KeydownFields, ctx: DispatchContext): boolean {
+  return ev.shiftKey || ev.code.startsWith('Numpad')
+    ? ctx.toolCapturesKey(ev.key, ev.code, ev.shiftKey)
+    : ctx.toolCapturesKey(ev.key)
+}
+
 export interface DispatchContext {
   isMac: boolean
   /** The macOS native menu bar is attached (macOS desktop shell). */
@@ -38,7 +49,7 @@ export interface DispatchContext {
   /** The Settings page covers this window. */
   settingsOpen?: boolean
   /** The active tool claims this key for its typed measurement. */
-  toolCapturesKey: (key: string) => boolean
+  toolCapturesKey: CapturesKey
   /** A dialog that owns the keyboard is open. */
   dialogOpen: () => boolean
   commandForChord: (chord: string) => string | undefined
@@ -96,7 +107,7 @@ export function resolveKeydown(ev: KeydownFields, ctx: DispatchContext): Resolut
   }
   if (typing) return { kind: 'ignore' }
 
-  if (!commandChord && (ctx.dialogOpen() || ctx.toolCapturesKey(ev.key))) {
+  if (!commandChord && (ctx.dialogOpen() || capturedByTool(ev, ctx))) {
     return backspace ? { kind: 'swallow' } : { kind: 'ignore' }
   }
 

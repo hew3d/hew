@@ -3,7 +3,8 @@
 
 import * as THREE from 'three'
 import { parseKernelErrorCode, kernelErrorMessage } from '../../kernelErrors'
-import { formatLength, formatLengthLimit, typedReadout } from '../../settings/units'
+import { formatLength, formatLengthLimit } from '../../settings/units'
+import { typedEntryBlocked, typedReadout } from '../typedEntry'
 import { makeFatSegments, disposeFatSegments, PREVIEW_LINE_STYLE } from '../../viewport/fatLine'
 import { getFilletSettings, setFilletThreeWayCorners, type FilletProfile } from '../filletSettings'
 import { clampCornerSegments, limitedSentence, parseProfileWidth, parseRadiusLimit, profileTooWideSentence, type V3 } from '../filletMath'
@@ -99,12 +100,13 @@ export class PreviewStage {
       this.drawHighlightOnly(s)
       const asked = amount === null ? null : resolve(s.targets[0], amount, s.profile)
       const headline = asked === null || 'error' in asked ? null : asked.headline
-      this.c.showBlocked(s.typed !== '' ? typedReadout(s.typed) : headline === null ? '' : formatLength(headline), blocked)
+      const unread = s.typed === '' ? undefined : typedEntryBlocked(s.typed, this.c.typedBox())
+      this.c.showBlocked(s.typed !== '' ? typedReadout(s.typed) : headline === null ? '' : formatLength(headline), unread ?? blocked)
       return
     }
     if (amount === null) {
       this.clearPreviewDrawing()
-      this.c.measure(s.typed === '' ? '' : typedReadout(s.typed))
+      this.c.measureTyped(s.typed, this.c.typedBox())
       this.drawHighlightOnly(s)
       return
     }
@@ -132,7 +134,7 @@ export class PreviewStage {
     if (s.typed === '') {
       this.c.measure(resolved.headline === null ? '' : formatLength(resolved.headline))
     } else {
-      this.c.measure(typedReadout(s.typed))
+      this.c.measureTyped(s.typed, this.c.typedBox())
     }
     this.drawHighlightOnly(s, views.map((v) => v?.view ?? null))
     let corners = 0
@@ -218,7 +220,10 @@ export class PreviewStage {
     }
     // A grip being typed for keeps its own value in the box, whatever the
     // preview did to the radius.
-    if (s.active.kind !== 'radius') this.c.measure(s.gripTyped === '' ? this.c.size.gripReadout(s) : typedReadout(s.gripTyped))
+    if (s.active.kind !== 'radius') {
+      if (s.gripTyped === '') this.c.measure(this.c.size.gripReadout(s))
+      else this.c.measureTyped(s.gripTyped, 'filletRound')
+    }
     if (this.c.slowSkipped && this.c.statusLine === null) this.c.statusLine = SLOW_PREVIEW_HINT
     setFilletThreeWayCorners(corners)
   }

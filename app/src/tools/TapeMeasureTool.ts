@@ -206,9 +206,9 @@ import type { Ray } from '../viewport/math'
 import { RetypeWindow } from './retypeWindow'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, arrowToAxis, axisLockColorName, axisLockColorNameCapitalized } from './moveInput'
-import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { extendsEntry, isEntryKey, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, typedLengthReadout } from './typedEntry'
 import { displayedLength, isFreePick } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
+import { formatLength, parseTypedLength, getLengthUnit } from '../settings/units'
 import { planeFromSketch, axisDrawPlane, isPointOnDrawPlane, SketchPickCache, GROUND_PLANE_EPS, type DrawPlane } from './drawPlane'
 import { ShiftHold, offAxis } from './shiftHold'
 import { getDrawingAxes } from './drawingAxes'
@@ -543,6 +543,26 @@ export class TapeMeasureTool implements Tool {
 
   typedEntry(): string {
     return this.typed
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.typed, 'length')
+  }
+
+  /** Report the typed buffer again, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    this._showTyped()
+  }
+
+  /** The open buffer's readout, red when it cannot be read. */
+  private _showTyped(): void {
+    this._pushReadout(this._typedReadout(), false, typedEntryBlocked(this.typed, 'length'))
+  }
+
+  /** Enter on an entry that does not parse: it stays, red. */
+  private _enterRefused(): void {
+    noteTypedAttempt()
+    this._showTyped()
   }
 
   shiftLockEngaged(): boolean {
@@ -884,10 +904,11 @@ export class TapeMeasureTool implements Tool {
    *  so the freeze/clear split has a single point of truth: records what was
    *  just shown, then forwards both the text and whether it should survive
    *  `_resetToIdle`'s next clearing pass. */
-  private _pushReadout(text: string, frozen: boolean): void {
+  private _pushReadout(text: string, frozen: boolean, blocked?: BlockedEntry): void {
     this._lastReadout = text
     this._shown = null
-    this.onMeasurementCb(text, { frozen })
+    if (blocked !== undefined) this.onMeasurementCb(text, { blocked })
+    else this.onMeasurementCb(text, { frozen })
   }
 
   /** A length reading (a measured or guide distance, frozen or live), pushed
@@ -1258,7 +1279,7 @@ export class TapeMeasureTool implements Tool {
         this.stage.p1Attribution = null
         this.stage.p1Stamp = null
         this._clearPreviewLine()
-        if (this.typed !== '') this._pushReadout(this._typedReadout(), false)
+        if (this.typed !== '') this._showTyped()
         else this._pushReadout('', false)
       }
       return
@@ -1450,12 +1471,6 @@ export class TapeMeasureTool implements Tool {
     }
   }
 
-  /** Say why an entry holding a number could not be committed. */
-  private _refuse(entry: string): void {
-    const refusal = refusalFor(entry)
-    if (refusal !== null) this.onToast(refusal)
-  }
-
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // A pending rescale confirmation: Escape is the dialog's "Cancel" —
@@ -1524,13 +1539,13 @@ export class TapeMeasureTool implements Tool {
       if (this.typed !== '') {
         if (!this._idleCapturesKey(ev.key) && !extendsEntry(this.typed, ev.key)) return
         if (ev.key === 'Enter') {
-          const meters = parseLengthToMeters(this.typed)
+          const meters = parseTypedLength(this.typed)
           if (this._guideRecall !== null) {
-            // An unparseable value is refused with its reason (`_refuse`), as it is mid-gesture.
+            // An unparseable value stays, red, as it is mid-gesture.
             if (meters !== null) this._retypeGuide(meters, this.typed)
-            else this._refuse(this.typed)
+            else this._enterRefused()
           } else if (meters !== null) this._armRescaleFromRecall(meters)
-          else this._refuse(this.typed)
+          else this._enterRefused()
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
@@ -1538,7 +1553,7 @@ export class TapeMeasureTool implements Tool {
           // Buffer fully backspaced away — restore the frozen original reading.
           this._restoreFrozen()
         } else {
-          this._pushReadout(this._typedReadout(), false)
+          this._showTyped()
         }
         return
       }
@@ -1559,7 +1574,7 @@ export class TapeMeasureTool implements Tool {
       // otherwise), so this only ever OPENS a fresh buffer with a digit/`.`.
       if (!this._idleCapturesKey(ev.key)) return
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this._pushReadout(this._typedReadout(), false)
+      this._showTyped()
       return
     }
 
@@ -1633,15 +1648,15 @@ export class TapeMeasureTool implements Tool {
     }
 
     if (ev.key === 'Enter') {
-      const meters = parseLengthToMeters(this.typed)
+      const meters = parseTypedLength(this.typed)
       if (meters !== null) this._commitFromTyped(meters)
-      else if (this.typed !== '') this._refuse(this.typed)
+      else if (this.typed !== '') this._enterRefused()
       return
     }
 
     if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this._pushReadout(this._typedReadout(), false)
+      this._showTyped()
     }
   }
 
@@ -2873,7 +2888,7 @@ export class TapeMeasureTool implements Tool {
 
   private _reportOffsetOrTyped(offsetDist: number): void {
     if (this.typed !== '') {
-      this._pushReadout(this._typedReadout(), false)
+      this._showTyped()
       return
     }
     this._pushLength(offsetDist, false)
@@ -2881,7 +2896,7 @@ export class TapeMeasureTool implements Tool {
 
   private _reportDistanceOrTyped(p0: [number, number, number], p1: [number, number, number]): void {
     if (this.typed !== '') {
-      this._pushReadout(this._typedReadout(), false)
+      this._showTyped()
       return
     }
     const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2]

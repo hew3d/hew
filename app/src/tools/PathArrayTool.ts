@@ -37,7 +37,8 @@ import { pathHoverColors } from './FollowMeTool'
 import { defaultFaceEligible } from './faceDraw'
 import { shapeKey } from './heldShape'
 import { worldBoundsForSelection } from '../panels/objectBounds'
-import { keptEntry } from './typedEntry'
+import { keepsUnreadable, noteTypedAttempt, openEntryClass, typedEntryBlocked, typeInto, type EntryClass, shownEntry } from './typedEntry'
+import { effectiveDecimalMark } from '../settings/decimalMark'
 
 export type OnPathArrayCommit = (created: NodeRef[]) => void
 export type OnToast = (message: string, code?: string) => void
@@ -229,7 +230,7 @@ export class PathArrayTool implements Tool {
       return
     }
     const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Array along Path already finished. Click to start again.` }
-    this.onMeasurement(text, { blocked })
+    this.onMeasurement(shownEntry(text), { blocked })
   }
 
   // --------------------------------------------------------------- pointer
@@ -303,12 +304,24 @@ export class PathArrayTool implements Tool {
       return
     }
     if (!this.capturesKey(ev.key)) return
-    this._setBuffer(editCurveBuffer(keptEntry(this.buffer, ev.key, editCurveBuffer), ev.key))
+    this._setBuffer(typeInto(this.buffer, ev.key, editCurveBuffer))
   }
 
   private _setBuffer(text: string): void {
     this.buffer = text
-    this.onMeasurement(text)
+    const blocked = typedEntryBlocked(text, 'pathArray', 'm')
+    const shown = shownEntry(text)
+    if (blocked !== undefined) this.onMeasurement(shown, { blocked })
+    else this.onMeasurement(shown)
+  }
+
+  typedEntryClass(): EntryClass | null {
+    return openEntryClass(this.buffer, 'pathArray', 'm')
+  }
+
+  /** Report the buffer again, red when it cannot be read (ruling 6). */
+  showTypedEntry(): void {
+    this._setBuffer(this.buffer)
   }
 
   private _setAlign(on: boolean): void {
@@ -325,11 +338,18 @@ export class PathArrayTool implements Tool {
     if (this.buffer === '') return
     const typedText = this.buffer
     const token = parseArrayInput(this.buffer, 'm')
-    this._setBuffer('')
     if ('error' in token) {
+      // Text that does not read stays in the box, red, and raises no toast.
+      if (keepsUnreadable(this.buffer, 'pathArray', effectiveDecimalMark(), 'm')) {
+        noteTypedAttempt()
+        this._setBuffer(this.buffer)
+        return
+      }
+      this._setBuffer('')
       this.onToast(token.error)
       return
     }
+    this._setBuffer('')
     if (token.kind === 'ramp') {
       if (this.retype.isOpen) this._retype({ from: token.from, to: token.to }, typedText)
       else {

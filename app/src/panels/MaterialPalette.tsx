@@ -50,6 +50,17 @@ import { pulseBusy } from '../api/busyState'
 import { isCommandChord } from '../keymap/keymap'
 import { isRowActivationKey } from '../keymap/rowActivation'
 import { useBusyReason } from './busyReason'
+import { getLengthUnit, subscribe as subscribeLengthUnit, type LengthFormat } from '../settings/units'
+import { effectiveDecimalMark, subscribeEffectiveDecimalMark, type DecimalMark } from '../settings/decimalMark'
+import { formatLengthWith } from '../units/lengthFormat'
+import { SOURCE_LOCALE } from '../i18n/locales'
+
+/** One meter written in `unit` with the decimal `mark`, exact, so it reads
+ *  back through readTextureSize as 1 m. */
+function oneMeterText(unit: LengthFormat, mark: DecimalMark): string {
+  const text = formatLengthWith(1, unit, 'exact', SOURCE_LOCALE)
+  return mark === ',' ? text.replace('.', ',') : text
+}
 
 interface Props {
   scene: WasmScene
@@ -489,8 +500,25 @@ export function MaterialPalette({
 
   // --- Add texture state ---
   const [texName, setTexName] = useState('')
-  const [texWorldW, setTexWorldW] = useState('1.0')
-  const [texWorldH, setTexWorldH] = useState('1.0')
+  const [texWorldW, setTexWorldW] = useState(() => oneMeterText(getLengthUnit(), effectiveDecimalMark()))
+  const [texWorldH, setTexWorldH] = useState(() => oneMeterText(getLengthUnit(), effectiveDecimalMark()))
+  // A field the person has typed in keeps its text; an unedited one follows
+  // the length unit and the decimal mark.
+  const texWorldWEdited = useRef(false)
+  const texWorldHEdited = useRef(false)
+  useEffect(() => {
+    const rewrite = (unit: LengthFormat, mark: DecimalMark) => {
+      const text = oneMeterText(unit, mark)
+      if (!texWorldWEdited.current) setTexWorldW(text)
+      if (!texWorldHEdited.current) setTexWorldH(text)
+    }
+    const offUnit = subscribeLengthUnit((unit) => rewrite(unit, effectiveDecimalMark()))
+    const offMark = subscribeEffectiveDecimalMark((mark) => rewrite(getLengthUnit(), mark))
+    return () => {
+      offUnit()
+      offMark()
+    }
+  }, [])
   const [texError, setTexError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [pendingFile, setPendingFile] = useState<File | null>(null)
@@ -528,8 +556,8 @@ export function MaterialPalette({
       return
     }
     const name = texName.trim() || file.name
-    // A bare number is meters; a unit ("600mm", "2'") is read as written.
-    const size = readTextureSize(texWorldW, texWorldH)
+    // A bare number is in the current length unit; a typed unit ("600mm", "2'") is read as written.
+    const size = readTextureSize(texWorldW, texWorldH, getLengthUnit())
     if (size.kind !== 'ok') {
       setTexError(size.kind === 'unreadable' ? unreadableEntry(size.value) : t`World size must be positive numbers.`)
       return
@@ -1065,7 +1093,10 @@ export function MaterialPalette({
               aria-label={t`Texture width`}
               value={texWorldW}
               readOnly={busy}
-              onChange={(e) => setTexWorldW(e.target.value)}
+              onChange={(e) => {
+                texWorldWEdited.current = true
+                setTexWorldW(e.target.value)
+              }}
               style={{ ...INPUT_STYLE, width: '60px' }}
             />
             <span style={{ color: 'var(--text-faint, #888)', flexShrink: 0 }}>{t({ comment: 'Abbreviation for height, label beside the texture height field', message: 'H:' })}</span>
@@ -1075,7 +1106,10 @@ export function MaterialPalette({
               aria-label={t`Texture height`}
               value={texWorldH}
               readOnly={busy}
-              onChange={(e) => setTexWorldH(e.target.value)}
+              onChange={(e) => {
+                texWorldHEdited.current = true
+                setTexWorldH(e.target.value)
+              }}
               style={{ ...INPUT_STYLE, width: '60px' }}
             />
           </div>

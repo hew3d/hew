@@ -13,7 +13,7 @@
 import { useEffect, useImperativeHandle, useMemo, useReducer, useRef, type Ref } from 'react'
 import { t } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
-import { intlLocale } from '../i18n/format'
+import { readoutLocale } from '../settings/decimalMark'
 import { friendlyErrorText } from '../kernelErrors'
 import { entityLabel } from '../panels/treeModel'
 import { getLengthUnit, getPrecision, subscribe as subscribeUnits } from '../settings/units'
@@ -38,7 +38,7 @@ export interface LibraryViewerProps {
 
 function currentLength(): ViewerLength {
   const format = getLengthUnit()
-  return { format, precision: getPrecision(format), locale: intlLocale() }
+  return { format, precision: getPrecision(format), locale: readoutLocale() }
 }
 
 /** The viewer's words in the active language. The newer-version text is the

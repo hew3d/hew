@@ -4,7 +4,6 @@
 import { draggedLength } from '../displayedValue'
 import { type Ray } from '../../viewport/math'
 import { kernelErrorMessage } from '../../kernelErrors'
-import { typedReadout } from '../../settings/units'
 import { makeFatSegments } from '../../viewport/fatLine'
 import { applyAffine3x4, applyAffine3x4Linear, normalizeV3, type Affine3x4 } from '../../viewport/geoHelpers'
 import { editCurveBuffer, isCurveInputKey } from '../curveInput'
@@ -21,7 +20,7 @@ import { seamHint, SMOOTH_HINT } from './hints'
 import { cornerGeomOf, nearestEdge } from './helpers'
 import { cornerSizeLimit } from './spec'
 import type { FilletContext } from './context'
-import { keptEntry } from '../typedEntry'
+import { typedEntryBlocked, typeInto, typedReadout } from '../typedEntry'
 
 /** The radius handle's frame for the first target, world: off the anchor
  *  edge at the arming click (its midpoint without one), along the
@@ -255,10 +254,13 @@ export class PickStage {
     )
     if (key === 'Enter') {
       if (blocked !== null) {
-        this.c.showBlocked(typedReadout(this.c.retypeTyped), blocked)
+        this.c.showBlocked(typedReadout(this.c.retypeTyped), typedEntryBlocked(this.c.retypeTyped, this.c.typedBox()) ?? blocked)
         return
       }
-      const token = this.c.size.parseTyped(this.c.retypeTyped)
+      const typed = this.c.retypeTyped
+      const token = this.c.size.parseTyped(typed)
+      // Text that does not read stays in the box to be corrected.
+      if (token === null && this.c.size.keepsTypedOnEnter(typed)) return
       this.c.retypeTyped = ''
       this.c.measure('')
       if (token === null) return
@@ -279,8 +281,8 @@ export class PickStage {
       return
     }
     if (!isCurveInputKey(key)) return
-    this.c.retypeTyped = editCurveBuffer(keptEntry(this.c.retypeTyped, key, editCurveBuffer), key)
-    this.c.measure(this.c.retypeTyped === '' ? '' : typedReadout(this.c.retypeTyped), blocked ?? undefined)
+    this.c.retypeTyped = typeInto(this.c.retypeTyped, key, editCurveBuffer)
+    this.c.measureTyped(this.c.retypeTyped, this.c.typedBox())
   }
 
   /** The smooth run an edge picked with propagation off is only part of. */

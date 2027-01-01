@@ -23,6 +23,8 @@ Model geometry is always stored in meters internally. **Settings ▸ Units** con
 
 **Precision** (also in Settings ▸ Units) sets how far a readout is rounded, separately for each format, and marks a rounded value with `~`; choose Exact to see every digit a length needs (see [Settings](/learn/settings/#precision)). The examples above are values that need no rounding. Every readout — tool previews, the Tape Measure, the typed-input echo — follows this setting.
 
+**Decimal mark** (in the same pane) is Automatic, Period, or Comma. With Comma, every length Hew shows is written with a comma, `1,2375 m`, and lists are typed with a semicolon. Automatic takes the mark from Hew's language. The examples in this guide use a period, and the [typed-input rules](#typed-input-in-full) say what changes with Comma.
+
 ## Typed input, in full
 
 While a tool is mid-gesture, type a value and press `Enter`. The rules:
@@ -30,10 +32,14 @@ While a tool is mid-gesture, type a value and press `Enter`. The rules:
 - **Bare numbers** are read in the current display unit (in imperial modes, bare numbers are inches).
 - **Explicit units always win**, in any display mode: `250mm`, `3.5cm`, `1.2m`, `2km`, `6"`, `6in`, `2'`, `2ft`.
 - **Feet-inches-fractions** parse whenever `'` or `"` appears: `5'3"`, `5' 3-1/2"`, `3 1/2"`, `5/8"`.
-- **Rectangle** takes two comma- or `x`-separated dimensions, width across the surface then height up it, mixable: `1cm,100mm`, `2' x 18"`; one value makes a square.
-- **Rotate and Protractor** take plain degrees; **Scale** takes a plain positive factor as-typed (not a length in the display unit) — or an explicit length (`50mm`, `8"`) as a target dimension for the axis being dragged. On an edge grip, Scale takes two of these separated by a comma, one for each axis the grip drives.
-- **Decimals use a period.** A comma separates two values, so `2,5` is two values, and a tool that takes one value refuses it.
-- **An entry Hew can't read is refused.** A message says it could not be read, nothing in the model changes, and the entry stays in the box so you can correct it. `3yd` is refused, for example, because yards are not a unit Hew reads.
+- **Rectangle** takes two dimensions separated by a comma, a semicolon, or an `x`, width across the surface then height up it, mixable: `1cm,100mm`, `2' x 18"`; one value makes a square.
+- **Rotate and Protractor** take plain degrees; **Scale** takes a plain positive factor as-typed (not a length in the display unit) — or an explicit length (`50mm`, `8"`) as a target dimension for the axis being dragged. On an edge grip, Scale takes two of these separated by a comma or a semicolon, one for each axis the grip drives. On a corner grip it takes one, or three for x, y, and z.
+- **A period or a comma is the decimal mark.** Where a tool takes one value, `2.5` and `2,5` are the same number, whatever the Decimal mark setting. So is the decimal key on a numeric keypad.
+- **Lists depend on the Decimal mark setting.** With Period, a comma separates the values wherever the tool takes a list of that length: `3,4` in Rectangle is 3 by 4, and `2,3` on a Scale corner grip is 2.3, because a corner takes one value or three. With Comma, a comma is always the decimal mark and a semicolon separates the values: `3;4` is 3 by 4, and `3,4` is a 3.4 square. A semicolon separates a list with either setting.
+- **The box shows your setting's mark.** With Comma, a period you type appears as a comma. With Period, a semicolon you type appears as a comma.
+- **Thousands separators are not read.** `1,000` is 1. A number with two marks, such as `1,000.5`, is red unless the tool takes it as a list: with Period, Rectangle reads it as 1 by 0.5.
+- **An entry Hew can't read turns red.** It turns red on the key after which nothing you type could make it a value, with the reason under it: "Can't read “3y”." `Enter` does nothing, nothing in the model changes, and `Backspace` edits the entry. No message pops up. Yards are not a unit Hew reads, so `3yd` is red from the `y`.
+- **An unfinished entry turns red when you press `Enter`.** With Period, `3,` in Rectangle is the start of a pair. Pressing `Enter` on it turns it red, and the next digit you type starts a new entry.
 - **A value with nowhere to go turns red before you press `Enter`.** That happens when the tool has already finished ("Circle already finished. Click to start again.") and when the tool has nothing to apply a value to ("Select has no value to type right now."). The reason shows under the value, `Enter` does nothing, `Backspace` edits it, and `Esc` clears it. This covers Tape Measure and Protractor as well as the drawing tools; [Typing exact values](/learn/drawing/#typing-exact-values) has the details.
 
 **Clicking is the same as typing.** A value you click is exactly the value the measurement box shows, as if you had typed it: if the box reads `9.399 mm × 3.787 mm` when you click the second corner, the rectangle is exactly that size, not a few extra digits' worth off. This holds for every tool with a readout, on the ground and on a face. The exception is a click that snaps onto existing geometry (an endpoint, midpoint, intersection, point on an edge, guide point, center, or quadrant): that keeps the exact point you snapped to, because rounding it would land a hair off the geometry you aimed at. Only free picks, on a face, on a plane, or along an axis lock, are rounded to the displayed value.

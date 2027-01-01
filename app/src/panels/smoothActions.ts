@@ -10,6 +10,8 @@
 import type { Scene as WasmScene } from '../wasm/loader'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { collectLeafIds, nodeRefFromJs, type NodeRef } from './treeModel'
+import { fieldText } from '../units/decimalText'
+import { effectiveDecimalMark } from '../settings/decimalMark'
 
 /** The Smooth levels the UI offers (0 is Off). */
 export const SMOOTH_LEVELS = [0, 1, 2, 3] as const
@@ -143,12 +145,18 @@ export function softenToast(n: number): string {
   return `Softened ${n} ${n === 1 ? 'edge' : 'edges'}.`
 }
 
+/** The Soften angle field's text as a number, whatever its range, or null
+ *  when it is not a number. */
+export function readSoftenNumber(text: string): number | null {
+  const t = fieldText(text.trim().replace(/°$/, '').trim(), effectiveDecimalMark())
+  if (t === null || !/^-?(?:\d+([.,]\d+)?|[.,]\d+)$/.test(t)) return null
+  return parseFloat(t.replace(',', '.'))
+}
+
 /** Parse the Soften angle field: a number of degrees strictly between 0 and 180. */
 export function parseSoftenDegrees(text: string): number | null {
-  const t = text.trim().replace(/°$/, '').trim()
-  if (!/^\d+([.,]\d+)?$|^[.,]\d+$/.test(t)) return null
-  const n = parseFloat(t.replace(',', '.'))
-  return n > 0 && n < 180 ? n : null
+  const n = readSoftenNumber(text)
+  return n !== null && n > 0 && n < 180 ? n : null
 }
 
 /** The info toast when a boolean's operands include a Smooth object. */

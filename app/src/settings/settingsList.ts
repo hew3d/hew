@@ -24,6 +24,13 @@ import { updaterAvailable } from '../updater/updateIpc'
 import { readAutoUpdate, useAutoUpdateSetting } from './autoUpdate'
 import { CHECK_SOURCES_HELP, CHECK_SOURCES_LABEL, getCheckSources, setCheckSources, subscribeCheckSources } from './checkSources'
 import { getDebugMode, setDebugMode, subscribe as subscribeDebugMode } from './debugMode'
+import {
+  automaticMark,
+  getDecimalMarkSetting,
+  setDecimalMarkSetting,
+  subscribeDecimalMarkSetting,
+  type DecimalMarkSetting,
+} from './decimalMark'
 import { getCopiesLinked, setCopiesLinked, subscribeCopiesLinked } from './editing'
 import { getCheckLibraryUpdates, setCheckLibraryUpdates, subscribeCheckLibraryUpdates } from './libraryUpdates'
 import { getLinkedCopyNotices, setLinkedCopyNoticesOn, subscribeLinkedCopyNotices } from './linkedCopyNotices'
@@ -135,6 +142,7 @@ export type SettingId =
   | 'auto-update'
   | 'units-system'
   | 'units-format'
+  | 'units-decimal-mark'
   | 'units-precision'
   | 'view-zoom-speed'
   | 'view-smooth-camera'
@@ -333,6 +341,16 @@ const POSITIONS: readonly { value: MeasurementsPosition; label: MessageDescripto
   { value: 'bottom-right', label: msg`Bottom right` },
 ]
 
+/** Automatic names the mark it would give for Hew's language. */
+const decimalMarkChoices = (): SettingOption<DecimalMarkSetting>[] => {
+  const decimalMarkName = i18n._(automaticMark() === ',' ? msg`Comma` : msg`Period`)
+  return [
+    { value: 'auto', label: i18n._(msg`Automatic (${decimalMarkName})`) },
+    { value: 'period', label: i18n._(msg`Period`) },
+    { value: 'comma', label: i18n._(msg`Comma`) },
+  ]
+}
+
 const resolved = <V extends SettingValue>(list: readonly { value: V; label: MessageDescriptor }[]) => (): SettingOption<V>[] =>
   list.map((o) => ({ value: o.value, label: i18n._(o.label) }))
 
@@ -430,6 +448,22 @@ export const SETTINGS_ITEMS: readonly SettingsItem[] = [
         return { value, label: option === undefined ? value : i18n._(option.label) }
       }),
     binding: storeBinding(getLengthUnit, setLengthUnit, subscribeUnits),
+  }),
+  setting<DecimalMarkSetting>({
+    id: 'units-decimal-mark',
+    page: 'units',
+    order: 35,
+    label: msg`Decimal mark`,
+    description: msg`The mark before a number's decimals: 2.5 m or 2,5 m. With a comma, type lists with a semicolon, like 3;4.`,
+    control: 'dropdown',
+    options: decimalMarkChoices,
+    defaultValue: () => 'auto',
+    // Automatic's label follows the language.
+    binding: storeBinding<DecimalMarkSetting>(
+      getDecimalMarkSetting,
+      setDecimalMarkSetting,
+      either(subscribeDecimalMarkSetting, subscribeLanguage),
+    ),
   }),
   setting<Precision>({
     id: 'units-precision',
