@@ -129,7 +129,9 @@ test.describe('production-shape build', () => {
     await page.locator('#settings-nav-shortcuts').click()
     for (const f of features) for (const n of namesOf(f)) {
       await pane.locator('#settings-search').fill(n)
-      await expect(pane.locator('[data-settings-result-command]')).toHaveCount(0)
+      // Search matches inside words (Project finds Parallel Projection), so a row counts only if it names the feature as a whole word.
+      const rows = pane.locator('[data-settings-result-command]')
+      await expect.poll(async () => (await rows.allTextContents()).filter((t) => word(n).test(t)), { message: n }).toEqual([])
     }
     await pane.locator('#settings-search').fill('')
   })
