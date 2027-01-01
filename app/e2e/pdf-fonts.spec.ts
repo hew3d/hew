@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { compareStrings, havePdftoppm, launchReferenceBrowser, oracleRequired, rasterizePage, threshold, type Drawing, type ItemError, type PlanPage } from './helpers/pdfOracle'
+import { compareStrings, havePdftoppm, launchReferenceBrowser, oracleRequired, rasterizePage, threshold, maskSmallThreshold, type Drawing, type ItemError, type PlanPage } from './helpers/pdfOracle'
 
 /**
  * Embedded fonts in Save PDF… (docs/design/pdf-fonts.md work package F6).
@@ -7,7 +7,7 @@ import { compareStrings, havePdftoppm, launchReferenceBrowser, oracleRequired, r
  * Render check: the app saves a PDF through the real dialog, `pdftoppm`
  * rasterizes each page at 150 dpi, and every string is compared with the
  * same string set in the same Noto file by Chromium under `direction: ltr`
- * (helpers/pdfOracle.ts has the method). The pass mark is F0's threshold in
+ * (helpers/pdfOracle.ts has the method). The pass marks are the rows of
  * crates/pdfwrite/tests/fixtures/render/control.tsv, never a number here.
  *
  * Required when HEW_REQUIRE_PDF_ORACLE=1 (the web E2E job sets it, with
@@ -97,7 +97,7 @@ const ARABIC = /[؀-ۿ]/
 const LATIN = /[A-Za-z]/
 
 interface Checked {
-  errors: (ItemError & { page: number; rotate: number })[]
+  errors: (ItemError & { page: number; rotate: number; sizeMm: number })[]
   masks: number
 }
 
@@ -116,8 +116,8 @@ async function renderCheck(pdf: Uint8Array, plan: Plan): Promise<Checked> {
       }
       const { errors } = await compareStrings(browser, pg, rasterizePage(pdf, pi + 1), drawing)
       for (const e of errors) {
-        const rotate = (pg.items[e.index] as { rotate?: number }).rotate ?? 0
-        out.errors.push({ ...e, page: pi, rotate })
+        const it = pg.items[e.index] as { rotate?: number; size_mm: number }
+        out.errors.push({ ...e, page: pi, rotate: it.rotate ?? 0, sizeMm: it.size_mm })
         if (e.mode === 'stack') out.masks++
       }
     }
@@ -129,14 +129,16 @@ async function renderCheck(pdf: Uint8Array, plan: Plan): Promise<Checked> {
 
 function expectWithin(checked: Checked): void {
   const limit = threshold()
-  const bad = checked.errors.filter((e) => !(e.error <= limit))
+  const small = maskSmallThreshold()
+  const limitOf = (e: Checked['errors'][number]): number => (e.mode === 'stack' && e.sizeMm < small.belowMm ? small.limit : limit)
+  const bad = checked.errors.filter((e) => !(e.error <= limitOf(e)))
   const worst = checked.errors.reduce((m, e) => Math.max(m, e.error), 0)
-  console.log(`pdf-fonts: ${checked.errors.length} strings compared, worst error ${worst.toFixed(3)} (threshold ${limit})`)
+  console.log(`pdf-fonts: ${checked.errors.length} strings compared, worst error ${worst.toFixed(3)} (threshold ${limit}; masks under ${small.belowMm} mm ${small.limit})`)
   for (const e of [...checked.errors].sort((a, b) => b.error - a.error).slice(0, 12)) console.log(`  ${e.error.toFixed(3)} p${e.page + 1} #${e.index} [${e.mode}] ${JSON.stringify(e.text)} crop ${e.crop.w}x${e.crop.h}`)
   expect(checked.errors.length).toBeGreaterThan(0)
   // A string that drew nothing in both renderings scores zero: every window holds ink in both.
   expect(checked.errors.filter((e) => e.inkPdf === 0 || e.inkRef === 0).map((e) => `page ${e.page + 1} item ${e.index} ${JSON.stringify(e.text)} ink pdf ${e.inkPdf} ref ${e.inkRef}`)).toEqual([])
-  expect(bad.map((e) => `page ${e.page + 1} item ${e.index} ${JSON.stringify(e.text)} [${e.mode}] error ${e.error.toFixed(3)}`)).toEqual([])
+  expect(bad.map((e) => `page ${e.page + 1} item ${e.index} ${JSON.stringify(e.text)} [${e.mode}] error ${e.error.toFixed(3)} over ${limitOf(e)}`)).toEqual([])
 }
 
 test.describe('PDF fonts render check', () => {

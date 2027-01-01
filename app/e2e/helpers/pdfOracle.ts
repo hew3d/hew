@@ -15,7 +15,7 @@
  * `window.__hew_test.print.lastPdfPlan()`), so strings sit where the PDF
  * puts them, and the error is taken per string, over the string's own box
  * grown by one em, not over the whole page (a page is mostly white and would
- * hide a wrong string). The threshold comes from `control.tsv`, never from
+ * hide a wrong string). The thresholds come from `control.tsv`, never from
  * this file; changing it needs the design session.
  *
  * Chromium: the reference is rendered by Playwright's own Chromium, the
@@ -52,12 +52,21 @@ export function havePdftoppm(): boolean {
 
 /** F0's recorded threshold (mean luma error, 0..255) from `control.tsv`. */
 export function threshold(): number {
+  return controlValue('threshold')
+}
+
+/** The pass mark for a mask string set smaller than `belowMm`; `control.tsv` says why it has its own. */
+export function maskSmallThreshold(): { belowMm: number; limit: number } {
+  return { belowMm: controlValue('mask_small_below_mm'), limit: controlValue('mask_small_threshold') }
+}
+
+function controlValue(key: string): number {
   const rows = readFileSync(CONTROL, 'utf8')
     .split('\n')
     .filter((l) => l !== '' && !l.startsWith('#'))
     .map((l) => l.split('\t'))
-  const v = rows.find((r) => r[0] === 'threshold')?.[1]
-  if (v === undefined || !(Number(v) > 0)) throw new Error('control.tsv has no threshold')
+  const v = rows.find((r) => r[0] === key)?.[1]
+  if (v === undefined || !(Number(v) > 0)) throw new Error(`control.tsv has no ${key}`)
   return Number(v)
 }
 
