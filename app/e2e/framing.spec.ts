@@ -26,6 +26,29 @@ async function setup(page: Page): Promise<void> {
   })
 }
 
+for (const parallel of [false, true]) {
+  test(`Zoom Extents fits a box in a narrow viewport (${parallel ? 'parallel' : 'perspective'})`, async ({ page }) => {
+    await page.setViewportSize({ width: 520, height: 900 })
+    await setup(page)
+    const points = await page.evaluate((useParallel) => {
+      const h = window.__hew_test!
+      h.drawBox([0, 0, 0], [2, 2, 0], 2)
+      if (useParallel) h.toggleProjection()
+      h.zoomExtents()
+      return [0, 2].flatMap((x) => [0, 2].flatMap((y) => [0, 2].map((z) => h.worldToScreen([x, y, z]))))
+    }, parallel)
+    const canvas = await page.locator('canvas').first().boundingBox()
+    expect(canvas).not.toBeNull()
+    for (const point of points) {
+      expect(point.behind).toBe(false)
+      expect(point.x).toBeGreaterThanOrEqual(0)
+      expect(point.x).toBeLessThanOrEqual(canvas!.width)
+      expect(point.y).toBeGreaterThanOrEqual(0)
+      expect(point.y).toBeLessThanOrEqual(canvas!.height)
+    }
+  })
+}
+
 test('Zoom Extents frames a component instance placed far from the origin', async ({ page }) => {
   await setup(page)
 
