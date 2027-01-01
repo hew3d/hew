@@ -74,6 +74,16 @@ function ControlsIcon() {
   )
 }
 
+/** A 3D mouse: the cap on its base. */
+function SpaceMouseIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M3.5 17.5h17l-1.5-3h-14z" />
+      <path d="M7.5 14.5v-4.5a4.5 2.5 0 0 1 9 0v4.5" />
+    </svg>
+  )
+}
+
 /** Eye — View. */
 function ViewIcon() {
   return (
@@ -168,6 +178,8 @@ function pageIcon(page: PageId): ReactElement {
       return <EditingIcon />
     case 'shortcuts':
       return <ControlsIcon />
+    case 'spacemouse':
+      return <SpaceMouseIcon />
     case 'appearance':
       return <ThemeIcon />
     case 'library':

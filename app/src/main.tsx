@@ -7,7 +7,7 @@ import { ShopApp } from './shop/ShopApp.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { SettingsWindow } from './settings/SettingsWindow.tsx'
 import { resolveShellMode, readShellModeOverride } from './shop/shellMode'
-import { isCoarsePointer, isLinux, isMac } from './platform'
+import { isCoarsePointer, isLinux, isMac, isWindows } from './platform'
 import { isAboutWindowRoute, isSettingsWindowRoute } from './settings/settingsRoute'
 
 // Lazy: LibraryWindow statically imports @tauri-apps/api modules; loading
@@ -29,6 +29,9 @@ import { I18nProvider } from '@lingui/react'
 import { startI18n } from './i18n/activate'
 import { seedLocaleLengthUnit } from './shop/localeUnits'
 import { installStrandedPressFix } from './strandedPress'
+import { canReadSpaceMouse } from './settings/spaceMouse'
+import { startSpaceMouseReader } from './input/spaceMouseReader'
+import { installEmulatedWheelGuard } from './input/emulatedWheel'
 
 // The Settings window (macOS desktop only; everywhere else Settings are a
 // page inside App and the hash is ignored) loads this same entry with a
@@ -92,6 +95,13 @@ if (isTauri) {
 // WebKitGTK reporting the next click as a move; give it back as a press.
 // Only the Linux desktop webview does this, so the fix is limited to it.
 if (isTauri && isLinux) installStrandedPressFix(window)
+
+// The 3D mouse, where the shell reads one.
+if (canReadSpaceMouse()) {
+  startSpaceMouseReader()
+  // The 3Dconnexion driver's made-up wheel turns (input/emulatedWheel.ts).
+  if (isWindows) installEmulatedWheelGuard(window)
+}
 
 // Clear any panic recorded by a previous session so the error boundary only
 // ever shows a panic from the *current* run (the wasm hook re-records on panic).

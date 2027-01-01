@@ -64,6 +64,12 @@ const TABLE: [string, string, string | undefined, string, 'both' | 'new'][] = [
   ['editing-copies-linked', 'editing', undefined, 'switch', 'both'],
   ['editing-linked-notices', 'editing', undefined, 'switch', 'both'],
   ['shortcuts', 'shortcuts', undefined, 'block', 'both'],
+  ['spacemouse-missing', 'spacemouse', undefined, 'block', 'both'],
+  ['spacemouse-lock-horizon', 'spacemouse', undefined, 'switch', 'both'],
+  ['spacemouse-show-pivot', 'spacemouse', undefined, 'switch', 'both'],
+  ['spacemouse-show-crosshair', 'spacemouse', undefined, 'switch', 'both'],
+  ['spacemouse-axes', 'spacemouse', undefined, 'block', 'both'],
+  ['spacemouse-buttons', 'spacemouse', undefined, 'block', 'both'],
   ['theme', 'appearance', undefined, 'dropdown', 'both'],
   ['library-folder', 'library', undefined, 'block', 'both'],
   ['library-check-updates', 'library', undefined, 'switch', 'both'],
@@ -93,6 +99,9 @@ const WITH_DEFAULT = [
   'view-measurements-position',
   'editing-copies-linked',
   'editing-linked-notices',
+  'spacemouse-lock-horizon',
+  'spacemouse-show-pivot',
+  'spacemouse-show-crosshair',
   'theme',
   'library-check-updates',
   'library-check-sources',
@@ -102,7 +111,7 @@ const WITH_DEFAULT = [
 describe('the settings list', () => {
   it('has the pages in order', () => {
     expect(PAGES.map((p) => p.id)).toEqual([
-      'general', 'units', 'view', 'editing', 'shortcuts', 'appearance',
+      'general', 'units', 'view', 'editing', 'shortcuts', 'spacemouse', 'appearance',
       'library', 'plugins', 'server', 'advanced', 'about',
     ])
     expect(PAGES.filter((p) => !p.layouts.includes('mac')).map((p) => p.id)).toEqual(['about'])
@@ -248,7 +257,15 @@ describe('availability', () => {
     const items = await resolveAvailableItems('new')
     expect(ids(items).includes('preview-features')).toBe(previewBuild)
     expect(ids(items)).toContain('plugins')
-    expect(pagesWithItems(items, 'new').map((p) => p.id)).toEqual(PAGES.map((p) => p.id))
+    // The 3D Mouse page is the desktop shell's alone.
+    expect(pagesWithItems(items, 'new').map((p) => p.id)).toEqual(PAGES.map((p) => p.id).filter((id) => id !== 'spacemouse'))
+  })
+
+  it('shows the 3D Mouse page only where the desktop shell reads the device', async () => {
+    const shown = async () => pagesWithItems(await resolveAvailableItems('new'), 'new').some((p) => p.id === 'spacemouse')
+    expect(await shown()).toBe(false)
+    env.desktop = true
+    expect(await shown()).toBe(true)
   })
 
   it('finds the server parts a person can see: the note only on the web', () => {

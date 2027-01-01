@@ -125,6 +125,11 @@ import {
   type V3 as WalkV3,
 } from '../tools/cameraWalkMath'
 import { FLY_SCROLL_LOOK_GAIN, FlyIntegrator, flyKeyForCode, formatFlySpeed } from './flyNavigation'
+import { createDeviceNavigator, type DeviceNavigator } from './deviceNavigator'
+import { createNavigationMarks } from './navigationMarks'
+import { onDeviceMotion, type V3 as DeviceV3 } from '../input/navigationDevice'
+import { dialogOwnsKeyboard } from '../keymap/useKeymap'
+import { getSpaceMouseSettings, shapeMotion, subscribeSpaceMouseSettings } from '../settings/spaceMouse'
 import { FlyCursorLock, chooseFlyCursorLockProvider, flyLookDelta } from './flyCursorLock'
 import { isTauri } from '../io/fileHost'
 import { AxesTool } from '../tools/AxesTool'
@@ -3274,6 +3279,9 @@ export default function Viewport({
 
     // ------------------------------------------------------------------ cue layer
     const cueLayer = new CueLayer()
+    // Made further down, once the camera helpers they need exist.
+    let deviceNavigator: DeviceNavigator | null = null
+    let navigationMarksGroup: THREE.Group | null = null
     threeScene.add(cueLayer.group)
 
     // Drawing-plane cue at the cursor (view-die design §4): a leaned-to
@@ -7133,6 +7141,8 @@ export default function Viewport({
     }
 
     function notifyLoaded(): void {
+      // Nor does a navigation device's pivot outlive its model.
+      deviceNavigator?.reset()
       // A refused field-of-view entry belongs to the outgoing document.
       cancelFovEntry()
       // An open label editor names the outgoing document's annotation. Drop
@@ -7896,7 +7906,7 @@ export default function Viewport({
           // Read when the pass ends: the theme may change while it runs.
           get reflectionStrength() { return REFLECTION_STRENGTH[currentTheme] },
           gridAxes: [infiniteGrid.mesh, originAxes],
-          hideAlways: [partAxesRoot, cueLayer.group, drawPlaneCueLayer.group, faceCueLayer.group, previewGroup, siblingPreviewGroup, sceneRenderer.sectionGroup],
+          hideAlways: [partAxesRoot, cueLayer.group, drawPlaneCueLayer.group, faceCueLayer.group, previewGroup, siblingPreviewGroup, sceneRenderer.sectionGroup, ...(navigationMarksGroup === null ? [] : [navigationMarksGroup])],
           viewportCssSize: () => ({ width: el.clientWidth, height: el.clientHeight }),
           liveTheme: () => readAppliedTheme(),
           liveSection: () => getSectionState(),
@@ -7992,16 +8002,20 @@ export default function Viewport({
       siblingPreview.sync()
       // The transform tools' hover highlight is pre-click feedback, not the
       // model: a Scene thumbnail or an API capture leaves it out.
-      // The face cue (OW-14) is the same kind of feedback.
+      // The face cue (OW-14) and a navigation device's pivot are the same
+      // kind of feedback.
       const hoverWasVisible = sceneRenderer.hoverGroup.visible
       const faceCueWasVisible = faceCueLayer.group.visible
+      const marksWereVisible = navigationMarksGroup?.visible ?? false
       sceneRenderer.hoverGroup.visible = false
       faceCueLayer.group.visible = false
+      if (navigationMarksGroup !== null) navigationMarksGroup.visible = false
       try {
         renderer.render(threeScene, camera)
       } finally {
         sceneRenderer.hoverGroup.visible = hoverWasVisible
         faceCueLayer.group.visible = faceCueWasVisible
+        if (navigationMarksGroup !== null) navigationMarksGroup.visible = marksWereVisible
       }
       const gl = renderer.getContext()
       const width = gl.drawingBufferWidth
@@ -8154,7 +8168,7 @@ export default function Viewport({
      * parallel view, whose eye sits far from its target, read as drifted
      * from the Scene it came from.)
      */
-    function getCameraState(): {
+    function liveCameraState(): {
       projection: Projection
       fovDeg: number
       parallelHeight: number
@@ -8193,6 +8207,17 @@ export default function Viewport({
         target,
         up: atApplied && appliedPose !== null ? appliedPose.up : [camera.up.x, camera.up.y, camera.up.z],
       }
+    }
+
+    /**
+     * `liveCameraState` as the document, a Scene and the API take it: level.
+     * Only a 3D mouse with the horizon unlocked rolls the camera, and a
+     * stored camera has no roll. The view on screen keeps its own.
+     */
+    function getCameraState(): ReturnType<typeof liveCameraState> {
+      const state = liveCameraState()
+      const atApplied = appliedPose !== null && state.up === appliedPose.up
+      return atApplied ? state : { ...state, up: levelledUp(state.eye, state.target, state.up) }
     }
 
     /**
@@ -8392,7 +8417,8 @@ export default function Viewport({
         onDone?.(true)
         return
       }
-      const start = getCameraState()
+      // With its roll, if it has one: the move starts from what is shown.
+      const start = liveCameraState()
       // A projection change switches instantly at the start; the pose then
       // tweens under the destination projection.
       if (start.projection !== state.projection) {
@@ -13815,7 +13841,7 @@ export default function Viewport({
     /** Whether a snap wanted during a camera drag is left for the settled
      *  camera (see above); takes its cue down when it is. */
     function leavesSnapToSettle(): boolean {
-      if (!(cameraDragActive || scrollGesture.active) || !snapService.isCostly() || toolHasArmedGesture(toolController.activeTool)) return false
+      if (!(cameraDragActive || scrollGesture.active || deviceNavigator?.moving === true) || !snapService.isCostly() || toolHasArmedGesture(toolController.activeTool)) return false
       if (!snapOwedAtSettle) cueLayer.update(null)
       snapOwedAtSettle = true
       return true
@@ -14250,6 +14276,131 @@ export default function Viewport({
     const onFovDragWindowBlur = () => abortFovDrag()
     window.addEventListener('blur', onFovDragWindowBlur)
 
+    // ------------------------------------------------------- navigation devices
+    // A 3D mouse, or any device that reports through input/navigationDevice.ts,
+    // moves the view while it is deflected. deviceNavigator.ts has the frame
+    // loop and the pivot, navigationMarks.ts what shows meanwhile; here is the
+    // camera they move. Settings ▸ 3D Mouse is read on every frame. A device's
+    // buttons run the commands bound to them in App.tsx.
+    const navigationMarks = createNavigationMarks(el, {
+      theme: () => currentTheme,
+      shown: () => {
+        const { showPivot, showCrosshair } = getSpaceMouseSettings()
+        return { pivot: showPivot, crosshair: showCrosshair }
+      },
+      // At the pivot's depth along the view, as a point on the view axis.
+      worldPerPixelAt: (point) => {
+        const depth = point.clone().sub(camera.position).dot(camera.getWorldDirection(new THREE.Vector3()))
+        return rig.worldPerPixel(Math.max(depth, 1e-6), Math.max(el.clientHeight, 1))
+      },
+    })
+    threeScene.add(navigationMarks.group)
+    navigationMarksGroup = navigationMarks.group
+    /**
+     * The face at the middle of the screen, if any, with the look-at point
+     * moved down the view axis to its depth (nothing on screen moves; pan and
+     * zoom then pace themselves on that surface). The background, the ground
+     * and a sketch are no face.
+     */
+    function aimAtCenterFace(): DeviceV3 | null {
+      const ray = makeWorldRay(0, 0, camera)
+      const face = wasmScene.pick_face_geometry(
+        ray.origin[0], ray.origin[1], ray.origin[2],
+        ray.direction[0], ray.direction[1], ray.direction[2],
+      )
+      if (face === undefined) return null
+      let depth: number
+      try {
+        depth = face.depth()
+      } finally {
+        face.free()
+      }
+      const hit: DeviceV3 = [
+        ray.origin[0] + ray.direction[0] * depth,
+        ray.origin[1] + ray.direction[1] * depth,
+        ray.origin[2] + ray.direction[2] * depth,
+      ]
+      const target = targetAtDepth(currentEye(), currentForward(), hit, controls.minDistance)
+      if (target === null) return null
+      controls.target.set(target[0], target[1], target[2])
+      // As for a wheel zoom: a surface beyond the dolly limit widens it, or
+      // the next update would pull the eye toward the new target.
+      admitViewDistance(controls.getDistance())
+      return hit
+    }
+    /** Walk, Look Around and Position Camera pose the camera without OrbitControls. */
+    const walkthroughTool = (): boolean => WALKTHROUGH_TOOL_NAMES.has(toolController.activeToolName)
+    deviceNavigator = createDeviceNavigator({
+      // Only the focused window's view moves, and not behind Settings, the
+      // welcome screen or a dialog; a flight has the camera to itself.
+      free: () => document.hasFocus() && !settingsPageOpen() && !dialogOwnsKeyboard() && !flyEngaged(),
+      staysLevel: walkthroughTool,
+      begin: () => {
+        cancelCameraTween()
+        settleCameraInput()
+      },
+      aimAtCenter: () => {
+        aimTargetAlongView()
+        return aimAtCenterFace()
+      },
+      read: (level) => {
+        cancelCameraTween()
+        aimTargetAlongView()
+        // As when an orbit with the mouse starts: a roll is taken out, and a
+        // plan view keeps its heading.
+        if (level) levelOrbitAxis(controls, POLE_TILT)
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion)
+        return {
+          eye: [camera.position.x, camera.position.y, camera.position.z],
+          target: [controls.target.x, controls.target.y, controls.target.z],
+          scale: rig.heightAtTarget(controls.getDistance()),
+          parallel: rig.projection === 'parallel',
+          up: [camera.up.x, camera.up.y, camera.up.z],
+          right: [right.x, right.y, right.z],
+        }
+      },
+      apply: (step) => {
+        controls.target.set(...step.target)
+        camera.position.set(...step.eye)
+        camera.up.set(...step.up)
+        camera.lookAt(controls.target)
+        if (rig.projection === 'parallel' && step.zoomFactor !== 1) {
+          // Within the wheel's own limits.
+          const { zoom } = rig.orthographic
+          const next = Math.min(Math.max(zoom / step.zoomFactor, controls.minZoom), controls.maxZoom)
+          rig.scaleOrthoFrustum(zoom / next)
+        }
+        camera.updateProjectionMatrix()
+        rig.syncInactiveCamera(controls.target)
+        syncWalkthroughToolFromCamera()
+        scheduleRender()
+        recordCameraInput()
+        noteCameraMoved()
+        if (!leavesSnapToSettle()) reresolveToolAtPointer()
+      },
+      showPivot: (pivot) => {
+        navigationMarks.show(pivot)
+        scheduleRender()
+      },
+    }, () => {
+      const settings = getSpaceMouseSettings()
+      return { lockHorizon: settings.lockHorizon, shape: (m) => shapeMotion(m, settings) }
+    })
+    /** A walkthrough tool poses the camera and leaves `controls.target`
+     * behind: put it back on the view axis, at the distance it was. */
+    function aimTargetAlongView(): void {
+      if (controls.enabled) return
+      const distance = controls.getDistance()
+      controls.target.copy(camera.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), distance)
+    }
+    const unsubscribeDeviceMotion = onDeviceMotion((m) => deviceNavigator?.motion(m))
+    const refreshNavigationMarks = (): void => {
+      navigationMarks.refresh()
+      scheduleRender()
+    }
+    const unsubscribeSpaceSettings = subscribeSpaceMouseSettings(refreshNavigationMarks)
+    const unsubscribeSpaceTheme = subscribeTheme(refreshNavigationMarks)
+
     // ------------------------------------------------------------------ resize
     const resizeObserver = new ResizeObserver(() => {
       const w = el.clientWidth
@@ -14282,6 +14433,11 @@ export default function Viewport({
     return () => {
       unsubscribeBusyStore()
       el.classList.remove('viewport-busy')
+      unsubscribeDeviceMotion()
+      unsubscribeSpaceSettings()
+      unsubscribeSpaceTheme()
+      deviceNavigator?.dispose()
+      navigationMarks.dispose()
       unsubscribeCopiesLinked()
       setDraftSolidSelector(null)
       renderScheduler.cancel()

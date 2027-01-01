@@ -31,7 +31,7 @@ export interface KeymapDispatchOptions {
 /** A `role="dialog"` that owns the keyboard is open — the same test as
  *  Viewport.tsx's `keyboardBelongsToFieldOrDialog` (a non-blocking floating
  *  window says `aria-modal="false"`). */
-function dialogOwnsKeyboard(): boolean {
+export function dialogOwnsKeyboard(): boolean {
   return document.querySelector('[role="dialog"]:not([aria-modal="false"])') !== null
 }
 

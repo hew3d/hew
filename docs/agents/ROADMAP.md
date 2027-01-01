@@ -617,6 +617,21 @@ below.
   sets the speed, Esc exits; without a lock a two-finger scroll looks and a
   click on the view locks. Right-drag no longer pans: pan is
   Shift+middle-drag or the Pan tool
+- 3D mouse navigation in the Linux and Windows desktop apps: a 3Dconnexion
+  SpaceMouse or a compatible device orbits, pans and zooms in one motion
+  under any tool, the model following the cap about a pivot fixed in the
+  world (the face at the middle of the view when a gesture starts). The
+  horizon is locked by default: a tilt stops short of the poles, an
+  inverted view stays inverted, and a stored camera is level even when the
+  live one is rolled. Settings ▸ 3D Mouse holds the horizon lock, the
+  pivot and crosshair marks, a switch, a direction and a sensitivity per
+  axis, and a command per device button, run by the keymap's own path.
+  The shell reads the device (spacenavd's socket on Linux, Raw Input for
+  3Dconnexion vendor ids on Windows) and sends two events; the page turns
+  them into navigation device reports (`input/navigationDevice.ts`), which
+  any other six-axis device can feed, and `viewport/deviceNavigator.ts`
+  moves the camera. On Windows the wheel turns the 3Dconnexion driver
+  makes up from the cap are dropped. No reader for macOS or the browser
 - The working camera view (projection, field of view, eye, target, and up)
   is saved with the document and restored on load — optional and additive,
   so older files are unaffected and simply open to today's home framing

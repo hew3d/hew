@@ -14,6 +14,7 @@ import { ServerBlock } from './serverBlock'
 import { previewBuild } from '../../preview'
 import './blockRenderers.css'
 import { ShortcutsBlock } from './ShortcutsBlock'
+import { SpaceMouseAxesBlock, SpaceMouseButtonsBlock, SpaceMouseMissingBlock } from './spaceMouseBlocks'
 
 export interface BlockProps {
   block: SettingsBlock
@@ -35,6 +36,9 @@ export const BLOCK_RENDERERS: BlockRenderers<'new', BlockProps> = {
   'update-check': UpdateCheckBlock,
   'units-preview': UnitsPreviewBlock,
   shortcuts: ShortcutsBlock,
+  'spacemouse-missing': SpaceMouseMissingBlock,
+  'spacemouse-axes': SpaceMouseAxesBlock,
+  'spacemouse-buttons': SpaceMouseButtonsBlock,
   'library-folder': LibraryFolderBlock,
   'library-sources': LibrarySourcesBlock,
   plugins: PluginsBlock,

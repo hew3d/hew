@@ -61,6 +61,7 @@ files altogether says so under **Changed**.
 - `F2` renames. With one thing selected it goes to the name field in Object Info, opening the tray if it was closed, and selects the name; for a component that is Definition Name. With a row focused in the Scenes, Components, Tags, or Materials panel it renames that row in place. The command is named Rename in the command palette and in **Settings ▸ Keyboard shortcuts**, where its key can be changed. ([#155])
 - Tag and Material rows take keyboard focus: `Tab` reaches them, and `Enter` or `Space` selects as a click does.
 - The add-tag field in Object Info lists the model's tags. Typing narrows the list, `↓` and `↑` move through it, and `Enter` or a click adds the highlighted tag. A name no tag has gets a **Create** row at the end. Picking a tag whose name contains a `/` adds that tag and no longer makes a nested one.
+- 3D mouse support in the Linux and Windows apps: a 3Dconnexion SpaceMouse, or a device compatible with it, orbits, pans, and zooms in one motion while the other hand draws. **Settings ▸ 3D Mouse** locks the horizon, turns off, reverses, or tunes each axis, and gives each device button a command. On Linux it needs [spacenavd](https://github.com/FreeSpacenav/spacenavd); version 1.0 or later also stops the view when the device is unplugged. On Windows nothing needs installing, and the 3Dconnexion driver can stay installed. The Mac app and the browser do not read the device yet. ([#73], @DaveMDS)
 
 ### Changed
 
@@ -1063,6 +1064,7 @@ modeling tools working and builds for every platform.
 [#22]: https://github.com/hew3d/hew/issues/22
 [#31]: https://github.com/hew3d/hew/pull/31
 [#38]: https://github.com/hew3d/hew/issues/38
+[#73]: https://github.com/hew3d/hew/issues/73
 [#92]: https://github.com/hew3d/hew/issues/92
 [#101]: https://github.com/hew3d/hew/issues/101
 [#155]: https://github.com/hew3d/hew/issues/155

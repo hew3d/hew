@@ -17,6 +17,7 @@ import { msg } from '@lingui/core/macro'
 import { getLanguageSetting, setLanguageSetting, subscribe as subscribeLanguage, SYSTEM_LANGUAGE, type LanguageSetting } from '../i18n/language'
 import { languageOptions } from '../i18n/languageOptions'
 import { isTauri } from '../io/fileHost'
+import { spaceMousePresent } from '../input/spaceMouseReader'
 import { previewBuild, previewFeatures } from '../preview'
 import { PREVIEW_SETTINGS } from '../preview/copy'
 import { isMac } from '../platform'
@@ -81,6 +82,14 @@ import {
   subscribeZoomWheelStop,
   type MeasurementsPosition,
 } from './view'
+import {
+  AXIS_LABELS,
+  canReadSpaceMouse,
+  getSpaceMouseSettings,
+  setSpaceMouseSettings,
+  subscribeSpaceMouseSettings,
+  type SpaceMouseSettings,
+} from './spaceMouse'
 import { getShowWelcome, setShowWelcome, subscribeShowWelcome } from './welcomeScreen'
 
 // ---------------------------------------------------------------------------
@@ -103,6 +112,7 @@ export type PageId =
   | 'view'
   | 'editing'
   | 'shortcuts'
+  | 'spacemouse'
   | 'appearance'
   | 'library'
   | 'plugins'
@@ -127,6 +137,9 @@ export type BlockId =
   | 'update-check'
   | 'units-preview'
   | 'shortcuts'
+  | 'spacemouse-missing'
+  | 'spacemouse-axes'
+  | 'spacemouse-buttons'
   | 'library-folder'
   | 'library-sources'
   | 'plugins'
@@ -163,6 +176,9 @@ export type SettingId =
   | 'view-measurements-position'
   | 'editing-copies-linked'
   | 'editing-linked-notices'
+  | 'spacemouse-lock-horizon'
+  | 'spacemouse-show-pivot'
+  | 'spacemouse-show-crosshair'
   | 'theme'
   | 'library-check-updates'
   | 'library-check-sources'
@@ -252,6 +268,7 @@ export const PAGES: readonly PageDef[] = [
   { id: 'view', label: msg`View`, layouts: BOTH },
   { id: 'editing', label: msg`Editing`, layouts: BOTH },
   { id: 'shortcuts', label: msg`Keyboard shortcuts`, layouts: BOTH },
+  { id: 'spacemouse', label: msg`3D Mouse`, layouts: BOTH },
   { id: 'appearance', label: msg`Appearance`, layouts: BOTH },
   { id: 'library', label: msg`Library`, layouts: BOTH },
   { id: 'plugins', label: msg`Plugins`, layouts: BOTH },
@@ -328,6 +345,15 @@ function block(entry: Placed & Pick<SettingsBlock, 'id'> & Partial<Pick<Settings
 }
 
 const part = (id: string, label: Text): BlockPart => ({ id, label })
+
+/** One of the 3D mouse's on/off settings, which share a store. */
+function spaceMouseFlag(key: 'lockHorizon' | 'showPivot' | 'showCrosshair'): SettingBinding<boolean> {
+  return storeBinding(
+    () => getSpaceMouseSettings()[key],
+    (next) => setSpaceMouseSettings({ ...getSpaceMouseSettings(), [key]: next } as SpaceMouseSettings),
+    subscribeSpaceMouseSettings,
+  )
+}
 
 // ---------------------------------------------------------------------------
 // The list
@@ -592,6 +618,68 @@ export const SETTINGS_ITEMS: readonly SettingsItem[] = [
 
   // Keyboard shortcuts
   block({ id: 'shortcuts', page: 'shortcuts', order: 10, label: msg`Keyboard shortcuts` }),
+
+  // 3D Mouse: only where the desktop shell reads the device.
+  // A notice at the top of the page, there only while no device is found.
+  block({
+    id: 'spacemouse-missing',
+    page: 'spacemouse',
+    order: 5,
+    label: msg`No 3D mouse found`,
+    available: () => canReadSpaceMouse() && spaceMousePresent().then((found) => !found),
+    // Asked again while Settings shows: a device plugged in meanwhile is found.
+    subscribeAvailable: (onChange) => {
+      if (!canReadSpaceMouse()) return () => {}
+      const timer = setInterval(onChange, 2000)
+      return () => clearInterval(timer)
+    },
+  }),
+  toggle({
+    id: 'spacemouse-lock-horizon',
+    page: 'spacemouse',
+    order: 10,
+    label: msg`Lock horizon`,
+    description: msg`The view stays level: a twist turns it about the vertical, and a tilt stops short of straight up and straight down.`,
+    defaultValue: true,
+    available: canReadSpaceMouse,
+    binding: spaceMouseFlag('lockHorizon'),
+  }),
+  toggle({
+    id: 'spacemouse-show-pivot',
+    page: 'spacemouse',
+    order: 20,
+    label: msg`Show pivot`,
+    description: msg`A ball marks the point the view turns about while the view moves.`,
+    defaultValue: true,
+    available: canReadSpaceMouse,
+    binding: spaceMouseFlag('showPivot'),
+  }),
+  toggle({
+    id: 'spacemouse-show-crosshair',
+    page: 'spacemouse',
+    order: 30,
+    label: msg`Show crosshair`,
+    description: msg`A crosshair marks the middle of the view while the view moves.`,
+    defaultValue: true,
+    available: canReadSpaceMouse,
+    binding: spaceMouseFlag('showCrosshair'),
+  }),
+  block({
+    id: 'spacemouse-axes',
+    page: 'spacemouse',
+    order: 40,
+    label: msg`Axes`,
+    available: canReadSpaceMouse,
+    parts: () => AXIS_LABELS.map((label, i) => part(`axis-${i}`, label)),
+  }),
+  block({
+    id: 'spacemouse-buttons',
+    page: 'spacemouse',
+    order: 50,
+    label: msg`Buttons`,
+    available: canReadSpaceMouse,
+    parts: () => [part('add', msg`Add a button`)],
+  }),
 
   // Appearance
   setting<ThemeSetting>({
