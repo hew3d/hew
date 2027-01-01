@@ -25,7 +25,7 @@ declare global {
 type Vec3 = [number, number, number]
 
 async function setup(page: Page, rightPan = false): Promise<void> {
-  await page.addInitScript((pan) => localStorage.setItem('hew.settings.rightButtonPan', String(pan)), rightPan)
+  if (rightPan) await page.addInitScript(() => localStorage.setItem('hew.settings.rightButtonPan', 'true'))
   await page.goto('/')
   await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, {
     timeout: 15_000,
@@ -355,6 +355,72 @@ test.describe('Fly ▸ hold the right mouse button (docs/design/fly-navigation.m
     expect(Math.hypot(...sub(later.eye, atBlur.eye))).toBeLessThan(1e-6)
     await page.keyboard.up('w')
     await page.mouse.up({ button: 'right' })
+  })
+})
+
+test.describe('Fly ▸ the right button with right-drag pan on', () => {
+  for (const tool of ['Position Camera', 'Look Around', 'Walk']) {
+    test(`a right hold still flies in ${tool}`, async ({ page }) => {
+      await setupUnlocked(page, true)
+      await poseLookingAlongX(page)
+      await page.getByRole('button', { name: 'Camera' }).click()
+      await page.getByText(tool, { exact: true }).click()
+      const { x, y } = await canvasCenter(page)
+      const before = await readCameraState(page)
+
+      await page.mouse.move(x, y)
+      await page.mouse.down({ button: 'right' })
+      await expect(flyHint(page)).toBeVisible()
+      await page.keyboard.down('w')
+      await expect.poll(async () => (await readCameraState(page)).eye[0]).toBeGreaterThan(before.eye[0] + 0.15)
+      await page.keyboard.up('w')
+      await page.mouse.up({ button: 'right' })
+      await expect(flyHint(page)).toHaveCount(0)
+    })
+  }
+
+  for (const rightPan of [false, true]) {
+    test(`a right press while the left button is held flies (right-drag pan ${rightPan ? 'on' : 'off'})`, async ({ page }) => {
+      await setupUnlocked(page, rightPan)
+      await poseLookingAlongX(page)
+      const { x, y } = await canvasCenter(page)
+      const before = await readCameraState(page)
+
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.down({ button: 'right' })
+      await expect(flyHint(page)).toBeVisible()
+      await page.keyboard.down('w')
+      await expect.poll(async () => (await readCameraState(page)).eye[0]).toBeGreaterThan(before.eye[0] + 0.15)
+      await page.keyboard.up('w')
+      await page.mouse.up({ button: 'right' })
+      await expect(flyHint(page)).toHaveCount(0)
+      await page.mouse.up()
+    })
+  }
+
+  test('a right hold inside a latched flight looks, and releasing it leaves the flight on', async ({ page }) => {
+    await setupUnlocked(page, true)
+    await poseLookingAlongX(page)
+    await page.getByRole('button', { name: 'Camera' }).click()
+    await page.getByText('Fly', { exact: true }).click()
+    await expect(flyHint(page)).toBeVisible()
+    const { x, y } = await canvasCenter(page)
+    const before = await readCameraState(page)
+
+    await page.mouse.move(x, y)
+    await page.mouse.down({ button: 'right' })
+    await page.mouse.move(x + 200, y, { steps: 10 })
+    await page.waitForTimeout(100)
+    const looked = await readCameraState(page)
+    await page.mouse.up({ button: 'right' })
+
+    // A pan would have moved the eye; a look turns the view about it.
+    expect(Math.hypot(...sub(looked.eye, before.eye))).toBeLessThan(1e-6)
+    expect(lookDir(looked)[1]).toBeLessThan(-0.2)
+    await expect(flyHint(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(flyHint(page)).toHaveCount(0)
   })
 })
 

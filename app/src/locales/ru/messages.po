@@ -8924,6 +8924,10 @@ msgstr "Объект: {label}"
 msgid "Off"
 msgstr "Выкл."
 
+#: src/settings/settingsList.ts
+msgid "Off, holding the right button flies. On, right-drag pans (Shift orbits) and Fly starts from Camera › Fly."
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 msgid "Offset"
 msgstr "Смещение"
@@ -11007,10 +11011,6 @@ msgstr "Справа"
 msgctxt "view"
 msgid "Right"
 msgstr "Справа"
-
-#: src/settings/settingsList.ts
-msgid "Right-drag pans instead of flying. Use Camera › Fly to enter flight mode."
-msgstr ""
 
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx

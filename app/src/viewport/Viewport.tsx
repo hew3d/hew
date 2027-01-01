@@ -6,7 +6,9 @@
  *   - OrbitControls with SketchUp-style bindings:
  *       middle-drag  → orbit
  *       wheel        → dolly toward cursor
- *     (right-drag pans by default; it can instead be assigned to Fly)
+ *     (right-drag is Fly — docs/design/fly-navigation.md — not a pan, unless
+ *      the right-drag pan setting is on; pan is also Shift+middle-drag or
+ *      the Pan tool)
  *   - CueLayer (snap-point overlay, rebuilt each pointer move)
  *   - SnapService (wraps Scene.snap with ground-plane fallback)
  *   - SceneRenderer (live object + sketch geometry, refreshed after commits)
@@ -9936,6 +9938,13 @@ export default function Viewport({
     // OrbitControls alone while a flight owns it.
     let flyHold = false
     let flyLatched = false
+    /** Whether a right press pans rather than holds Fly: only with the
+     * setting on, and never in a latched flight or in the camera tools that
+     * hold the controls themselves. The gate is the tool, not
+     * `controls.enabled`, which other gestures also clear. */
+    function rightPans(): boolean {
+      return getRightButtonPan() && !flyLatched && !WALKTHROUGH_TOOL_NAMES.has(toolController.activeToolName)
+    }
 
     // Switch tool by name
     // The tool whose cursor the canvas currently shows — re-applied when the
@@ -10273,9 +10282,9 @@ export default function Viewport({
     // tools' hover highlight stays off until every button is up.
     let heldButtons = 0
     function configureControls(c: OrbitControls): void {
-      // Right-drag pans by default. The setting can give it to Fly instead;
-      // OrbitControls owns it outside latched Fly mode when pan is enabled.
-      // Projection changes rebuild the controls through this function.
+      // The right button is Fly's unless the right-drag pan setting is on
+      // (`rightPans` says when a press actually pans). Projection changes
+      // rebuild the controls through this function.
       c.mouseButtons = {
         LEFT: null,
         MIDDLE: THREE.MOUSE.ROTATE,
@@ -10374,7 +10383,7 @@ export default function Viewport({
       if (isViewerEvent(ev)) return
       if (cameraPointerDown) return
       cameraPointerDown = true
-      activeDragBase = baseBindingFor(ev.button, controls.mouseButtons.LEFT, getRightButtonPan())
+      activeDragBase = baseBindingFor(ev.button, controls.mouseButtons.LEFT, rightPans())
     }
     function onCameraPointerUp(ev: PointerEvent): void {
       if (ev.type === 'pointerup' && ev.pointerType === 'mouse' && ev.buttons !== 0) return
@@ -10418,8 +10427,8 @@ export default function Viewport({
     // or Push/Pull's extrude-as-new mode as a side effect.
     function onOrbitPressForceBase(ev: PointerEvent): void {
       if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey) return
-      if (baseBindingFor(ev.button, controls.mouseButtons.LEFT, getRightButtonPan()) === null) return
-      forceBaseAfterPress(controls, ev, controls.mouseButtons.LEFT, getRightButtonPan())
+      if (baseBindingFor(ev.button, controls.mouseButtons.LEFT, rightPans()) === null) return
+      forceBaseAfterPress(controls, ev, controls.mouseButtons.LEFT, rightPans())
       ctrlTap.reset()
       modeModifierTap.reset()
     }
@@ -10553,15 +10562,16 @@ export default function Viewport({
       // (Zoom Window draws its own rectangle and scales from the distance it
       // finds afterwards; OrbitControls does not drive that press.)
       const drivesControls =
-        ev.button === 1 || (ev.button === 2 && getRightButtonPan()) ||
+        ev.button === 1 || (ev.button === 2 && rightPans()) ||
         (ev.button === 0 && activeCameraTool !== null && activeCameraTool !== 'ZoomWindow')
       if (!drivesControls) return
       retargetToCursorDepth(ev.clientX, ev.clientY)
     }
 
-    // Prevent the browser context menu on the canvas: the right button is
-    // Fly's hold-to-fly engagement (docs/design/fly-navigation.md §3.1), and
-    // a menu popping on the press or release would interrupt it.
+    // Prevent the browser context menu on the canvas: the right button is a
+    // camera button (a pan, or Fly's hold-to-fly engagement,
+    // docs/design/fly-navigation.md §3.1), and a menu popping on the press or
+    // release would interrupt either.
     function onContextMenu(ev: MouseEvent): void {
       ev.preventDefault()
     }
@@ -13864,7 +13874,7 @@ export default function Viewport({
 
     function onFlyPointerDownCapture(ev: PointerEvent): void {
       if (ev.pointerType === 'touch') return
-      if (ev.button === 2 && (!getRightButtonPan() || flyLatched)) {
+      if (ev.button === 2 && !rightPans()) {
         flyHoldBegin(ev)
         return
       }
@@ -13896,8 +13906,9 @@ export default function Viewport({
       flyPrevButtons = ev.buttons
       const rightNow = (ev.buttons & 2) !== 0
       const rightWas = (prev & 2) !== 0
-      // A chorded right press (another button was already down).
-      if ((!getRightButtonPan() || flyLatched) && !flyHold && rightNow && !rightWas && ev.button === 2) {
+      // A chorded right press (another button was already down). With the
+      // left button held it is Fly's whatever the setting says.
+      if ((!rightPans() || (ev.buttons & 1) !== 0) && !flyHold && rightNow && !rightWas && ev.button === 2) {
         flyHoldBegin(ev)
         return
       }

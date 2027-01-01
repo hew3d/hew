@@ -511,8 +511,8 @@ export const SETTINGS_ITEMS: readonly SettingsItem[] = [
     page: 'view',
     order: 25,
     label: msg`Pan with the right mouse button`,
-    description: msg`Right-drag pans instead of flying. Use Camera › Fly to enter flight mode.`,
-    defaultValue: true,
+    description: msg`Off, holding the right button flies. On, right-drag pans (Shift orbits) and Fly starts from Camera › Fly.`,
+    defaultValue: false,
     binding: storeBinding(getRightButtonPan, setRightButtonPan, subscribeRightButtonPan),
   }),
   toggle({

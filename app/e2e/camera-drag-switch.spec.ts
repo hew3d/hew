@@ -63,7 +63,8 @@ function eyeDir(cam: { position: [number, number, number]; target: [number, numb
   return [d[0] / len, d[1] / len, d[2] / len]
 }
 
-test('right-button pan moves the target by default and Shift changes to orbit', async ({ page }) => {
+test('optional right-button pan moves the target and Shift changes to orbit', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('hew.settings.rightButtonPan', 'true'))
   const { cx, cy } = await setup(page)
   await page.mouse.move(cx, cy)
   await page.mouse.down({ button: 'right' })

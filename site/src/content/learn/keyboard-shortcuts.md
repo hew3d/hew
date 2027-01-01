@@ -120,7 +120,7 @@ These keys change what the *current tool operation* does. Each is covered in mor
 
 ## Flying
 
-Choose **Camera ▸ Fly** to fly (see [Viewing your model](/learn/viewing#fly)). These keys mean movement while Fly is active; the rest of the time they are the tool shortcuts above. If right-button panning is disabled in Settings ▸ View, holding the right button also activates Fly.
+Hold the **right mouse button** in the viewport to fly (see [Viewing your model](/learn/viewing#fly)). These keys mean movement only while the button is held, or while **Camera ▸ Fly** is switched on for a trackpad; the rest of the time they are the tool shortcuts above. With **Pan with the right mouse button** turned on in Settings ▸ View, a right drag pans instead, and you start Fly from **Camera ▸ Fly**.
 
 | Key | Motion |
 |---|---|
@@ -139,6 +139,6 @@ Choose **Camera ▸ Fly** to fly (see [Viewing your model](/learn/viewing#fly)).
 | Action | Input |
 |---|---|
 | Orbit | Middle-button drag (hold `⌘`/`Ctrl` to turn off inertia for a precise orbit) |
-| Pan | Right-button drag, `Shift` + middle-button drag, or the Pan tool (`H`) |
+| Pan | `Shift` + middle-button drag, or the Pan tool (`H`); right-button drag if turned on in Settings ▸ View |
 | Zoom (to cursor) | Scroll wheel |
-| Fly | Camera ▸ Fly; `W` `A` `S` `D` move and the mouse looks |
+| Fly | Hold the right button; `W` `A` `S` `D` move, the mouse looks, the cursor hides until you let go |
