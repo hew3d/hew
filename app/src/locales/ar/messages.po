@@ -2095,6 +2095,10 @@ msgstr "زاوية"
 msgid "Angle"
 msgstr "زاوية"
 
+#: src/settings/settingsList.ts
+msgid "Animate view changes"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "animation"
 msgstr "حركة"
@@ -3349,6 +3353,10 @@ msgstr "جارٍ إغلاق مستنداتك…"
 #: src/palette/registry.ts
 msgid "cnc"
 msgstr "تحكم رقمي"
+
+#: src/settings/settingsList.ts
+msgid "Coast after a drag"
+msgstr ""
 
 #: src/io/tauriFileHost.ts
 msgid "COLLADA model"
@@ -9561,6 +9569,10 @@ msgstr "أو امسح رمز QR بتطبيق الكاميرا بدلًا من ذ
 msgid "Orbit"
 msgstr "دوران"
 
+#: src/settings/settingsList.ts
+msgid "Orbit and pan glide to a stop when you let go."
+msgstr ""
+
 #: src/panels/PrintDialog.tsx
 msgid "Orientation"
 msgstr "الاتجاه"
@@ -12418,8 +12430,8 @@ msgid "Smooth"
 msgstr "تنعيم"
 
 #: src/settings/settingsList.ts
-msgid "Smooth camera moves"
-msgstr "حركات كاميرا سلسة"
+#~ msgid "Smooth camera moves"
+#~ msgstr "حركات كاميرا سلسة"
 
 #: src/palette/curveEntries.ts
 msgid "smooth edges"
@@ -13888,6 +13900,10 @@ msgstr "تعذّر تثبيت التحديث."
 #~ msgid "The update has been installed. Restart Hew now to use it?"
 #~ msgstr "تم تثبيت التحديث. هل تريد إعادة تشغيل Hew الآن لاستخدامه؟"
 
+#: src/settings/settingsList.ts
+msgid "The view die, Home and Scenes turn into place."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "The view mode must be shaded, xray or wireframe. If this keeps happening, use Report Bug."
 msgstr "يجب أن يكون وضع العرض مظللاً (shaded) أو بالأشعة السينية (xray) أو هيكلاً سلكياً (wireframe). إذا استمر حدوث ذلك، استخدم إبلاغ عن خطأ."
@@ -14965,6 +14981,10 @@ msgstr "علوي"
 msgid "Top right"
 msgstr "أعلى اليمين"
 
+#: src/settings/settingsList.ts
+msgid "Trackpad navigation"
+msgstr ""
+
 #: src/i18n/historyLabels.ts
 msgctxt "undo verb"
 msgid "Transform"
@@ -15129,6 +15149,10 @@ msgstr "يلتقي وجهان في هذا اللوح دون مشاركة حاف�
 #: src/panels/MakeSolidSketches.tsx
 msgid "Two faces lie on top of each other where the red marks are; erase one of them."
 msgstr "يقع وجهان فوق بعضهما حيث العلامات الحمراء؛ امسح أحدهما."
+
+#: src/settings/settingsList.ts
+msgid "Two-finger scroll orbits and Shift plus scroll pans. A mouse wheel orbits too."
+msgstr ""
 
 #. Library list column header
 #: src/panels/library/LibraryListHead.tsx
@@ -15756,8 +15780,8 @@ msgid "Views"
 msgstr "طرق العرض"
 
 #: src/settings/settingsList.ts
-msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
-msgstr "تنتقل طرق العرض والمشاهد والتقريب بسلاسة إلى أماكنها، ويتباطأ الدوران في المدار تدريجياً حتى يتوقف. أوقف تشغيل هذا وستقفز الكاميرا مباشرة إلى هناك وتتوقف فور إفلاتك."
+#~ msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
+#~ msgstr "تنتقل طرق العرض والمشاهد والتقريب بسلاسة إلى أماكنها، ويتباطأ الدوران في المدار تدريجياً حتى يتوقف. أوقف تشغيل هذا وستقفز الكاميرا مباشرة إلى هناك وتتوقف فور إفلاتك."
 
 #: src/io/documentSession.ts
 msgid "Visibility changed"

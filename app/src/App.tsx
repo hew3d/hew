@@ -4073,11 +4073,15 @@ export default function App() {
       } finally {
         savedCamera.free()
       }
-    } else if (!isSceneEmpty(scene)) {
+    } else {
       // Frame the freshly-loaded model (Open / Recover / drag-drop / file
       // association all funnel through here). Empty documents (File ▸ New's
-      // blank bytes) keep the default framing.
-      requestAnimationFrame(() => viewportApi.current?.zoomExtents())
+      // blank bytes) keep the framing. Either way the view starts upright.
+      const empty = isSceneEmpty(scene)
+      requestAnimationFrame(() => {
+        viewportApi.current?.setUpright()
+        if (!empty) viewportApi.current?.zoomExtents()
+      })
     }
   }, [])
 
@@ -4564,7 +4568,10 @@ export default function App() {
         pick.kind === 'gltf' ? 'glTF' : pick.kind === 'skp' ? 'SKP' : pick.kind === 'stl' ? 'STL' : 'DAE'
       LogStore.log.info('app', `Imported ${fmt}: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})`)
       for (const note of importReportLogNotes(report)) LogStore.log.warn('app', `Imported ${fmt}: ${note}`)
-      requestAnimationFrame(() => { viewportApi.current?.zoomExtents() })
+      requestAnimationFrame(() => {
+        viewportApi.current?.setUpright()
+        viewportApi.current?.zoomExtents()
+      })
       return true
     } finally {
       // Always clear the overlay and the guard, so they can never get stuck.

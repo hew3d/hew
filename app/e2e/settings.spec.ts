@@ -48,7 +48,7 @@ const CATEGORIES = ['draw', 'modify', 'inspect', 'camera', 'file', 'edit', 'view
 const WEB_ITEMS: Record<string, string[]> = {
   general: ['language', 'show-welcome'],
   units: ['units-preview', 'units-system', 'units-format', 'units-decimal-mark', 'units-precision'],
-  view: ['view-zoom-speed', 'view-smooth-camera', 'view-right-button-pan', 'view-tool-hints', 'view-tool-pointer', 'view-measurements-position'],
+  view: ['view-zoom-speed', 'view-smooth-camera', 'view-animate-views', 'view-right-button-pan', 'view-trackpad-navigation', 'view-tool-hints', 'view-tool-pointer', 'view-measurements-position'],
   editing: ['editing-copies-linked', 'editing-linked-notices'],
   appearance: ['theme'],
   library: ['library-folder', 'library-check-updates', 'library-check-sources', 'library-sources'],
@@ -307,19 +307,19 @@ test.describe('Settings on the web: behavior', () => {
     await expect.poll(() => readout.textContent(), { timeout: 5_000 }).not.toEqual(readoutBefore)
   })
 
-  test('line 15: Smooth camera moves off shows a reset button; reset turns the switch back on and the button goes away', async ({ page }) => {
+  test('line 15: Coast after a drag on shows a reset button; reset turns the switch back off and the button goes away', async ({ page }) => {
     await boot(page)
     await openWithShortcut(page)
     await page.locator('#settings-nav-view').click()
     const smooth = page.locator('#settings-view-smooth-camera')
-    await expect(smooth).toHaveAttribute('aria-checked', 'true')
+    await expect(smooth).toHaveAttribute('aria-checked', 'false')
     const reset = page.locator('[data-settings-reset="view-smooth-camera"]')
     await expect(reset).toHaveCount(0)
     await smooth.click()
-    await expect(smooth).toHaveAttribute('aria-checked', 'false')
+    await expect(smooth).toHaveAttribute('aria-checked', 'true')
     await expect(reset).toBeVisible()
     await reset.click()
-    await expect(smooth).toHaveAttribute('aria-checked', 'true')
+    await expect(smooth).toHaveAttribute('aria-checked', 'false')
     await expect(reset).toHaveCount(0)
   })
 

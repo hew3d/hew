@@ -2072,6 +2072,10 @@ msgstr "угол"
 msgid "Angle"
 msgstr "Угол"
 
+#: src/settings/settingsList.ts
+msgid "Animate view changes"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "animation"
 msgstr "анимация"
@@ -3301,6 +3305,10 @@ msgstr "Закрытие документов…"
 #: src/palette/registry.ts
 msgid "cnc"
 msgstr "cnc"
+
+#: src/settings/settingsList.ts
+msgid "Coast after a drag"
+msgstr ""
 
 #: src/io/tauriFileHost.ts
 msgid "COLLADA model"
@@ -9402,6 +9410,10 @@ msgstr "Или отсканируйте QR-код камерой телефон�
 msgid "Orbit"
 msgstr "Вращение вида"
 
+#: src/settings/settingsList.ts
+msgid "Orbit and pan glide to a stop when you let go."
+msgstr ""
+
 #: src/panels/PrintDialog.tsx
 msgid "Orientation"
 msgstr "Ориентация"
@@ -12230,8 +12242,8 @@ msgid "Smooth"
 msgstr "Сглаживание"
 
 #: src/settings/settingsList.ts
-msgid "Smooth camera moves"
-msgstr "Плавные перемещения камеры"
+#~ msgid "Smooth camera moves"
+#~ msgstr "Плавные перемещения камеры"
 
 #: src/palette/curveEntries.ts
 msgid "smooth edges"
@@ -13672,6 +13684,10 @@ msgstr "Лимит памяти для отмены должен быть нул
 msgid "The update could not be installed."
 msgstr "Не удалось установить обновление."
 
+#: src/settings/settingsList.ts
+msgid "The view die, Home and Scenes turn into place."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "The view mode must be shaded, xray or wireframe. If this keeps happening, use Report Bug."
 msgstr "Режим отображения должен быть «Заливка», «Рентген» или «Каркас». Если это повторяется, используйте «Сообщить об ошибке»."
@@ -14725,6 +14741,10 @@ msgstr "Сверху"
 msgid "Top right"
 msgstr "Сверху справа"
 
+#: src/settings/settingsList.ts
+msgid "Trackpad navigation"
+msgstr ""
+
 #: src/i18n/historyLabels.ts
 msgctxt "undo verb"
 msgid "Transform"
@@ -14889,6 +14909,10 @@ msgstr "Две грани в этой панели соприкасаются, �
 #: src/panels/MakeSolidSketches.tsx
 msgid "Two faces lie on top of each other where the red marks are; erase one of them."
 msgstr "Две грани лежат друг на друге там, где красные метки; удалите одну из них."
+
+#: src/settings/settingsList.ts
+msgid "Two-finger scroll orbits and Shift plus scroll pans. A mouse wheel orbits too."
+msgstr ""
 
 #. Library list column header
 #: src/panels/library/LibraryListHead.tsx
@@ -15500,8 +15524,8 @@ msgid "Views"
 msgstr "Виды"
 
 #: src/settings/settingsList.ts
-msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
-msgstr "Виды, сцены и масштаб плавно занимают своё место, а вращение вида плавно останавливается. Выключите — и камера мгновенно переместится туда и остановится, как только вы отпустите."
+#~ msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
+#~ msgstr "Виды, сцены и масштаб плавно занимают своё место, а вращение вида плавно останавливается. Выключите — и камера мгновенно переместится туда и остановится, как только вы отпустите."
 
 #: src/io/documentSession.ts
 msgid "Visibility changed"

@@ -3,7 +3,11 @@
  *
  * Five small per-person preferences about how the viewport feels:
  *   - zoom wheel speed   (five stops, Slow to Fast; the middle is today's speed)
- *   - smooth camera      (animated camera moves and orbit inertia, default on)
+ *   - coast after a drag (`smoothCamera`: orbit and pan inertia, default off)
+ *   - animate view changes (`animateViewChanges`: the view die, Home, Scenes
+ *                        and zoom moves animate, default on)
+ *   - trackpad navigation (`trackpadNavigation`: two-finger scroll orbits and
+ *                        Shift plus scroll pans, default off)
  *   - show tool hints    (the text that follows the pointer, default on)
  *   - show tool pointer  (the tool-shaped cursor icon, default on)
  *   - Measurements box position (top right or bottom right, default bottom right)
@@ -156,11 +160,16 @@ export function getZoomWheelSpeed(): number {
 }
 
 // ---------------------------------------------------------------------------
-// Smooth camera
+// Coast after a drag (the `smoothCamera` key) and animate view changes
 // ---------------------------------------------------------------------------
 
+/**
+ * Orbit and pan inertia: the coast after a drag, and damping. Off by
+ * default. Stored under the key it has always had; it no longer drives
+ * view animation (see Animate view changes below).
+ */
 const smoothCamera = makeSetting<boolean>(
-  'hew.settings.smoothCamera', 'smoothCamera', true, parseBool, String,
+  'hew.settings.smoothCamera', 'smoothCamera', false, parseBool, String,
 )
 export const getSmoothCamera = smoothCamera.get
 export const setSmoothCamera = smoothCamera.set
@@ -182,6 +191,43 @@ export const getDecimalMarkSetting = decimalMark.get
 export const setDecimalMarkSetting = decimalMark.set
 export const subscribeDecimalMarkSetting = decimalMark.subscribe
 
+const ANIMATE_VIEW_CHANGES_KEY = 'hew.settings.animateViewChanges'
+const SMOOTH_CAMERA_KEY = 'hew.settings.smoothCamera'
+
+/**
+ * One-time step, run at module load before Animate view changes is made: if
+ * its key has never been stored, write it from the stored Smooth camera value
+ * (so a person who turned animations off keeps them off), or true when
+ * neither is stored. Garbage counts as not stored. After this the two keys
+ * are independent.
+ */
+function seedAnimateViewChanges(): void {
+  try {
+    if (parseBool(localStorage.getItem(ANIMATE_VIEW_CHANGES_KEY)) !== undefined) return
+    const smooth = parseBool(localStorage.getItem(SMOOTH_CAMERA_KEY))
+    localStorage.setItem(ANIMATE_VIEW_CHANGES_KEY, String(smooth ?? true))
+  } catch {
+    /* ignore — privacy mode / unavailable storage */
+  }
+}
+seedAnimateViewChanges()
+
+/** Animate the view die, Home, Scenes and zoom moves. On by default. */
+const animateViewChanges = makeSetting<boolean>(
+  ANIMATE_VIEW_CHANGES_KEY, 'animateViewChanges', true, parseBool, String,
+)
+export const getAnimateViewChanges = animateViewChanges.get
+export const setAnimateViewChanges = animateViewChanges.set
+export const subscribeAnimateViewChanges = animateViewChanges.subscribe
+
+/** Two-finger scroll orbits and Shift plus scroll pans. Off by default. */
+const trackpadNavigation = makeSetting<boolean>(
+  'hew.settings.trackpadNavigation', 'trackpadNavigation', false, parseBool, String,
+)
+export const getTrackpadNavigation = trackpadNavigation.get
+export const setTrackpadNavigation = trackpadNavigation.set
+export const subscribeTrackpadNavigation = trackpadNavigation.subscribe
+
 /** Use right-drag for pan instead of hold-to-fly (Fly stays in the Camera menu
  * and the palette). Off by default. */
 const rightButtonPan = makeSetting<boolean>(
@@ -193,11 +239,12 @@ export const subscribeRightButtonPan = rightButtonPan.subscribe
 
 /**
  * Whether a camera move should animate. Off when the requested duration is
- * zero, the OS asks for reduced motion, or Smooth camera moves is off (which
- * wins over the Scene Transitions menu check).
+ * zero, the OS asks for reduced motion, or Animate view changes is off
+ * (which wins over the Scene Transitions menu check). The caller passes
+ * getAnimateViewChanges(); coasting does not come through here.
  */
-export function shouldAnimateCamera(durationMs: number, reducedMotion: boolean, smooth: boolean): boolean {
-  return durationMs > 0 && !reducedMotion && smooth
+export function shouldAnimateCamera(durationMs: number, reducedMotion: boolean, animate: boolean): boolean {
+  return durationMs > 0 && !reducedMotion && animate
 }
 
 /** Whether orbit/pan inertia (the coasting tail after a drag) is on. */

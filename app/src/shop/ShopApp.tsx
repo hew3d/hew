@@ -1231,9 +1231,13 @@ export function ShopApp() {
       } finally {
         savedCamera.free()
       }
-    } else if (!isSceneEmpty(liveScene)) {
+    } else {
+      const empty = isSceneEmpty(liveScene)
       requestAnimationFrame(() => {
         if (lastBytesRef.current !== bytes) return // superseded by a newer open
+        // No saved camera: the last file's inverted view is not carried over.
+        viewportApi.current?.setUpright()
+        if (empty) return
         viewportApi.current?.zoomExtents()
         captureRecentThumbnail()
       })

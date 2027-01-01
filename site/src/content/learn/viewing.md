@@ -17,16 +17,53 @@ Camera navigation never interrupts your work. With any tool active, at any momen
 | Zoom | **Scroll wheel** — zooms toward the cursor |
 | Fly | Hold the **right mouse button** and press `W` to move forward — see [Fly](#fly) below |
 
-Prefer right-drag to pan? Turn on **Pan with the right mouse button** in
-Settings ▸ View. Shift switches that drag to orbit, and you start Fly from
-**Camera ▸ Fly** or the command palette. Walk, Look Around, and Position
-Camera still fly on a right hold.
+Zooming follows the cursor, so point at what you want to get closer to and scroll. Orbiting pivots around whatever is under the cursor when you start the drag, and each scroll step covers a fixed fraction of the distance to the surface you're pointing at — so a small detail on a large model is a few scrolls away, and orbiting around it keeps it on screen.
 
-Zooming follows the cursor, so point at what you want to get closer to and scroll. Orbiting pivots around whatever is under the cursor when you start the drag, and each scroll step covers a fixed fraction of the distance to the surface you're pointing at — so a small detail on a large model is a few scrolls away, and orbiting around it keeps it on screen. The camera has gentle inertia. Hold `⌘` (Mac) or `Ctrl` (Windows, Linux) during a drag for a precise orbit or pan instead: the camera tracks the pointer 1:1 with no inertia for as long as the key is held. Pressing it while the view is still coasting from a released drag stops it dead.
+The camera stops when you let go. To have orbit and pan glide to a stop instead, turn on **Coast after a drag** in Settings ▸ View. With it on, hold `⌘` (Mac) or `Ctrl` (Windows, Linux) during a drag for a precise orbit or pan: the camera tracks the pointer 1:1 for as long as the key is held, and pressing the key while the view is still coasting stops it dead.
+
+### Orbit over the top
+
+Orbit does not stop at straight up or straight down. Keep dragging past either one and the view carries on over the top, with the model upside down, as in SketchUp. Keep going, or drag back, and it comes upright again. From a Top or Bottom view, a small drag is enough to cross.
+
+An upside-down view is a view like any other. A [Scene](/learn/scenes/) saved from it comes back upside down, and so does a file saved and reopened. Zoom Extents keeps it. These put the model upright again:
+
+- a click on the view die, or on the **Home view** button beside it;
+- any of **Camera ▸ Standard Views**;
+- the first movement in Fly, Walk, Look Around, or Position Camera.
+
+Text and pictures you place while upside down stand upright in the model, so they read upside down on screen until you orbit back. A model embedded in a web page with `<hew-viewer>` and the Library's preview show every view upright, including a Scene saved upside down.
+
+### Pan with the right button
+
+Turn on **Pan with the right mouse button** in Settings ▸ View and a right-button drag pans. Hold `Shift` and the same drag orbits. It is off to begin with, because a right hold is how you [fly](#fly).
+
+With it on, start Fly from **Camera ▸ Fly** or the command palette. A right hold still flies in two places: in Walk, Look Around, and Position Camera, and when the left button is already down.
+
+## On a trackpad
+
+Turn on **Trackpad navigation** in Settings ▸ View to move the camera with two fingers. It is off to begin with.
+
+| Action | Input |
+|---|---|
+| Orbit | **Two-finger scroll** |
+| Pan | Hold `Shift` and scroll |
+| Zoom | Hold `Ctrl` and scroll — zooms toward the cursor. `⌘` works too on a Mac |
+
+The view follows your fingers: scroll up and it tilts as an upward drag would, scroll left and it turns as a drag to the left would. It orbits over the top the same way a drag does. It does not coast, since the trackpad supplies its own momentum.
+
+A pinch zooms in Chrome, Edge, and Firefox, with the setting on or off. The Mac app and Safari do not zoom on a pinch: hold `Ctrl` or `⌘` and scroll.
+
+Like a middle-button drag, a scroll works in the middle of anything. Click the first point of a line, scroll to orbit, and the line in progress stays with the cursor until you click the second. `Shift` keeps its meaning in the tool you are in, so a line in progress holds its direction while you pan with `Shift` down.
+
+The setting changes three other things:
+
+- A mouse wheel orbits too, because a wheel and a two-finger scroll look the same to Hew. Zoom with `Ctrl` plus the wheel. If you switch between a mouse and a trackpad, the camera tools below may suit you better.
+- In the Zoom tool, `Shift` plus scroll still sets the [field of view](#field-of-view) in perspective. In parallel projection it pans.
+- Scrolling in Walk, Look Around, Position Camera, and while flying does what it does with the setting off.
 
 ## With the camera tools
 
-If you're on a trackpad or prefer left-button navigation, activate a dedicated camera tool — the left mouse button then drives the camera instead of the current tool:
+If you have no middle button, or prefer left-button navigation, activate a dedicated camera tool — the left mouse button then drives the camera instead of the current tool:
 
 - **Orbit** — press `O`, or Camera ▸ Orbit
 - **Pan** — press `H`, or Camera ▸ Pan
@@ -65,7 +102,7 @@ If you would rather not hold a button, **Camera ▸ Fly** (or "Fly" in the comma
 
 If the browser will not hide the cursor (it has to be asked from a click or a key press, and some will not do it at all), Fly still switches on: a two-finger scroll looks around and a pinch sets the speed, and the status bar says to click the view to lock the mouse. That click is for the lock, not the tool. Switching to another window gives the cursor back; click the view when you return.
 
-Right-drag used to pan. Pan is now `Shift` plus a middle-button drag, or the Pan tool (`H`), unless you turn on **Pan with the right mouse button**.
+With [**Pan with the right mouse button**](#pan-with-the-right-button) on, a right hold pans instead, and Fly starts from **Camera ▸ Fly**.
 
 ## Parallel projection
 
@@ -87,8 +124,8 @@ None of this does anything under Parallel Projection — a parallel view has no 
 
 ## Standard views and framing
 
-- The view die in the viewport's top-right corner jumps straight to a standard view: click a face to look straight at it, or a corner to look from that corner. Drag it to orbit.
-- **Camera ▸ Standard Views** offers all seven: Top, Bottom, Front, Back, Left, Right, and Iso. All are also in the command palette ("Standard View: …"). Top, Bottom, Front, Back, Left, and Right only turn the camera about the point you're orbiting and keep your zoom, so the model stays the same size on screen; Iso re-frames the whole model.
+- The view die in the viewport's top-right corner turns to a standard view: click a face to look straight at it, or a corner to look from that corner. Drag it to orbit. The turn is animated; turn off **Animate view changes** in Settings ▸ View and it jumps.
+- **Camera ▸ Standard Views** offers all seven: Top, Bottom, Front, Back, Left, Right, and Iso. These jump, with no animation. All are also in the command palette ("Standard View: …"). Top, Bottom, Front, Back, Left, and Right only turn the camera about the point you're orbiting and keep your zoom, so the model stays the same size on screen; Iso re-frames the whole model.
 
 ![The Top view looking straight down at a two-part bracket](/docs/views-top.webp)
 ![The Front view switching the same bracket to a straight-on front view](/docs/views-front.webp)

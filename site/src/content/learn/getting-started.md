@@ -74,7 +74,7 @@ Congratulations - you made your first watertight solid Object in Hew! Press `Spa
 
 Navigation is always available, whatever tool is active. Drag the **middle mouse button** to orbit (hold `Shift` to pan instead), and scroll to zoom toward the cursor. To move through a model at eye level, hold the **right mouse button** and press `W` to fly forward, moving the mouse to look around.
 
-No mouse wheel? Press `O`, `H`, or `Z` for Orbit, Pan, and Zoom and drag with the left button.
+No mouse wheel? Press `O`, `H`, or `Z` for Orbit, Pan, and Zoom and drag with the left button. On a laptop, **Trackpad navigation** in Settings ▸ View makes a two-finger scroll orbit ([On a trackpad](/learn/viewing/#on-a-trackpad)).
 
 The **view die** in the top-right corner of the viewport jumps to standard views (click a face to look straight at it, or a corner for an isometric-style view), and **Camera ▸ Zoom Extents** frames everything visible.
 

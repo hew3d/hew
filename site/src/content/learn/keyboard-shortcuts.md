@@ -104,7 +104,7 @@ These keys change what the *current tool operation* does. Each is covered in mor
 | Type a number/length | Exact value for the current gesture (no input box needed) — also works right after a commit, redoing what you just made at the new value (every draw tool and Push/Pull, Offset, Move, Rotate, Scale). Once another change to the model ends that, a typed number shows in red and `Enter` does nothing (see [Typing exact values](/learn/drawing/#typing-exact-values)) |
 | `Shift` | Lock to the dominant axis (Line mid-chain, Move, Tape Measure) · pin the drawing plane under the cursor before the first click (Line, Rectangle, Circle, Polygon, Arc; `Shift` again or `Esc` releases) · lock the axis/plane (Rotate, Protractor, Slice) · pan while orbiting (Orbit tool; can be pressed or released mid-drag, switching orbit and pan back and forth) |
 | `→` / `←` / `↑` | Lock to the X / Y / Z axis (Line, Move, Rotate, Protractor, Slice, Tape Measure); `↓` clears |
-| `⌘`/`Ctrl` (held) | Measure without dropping a guide (Tape Measure) · turn off inertia for a precise, 1:1 orbit or pan (Orbit/Pan tools and middle-button orbit); pressing it while the camera is still coasting stops it dead |
+| `⌘`/`Ctrl` (held) | Measure without dropping a guide (Tape Measure) · with **Coast after a drag** on, a precise, 1:1 orbit or pan with no coasting (Orbit/Pan tools and middle-button orbit); pressing it while the camera is still coasting stops it dead |
 | `⌘`/`Ctrl` (tap) | Line, Rectangle, Circle, Polygon, and Arc toggle **Detached**: the shape stays apart from the face or drawing under it (the cursor gains a `+`; stays on until tapped again or the tool changes) · Push/Pull toggles extruding a new object instead of changing the clicked one |
 | `Option` (Mac) / `Ctrl` (Windows, Linux) (tap) | Move/Rotate cycles moving/rotating, then a copy (linked by default), then the other kind of copy (independent), then back to moving; the cursor badge reads `+`, `+ independent`, or nothing, and it stays on until tapped again |
 | `Option`/`Alt` (press) | Arc cycles how the arc closes: open · pie · segment |
@@ -120,7 +120,7 @@ These keys change what the *current tool operation* does. Each is covered in mor
 
 ## Flying
 
-Hold the **right mouse button** in the viewport to fly (see [Viewing your model](/learn/viewing#fly)). These keys mean movement only while the button is held, or while **Camera ▸ Fly** is switched on for a trackpad; the rest of the time they are the tool shortcuts above. With **Pan with the right mouse button** turned on in Settings ▸ View, a right drag pans instead, and you start Fly from **Camera ▸ Fly**.
+Hold the **right mouse button** in the viewport to fly (see [Viewing your model](/learn/viewing#fly)). These keys mean movement only while the button is held, or while **Camera ▸ Fly** is switched on for a trackpad; the rest of the time they are the tool shortcuts above. With **Pan with the right mouse button** on in Settings ▸ View, a right-button drag pans instead, and Fly starts from **Camera ▸ Fly**.
 
 | Key | Motion |
 |---|---|
@@ -138,7 +138,9 @@ Hold the **right mouse button** in the viewport to fly (see [Viewing your model]
 
 | Action | Input |
 |---|---|
-| Orbit | Middle-button drag (hold `⌘`/`Ctrl` to turn off inertia for a precise orbit) |
-| Pan | `Shift` + middle-button drag, or the Pan tool (`H`); right-button drag if turned on in Settings ▸ View |
-| Zoom (to cursor) | Scroll wheel |
+| Orbit | Middle-button drag. With **Trackpad navigation** on: two-finger scroll, or the mouse wheel |
+| Pan | `Shift` + middle-button drag, or the Pan tool (`H`). With **Pan with the right mouse button** on: right-button drag. With **Trackpad navigation** on: `Shift` + scroll |
+| Zoom (to cursor) | Scroll wheel. With **Trackpad navigation** on: `Ctrl` + scroll |
 | Fly | Hold the right button; `W` `A` `S` `D` move, the mouse looks, the cursor hides until you let go |
+
+**Trackpad navigation** and **Pan with the right mouse button** are in Settings ▸ View, both off by default ([Viewing your model](/learn/viewing/#on-a-trackpad)).

@@ -8,11 +8,15 @@ import {
   getShowToolHints, setShowToolHints, getShowToolPointer, setShowToolPointer,
   getMeasurementsPosition, setMeasurementsPosition,
   getRightButtonPan, setRightButtonPan,
+  getAnimateViewChanges, setAnimateViewChanges,
+  getTrackpadNavigation, setTrackpadNavigation,
 } from './view'
 
 beforeEach(() => {
   setZoomWheelStop(2)
-  setSmoothCamera(true)
+  setSmoothCamera(false)
+  setAnimateViewChanges(true)
+  setTrackpadNavigation(false)
   setRightButtonPan(false)
   setShowToolHints(true)
   setShowToolPointer(true)
@@ -30,7 +34,9 @@ describe('the View tab', () => {
   it('shows today\'s behavior by default', () => {
     renderTab('View')
     expect(screen.getByRole('slider')).toHaveValue('2')
-    expect(screen.getByRole('switch', { name: 'Smooth camera moves' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Coast after a drag' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Animate view changes' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Trackpad navigation' })).not.toBeChecked()
     expect(screen.getByRole('switch', { name: 'Show tool hints' })).toBeChecked()
     expect(screen.getByRole('switch', { name: 'Show tool pointer' })).toBeChecked()
     expect(screen.getByRole('radio', { name: 'Top right' })).toBeChecked()
@@ -38,7 +44,7 @@ describe('the View tab', () => {
 
   it('draws each setting on a card, the radio buttons among them', () => {
     renderTab('View')
-    for (const id of ['view-zoom-speed', 'view-smooth-camera', 'view-right-button-pan', 'view-tool-hints', 'view-tool-pointer', 'view-measurements-position']) {
+    for (const id of ['view-zoom-speed', 'view-smooth-camera', 'view-animate-views', 'view-right-button-pan', 'view-trackpad-navigation', 'view-tool-hints', 'view-tool-pointer', 'view-measurements-position']) {
       expect(document.querySelector(`[data-settings-item="${id}"] .hws-card #settings-${id}`), id).not.toBeNull()
     }
   })
@@ -52,12 +58,35 @@ describe('the View tab', () => {
 
   it('the switches set their settings', () => {
     renderTab('View')
-    fireEvent.click(screen.getByRole('switch', { name: 'Smooth camera moves' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Coast after a drag' }))
     fireEvent.click(screen.getByRole('switch', { name: 'Show tool hints' }))
     fireEvent.click(screen.getByRole('switch', { name: 'Show tool pointer' }))
-    expect(getSmoothCamera()).toBe(false)
+    expect(getSmoothCamera()).toBe(true)
     expect(getShowToolHints()).toBe(false)
     expect(getShowToolPointer()).toBe(false)
+  })
+
+  it('the Coast after a drag row shows its description', () => {
+    renderTab('View')
+    expect(screen.getByText('Orbit and pan glide to a stop when you let go.')).toBeInTheDocument()
+  })
+
+  it('the Animate view changes switch sets its setting and persists it', () => {
+    renderTab('View')
+    const toggle = screen.getByRole('switch', { name: 'Animate view changes' })
+    fireEvent.click(toggle)
+    expect(getAnimateViewChanges()).toBe(false)
+    expect(localStorage.getItem('hew.settings.animateViewChanges')).toBe('false')
+    expect(screen.getByText('The view die, Home and Scenes turn into place.')).toBeInTheDocument()
+  })
+
+  it('the Trackpad navigation switch sets its setting and persists it', () => {
+    renderTab('View')
+    const toggle = screen.getByRole('switch', { name: 'Trackpad navigation' })
+    fireEvent.click(toggle)
+    expect(getTrackpadNavigation()).toBe(true)
+    expect(localStorage.getItem('hew.settings.trackpadNavigation')).toBe('true')
+    expect(screen.getByText('Two-finger scroll orbits and Shift plus scroll pans. A mouse wheel orbits too.')).toBeInTheDocument()
   })
 
   it('opts into right-button panning and persists it', () => {

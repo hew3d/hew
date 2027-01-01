@@ -26,6 +26,14 @@ vi.mock('three/examples/jsm/controls/OrbitControls.js', async (importOriginal) =
   return { ...actual, OrbitControls: Recorded }
 })
 
+const engine = vi.hoisted(() => ({ webKitGtk: false }))
+vi.mock('../platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../platform')>()),
+  get isWebKitGtk() {
+    return engine.webKitGtk
+  },
+}))
+
 vi.mock('three', async (importOriginal) => {
   const actual = await importOriginal<typeof import('three')>()
   /** Everything the Viewport asks of a renderer is accepted and does nothing. */
@@ -86,6 +94,7 @@ beforeAll(async () => {
 beforeEach(() => {
 })
 afterEach(() => {
+  engine.webKitGtk = false
   vi.restoreAllMocks()
 })
 
@@ -209,5 +218,39 @@ describe('a latched flight and the Command key', () => {
     })
     expect(flight.held.size).toBe(0)
     act(() => m.api().setFlyLatched(false))
+  })
+})
+
+// WebKitGTK delivers a vertical wheel notch with Shift held as [93, 0].
+describe('Shift plus wheel in WebKitGTK', () => {
+  const notch = (canvas: HTMLElement, extra: WheelEventInit = {}): void => {
+    act(() => {
+      fireEvent.wheel(canvas, { deltaX: 93, deltaY: 0, shiftKey: true, clientX: 400, clientY: 300, ...extra })
+    })
+  }
+
+  it('changes the field of view in the Zoom tool', () => {
+    engine.webKitGtk = true
+    const m = mount('Zoom')
+    const before = m.api().getCameraState().fovDeg
+    notch(m.canvas)
+    expect(m.api().getCameraState().fovDeg).toBeGreaterThan(before)
+  })
+
+  it('does not take a horizontal scroll for it in other engines', () => {
+    const m = mount('Zoom')
+    const before = m.api().getCameraState().fovDeg
+    notch(m.canvas)
+    expect(m.api().getCameraState().fovDeg).toBe(before)
+  })
+
+  it('sets the flight speed while sprinting', () => {
+    engine.webKitGtk = true
+    const wheel = vi.spyOn(FlyIntegrator.prototype, 'wheel')
+    const m = mount('Select')
+    act(() => m.api().setFlyLatched(true))
+    // Ctrl makes a latched wheel the speed without a pointer lock.
+    notch(m.canvas, { ctrlKey: true })
+    expect(wheel).toHaveBeenCalledWith(93, 0)
   })
 })

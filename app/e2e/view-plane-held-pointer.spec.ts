@@ -154,6 +154,8 @@ test('an orbit coasting to rest under a still cursor ends with the patch for the
   // The coast is a count of drawn frames (about 80), and a software-rendered
   // viewport draws ten to twenty a second.
   test.slow()
+  // Coasting is off by default.
+  await page.addInitScript(() => localStorage.setItem('hew.settings.smoothCamera', 'true'))
   const canvas = await setup(page)
   const px = canvas.x + canvas.width * 0.6
   const py = canvas.y + canvas.height * 0.3

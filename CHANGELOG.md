@@ -42,6 +42,9 @@ files altogether says so under **Changed**.
 - A Scale corner grip takes three typed values, `1,2,3`, for x, y, and z. One value still scales all three together. ([#137])
 - A semicolon separates the values of a typed list with either decimal mark: `3;4` in Rectangle, `2;3` on a Scale edge grip, `4x;3x` for a grid of copies.
 - The decimal key on a numeric keypad types a decimal mark in the Measurements box on every keyboard layout.
+- Orbit goes over the top. It no longer stops at straight up or straight down: keep dragging and the model turns upside down, as in SketchUp, and comes upright again if you carry on. A Scene or a file saved from an upside-down view comes back that way. A click on the view die or the Home view, a standard view, or the first movement in Fly, Walk, Look Around, or Position Camera puts the model upright. The web viewer and the Library preview show every view upright. ([#101])
+- **Trackpad navigation** in Settings ▸ View, off by default. A two-finger scroll orbits, Shift plus scroll pans, and Ctrl plus scroll zooms toward the cursor, all without interrupting the tool in use. A mouse wheel orbits too while it is on. A pinch zooms in Chrome, Edge, and Firefox; the Mac app and Safari do not zoom on a pinch. Walk, Look Around, Position Camera, and Fly are unchanged.
+- **Pan with the right mouse button** in Settings ▸ View, off by default. On, a right-button drag pans and Shift makes it orbit, and Fly starts from Camera ▸ Fly or the command palette. A right hold still flies in Walk, Look Around, and Position Camera, and when pressed during a left-button drag. ([#190], [#195], @tdallison)
 - Move picks up a drawn corner: with nothing selected, click an endpoint of a drawing and the lines meeting there follow. (@mumpelmat)
 - Snap parallel to a reference edge: rest the cursor on an edge for a second during a move, a rotation, or a shape, and snap along it. The drawing tools also snap square to it. (@mumpelmat)
 - Settings has a search box on Windows, on Linux, and in the browser. It finds a setting by its name, its description, or one of its choices, and a shortcut command by its name or its keys, then opens the page and highlights what you picked. `Ctrl+F` or `Ctrl+E` puts the cursor in it.
@@ -61,6 +64,9 @@ files altogether says so under **Changed**.
 
 ### Changed
 
+- **Smooth camera moves** in Settings ▸ View is now two settings. **Coast after a drag** is off by default, so orbit and pan stop when you let go; turn it on to get the glide back. **Animate view changes** is on by default and covers the view die, the Home view, and Scenes. If you had turned Smooth camera moves off, both start off; if you had turned it off and back on, coasting stays on. Animate view changes is the one that wins over Scene Transitions. Shop Mode follows both, so an orbit on a phone stops when your finger lifts.
+- From a Top or Bottom view, a small orbit drag can cross over the top where it used to stop.
+- A second click on the view die, or the Home view, partway through a turn starts from where the view is. It used to snap level first.
 - With Realistic Materials on, a SketchUp or glTF file whose materials state metallic and roughness draws with reflections where it drew with a highlight before. Turn the setting off in the View menu to get the earlier look.
 - A GLB export of a material with metallic or roughness set writes those values. Every material used to export as metallic 0 and roughness 0.8, and plain materials still do. A material that carries a metallic or roughness map exports its values without the map, usually 1 and 1, so another viewer draws it fully metallic.
 - A GLB export of a see-through material writes `"alphaMode": "BLEND"`, so other viewers draw it see-through. They used to draw it opaque. A model with only opaque plain materials exports the same file as before.
@@ -1058,6 +1064,9 @@ modeling tools working and builds for every platform.
 [#31]: https://github.com/hew3d/hew/pull/31
 [#38]: https://github.com/hew3d/hew/issues/38
 [#92]: https://github.com/hew3d/hew/issues/92
+[#101]: https://github.com/hew3d/hew/issues/101
 [#155]: https://github.com/hew3d/hew/issues/155
 [#185]: https://github.com/hew3d/hew/issues/185
+[#190]: https://github.com/hew3d/hew/issues/190
+[#195]: https://github.com/hew3d/hew/pull/195
 [#203]: https://github.com/hew3d/hew/pull/203

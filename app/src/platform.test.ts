@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest'
-import { isCoarsePointer, prefersReducedMotion } from './platform'
+import { detectWebKitGtk, isCoarsePointer, prefersReducedMotion } from './platform'
 
 /** Stubs `window.matchMedia` for one query, restoring whatever was there
  *  before — mirrors settings/theme.test.ts's matchMedia mocking pattern. */
@@ -93,5 +93,20 @@ describe('prefersReducedMotion', () => {
     } finally {
       window.matchMedia = original
     }
+  })
+})
+
+describe('detectWebKitGtk', () => {
+  const webkit = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
+  it('knows the Linux desktop webview', () => {
+    expect(detectWebKitGtk('Linux x86_64', webkit)).toBe(true)
+  })
+  it.each([
+    ['Chromium on Linux', 'Linux x86_64', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'],
+    ['Firefox on Linux', 'Linux x86_64', 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'],
+    ['WKWebView on macOS', 'MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'],
+    ['WebView2 on Windows', 'Win32', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0'],
+  ])('is not %s', (_name, platform, userAgent) => {
+    expect(detectWebKitGtk(platform, userAgent)).toBe(false)
   })
 })

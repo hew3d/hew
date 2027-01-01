@@ -1285,6 +1285,11 @@ export interface HewTestHarness {
   /** Frame all visible geometry (View ▸ Zoom Extents). */
   zoomExtents(): void
 
+  /** The programmatic view changes, as the app calls them. */
+  setStandardView(view: Parameters<ViewportApi['setStandardView']>[0]): void
+  applyCameraState(state: Parameters<ViewportApi['applyCameraState']>[0]): void
+  zoomToWorldBounds(min: Vec3, max: Vec3): void
+
   /** The camera's current pose — the read complement of `setCamera`, for
    * asserting framing (e.g. Zoom Extents re-targeting onto an instance). */
   getCamera(): { position: Vec3; target: Vec3; fovDeg: number }
@@ -3065,6 +3070,24 @@ export function installTestHarness(deps: HarnessDeps): () => void {
       const api = deps.getViewportApi()
       if (api === null) throw new Error('__hew_test: viewport not ready')
       api.zoomExtents()
+    },
+
+    setStandardView: (view) => {
+      const api = deps.getViewportApi()
+      if (api === null) throw new Error('__hew_test: viewport not ready')
+      api.setStandardView(view)
+    },
+
+    applyCameraState: (state) => {
+      const api = deps.getViewportApi()
+      if (api === null) throw new Error('__hew_test: viewport not ready')
+      api.applyCameraState(state)
+    },
+
+    zoomToWorldBounds: (min, max) => {
+      const api = deps.getViewportApi()
+      if (api === null) throw new Error('__hew_test: viewport not ready')
+      api.zoomToWorldBounds(min, max)
     },
 
     getCamera: () => {

@@ -47,7 +47,9 @@ describe('view settings defaults', () => {
     const fresh = await import('./view')
     expect(fresh.getZoomWheelStop()).toBe(2)
     expect(fresh.getZoomWheelSpeed()).toBe(1)
-    expect(fresh.getSmoothCamera()).toBe(true)
+    expect(fresh.getSmoothCamera()).toBe(false)
+    expect(fresh.getAnimateViewChanges()).toBe(true)
+    expect(fresh.getTrackpadNavigation()).toBe(false)
     expect(fresh.getRightButtonPan()).toBe(false)
     expect(fresh.getShowToolHints()).toBe(true)
     expect(fresh.getShowToolPointer()).toBe(true)
@@ -60,7 +62,8 @@ describe('view settings defaults', () => {
     vi.resetModules()
     const fresh = await import('./view')
     expect(fresh.getZoomWheelStop()).toBe(2)
-    expect(fresh.getSmoothCamera()).toBe(true)
+    expect(fresh.getSmoothCamera()).toBe(false)
+    expect(fresh.getAnimateViewChanges()).toBe(true)
     expect(fresh.getMeasurementsPosition()).toBe('bottom-right')
   })
   it('restores what was stored', async () => {
@@ -93,7 +96,7 @@ describe('settings-changed from another window (desktop shell)', () => {
     })
     vi.resetModules()
     const fresh = await import('./view')
-    await vi.waitFor(() => expect(callbacks).toHaveLength(11))
+    await vi.waitFor(() => expect(callbacks).toHaveLength(13))
     const handlers = callbacks
     expect(handlers.length).toBeGreaterThan(0)
     const cb = vi.fn()
@@ -107,6 +110,10 @@ describe('settings-changed from another window (desktop shell)', () => {
     expect(fresh.getSmoothCamera()).toBe(false)
     expect(fresh.getMeasurementsPosition()).toBe('bottom-right')
     expect(fresh.getShowToolHints()).toBe(false)
+    send({ animateViewChanges: false })
+    expect(fresh.getAnimateViewChanges()).toBe(false)
+    send({ trackpadNavigation: true })
+    expect(fresh.getTrackpadNavigation()).toBe(true)
     send({ rightButtonPan: true })
     expect(fresh.getRightButtonPan()).toBe(true)
     send({ showPartAxes: true })
@@ -267,5 +274,74 @@ describe('hide rest of model setting', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'hew.settings.hideRestOfModel', newValue: 'junk' }))
     expect(reloaded.getHideRestOfModel()).toBe(false)
     reloaded.setHideRestOfModel(false)
+  })
+})
+
+describe('splitting Smooth camera into two settings', () => {
+  const SMOOTH = 'hew.settings.smoothCamera'
+  const ANIMATE = 'hew.settings.animateViewChanges'
+
+  // stored Smooth camera, stored Animate -> Smooth camera, Animate after launch
+  it.each([
+    [null, null, false, true],
+    ['true', null, true, true],
+    ['false', null, false, false],
+    [null, 'true', false, true],
+    ['true', 'true', true, true],
+    ['false', 'true', false, true],
+    [null, 'false', false, false],
+    ['true', 'false', true, false],
+    ['false', 'false', false, false],
+    ['maybe', null, false, true],
+  ] as const)('stored %s / %s starts as %s / %s', async (smooth, animate, wantSmooth, wantAnimate) => {
+    localStorage.clear()
+    if (smooth !== null) localStorage.setItem(SMOOTH, smooth)
+    if (animate !== null) localStorage.setItem(ANIMATE, animate)
+    vi.resetModules()
+    const fresh = await import('./view')
+    expect(fresh.getSmoothCamera()).toBe(wantSmooth)
+    expect(fresh.getAnimateViewChanges()).toBe(wantAnimate)
+    // The one-time step leaves the new key stored, so the two are independent.
+    expect(localStorage.getItem(ANIMATE)).toBe(String(wantAnimate))
+  })
+
+  it('leaves Animate alone when Smooth camera is toggled and the app reloads', async () => {
+    localStorage.clear()
+    localStorage.setItem(SMOOTH, 'false')
+    vi.resetModules()
+    const first = await import('./view')
+    first.setSmoothCamera(true)
+    expect(first.getAnimateViewChanges()).toBe(false)
+    vi.resetModules()
+    const second = await import('./view')
+    expect(second.getSmoothCamera()).toBe(true)
+    expect(second.getAnimateViewChanges()).toBe(false)
+  })
+
+  it('keeps Animate on for a profile that launched with nothing stored, even after coasting is turned off', async () => {
+    localStorage.clear()
+    vi.resetModules()
+    const first = await import('./view')
+    first.setSmoothCamera(true)
+    first.setSmoothCamera(false)
+    vi.resetModules()
+    const second = await import('./view')
+    expect(second.getAnimateViewChanges()).toBe(true)
+  })
+
+  it('persists and notifies the two new settings', async () => {
+    localStorage.clear()
+    vi.resetModules()
+    const fresh = await import('./view')
+    const animate = vi.fn()
+    const trackpad = vi.fn()
+    fresh.subscribeAnimateViewChanges(animate)
+    fresh.subscribeTrackpadNavigation(trackpad)
+    fresh.setAnimateViewChanges(false)
+    fresh.setTrackpadNavigation(true)
+    expect(animate).toHaveBeenCalledWith(false)
+    expect(trackpad).toHaveBeenCalledWith(true)
+    expect(localStorage.getItem(ANIMATE)).toBe('false')
+    expect(localStorage.getItem('hew.settings.trackpadNavigation')).toBe('true')
   })
 })

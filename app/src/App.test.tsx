@@ -2792,6 +2792,7 @@ describe('App — unified Open dialog', () => {
         getCameraState: vi.fn(() => kept),
         applyCameraState: vi.fn(),
         zoomExtents: vi.fn(),
+        setUpright: vi.fn(),
         setRenderMode: vi.fn(),
         getEffectiveHiddenIds: () => ({ objects: [], instances: [] }),
       }

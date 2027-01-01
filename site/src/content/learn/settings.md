@@ -63,13 +63,19 @@ Precision applies to every length Hew shows, including the measurement box, the 
 
 ## View
 
-The View page is about how the viewport feels. Everything on it starts out the way Hew has always behaved, so nothing changes until you pick.
+The View page is about how the viewport feels.
 
 - **Zoom wheel speed** is a five-stop slider from Slow to Fast. It scales how far one turn of the mouse wheel moves the camera; the middle stop is the usual speed.
-- **Smooth camera moves** is on by default. Views, scenes, and other camera moves glide into place, and orbiting coasts to a stop after you let go. Turn it off and the camera jumps straight to where it is going and stops the moment you release. It wins over **View ▸ Scenes ▸ Scene Transitions**: with smooth moves off, scenes always snap.
+- **Coast after a drag** is off by default. Turn it on and orbit and pan glide to a stop when you let go. Off, the camera stops the moment you release.
+- **Animate view changes** is on by default. The view die, the Home view, and Scenes turn into place. Turn it off and they jump. It wins over **View ▸ Scenes ▸ Scene Transitions**: with it off, Scenes always snap. Coast after a drag has no say over Scenes.
+- These two used to be one switch, **Smooth camera moves**. If you had turned that off, both start off. If you had turned it off and back on, both start on. If you never changed it, coasting starts off and animation starts on. After that, each keeps what you set.
+- **Pan with the right mouse button** is off by default. Off, holding the right button flies. On, a right-button drag pans, `Shift` makes it orbit, and Fly starts from **Camera ▸ Fly** or the command palette. See [Pan with the right button](/learn/viewing/#pan-with-the-right-button).
+- **Trackpad navigation** is off by default. On, a two-finger scroll orbits, `Shift` plus scroll pans, and `Ctrl` plus scroll zooms. A mouse wheel orbits too. See [On a trackpad](/learn/viewing/#on-a-trackpad).
 - **Show tool hints** controls the small labels that follow the pointer, like Endpoint or On Edge. The hint line in the status bar stays either way.
 - **Show tool pointer** controls the cursor that is shaped like your current tool; turn it off and you get the plain arrow.
 - **Measurements box position** puts the box that shows the number you are typing in the **Bottom right** (the default) or **Top right** of the viewport. The fly speed readout moves with it.
+
+[Shop Mode](/learn/hew-on-your-phone/) follows the same camera settings and has no switches for them, so on a phone an orbit stops when your finger lifts.
 
 ## Editing
 

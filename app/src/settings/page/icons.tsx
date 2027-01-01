@@ -31,6 +31,7 @@ const PATHS = {
   mark: <path d="M4.5 11h.1M11.5 11h.1M11.6 11c.1 1.6-.5 2.6-1.8 3.3" />,
   wheel: <><rect x="4.5" y="1.8" width="7" height="12.4" rx="3.5" /><path d="M8 4.5v3" /></>,
   camera: <><rect x="1.5" y="4.5" width="13" height="9" rx="1.5" /><path d="M5 4.5l1-2h4l1 2" /><circle cx="8" cy="9" r="2.5" /></>,
+  trackpad: <><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 9.5h12M8 9.5V13" /></>,
   hint: <path d="M2 3h12v8H8l-3 3v-3H2z" />,
   pointer: <path d="M3.5 2l9 5.5-4 1-2 4z" />,
   measure: <><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><rect x="8" y="9" width="4.5" height="2.5" rx=".5" /></>,

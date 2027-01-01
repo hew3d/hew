@@ -222,7 +222,9 @@ test.describe('view die', () => {
     const p = await center(face(page, 'top'))
     await page.mouse.move(p.x, p.y)
     await page.mouse.down()
-    await page.mouse.move(p.x - 300, p.y + 100, { steps: 10 })
+    // Shallow enough to stay clear of the top: over the pole a sideways
+    // orbit hardly moves the view direction.
+    await page.mouse.move(p.x - 300, p.y + 30, { steps: 10 })
     await page.mouse.up()
     // A middle-button orbit on the canvas still works afterwards.
     const c = (await page.locator('canvas').first().boundingBox())!

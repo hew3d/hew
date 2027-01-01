@@ -72,7 +72,7 @@ test.describe('View settings reach their consumers', () => {
     expect(fast).toBeGreaterThan(slow * 2)
   })
 
-  test('smooth camera off lands a Scene activation on its target within a frame', async ({ context }) => {
+  test('animate view changes off lands a Scene activation on its target within a frame', async ({ context }) => {
     const sceneRow = (p: Page) => p.getByTestId('scene-row').first()
     const addScene = async (p: Page): Promise<void> => {
       await p.getByRole('button', { name: 'Add Scene' }).first().click()
@@ -95,7 +95,7 @@ test.describe('View settings reach their consumers', () => {
         n,
       )
 
-    // Control: with smooth camera on (the default) the activation animates,
+    // Control: with Animate view changes on (the default) the activation animates,
     // so right after the click the eye is still on its way.
     const smooth = await context.newPage()
     await boot(smooth, { 'hew.settings.sceneTransitions': 'true' })
@@ -108,7 +108,7 @@ test.describe('View settings reach their consumers', () => {
 
     // Off: the same click lands on the target within a couple of frames.
     const instant = await context.newPage()
-    await boot(instant, { 'hew.settings.sceneTransitions': 'true', 'hew.settings.smoothCamera': 'false' })
+    await boot(instant, { 'hew.settings.sceneTransitions': 'true', 'hew.settings.animateViewChanges': 'false' })
     await addScene(instant)
     await sceneRow(instant).click()
     await frames(instant, 2)

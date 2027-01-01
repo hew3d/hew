@@ -386,21 +386,22 @@ test('the grid suppresses its through-origin lines while axes are visible, and r
 })
 
 /**
- * Near-pole orbit clamp. With world-up +Z, a camera within ~1e-4 rad of an
+ * Near-pole margin. With world-up +Z, a camera within ~1e-4 rad of an
  * exact ±Z pole is ill-conditioned: screen roll tracks the azimuth of the
  * camera's tiny lateral offset, so sub-µm position jitter re-rolls the whole
  * frame on every damping-tail repaint — severe full-viewport shimmer. Only
  * free orbit could reach that regime (the Top/Bottom standard views bake a
  * POLE_TILT = 1e-3 rad margin into their eye); OrbitControls' polar-angle
- * clamp now floors free orbit at the same constant, atan(POLE_TILT).
+ * clamp keeps the eye out of the margin, atan(POLE_TILT), and an orbit
+ * that would enter it crosses to the other side of the pole instead.
  *
- * Pinned here: (1) a real middle-drag orbit slammed toward the pole settles
- * at the floor, never below it; (2) programmatic poses below the floor clamp
- * up to it (every camera write funnels through controls.update); (3) the
- * clamped pose repaints stably under the standard sub-pixel delta with the
- * axes on.
+ * Pinned here: (1) a real middle-drag orbit past the pole crosses it: the
+ * view ends inverted on the far side, and the eye is never inside the
+ * margin; (2) programmatic poses below the floor clamp up to it (every
+ * camera write funnels through controls.update); (3) the clamped pose
+ * repaints stably under the standard sub-pixel delta with the axes on.
  */
-test('free orbit cannot reach the pole, and the clamped pose repaints stably', async ({ page }) => {
+test('free orbit crosses the pole without resting in the margin, and the clamped pose repaints stably', async ({ page }) => {
   await page.goto('/')
   await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, {
     timeout: 15_000,
@@ -417,20 +418,16 @@ test('free orbit cannot reach the pole, and the clamped pose repaints stably', a
     t.setCamera({ position: [4, -3, 3], target: [0, 0, 0] })
   })
 
-  // (1) Real orbit input: a huge middle-button drag downward rotates the
-  // camera up toward the +Z pole (far more travel than the clamp allows).
+  // (1) Real orbit input: a middle-button drag downward turns the camera up
+  // toward the +Z pole and on past it. The travel is sized from the canvas
+  // (a full turn per canvas height) to end ~0.8 rad beyond the pole.
   const box = await page.locator('canvas').first().boundingBox()
   if (box === null) throw new Error('viewport canvas has no bounding box')
   const cx = box.x + box.width / 2
   const cy = box.y + box.height / 2
-  await page.mouse.move(cx, cy)
-  await page.mouse.down({ button: 'middle' })
-  for (let i = 1; i <= 10; i++) {
-    await page.mouse.move(cx, cy + i * 60)
-  }
-  await page.mouse.up({ button: 'middle' })
-  // Let the damping tail settle before reading the pose back.
-  await page.waitForTimeout(600)
+  const startTilt = Math.acos(3 / Math.hypot(4, 3, 3))
+  const beyond = 0.8
+  const travel = ((startTilt + beyond) / (2 * Math.PI)) * box.height
 
   const tiltOf = (p: number[], t: number[]) => {
     const dx = p[0] - t[0]
@@ -438,15 +435,41 @@ test('free orbit cannot reach the pole, and the clamped pose repaints stably', a
     const dz = p[2] - t[2]
     return Math.acos(dz / Math.hypot(dx, dy, dz))
   }
-  const dragged = await page.evaluate(() => window.__hew_test!.getCamera())
-  const draggedTilt = tiltOf(dragged.position, dragged.target)
-  // Lower bound: the clamp held. Upper bound: the drag really drove the
-  // camera to the pole (~7 rad of requested polar travel from a 1.03 rad
-  // start) and only the clamp stopped it — without it this pose would be at
-  // the makeSafe floor (1e-6), and a drag that failed to register would
-  // still be at 1.03 rad.
-  expect(draggedTilt).toBeGreaterThanOrEqual(FLOOR * 0.99)
-  expect(draggedTilt).toBeLessThanOrEqual(0.05)
+  const read = () => page.evaluate(() => window.__hew_test!.getCameraState())
+  const expectOutsideMargin = (cam: { eye: number[]; target: number[] }) => {
+    const tilt = tiltOf(cam.eye, cam.target)
+    expect(tilt).toBeGreaterThanOrEqual(FLOOR * 0.99)
+    expect(tilt).toBeLessThanOrEqual(Math.PI - FLOOR * 0.99)
+  }
+
+  await page.mouse.move(cx, cy)
+  await page.mouse.down({ button: 'middle' })
+  for (let i = 1; i <= 20; i++) {
+    await page.mouse.move(cx, cy + (i * travel) / 20)
+    expectOutsideMargin(await read())
+  }
+  await page.mouse.up({ button: 'middle' })
+  // Let the damping tail run out before reading the pose back.
+  await page.waitForFunction(
+    () => {
+      const w = window as unknown as { __lastEye?: number[] }
+      const eye = window.__hew_test!.getCameraState().eye
+      const still = w.__lastEye !== undefined && eye.every((v, i) => Math.abs(v - w.__lastEye![i]) < 1e-6)
+      w.__lastEye = [...eye]
+      return still
+    },
+    null,
+    { polling: 200 },
+  )
+
+  const dragged = await read()
+  expectOutsideMargin(dragged)
+  expect(dragged.up[2]).toBeCloseTo(-1, 6)
+  // On the far side of the pole from where it started (+x, -y).
+  expect(dragged.eye[0] - dragged.target[0]).toBeLessThan(0)
+  expect(dragged.eye[1] - dragged.target[1]).toBeGreaterThan(0)
+  expect(tiltOf(dragged.eye, dragged.target)).toBeGreaterThan(beyond - 0.15)
+  expect(tiltOf(dragged.eye, dragged.target)).toBeLessThan(beyond + 0.15)
 
   // (2) Programmatic pose 1000× inside the floor clamps up to it exactly.
   const settled = await page.evaluate(() => {

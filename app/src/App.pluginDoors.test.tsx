@@ -174,6 +174,7 @@ vi.mock('./viewport/Viewport', () => ({
         refreshScene: vi.fn(),
         notifyLoaded: vi.fn(),
         zoomExtents: vi.fn(),
+        setUpright: vi.fn(),
       }
     }
     return <div data-testid="viewport-stub" />

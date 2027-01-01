@@ -167,6 +167,8 @@ test('Select tool (middle-drag): Shift mid-drag switches orbit to pan, and back 
 })
 
 test('Orbit tool: precise orbit (Ctrl/Cmd) kills inertia; the default drag coasts; Ctrl mid-coast stops the tail; Ctrl still orbits', async ({ page }) => {
+  // Coasting after a drag is off by default; this case needs it stored on.
+  await page.addInitScript(() => localStorage.setItem('hew.settings.smoothCamera', 'true'))
   const { cx, cy } = await setup(page)
   await page.keyboard.press('o')
   await page.waitForTimeout(100)

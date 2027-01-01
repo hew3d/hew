@@ -42,8 +42,8 @@ const result = (id: string) => must(`[data-settings-result="${id}"]`)
 
 describe('what search matches', () => {
   it.each([
-    ['label', 'smooth camera', 'view-smooth-camera'],
-    ['description, ignoring case', 'ORBITING COASTS', 'view-smooth-camera'],
+    ['label', 'coast after', 'view-smooth-camera'],
+    ['description, ignoring case', 'GLIDE TO A STOP', 'view-smooth-camera'],
     ['page name', 'appearance', 'theme'],
     ['option label offered now', 'use system setting', 'theme'],
     ['option label of the current system', 'millimeters', 'units-format'],
@@ -106,7 +106,7 @@ describe('what search matches', () => {
 
   it('shows each result with its path', () => {
     renderPage()
-    search('smooth camera')
+    search('coast after')
     expect(result('view-smooth-camera').textContent).toContain('View')
     search('orbit')
     expect(must('[data-settings-result-command="tool-orbit"]').textContent).toContain('Camera')

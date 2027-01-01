@@ -262,6 +262,7 @@ function makeViewportApiStub() {
     setHidden: vi.fn(),
     notifyLoaded: vi.fn(),
     zoomExtents: vi.fn(),
+    setUpright: vi.fn(),
     zoomToWorldBounds: vi.fn(),
     applyCameraState: vi.fn(),
     cancelPendingRescale: vi.fn(),

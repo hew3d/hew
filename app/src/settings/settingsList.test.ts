@@ -55,7 +55,9 @@ const TABLE: [string, string, string | undefined, string, 'both' | 'new'][] = [
   ['units-precision', 'units', undefined, 'dropdown', 'both'],
   ['view-zoom-speed', 'view', undefined, 'slider', 'both'],
   ['view-smooth-camera', 'view', undefined, 'switch', 'both'],
+  ['view-animate-views', 'view', undefined, 'switch', 'both'],
   ['view-right-button-pan', 'view', undefined, 'switch', 'both'],
+  ['view-trackpad-navigation', 'view', undefined, 'switch', 'both'],
   ['view-tool-hints', 'view', undefined, 'switch', 'both'],
   ['view-tool-pointer', 'view', undefined, 'switch', 'both'],
   ['view-measurements-position', 'view', undefined, 'radio', 'both'],
@@ -83,7 +85,9 @@ const WITH_DEFAULT = [
   'units-precision',
   'view-zoom-speed',
   'view-smooth-camera',
+  'view-animate-views',
   'view-right-button-pan',
+  'view-trackpad-navigation',
   'view-tool-hints',
   'view-tool-pointer',
   'view-measurements-position',
@@ -271,11 +275,11 @@ describe('the hooks a layout draws with', () => {
   it('redraws a row on a change made elsewhere', () => {
     const entry = SETTINGS_ITEMS.filter(isSettingEntry).find((e) => e.id === 'view-smooth-camera')!
     const { result, unmount } = renderHook(() => entry.binding.useValue())
-    expect(result.current.value).toBe(true)
-    act(() => entry.binding.write!(false))
     expect(result.current.value).toBe(false)
-    act(() => result.current.write(true))
+    act(() => entry.binding.write!(true))
     expect(result.current.value).toBe(true)
+    act(() => result.current.write(false))
+    expect(result.current.value).toBe(false)
     unmount()
   })
 })

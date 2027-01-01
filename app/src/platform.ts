@@ -26,6 +26,20 @@ export const isLinux: boolean =
   /Linux|X11/.test(navigator.platform) &&
   !/Android/.test(navigator.userAgent)
 
+/** Whether these `navigator` strings are WebKitGTK's: Linux WebKit that is not
+ *  a Chromium (which also says "AppleWebKit"). */
+export function detectWebKitGtk(platform: string, userAgent: string): boolean {
+  return (
+    /Linux|X11/.test(platform) &&
+    /AppleWebKit/.test(userAgent) &&
+    !/Chrome|Chromium|Android/.test(userAgent)
+  )
+}
+
+/** True in the Linux desktop webview (and GNOME Web). */
+export const isWebKitGtk: boolean =
+  typeof navigator !== 'undefined' && detectWebKitGtk(navigator.platform, navigator.userAgent)
+
 /**
  * True on Windows (`navigator.platform` reports "Win32"/"Win64" in every
  * webview we target, incl. Tauri's WebView2).

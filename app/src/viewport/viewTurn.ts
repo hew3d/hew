@@ -15,6 +15,10 @@
  * blue, falling back to the screen-right axis (`up × start`) when the
  * start looks straight down or up, so Top and Bottom swap over the front.
  *
+ * The turn ends upright. From an upright view `up` is world +Z on every
+ * frame; from an inverted or rolled one the roll is eased out on the way
+ * (`viewTurnUp`).
+ *
  * Pure math, no three.js: unit-tested on its own.
  */
 
@@ -75,4 +79,43 @@ export function viewTurnDirection(from: V3, rotation: { axis: V3; angle: number 
 export function viewTurnEye(target: V3, distance: number, from: V3, rotation: { axis: V3; angle: number }, t: number): V3 {
   const d = viewTurnDirection(from, rotation, t)
   return [target[0] + d[0] * distance, target[1] + d[1] * distance, target[2] + d[2] * distance]
+}
+
+/** World up squared to the eye direction `d`: the screen's up of an upright
+ *  camera there. Null when `d` is vertical. */
+function uprightUp(d: V3): V3 | null {
+  return unit([-d[0] * d[2], -d[1] * d[2], 1 - d[2] * d[2]])
+}
+
+/** A screen up within this angle (radians) of upright counts as upright. */
+const UPRIGHT_TOLERANCE = 1e-3
+
+/**
+ * The `up` of each frame of a turn, from `startUp` (the screen's up when the
+ * turn begins) to upright at its end, as a function of progress `t`.
+ *
+ * An upright start holds world +Z. Otherwise the start's up is carried along
+ * the eye's own rotation, and what is then left between it and upright is
+ * rolled out about the view direction in proportion to `t`. Carrying it
+ * keeps the frames continuous on a path over a pole, where "upright" itself
+ * flips; there, the carried up arrives upright with nothing left to roll.
+ * `to` is the end direction, never exactly vertical.
+ */
+export function viewTurnUp(
+  from: V3,
+  startUp: V3,
+  rotation: { axis: V3; angle: number },
+  to: V3,
+): (t: number) => V3 {
+  const along = dot(startUp, from)
+  const s0 = unit([startUp[0] - from[0] * along, startUp[1] - from[1] * along, startUp[2] - from[2] * along])
+  const level = uprightUp(from)
+  if (s0 === null || (level !== null && dot(s0, level) > Math.cos(UPRIGHT_TOLERANCE))) return () => WORLD_UP
+  const carried = rotate(s0, rotation.axis, rotation.angle)
+  const end = uprightUp(to) ?? carried
+  let roll = Math.atan2(dot(cross(carried, end), to), dot(carried, end))
+  // Exactly inverted is a half turn either way: pick one, not rounding noise.
+  if (Math.PI - Math.abs(roll) < 1e-6) roll = Math.PI
+  return (t) =>
+    rotate(rotate(s0, rotation.axis, rotation.angle * t), viewTurnDirection(from, rotation, t), roll * t)
 }

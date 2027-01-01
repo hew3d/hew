@@ -151,6 +151,18 @@ export function stopInertia(controls: OrbitControls): void {
   c._panOffset.set(0, 0, 0)
 }
 
+/** The polar rotation (about the turning axis) not yet applied to the camera,
+ * or null when the controls' shape isn't recognised. */
+export function pendingPolar(controls: OrbitControls): number | null {
+  return internals(controls)?._sphericalDelta.phi ?? null
+}
+
+/** Overwrite `pendingPolar`. */
+export function setPendingPolar(controls: OrbitControls, radians: number): void {
+  const c = internals(controls)
+  if (c !== null) c._sphericalDelta.phi = radians
+}
+
 /**
  * Precise mode: damping off (1:1 tracking, no tail) while `on`; the default
  * inertia back when it ends. Entering it also stops any tail in flight —

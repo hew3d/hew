@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { viewTurnDirection, viewTurnEye, viewTurnRotation, type V3 } from './viewTurn'
+import { viewTurnDirection, viewTurnEye, viewTurnRotation, viewTurnUp, type V3 } from './viewTurn'
 
 const POLE_TILT = 0.001
 const n = (v: V3): V3 => {
@@ -103,5 +103,67 @@ describe('viewTurn — a die turn orbits the fixed target at a fixed distance', 
   it('no turn at all when already there', () => {
     expect(viewTurnRotation(FRONT, FRONT).angle).toBe(0)
     close(viewTurnDirection(FRONT, viewTurnRotation(FRONT, FRONT), 0.5), FRONT)
+  })
+})
+
+describe('viewTurn — up eases from where it starts to upright', () => {
+  const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const angle = (a: V3, b: V3): number => Math.acos(Math.min(1, Math.max(-1, dot(n(a), n(b)))))
+  /** The screen's up of an upright camera looking from `d`. */
+  const upright = (d: V3): V3 => n([-d[0] * d[2], -d[1] * d[2], 1 - d[2] * d[2]])
+  const inverted = (d: V3): V3 => upright(d).map((c) => -c) as V3
+  /** The up of each frame, with the checks every turn must pass: it starts
+   *  at `startUp`, stays square to the view, never steps, ends upright. */
+  function frames(from: V3, startUp: V3, to: V3): V3[] {
+    const rot = viewTurnRotation(from, to)
+    const up = viewTurnUp(from, startUp, rot, to)
+    const out: V3[] = []
+    for (let i = 0; i <= STEPS; i++) {
+      const u = up(i / STEPS)
+      expect(dot(u, viewTurnDirection(from, rot, i / STEPS))).toBeCloseTo(0, 9)
+      if (i > 0) expect(angle(u, out[i - 1]!)).toBeLessThan((3 * Math.PI) / STEPS)
+      out.push(u)
+    }
+    close(out[0]!, startUp)
+    close(out[STEPS]!, upright(to))
+    return out
+  }
+
+  it('from inverted, to an adjacent face: the roll goes out steadily', () => {
+    const ups = frames(FRONT, [0, 0, -1], RIGHT)
+    expect(Math.abs(ups[STEPS / 2]![2])).toBeLessThan(1e-9)
+    for (let i = 1; i <= STEPS; i++) expect(ups[i]![2]).toBeGreaterThan(ups[i - 1]![2])
+  })
+
+  it('from inverted, to the opposite face: the eye swings round blue and up eases over', () => {
+    const ups = frames(BACK, [0, 0, -1], FRONT)
+    expect(Math.abs(ups[STEPS / 2]![2])).toBeLessThan(1e-9)
+    const again = frames(BACK, [0, 0, -1], FRONT)
+    expect(again).toEqual(ups)
+  })
+
+  it('from an inverted iso view, to a face and to its opposite corner', () => {
+    frames(ISO, inverted(ISO), FRONT)
+    frames(ISO, inverted(ISO), ISO_BELOW_OPPOSITE)
+  })
+
+  it('from inverted over a pole there is no step', () => {
+    const behind = n([0, 1, 1])
+    frames(behind, inverted(behind), n([0, -1, 1]))
+    frames(FRONT, [0, 0, -1], TOP)
+    frames(TOP, inverted(TOP), FRONT)
+  })
+
+  it('from a roll caught mid-turn, starts exactly there', () => {
+    const rot = viewTurnRotation(FRONT, RIGHT)
+    const first = viewTurnUp(FRONT, [0, 0, -1], rot, RIGHT)
+    frames(viewTurnDirection(FRONT, rot, 0.4), first(0.4), TOP)
+  })
+
+  it('from an upright view, holds world +Z on every frame', () => {
+    for (const [from, to] of [[FRONT, BACK], [ISO, FRONT], [TOP, BOTTOM]] as [V3, V3][]) {
+      const up = viewTurnUp(from, upright(from), viewTurnRotation(from, to), to)
+      for (const t of [0, 0.3, 0.7, 1]) expect(up(t)).toEqual([0, 0, 1])
+    }
   })
 })

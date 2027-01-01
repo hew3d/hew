@@ -2283,7 +2283,9 @@ in world space.
   is the file's own). Each is finite and positive; one in a manifest
   declaring `format_version < 24` is malformed and MUST be rejected.
 - **`eye`**, **`target`**, **`up`** — world-space xyz triples: the camera
-  position, the point it looks toward, and its up direction. A non-finite
+  position, the point it looks toward, and its up direction. `up` may
+  point down (a negative z): that is a view of the model upside down, and
+  a reader applies it as stored. A non-finite
   coordinate (in `fov_deg` or any of the three triples) is a fatal, typed
   load error, never clamped or defaulted.
 

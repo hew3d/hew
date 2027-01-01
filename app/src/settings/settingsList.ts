@@ -55,23 +55,29 @@ import {
 import {
   DEFAULT_ZOOM_WHEEL_STOP,
   ZOOM_WHEEL_LABELS,
+  getAnimateViewChanges,
   getMeasurementsPosition,
   getRightButtonPan,
   getShowToolHints,
   getShowToolPointer,
   getSmoothCamera,
+  getTrackpadNavigation,
   getZoomWheelStop,
+  setAnimateViewChanges,
   setMeasurementsPosition,
   setRightButtonPan,
   setShowToolHints,
   setShowToolPointer,
   setSmoothCamera,
+  setTrackpadNavigation,
   setZoomWheelStop,
+  subscribeAnimateViewChanges,
   subscribeMeasurementsPosition,
   subscribeRightButtonPan,
   subscribeShowToolHints,
   subscribeShowToolPointer,
   subscribeSmoothCamera,
+  subscribeTrackpadNavigation,
   subscribeZoomWheelStop,
   type MeasurementsPosition,
 } from './view'
@@ -149,7 +155,9 @@ export type SettingId =
   | 'units-precision'
   | 'view-zoom-speed'
   | 'view-smooth-camera'
+  | 'view-animate-views'
   | 'view-right-button-pan'
+  | 'view-trackpad-navigation'
   | 'view-tool-hints'
   | 'view-tool-pointer'
   | 'view-measurements-position'
@@ -501,10 +509,19 @@ export const SETTINGS_ITEMS: readonly SettingsItem[] = [
     id: 'view-smooth-camera',
     page: 'view',
     order: 20,
-    label: msg`Smooth camera moves`,
-    description: msg`Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go.`,
-    defaultValue: true,
+    label: msg`Coast after a drag`,
+    description: msg`Orbit and pan glide to a stop when you let go.`,
+    defaultValue: false,
     binding: storeBinding(getSmoothCamera, setSmoothCamera, subscribeSmoothCamera),
+  }),
+  toggle({
+    id: 'view-animate-views',
+    page: 'view',
+    order: 22,
+    label: msg`Animate view changes`,
+    description: msg`The view die, Home and Scenes turn into place.`,
+    defaultValue: true,
+    binding: storeBinding(getAnimateViewChanges, setAnimateViewChanges, subscribeAnimateViewChanges),
   }),
   toggle({
     id: 'view-right-button-pan',
@@ -514,6 +531,15 @@ export const SETTINGS_ITEMS: readonly SettingsItem[] = [
     description: msg`Off, holding the right button flies. On, right-drag pans (Shift orbits) and Fly starts from Camera › Fly.`,
     defaultValue: false,
     binding: storeBinding(getRightButtonPan, setRightButtonPan, subscribeRightButtonPan),
+  }),
+  toggle({
+    id: 'view-trackpad-navigation',
+    page: 'view',
+    order: 27,
+    label: msg`Trackpad navigation`,
+    description: msg`Two-finger scroll orbits and Shift plus scroll pans. A mouse wheel orbits too.`,
+    defaultValue: false,
+    binding: storeBinding(getTrackpadNavigation, setTrackpadNavigation, subscribeTrackpadNavigation),
   }),
   toggle({
     id: 'view-tool-hints',

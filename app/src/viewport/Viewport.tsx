@@ -30,7 +30,10 @@ import { guideSpanOf } from './guideWindow'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { followCameraUp, levelOrbitAxis } from './orbitAxis'
+import { wheelDeltas } from './wheelDelta'
+import { followCameraUp, isInverted, levelledUp, levelOrbitAxis } from './orbitAxis'
+import { createScrollGesture, scrollAction } from './scrollNavigation'
+import { insetFramingTarget } from './framingTarget'
 import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js'
@@ -60,7 +63,7 @@ import { mapThroughPose } from './faceCueGeometry'
 import { pipArrowKey, type DrawPlaneState, type PlanePip } from '../tools/drawPlane'
 import { cantReadEntry, isFovEntryKey, keptEntry, noteTypedAttempt, openEntryClass, reportTypedEntry, typedEntryBlocked, shownEntry } from '../tools/typedEntry'
 import { carriedGuides, soleGuideTarget } from '../tools/guideTarget'
-import { viewTurnEye, viewTurnRotation } from './viewTurn'
+import { viewTurnEye, viewTurnRotation, viewTurnUp } from './viewTurn'
 import { PLANE_PIPS, cursorPlaneOf, pipClickAction, pipEnabledFor, pipWillReleaseFor, type PipContext } from './drawPlanePips'
 import { SnapService, SNAP_RADIUS_PX } from './snapService'
 import { SceneRenderer, type AnnotationDrawing, type RefreshTouched, type RenderMode } from './SceneRenderer'
@@ -172,7 +175,7 @@ import { selectModeFor, isModifiedSelectPress } from './selectModifiers'
 import { translateTypedKey, typedKeyEvent, type LockedTool } from './shiftEntryKey'
 import { effectiveDecimalMark, subscribeEffectiveDecimalMark } from '../settings/decimalMark'
 import { deleteStepLabel } from './deleteLabel'
-import { baseBindingFor, desiredDragState, switchDragTo, orbitDragState, setPreciseOrbit, forceBaseAfterPress, type SwitchableDrag } from './orbitDragSwitch'
+import { baseBindingFor, desiredDragState, switchDragTo, orbitDragState, setPreciseOrbit, forceBaseAfterPress, stopInertia, type SwitchableDrag } from './orbitDragSwitch'
 import { MarqueeProjector, WINDOW_COVERAGE_MIN, boundsCoverage, emptyScreenBounds, normalizedRect, type MarqueeMode, type MarqueeRect, type ScreenBounds } from './marquee'
 import { applyAffineToPoint, composeAffine, type Affine } from '../tools/transformMath'
 import { dragMoveGuides, dragMoveTargets, exceedsDragThreshold } from './dragMove'
@@ -220,7 +223,9 @@ import { getCopiesLinked, subscribeCopiesLinked } from '../settings/editing'
 import {
   getShowToolPointer,
   subscribeShowToolPointer,
+  getAnimateViewChanges,
   getSmoothCamera,
+  getTrackpadNavigation,
   subscribeSmoothCamera,
   getRightButtonPan,
   subscribeRightButtonPan,
@@ -1374,6 +1379,10 @@ export interface ViewportApi {
    * empty; this never inspects geometry.
    */
   setHomeFraming: (scale: number) => void
+  /** Put the camera's `up` back on world +Z, keeping the eye, target and view
+   * direction. For a document that arrives without a saved camera, which
+   * must not inherit an inverted view from the one before it. */
+  setUpright: () => void
   /**
    * Reset the camera to the default 3/4 home view and frame the whole visible
    * model (an empty scene keeps the unit-aware home distance at the origin).
@@ -5831,6 +5840,7 @@ export default function Viewport({
         rig.orthographic.zoom = Math.min(controls.maxZoom, Math.max(controls.minZoom, rig.orthographic.zoom))
       }
       camera.updateProjectionMatrix()
+      stopInertia(controls)
       controls.update()
       scheduleRender()
     }
@@ -6018,13 +6028,15 @@ export default function Viewport({
       if (fovDragState !== null || zoomWindowActive) return
       if (activeCameraTool !== 'Zoom' || rig.projection !== 'perspective' || !ev.shiftKey) return
       ev.preventDefault()
-      ev.stopPropagation()
+      // Immediate: the scroll-navigation and retarget listeners share this
+      // element, and this tick is neither a pan nor a dolly.
+      ev.stopImmediatePropagation()
       // Same finding-1 fix as the drag's own pointerdown: a wheel tick is
       // just as much a new gesture as a drag press, and shares the exact
       // same stale-readout/silently-discarded-change bug shape if a typed
       // buffer is left open underneath it.
       cancelFovEntry()
-      rig.setFov(fovAfterWheel(rig.fovDeg, ev.deltaY))
+      rig.setFov(fovAfterWheel(rig.fovDeg, wheelDeltas(ev).deltaY))
       controls.update()
       refreshFovReadout()
       scheduleRender()
@@ -7540,6 +7552,7 @@ export default function Viewport({
         rig.frameOrthoToRadius(halfDiag, 1.2, el.clientWidth / el.clientHeight)
       }
       camera.updateProjectionMatrix()
+      settleCameraInput()
       controls.update()
       scheduleRender()
     }
@@ -7584,24 +7597,19 @@ export default function Viewport({
       // Center the set in the uncovered part: move the target by half the
       // difference between the covered widths (world units at the set's
       // depth), so the set shows that far off the canvas center.
-      const target = center.clone()
       const shift = (right - left) / 2
-      if (shift !== 0) {
-        const rightDir = new THREE.Vector3().crossVectors(dir.clone().negate(), new THREE.Vector3(0, 0, 1))
-        if (rightDir.lengthSq() < 1e-12) rightDir.set(1, 0, 0).applyQuaternion(camera.quaternion)
-        rightDir.normalize()
-        const halfH =
-          rig.projection === 'parallel'
-            ? halfDiag * 1.2 * widthFit
-            : distance * Math.tan(THREE.MathUtils.degToRad(rig.perspective.fov) / 2)
-        target.addScaledVector(rightDir, shift * ((2 * halfH) / h))
-      }
+      const halfH =
+        rig.projection === 'parallel'
+          ? halfDiag * 1.2 * widthFit
+          : distance * Math.tan(THREE.MathUtils.degToRad(rig.perspective.fov) / 2)
+      const target = insetFramingTarget(center, dir, camera, shift * ((2 * halfH) / h))
       controls.target.copy(target)
       camera.position.copy(target).addScaledVector(dir, distance)
       if (rig.projection === 'parallel') {
         rig.frameOrthoToRadius(halfDiag * widthFit, 1.2, el.clientWidth / el.clientHeight)
       }
       camera.updateProjectionMatrix()
+      settleCameraInput()
       controls.update()
       scheduleRender()
     }
@@ -7668,6 +7676,7 @@ export default function Viewport({
         rig.frameOrthoToRadius(radius, 1.2, el.clientWidth / el.clientHeight)
       }
       camera.updateProjectionMatrix()
+      settleCameraInput()
       controls.update()
       scheduleRender()
     }
@@ -7718,8 +7727,8 @@ export default function Viewport({
      * A die turn's tween (view-die design §2.3): the eye orbits the FIXED
      * `target` at the FIXED `distance`, its direction rotating from where it
      * is to `dir` (`viewTurn.ts`: no straight-line eye lerp, so a flip never
-     * passes through the target and the pivot never drifts), up world +Z,
-     * fov and parallel height held, then lands exactly on `final`. Shares
+     * passes through the target and the pivot never drifts), up easing from
+     * the screen's present up to world +Z, fov and parallel height held, then lands exactly on `final`. Shares
      * the camera tween slot, so any camera input that cancels a tween
      * cancels this one with `controls.target` already the true target.
      */
@@ -7731,10 +7740,10 @@ export default function Viewport({
       durationMs: number,
       onDone?: (completed: boolean) => void,
     ): void {
-      cancelCameraTween()
+      supersedeCameraTween()
       const live = getCameraState()
       const start = new THREE.Vector3(live.eye[0], live.eye[1], live.eye[2]).sub(target)
-      if (!shouldAnimateCamera(durationMs, prefersReducedMotion(), getSmoothCamera()) || start.lengthSq() < 1e-18) {
+      if (!shouldAnimateCamera(durationMs, prefersReducedMotion(), getAnimateViewChanges()) || start.lengthSq() < 1e-18) {
         applyCameraState(final)
         noteCameraMoved()
         onDone?.(true)
@@ -7744,17 +7753,22 @@ export default function Viewport({
       const from: V3 = [start.x, start.y, start.z]
       const rotation = viewTurnRotation(from, [dir.x, dir.y, dir.z])
       const center: V3 = [target.x, target.y, target.z]
+      const screenUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
+      const upAt = viewTurnUp(from, [screenUp.x, screenUp.y, screenUp.z], rotation, [dir.x, dir.y, dir.z])
       const height = live.parallelHeight
       const t0 = performance.now()
       const eye = new THREE.Vector3()
-      const up = new THREE.Vector3(0, 0, 1)
+      const up = new THREE.Vector3()
       const step = (): void => {
         const raw = Math.min(1, (performance.now() - t0) / durationMs)
-        const at = viewTurnEye(center, distance, from, rotation, easeCameraTween(raw))
+        const t = easeCameraTween(raw)
+        const at = viewTurnEye(center, distance, from, rotation, t)
         eye.set(at[0], at[1], at[2])
+        up.set(...upAt(t))
         rig.applyPose(eye, target, up, live.fovDeg)
         if (rig.projection === 'parallel' && height !== undefined) rig.setParallelHeight(height)
         controls.target.copy(target)
+        stopInertia(controls)
         controls.update()
         scheduleRender()
         if (raw < 1) {
@@ -7776,16 +7790,22 @@ export default function Viewport({
     // OrbitControls pointer state exists to get stuck; 'start'/'end' are
     // dispatched by hand so the tween cancels and the dock fades like any drag.
     let dieOrbiting = false
-    function orbitDrag(dxPx: number, dyPx: number): void {
-      if (!controls.enabled) return
-      if (!dieOrbiting) {
-        dieOrbiting = true
-        controls.dispatchEvent({ type: 'start' })
-      }
+    function beginOrbitDrag(): void {
+      if (dieOrbiting) return
+      dieOrbiting = true
+      controls.dispatchEvent({ type: 'start' })
+    }
+    /** Turn the view as a pointer drag of this many CSS pixels would. */
+    function rotateByDrag(dxPx: number, dyPx: number): void {
       const h = el.clientHeight > 0 ? el.clientHeight : 1
       controls.rotateLeft((2 * Math.PI * dxPx) / h)
       controls.rotateUp((2 * Math.PI * dyPx) / h)
       scheduleRender()
+    }
+    function orbitDrag(dxPx: number, dyPx: number): void {
+      if (!controls.enabled) return
+      beginOrbitDrag()
+      rotateByDrag(dxPx, dyPx)
     }
     function endOrbitDrag(): void {
       if (!dieOrbiting) return
@@ -7808,6 +7828,16 @@ export default function Viewport({
       cameraOrientationRef.current = [q.x, q.y, q.z, q.w]
       cb(cameraOrientationRef.current)
       return () => { cameraOrientationListenersRef.current.delete(cb) }
+    }
+
+    /** A view change has put the camera at a new pose: drop the inertia left
+     *  over, and end a scroll still running so that its next event starts as a
+     *  new one, leveled and aimed from that pose. An animated change calls this
+     *  when it lands, not when it starts: a scroll's momentum would otherwise
+     *  begin anew at once and cancel the move the person asked for. */
+    function settleCameraInput(): void {
+      scrollGesture.finish()
+      stopInertia(controls)
     }
 
     function setCamera(
@@ -7846,6 +7876,7 @@ export default function Viewport({
         rig.toggleProjection(controls.target)
         rebindControlsForProjectionChange()
       }
+      settleCameraInput()
       controls.update()
       scheduleRender()
     }
@@ -8057,6 +8088,7 @@ export default function Viewport({
       syncWorldLengthViewState(factor)
       camera.position.set(eye[0], eye[1], eye[2])
       controls.target.set(target[0], target[1], target[2])
+      settleCameraInput()
       controls.update()
 
       // The section plane is model-anchored: the kernel moved it with the
@@ -8094,7 +8126,7 @@ export default function Viewport({
     }
 
     // The pose a scene camera was last applied at, with the `up` it stored.
-    // The live camera keeps the world's up (`levelledUp`), but a stored
+    // The live camera keeps a level up (`levelledUp`), but a stored
     // pitched `up` is what the scene holds: while the camera is still at
     // that pose it reads back as stored, so activating a scene does not
     // look like a change to it. Moving the camera by any means drops it.
@@ -8143,10 +8175,16 @@ export default function Viewport({
         eye[2] + forward[2] * dist,
       ]
       const tol = 1e-5 * Math.max(1, dist)
-      const atApplied =
+      let atApplied =
         appliedPose !== null &&
         appliedPose.eye.every((v, i) => Math.abs(v - eye[i]) <= tol) &&
         appliedPose.target.every((v, i) => Math.abs(v - target[i]) <= tol)
+      if (atApplied && appliedPose !== null) {
+        // The same eye and target can carry another `up` (a view turned over
+        // in place), which is not the pose that was applied.
+        const level = levelledUp(appliedPose.eye, appliedPose.target, appliedPose.up)
+        atApplied = Math.abs(level[0] - camera.up.x) + Math.abs(level[1] - camera.up.y) + Math.abs(level[2] - camera.up.z) <= 1e-4
+      }
       return {
         projection: rig.projection,
         fovDeg: rig.fovDeg,
@@ -8155,29 +8193,6 @@ export default function Viewport({
         target,
         up: atApplied && appliedPose !== null ? appliedPose.up : [camera.up.x, camera.up.y, camera.up.z],
       }
-    }
-
-    /**
-     * The `up` a pose should leave on the camera. A stored camera's `up` is
-     * its pitched screen-up (perpendicular to the view direction); left on
-     * `camera.up` it becomes OrbitControls' turning axis, so orbiting from
-     * a scene's view rolled the horizon instead of turning about the
-     * vertical. A view that is not straight up or down is the same
-     * orientation with the world's up (Hew's cameras do not roll), so that
-     * is what stays; a straight-down view keeps the stored one, which is
-     * all that fixes its heading.
-     */
-    function levelledUp(
-      eye: [number, number, number],
-      target: [number, number, number],
-      up: [number, number, number],
-    ): [number, number, number] {
-      const dx = target[0] - eye[0]
-      const dy = target[1] - eye[1]
-      const dz = target[2] - eye[2]
-      const len = Math.hypot(dx, dy, dz)
-      if (len === 0 || Math.abs(dz) / len > 0.9995) return up
-      return [0, 0, 1]
     }
 
     /**
@@ -8204,7 +8219,7 @@ export default function Viewport({
       eye: [number, number, number]
       target: [number, number, number]
       up: [number, number, number]
-    }): void {
+    }, moveFollows = false): void {
       admitCameraState(state)
       const targetVec = new THREE.Vector3(state.target[0], state.target[1], state.target[2])
       controls.target.copy(targetVec)
@@ -8238,6 +8253,8 @@ export default function Viewport({
       controls.target.copy(targetVec)
       rig.syncInactiveCamera(targetVec)
       holdFramePose(state)
+      if (moveFollows) stopInertia(controls)
+      else settleCameraInput()
       controls.update()
       scheduleRender()
     }
@@ -8283,6 +8300,16 @@ export default function Viewport({
     // ---- Camera tween (docs/design/scenes.md §5 "Tween mechanics") ----
     // One tween at a time; a new one supersedes (its onDone gets `false`).
     let cameraTween: { raf: number; onDone?: (completed: boolean) => void } | null = null
+
+    /** Stop the tween where it is for the view change that replaces it: the
+     *  new one starts from the camera as it stands, roll and all. */
+    function supersedeCameraTween(): void {
+      if (cameraTween === null) return
+      cancelAnimationFrame(cameraTween.raf)
+      const done = cameraTween.onDone
+      cameraTween = null
+      done?.(false)
+    }
 
     function cancelCameraTween(): void {
       if (cameraTween === null) return
@@ -8358,8 +8385,8 @@ export default function Viewport({
       durationMs: number,
       onDone?: (completed: boolean) => void,
     ): void {
-      cancelCameraTween()
-      if (!shouldAnimateCamera(durationMs, prefersReducedMotion(), getSmoothCamera())) {
+      supersedeCameraTween()
+      if (!shouldAnimateCamera(durationMs, prefersReducedMotion(), getAnimateViewChanges())) {
         applyCameraState(state)
         noteCameraMoved()
         onDone?.(true)
@@ -8369,7 +8396,7 @@ export default function Viewport({
       // A projection change switches instantly at the start; the pose then
       // tweens under the destination projection.
       if (start.projection !== state.projection) {
-        applyCameraState({ ...start, projection: state.projection })
+        applyCameraState({ ...start, projection: state.projection }, true)
       }
       // The frame (if the destination holds one) takes hold at the start of
       // the move, so the whole tween renders through the destination's fit;
@@ -8421,6 +8448,7 @@ export default function Viewport({
         rig.applyPose(eye, target, up, fov0 + (fov1 - fov0) * t)
         if (rig.projection === 'parallel') rig.setParallelHeight(h0 + (h1 - h0) * t)
         controls.target.copy(target)
+        stopInertia(controls)
         controls.update()
         scheduleRender()
         if (raw < 1) {
@@ -8472,15 +8500,31 @@ export default function Viewport({
       return worldToPixels(new THREE.Vector3(world[0], world[1], world[2]))
     }
 
+    /** See `ViewportApi.setUpright`. */
+    function setUpright(): void {
+      cancelCameraTween()
+      const view = controls.target.clone().sub(camera.position)
+      if (isInverted([camera.up.x, camera.up.y, camera.up.z], [view.x, view.y, view.z])) {
+        camera.up.set(0, 0, 1)
+      }
+      camera.lookAt(controls.target)
+      settleCameraInput()
+      controls.update()
+      rig.syncInactiveCamera(controls.target)
+      scheduleRender()
+    }
+
     function setHomeFraming(scale: number): void {
       // Re-pose the camera at the default 3/4 home view, `scale`× the
       // meter-scale distance (welcome-screen unit choice on a blank
       // document). Same direction and target as the mount-time default —
       // `HOME_EYE_OFFSET` (math.ts), the same constant used there.
       camera.position.set(...homeEye(scale))
+      camera.up.set(0, 0, 1)
       controls.target.set(0, 0, 0)
       admitPoseDistance(camera.position.length())
       camera.updateProjectionMatrix()
+      settleCameraInput()
       controls.update()
       // Keep the INACTIVE rig camera in sync too — not just whichever is
       // active — so a projection toggle right afterward (a freshly-opened
@@ -9164,7 +9208,7 @@ export default function Viewport({
       apiRefRef.current.current = { refreshSelectionColors: () => { sceneRenderer.refreshSelectionColors(); scheduleRender() }, runBoolean, operandTriangles, runGroup, runUngroup, runReparent, runDelete, runMakeComponent, runPlaceInstance, runExplodeInstance, runMakeUnique, runFlipAlong, runOpenExplodeSession, runOpenExplodeSessionOrFallback: openExplodeSessionOrFallback, runCloseExplodeSession, explodeSessionInstance: () => explodeSessionInstanceRef.current, runOpenGroupSession, runCloseGroupSession, runCloseInnermostSession, sessionStack: () => [...sessionStackRef.current], sessionMembers: () => (sessionDirectMembersRef.current === null ? null : [...sessionDirectMembersRef.current]), hasArmedGesture: () => toolHasArmedGesture(toolController.activeTool), settleForContextChange: () => toolController.activeTool.settleForContextChange?.() ?? false, confirmPendingRescale, cancelPendingRescale, notifyLoaded, refreshScene, refreshSketches, refreshSessionScope, syncMaterialOpacity, isCapturingInput, documentChanged: () => { toolController.activeTool.onDocumentChanged?.(); reportToolHint() }, runUndo, runRedo, zoomExtents, zoomToWorldBounds, setHealthOverlay, setStandardView, setViewDirection, orbitDrag, endOrbitDrag, orbitBlocked, subscribeCameraOrientation, setCamera, captureFrame, renderPrintPages, getPrintView, computePrintExtent, getSelectedIds: () => sceneRenderer.getSelectedIds(), getHiddenIds: () => ({ objects: [...baseHidden.objects], instances: [...baseHidden.instances] }), getEffectiveHiddenIds, isolate, clearIsolation, setFramingInset: (rightPx: number, leftPx = 0) => { framingInset = { left: leftPx, right: rightPx } }, refreshIsolation, getIsolation: () => {
         const isolation = isolationCtl.state()
         return isolation === null ? null : [...isolation.targets]
-      }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, setRealisticMaterials, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), getWorldBatchInfo: () => sceneRenderer.getWorldBatchInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, placementArmed, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
+      }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, setUpright, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, setRealisticMaterials, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), getWorldBatchInfo: () => sceneRenderer.getWorldBatchInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, placementArmed, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
       apiRefRef.current.current.getCageOverlayInfo = () => sceneRenderer.getCageOverlayInfo()
     }
 
@@ -10052,6 +10096,7 @@ export default function Viewport({
         controls.target.copy(camera.position).addScaledVector(walkthroughForwardV, dist)
         // `update` pulls an eye farther than the limits back in.
         admitViewDistance(dist)
+        stopInertia(controls)
         controls.update()
       }
       // ONE unconditional assignment covering every case below, including
@@ -10306,7 +10351,7 @@ export default function Viewport({
       c.minDistance = worldLimits.minDistance
       c.maxDistance = worldLimits.maxDistance
       c.enablePan = true
-      // Free orbit must not reach the ±Z poles. Exactly at a pole the view
+      // The eye must never rest at the ±Z poles. Exactly at a pole the view
       // basis is gimbal-degenerate (look ∥ up), and even NEAR one it is
       // ill-conditioned: with world-up +Z, screen roll tracks the azimuth of
       // the camera's tiny lateral offset, so at a polar angle of ~1e-6 rad
@@ -10314,10 +10359,11 @@ export default function Viewport({
       // the whole frame on every damping-tail repaint — severe whole-viewport
       // shimmer. The Top/Bottom standard views already embody the safe margin
       // (their baked eyes sit POLE_TILT off the pole — see STANDARD_VIEWS);
-      // clamp free orbit to the polar angle of that very pose, atan(POLE_TILT),
+      // hold free orbit to the polar angle of that very pose, atan(POLE_TILT),
       // so the two margins share one constant and cannot drift apart (and so
       // controls.update() leaves the Top/Bottom framing itself untouched).
-      // ≈0.057° — imperceptible.
+      // ≈0.057° — imperceptible. An orbit that would enter the margin hops
+      // across the pole instead (orbitAxis.ts).
       c.minPolarAngle = Math.atan(POLE_TILT)
       c.maxPolarAngle = Math.PI - Math.atan(POLE_TILT)
       // Ortho zoom clamp (docs/design/camera.md §1): OrbitControls treats
@@ -10342,6 +10388,9 @@ export default function Viewport({
     // tool pointer follow the setting without a reload.
     const unsubscribeZoomWheelSpeed = subscribeZoomWheelStop(() => { controls.zoomSpeed = getZoomWheelSpeed() })
     const unsubscribeSmoothCamera = subscribeSmoothCamera(() => {
+      // Turned off mid-coast, the tail still pending would otherwise be
+      // applied in one step.
+      if (!getSmoothCamera()) stopInertia(controls)
       controls.enableDamping = inertiaEnabled(preciseOrbitHeld, getSmoothCamera())
     })
     const unsubscribeRightButtonPan = subscribeRightButtonPan((pan) => {
@@ -10381,6 +10430,8 @@ export default function Viewport({
     // Releases that only clear held state still pass.
     function onCameraPointerDown(ev: PointerEvent): void {
       if (isViewerEvent(ev)) return
+      // A press takes the camera from a scroll still running.
+      scrollGesture.finish()
       if (cameraPointerDown) return
       cameraPointerDown = true
       activeDragBase = baseBindingFor(ev.button, controls.mouseButtons.LEFT, rightPans())
@@ -10435,7 +10486,7 @@ export default function Viewport({
     function attachControlsListeners(c: OrbitControls): void {
       renderer.domElement.removeEventListener('pointerdown', onOrbitPressForceBase)
       renderer.domElement.addEventListener('pointerdown', onOrbitPressForceBase)
-      // First, so the gesture that follows turns about world +Z whatever
+      // First, so the gesture that follows turns about world ±Z whatever
       // `up` a scene, the API or a tween left on the camera.
       c.addEventListener('start', levelOrbitAxisOnStart)
       c.addEventListener('start', onControlsStart)
@@ -10551,6 +10602,46 @@ export default function Viewport({
       // Shift+wheel is the fov gesture (onFovWheelCapture), not a dolly.
       if (ev.shiftKey) return
       retargetToCursorDepth(ev.clientX, ev.clientY)
+    }
+    // ---- Trackpad navigation (Settings ▸ View) ----
+    // A scroll orbits and Shift plus scroll pans, through the controls' own
+    // rotate and pan calls, so a pole is crossed as by a drag. Damping is off
+    // for the gesture: the operating system already supplies momentum.
+    const scrollGesture = createScrollGesture({
+      retarget: retargetToCursorDepth,
+      begin: () => {
+        stopInertia(controls)
+        beginOrbitDrag()
+      },
+      end: () => {
+        stopInertia(controls)
+        controls.enableDamping = inertiaEnabled(preciseOrbitHeld, getSmoothCamera())
+        endOrbitDrag()
+      },
+    })
+    /** Registered after Fly's and the field-of-view wheel listeners, which
+     * keep their events, and before the retarget one. Whatever is not taken
+     * here ends a running scroll and goes on to zoom as always. */
+    function onScrollNavigationWheelCapture(ev: WheelEvent): void {
+      if (ev.target !== renderer.domElement) return
+      const action = getTrackpadNavigation() ? scrollAction(ev) : null
+      // `cameraPointerDown` covers a pointer drag and a die drag.
+      if (action === null || !controls.enabled || cameraPointerDown || flyEngaged()) {
+        scrollGesture.finish()
+        return
+      }
+      ev.preventDefault()
+      ev.stopImmediatePropagation()
+      scrollGesture.feed(ev.clientX, ev.clientY)
+      // Per event: a setting change, a modifier release or a projection
+      // toggle mid-scroll puts damping back.
+      controls.enableDamping = false
+      if (action.mode === 'orbit') rotateByDrag(action.dx, action.dy)
+      else controls.pan(action.dx, action.dy)
+      scheduleRender()
+      // The tool's preview follows the camera, as under a drag; a pending
+      // operation is left as it is.
+      if (!leavesSnapToSettle()) reresolveToolAtPointer()
     }
     function onRetargetPointerDownCapture(ev: PointerEvent): void {
       // Middle orbits, optional right-drag pans, and the left button drives
@@ -10993,6 +11084,14 @@ export default function Viewport({
       modeModifierTap.reset()
     }
     window.addEventListener('blur', onWindowBlurClearsModeModifierTap)
+    // A modifier held while the wheel turns is a chord (Ctrl plus scroll
+    // zooms), not a tap of it. Window capture, ahead of every wheel listener
+    // that may stop the event.
+    function onWheelClearsModifierTaps(): void {
+      ctrlTap.reset()
+      modeModifierTap.reset()
+    }
+    window.addEventListener('wheel', onWheelClearsModifierTaps, { capture: true, passive: true })
 
     // Ctrl/Cmd HELD during a Tape Measure gesture = measure WITHOUT
     // creating a guide (SketchUp parity, tape-measure-rework WP-7 item 1) —
@@ -13716,7 +13815,7 @@ export default function Viewport({
     /** Whether a snap wanted during a camera drag is left for the settled
      *  camera (see above); takes its cue down when it is. */
     function leavesSnapToSettle(): boolean {
-      if (!cameraDragActive || !snapService.isCostly() || toolHasArmedGesture(toolController.activeTool)) return false
+      if (!(cameraDragActive || scrollGesture.active) || !snapService.isCostly() || toolHasArmedGesture(toolController.activeTool)) return false
       if (!snapOwedAtSettle) cueLayer.update(null)
       snapOwedAtSettle = true
       return true
@@ -13815,6 +13914,7 @@ export default function Viewport({
           : Math.min(controls.maxDistance, Math.max(controls.minDistance, prior))
         controls.target.copy(camera.position).addScaledVector(walkthroughForwardV, dist)
         controls.enabled = true
+        stopInertia(controls)
         controls.update()
       }
       syncWalkthroughToolFromCamera()
@@ -13993,6 +14093,8 @@ export default function Viewport({
       // Ours entirely: no dolly, no fov, no pivot retarget behind it.
       ev.preventDefault()
       ev.stopImmediatePropagation()
+      // Shift sprints, and may be down for either reading below.
+      const { deltaX, deltaY } = wheelDeltas(ev)
       if (flyHold || ev.ctrlKey || cursorLock.locked) {
         // Speed (§3.3): the wheel while the button is held, or whenever
         // the cursor is locked (the mouse or finger looks, so the wheel
@@ -14000,7 +14102,7 @@ export default function Viewport({
         // latched, which Chromium and Firefox deliver as ctrl+wheel (WebKit
         // delivers it as gesture events — `onFlyGesture` below). Session-
         // persistent in `flight`.
-        flight.wheel(ev.deltaY, ev.deltaMode)
+        flight.wheel(deltaY, ev.deltaMode)
         reportFly()
         return
       }
@@ -14009,7 +14111,7 @@ export default function Viewport({
       // scrolling right yaws right — the same reading of the deltas on both
       // natural and classic scroll directions.
       const scale = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 800 : 1
-      flyLook(ev.deltaX * scale, ev.deltaY * scale, LOOK_AROUND_RAD_PER_PIXEL * FLY_SCROLL_LOOK_GAIN)
+      flyLook(deltaX * scale, deltaY * scale, LOOK_AROUND_RAD_PER_PIXEL * FLY_SCROLL_LOOK_GAIN)
     }
     // WebKit (the macOS desktop shell's WKWebView, Safari) reports a trackpad
     // pinch as its own gesturestart/gesturechange/gestureend events carrying
@@ -14128,6 +14230,7 @@ export default function Viewport({
     el.addEventListener('wheel', onFovWheelCapture, { capture: true, passive: false })
     // Pivot-at-cursor-depth (cameraDepth.ts): capture phase so these run
     // BEFORE OrbitControls' own wheel/pointerdown handlers on the canvas.
+    el.addEventListener('wheel', onScrollNavigationWheelCapture, { capture: true, passive: false })
     el.addEventListener('wheel', onRetargetWheelCapture, { capture: true, passive: true })
     el.addEventListener('pointerdown', onRetargetPointerDownCapture, { capture: true })
     // A real pointer-capture loss (unrelated to our own release/abort
@@ -14218,6 +14321,7 @@ export default function Viewport({
       window.removeEventListener('keydown', onModeModifierKeyDown)
       window.removeEventListener('keyup', onModeModifierKeyUp)
       window.removeEventListener('blur', onWindowBlurClearsModeModifierTap)
+      window.removeEventListener('wheel', onWheelClearsModifierTaps, true)
       window.removeEventListener('keydown', onGuideSuppressKeyDown)
       window.removeEventListener('keyup', onGuideSuppressKeyUp)
       window.removeEventListener('blur', onWindowBlurClearsGuideSuppress)
@@ -14270,6 +14374,8 @@ export default function Viewport({
       window.removeEventListener('keydown', onKeyDownTracked)
       el.removeEventListener('pointerdown', onFovDragPointerDownCapture, true)
       el.removeEventListener('wheel', onFovWheelCapture, true)
+      el.removeEventListener('wheel', onScrollNavigationWheelCapture, true)
+      scrollGesture.finish()
       el.removeEventListener('wheel', onRetargetWheelCapture, true)
       el.removeEventListener('pointerdown', onRetargetPointerDownCapture, true)
       renderer.domElement.removeEventListener('lostpointercapture', onFovDragLostPointerCapture)
