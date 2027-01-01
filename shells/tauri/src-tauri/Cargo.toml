@@ -29,6 +29,9 @@ library = { path = "../../../crates/library" }
 # `plugin-manifest` supplies the plugin id grammar every command checks first.
 plugin-host = { path = "../../../crates/plugin-host", features = ["fs"] }
 plugin-manifest = { path = "../../../crates/plugin-manifest" }
+# The collection splitter and the Japanese font pick and check, shared with
+# `hew-cli` (docs/design/japanese-pdf-font.md D12).
+pdfwrite = { path = "../../../crates/pdfwrite" }
 # The plugin list's source references and file URLs (used with plugin-host).
 sources = { path = "../../../crates/sources" }
 tauri = { version = "~2.12.7", features = [] }

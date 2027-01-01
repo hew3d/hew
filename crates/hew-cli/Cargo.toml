@@ -31,6 +31,9 @@ softrender = { workspace = true }
 hlr = { workspace = true }
 headless-render = { workspace = true }
 pdfwrite = { workspace = true }
+# Finds an installed font to draw Japanese PDF text with
+# (docs/design/japanese-pdf-font.md). Same version as shells/tauri/src-tauri.
+fontdb = "0.24.0"
 mesh-export = { workspace = true }
 stl-import = { workspace = true }
 image-import = { workspace = true }

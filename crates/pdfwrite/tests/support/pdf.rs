@@ -591,6 +591,7 @@ impl Pdf {
                 d.get("Type").and_then(Val::as_name) == Some("Font")
                     && d.get("Subtype").and_then(Val::as_name) != Some("Type0")
                     && d.get("Subtype").and_then(Val::as_name) != Some("CIDFontType2")
+                    && d.get("Subtype").and_then(Val::as_name) != Some("CIDFontType0")
             })
             .filter_map(|d| d.get("BaseFont").and_then(Val::as_name).map(String::from))
             .collect()
@@ -649,6 +650,33 @@ impl Pdf {
             Some(r) => Some(self.stream(r)?),
             None => None,
         };
+        let font_file3_ref = self
+            .get(dd, "FontDescriptor")
+            .and_then(Val::as_dict)
+            .and_then(|fd| fd.get("FontFile3"))
+            .and_then(Val::as_ref);
+        let (font_file3, font_file3_subtype) = match font_file3_ref {
+            Some(r) => (
+                Some(self.stream(r)?),
+                self.dict_of(r)
+                    .and_then(|fd| fd.get("Subtype"))
+                    .and_then(Val::as_name)
+                    .map(String::from),
+            ),
+            None => (None, None),
+        };
+        let has_cid_to_gid_entry = dd.contains_key("CIDToGIDMap");
+        let cid_system_info = self
+            .get(dd, "CIDSystemInfo")
+            .and_then(Val::as_dict)
+            .map(|c| {
+                let text = |k: &str| match self.get(c, k) {
+                    Some(Val::Str(s)) => String::from_utf8_lossy(s).into_owned(),
+                    _ => String::new(),
+                };
+                let supplement = self.get(c, "Supplement").and_then(Val::as_int);
+                (text("Registry"), text("Ordering"), supplement.unwrap_or(-1))
+            });
         let to_unicode_cmap = match d.get("ToUnicode").and_then(Val::as_ref) {
             Some(r) => Some(String::from_utf8_lossy(&self.stream(r)?).into_owned()),
             None => None,
@@ -669,6 +697,10 @@ impl Pdf {
             default_width,
             widths,
             font_file2,
+            font_file3,
+            font_file3_subtype,
+            has_cid_to_gid_entry,
+            cid_system_info,
             to_unicode_cmap,
             to_unicode,
         })
@@ -692,6 +724,13 @@ pub struct Type0Font {
     pub widths: BTreeMap<u32, f64>,
     /// The decoded `FontFile2` (a TrueType subset).
     pub font_file2: Option<Vec<u8>>,
+    /// The decoded `FontFile3` (a bare CFF table), and its `/Subtype`.
+    pub font_file3: Option<Vec<u8>>,
+    pub font_file3_subtype: Option<String>,
+    /// Whether the descendant font has a `/CIDToGIDMap` key at all.
+    pub has_cid_to_gid_entry: bool,
+    /// `/CIDSystemInfo`: registry, ordering, supplement.
+    pub cid_system_info: Option<(String, String, i64)>,
     /// The decoded ToUnicode program, as text.
     pub to_unicode_cmap: Option<String>,
     /// ToUnicode: CID to the text it maps to.
@@ -700,8 +739,14 @@ pub struct Type0Font {
 
 impl Type0Font {
     /// The subset glyph id a CID draws: through the `/CIDToGIDMap` stream,
-    /// or the CID itself under `/Identity`. `None` for a CID past the stream.
+    /// or the CID itself under `/Identity`. For `CIDFontType0`, through the
+    /// CFF charset. `None` for a CID past the stream or not in the charset.
     pub fn gid(&self, cid: u32) -> Option<u32> {
+        if self.cid_subtype == "CIDFontType0" {
+            let cff = parse_cff(self.font_file3.as_deref()?).ok()?;
+            let at = cff.charset.iter().position(|&c| u32::from(c) == cid)?;
+            return Some(at as u32);
+        }
         match &self.cid_to_gid {
             Some(m) => m.get(cid as usize).map(|&g| g as u32),
             None if self.cid_to_gid_identity => Some(cid),
@@ -1292,4 +1337,134 @@ impl Pdf {
             })
             .count()
     }
+}
+
+// -------------------------------------------------------------- CFF, bare
+
+/// What the checks need of a bare `CFF ` table.
+#[derive(Debug, Clone)]
+pub struct Cff {
+    /// The Top DICT opens with `ROS`: a CID-keyed font.
+    pub cid_keyed: bool,
+    pub num_glyphs: usize,
+    /// Glyph id to CID (CID-keyed fonts).
+    pub charset: Vec<u16>,
+    /// Each glyph's charstring.
+    pub charstrings: Vec<Vec<u8>>,
+}
+
+fn cff_u(d: &[u8], o: usize, n: usize) -> Result<usize, String> {
+    let b = d.get(o..o + n).ok_or("CFF: truncated")?;
+    Ok(b.iter().fold(0usize, |a, &c| (a << 8) | c as usize))
+}
+
+/// An INDEX at `o`: its entries and the offset just past it.
+fn cff_index(d: &[u8], o: usize) -> Result<(Vec<&[u8]>, usize), String> {
+    let count = cff_u(d, o, 2)?;
+    if count == 0 {
+        return Ok((Vec::new(), o + 2));
+    }
+    let size = cff_u(d, o + 2, 1)?;
+    let base = o + 3 + (count + 1) * size - 1;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let a = cff_u(d, o + 3 + i * size, size)?;
+        let b = cff_u(d, o + 3 + (i + 1) * size, size)?;
+        out.push(d.get(base + a..base + b).ok_or("CFF: INDEX entry")?);
+    }
+    let end = base + cff_u(d, o + 3 + count * size, size)?;
+    Ok((out, end))
+}
+
+/// Top DICT: operator (12 x is 1200 + x) to its integer operands.
+fn cff_dict(d: &[u8]) -> Result<BTreeMap<u32, Vec<i64>>, String> {
+    let mut out = BTreeMap::new();
+    let mut args = Vec::new();
+    let mut i = 0;
+    while i < d.len() {
+        let b = d[i] as i64;
+        match d[i] {
+            0..=21 => {
+                let mut op = u32::from(d[i]);
+                if op == 12 {
+                    i += 1;
+                    op = 1200 + cff_u(d, i, 1)? as u32;
+                }
+                out.insert(op, std::mem::take(&mut args));
+                i += 1;
+            }
+            28 => {
+                args.push(cff_u(d, i + 1, 2)? as u16 as i16 as i64);
+                i += 3;
+            }
+            29 => {
+                args.push(cff_u(d, i + 1, 4)? as u32 as i32 as i64);
+                i += 5;
+            }
+            30 => {
+                // A real number: skip its nibbles.
+                i += 1;
+                while i < d.len() && d[i] & 0x0F != 0x0F && d[i] >> 4 != 0x0F {
+                    i += 1;
+                }
+                i += 1;
+                args.push(0);
+            }
+            32..=246 => {
+                args.push(b - 139);
+                i += 1;
+            }
+            247..=250 => {
+                args.push((b - 247) * 256 + cff_u(d, i + 1, 1)? as i64 + 108);
+                i += 2;
+            }
+            251..=254 => {
+                args.push(-(b - 251) * 256 - cff_u(d, i + 1, 1)? as i64 - 108);
+                i += 2;
+            }
+            _ => return Err("CFF: DICT byte".into()),
+        }
+    }
+    Ok(out)
+}
+
+/// Read a bare CFF table (not an OpenType wrapper around one).
+pub fn parse_cff(d: &[u8]) -> Result<Cff, String> {
+    if d.first() != Some(&1) {
+        return Err("CFF: not a bare CFF version 1 table".into());
+    }
+    let header = cff_u(d, 2, 1)?;
+    let (_names, at) = cff_index(d, header)?;
+    let (tops, _) = cff_index(d, at)?;
+    let top = cff_dict(tops.first().ok_or("CFF: no Top DICT")?)?;
+    let arg = |op: u32| top.get(&op).and_then(|a| a.first()).map(|&v| v as usize);
+    let (strings, _) = cff_index(d, arg(17).ok_or("CFF: no CharStrings")?)?;
+    let num_glyphs = strings.len();
+    let cid_keyed = top.contains_key(&1230);
+    let mut charset = vec![0u16];
+    let at = arg(15).unwrap_or(0);
+    if at > 2 {
+        let format = cff_u(d, at, 1)?;
+        let mut p = at + 1;
+        while charset.len() < num_glyphs {
+            if format == 0 {
+                charset.push(cff_u(d, p, 2)? as u16);
+                p += 2;
+            } else {
+                let first = cff_u(d, p, 2)?;
+                let n = if format == 1 { 1 } else { 2 };
+                let left = cff_u(d, p + 2, n)?;
+                p += 2 + n;
+                for k in 0..=left {
+                    charset.push((first + k) as u16);
+                }
+            }
+        }
+    }
+    Ok(Cff {
+        cid_keyed,
+        num_glyphs,
+        charset,
+        charstrings: strings.iter().map(|s| s.to_vec()).collect(),
+    })
 }

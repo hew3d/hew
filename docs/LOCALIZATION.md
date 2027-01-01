@@ -314,16 +314,46 @@ has no right-to-left variant.
 Save PDF and headless `hew.print.pdf` embed a font only when a document
 has text that the built-in PDF fonts cannot write and a bundled font
 can. All of the document's text then moves from Helvetica to the bundled
-fonts. The font files are in `app/src/assets/pdf-fonts`.
+fonts. The font files are in `app/src/assets/pdf-fonts`. Japanese is the
+one script drawn from a font that is not bundled: the desktop app and
+`hew-cli` look for a Japanese font installed on the machine.
 
 | Script | In a PDF | Font |
 |---|---|---|
 | Latin, Greek, Cyrillic | Selectable text | Helvetica when every string is Western European; otherwise Noto Sans |
 | Arabic | Selectable text | Noto Sans Arabic |
-| Japanese, Hebrew, Chinese, Korean, Thai, and symbols the fonts lack (such as ✓) | Image in the app; empty boxes headless, with a `warnings` entry | None bundled |
+| Japanese | Selectable text in the desktop app and `hew-cli`, regular and bold. An image in the web app. With no usable font installed: an image on desktop, empty boxes in `hew-cli` with a `warnings` entry | Installed on the machine: Hiragino Sans on macOS, Yu Gothic on Windows, Noto Sans CJK JP on Linux, each with fallbacks |
+| Chinese | As Japanese, with Japanese character forms. A string with a character the Japanese font lacks falls back whole | The same installed Japanese font |
+| Full-width punctuation and enclosed or squared characters, such as （） 、 ① ㎜ | As Japanese, with or without kana or kanji nearby, when the font of the surrounding text lacks the character | The same installed Japanese font |
+| Hebrew, Korean, Thai, and other symbols the fonts lack (such as ✓) | Image in the app; empty boxes headless, with a `warnings` entry | None |
 
-Adding a script takes two font files and one row in the face table in
-`crates/pdfwrite`. No Japanese font is bundled yet.
+The first installed family on the list for the operating system that
+passes a check is used for the whole print. The lists:
+
+| OS | Families, in order |
+|---|---|
+| macOS | Hiragino Sans, Hiragino Kaku Gothic ProN, Arial Unicode MS |
+| Windows | Yu Gothic, Meiryo, MS PGothic, MS Gothic |
+| Linux | Noto Sans CJK JP, Noto Sans JP, IPAexGothic, IPAGothic, VL Gothic, TakaoGothic, Droid Sans Japanese, Droid Sans Fallback |
+
+The check rejects a font whose license flag forbids embedding, one that
+lacks common kana, kanji or punctuation, and one that fails a trial
+embed. A family with one weight prints bold text in regular. Only the
+characters a document uses are embedded. The same document can print in
+different Japanese fonts on different machines, and nothing in the PDF
+result or the interface names the font; the desktop app's log does.
+A document with one of the full-width or enclosed characters uses the
+installed font even when it has no other Japanese text: `M6（8）` and
+`①` are selectable text on a desktop with a Japanese font. The
+characters are those in U+2460 to U+24FF, U+3000 to U+30FF, U+3200 to
+U+33FF, U+FE30 to U+FE4F and U+FF00 to U+FFEF, full-width Latin letters
+such as Ａ included. A character Noto Sans or Noto Sans Arabic already
+has is still drawn from that font.
+With the interface in Japanese, the page date is Japanese, so every
+desktop print uses the installed font.
+
+Adding a bundled script takes two font files and one row in the face
+table in `crates/pdfwrite`. No Japanese font is bundled.
 
 ## Native menus
 

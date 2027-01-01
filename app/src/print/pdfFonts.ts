@@ -4,9 +4,11 @@
  * `text/fontSources.ts` does. A file is used only if it has the TrueType
  * header and the byte length recorded in its `SOURCE.md`; a good file is
  * kept for the page's lifetime, concurrent callers share one in-flight
- * fetch, and a failure is never cached.
+ * fetch, and a failure is never cached. The Japanese face is not bundled: it
+ * has its own source, the desktop's installed font.
  */
-import type { FaceNeed, FontFile } from './assemblePdf'
+import { isTauri } from '../io/fileHost'
+import type { FaceNeed, FontFile, JapaneseFont } from './assemblePdf'
 
 export type FontKey = 'sans-regular' | 'sans-bold' | 'arabic-regular' | 'arabic-bold'
 
@@ -20,7 +22,7 @@ export interface FontLoaderDeps {
 
 const FETCH_TIMEOUT_MS = 20_000
 
-const keyOf = (n: FaceNeed): FontKey => `${n.face}-${n.bold ? 'bold' : 'regular'}`
+const keyOf = (n: FaceNeed): FontKey => `${n.face as 'sans' | 'arabic'}-${n.bold ? 'bold' : 'regular'}`
 
 export function createFontLoader(deps: FontLoaderDeps): (faces: readonly FaceNeed[]) => Promise<FontFile[] | null> {
   const kept = new Map<FontKey, Uint8Array>()
@@ -113,4 +115,75 @@ export const loadPdfFonts = createFontLoader({
     if (!res.ok) throw new Error(`font ${key}: HTTP ${res.status}`)
     return new Uint8Array(await res.arrayBuffer())
   },
+})
+
+export interface JapaneseSourceDeps {
+  /** false on the web: nothing is asked. */
+  desktop: boolean
+  /** Tauri's `invoke`. */
+  invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>
+  /** A lookup still pending after this long counts as none. Default 20 s. */
+  timeoutMs?: number
+}
+
+/** A TrueType or CFF (`OTTO`) file; an installed font has no fixed length. */
+function isSfnt(b: Uint8Array): boolean {
+  const tag = (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]
+  return tag === 0x00010000 || tag === 0x4f54544f
+}
+
+/**
+ * The app's source for the installed Japanese font
+ * (docs/design/japanese-pdf-font.md D13, D14). The shell's answer is kept for
+ * the page's lifetime, "no font" included, and concurrent callers share one
+ * lookup. A failed or timed-out lookup, or a file that is not a font, is none
+ * for that call only.
+ */
+export function createJapaneseFontSource(deps: JapaneseSourceDeps): () => Promise<JapaneseFont | null> {
+  let kept: { font: JapaneseFont | null } | undefined
+  let inflight: Promise<JapaneseFont | null> | undefined
+
+  const read = async (token: string): Promise<Uint8Array> => {
+    const b = new Uint8Array((await deps.invoke('read_font_file', { token })) as ArrayBuffer)
+    if (!isSfnt(b)) throw new Error('not a font file')
+    return b
+  }
+
+  /** Rejects when there is no answer worth keeping. */
+  const lookUp = async (): Promise<JapaneseFont | null> => {
+    const tokens = (await deps.invoke('find_pdf_japanese_fonts')) as { regular: string; bold: string | null } | null
+    if (tokens === null) return null
+    const [regular, bold] = await Promise.all([read(tokens.regular), tokens.bold === null ? null : read(tokens.bold)])
+    return { regular, bold }
+  }
+
+  const once = async (): Promise<JapaneseFont | null> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timed out')), deps.timeoutMs ?? FETCH_TIMEOUT_MS)
+    })
+    try {
+      const font = await Promise.race([lookUp(), timedOut])
+      kept = { font }
+      return font
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  return () => {
+    if (!deps.desktop) return Promise.resolve(null)
+    if (kept !== undefined) return Promise.resolve(kept.font)
+    inflight ??= once().finally(() => {
+      inflight = undefined
+    })
+    return inflight
+  }
+}
+
+export const loadPdfJapaneseFont = createJapaneseFontSource({
+  desktop: isTauri,
+  invoke: async (cmd, args) => (await import('@tauri-apps/api/core')).invoke(cmd, args),
 })

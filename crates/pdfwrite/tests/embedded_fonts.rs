@@ -936,6 +936,7 @@ fn alignment_uses_the_shaped_width() {
 
 #[test]
 fn uncovered_characters_are_glyph_zero_of_sans_with_their_text() {
+    // Han belongs to the Japanese face; no font for it is handed in here.
     let owned = fonts_owned();
     let blobs: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
     let pieces = shape_pieces("图 ok", false, &all_fonts(), &blobs).unwrap();

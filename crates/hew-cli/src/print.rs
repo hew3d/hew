@@ -13,7 +13,14 @@ use api::print_layout::{
 use api::{PrintPdfParams, PrintPdfResult, PrintPdfWarning, Refusal};
 use headless_render::{basis, eval_scene, hlr_error, hlr_section, projected_extent, resolve_view};
 use kernel::{Annotation, Document, Point3};
+use pdfwrite::sysfont::{
+    Candidate, FaceEntry, Os, check_japanese_face, extract_ttc_face, has_wght_axis,
+    japanese_candidates,
+};
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Print stroke weights (mm) — the app's `LINE_ART_WEIGHTS_MM`.
 const HARD_MM: f64 = 0.35;
@@ -392,7 +399,7 @@ fn print_pdf_within(
             items: items_pdf,
         });
     }
-    let (fonts, mut warnings) = plan_fonts(&title, &pages, &mut blobs);
+    let (fonts, mut warnings) = plan_fonts(&title, &pages, &mut blobs, &mut installed_japanese);
     // Line art is vector, so only a shaded page is coarser for a lower dpi.
     if drawing.is_none() && layout.dpi < PRINT_DPI {
         warnings.push(PrintPdfWarning {
@@ -411,16 +418,13 @@ fn print_pdf_within(
     }
     warnings.extend(fallback);
     warnings.extend(annotations_not_drawn(sdoc));
-    let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
-    let pdf = pdfwrite::build(
-        &pdfwrite::PdfSpec {
-            title,
-            pages,
-            fonts,
-        },
-        &refs,
-    )
-    .map_err(|e| Refusal::api("save_failed", &e.to_string()))?;
+    let mut spec = pdfwrite::PdfSpec {
+        title,
+        pages,
+        fonts,
+    };
+    let pdf = build_pdf(&mut spec, &blobs, &mut warnings)
+        .map_err(|e| Refusal::api("save_failed", &e.to_string()))?;
     Ok(PrintPdfResult {
         pdf,
         pages: layout.tiles.len(),
@@ -502,6 +506,115 @@ fn font_file(face: pdfwrite::Face, bold: bool) -> &'static [u8] {
         (pdfwrite::Face::Sans, true) => SANS_BOLD,
         (pdfwrite::Face::Arabic, false) => ARABIC_REGULAR,
         (pdfwrite::Face::Arabic, true) => ARABIC_BOLD,
+        // Never bundled: `plan_fonts` takes it from the installed font.
+        (pdfwrite::Face::Japanese, _) => &[],
+    }
+}
+
+/// The installed Japanese font chosen for one print
+/// (docs/design/japanese-pdf-font.md D11): a standalone face per weight, or
+/// `bold: None` when the regular bytes serve both.
+#[derive(Clone)]
+struct JapaneseFiles {
+    regular: Vec<u8>,
+    bold: Option<Vec<u8>>,
+}
+
+/// One installed face, as `fontdb` reports it.
+struct InstalledFace {
+    path: PathBuf,
+    index: u32,
+    families: Vec<String>,
+    weight: u16,
+    italic: bool,
+}
+
+/// The installed Japanese font, if one passes the native check (D10). When
+/// `HEW_PDF_FONT_DIR` is set, only that directory is searched (D16). The
+/// desktop app does the same in `shells/tauri/src-tauri/src/fonts.rs`.
+///
+/// The first answer, "none" included, is kept for the life of the process,
+/// so a long-lived server scans once.
+fn installed_japanese() -> Option<JapaneseFiles> {
+    static ANSWER: OnceLock<Option<JapaneseFiles>> = OnceLock::new();
+    ANSWER.get_or_init(find_japanese).clone()
+}
+
+fn find_japanese() -> Option<JapaneseFiles> {
+    let font_dir = std::env::var_os("HEW_PDF_FONT_DIR").map(PathBuf::from);
+    // The font libraries may panic on a damaged font.
+    let faces = catch_unwind(|| installed_faces(font_dir.as_deref())).ok()?;
+    pick_japanese(&faces)
+}
+
+fn installed_faces(font_dir: Option<&Path>) -> Vec<InstalledFace> {
+    let mut db = fontdb::Database::new();
+    match font_dir {
+        Some(dir) => db.load_fonts_dir(dir),
+        None => db.load_system_fonts(),
+    }
+    db.faces()
+        .filter_map(|face| {
+            let path = match &face.source {
+                fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => p.clone(),
+                fontdb::Source::Binary(_) => return None,
+            };
+            Some(InstalledFace {
+                path,
+                index: face.index,
+                families: face.families.iter().map(|(name, _)| name.clone()).collect(),
+                weight: face.weight.0,
+                italic: face.style != fontdb::Style::Normal,
+            })
+        })
+        .collect()
+}
+
+/// The first candidate that passes, in this system's order (D11). A panic
+/// costs that candidate only.
+fn pick_japanese(faces: &[InstalledFace]) -> Option<JapaneseFiles> {
+    let os = if cfg!(target_os = "macos") {
+        Os::Mac
+    } else if cfg!(windows) {
+        Os::Windows
+    } else {
+        Os::Linux
+    };
+    let entries: Vec<FaceEntry> = faces
+        .iter()
+        .enumerate()
+        .map(|(id, face)| FaceEntry {
+            id,
+            families: face.families.clone(),
+            weight: face.weight,
+            italic: face.italic,
+        })
+        .collect();
+    japanese_candidates(os, &entries)
+        .iter()
+        .find_map(|candidate| catch_unwind(|| read_candidate(faces, candidate)).ok()?.ok())
+}
+
+/// Reads one candidate and checks it. A regular file with a `wght` axis
+/// serves both weights (D11).
+fn read_candidate(faces: &[InstalledFace], candidate: &Candidate) -> Result<JapaneseFiles, String> {
+    let regular = face_bytes(&faces[candidate.regular])?;
+    let bold = candidate
+        .bold
+        .filter(|_| !has_wght_axis(&regular))
+        .map(|id| face_bytes(&faces[id]))
+        .transpose()?;
+    check_japanese_face(&regular, bold.as_deref())?;
+    Ok(JapaneseFiles { regular, bold })
+}
+
+/// The bytes of one face, split out of its collection if it is in one.
+fn face_bytes(face: &InstalledFace) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(&face.path).map_err(|e| e.to_string())?;
+    if bytes.starts_with(b"ttcf") {
+        extract_ttc_face(&bytes, face.index)
+    } else {
+        Ok(bytes)
     }
 }
 
@@ -510,12 +623,15 @@ fn font_file(face: pdfwrite::Face, bold: bool) -> &'static [u8] {
 /// always was (no fonts, byte for byte). Otherwise pass `sans` in the
 /// weights the text items use plus every planned face, plan again, and
 /// report the second plan's uncovered strings as warnings (decision 25).
-/// The font files are appended to `blobs`, which the returned `FontRef`s
-/// index.
+/// `japanese` is asked for the installed font only when the first plan lists
+/// the Japanese face (docs/design/japanese-pdf-font.md D15); with none, that
+/// face gets no `FontRef`. The font files are appended to `blobs`, which the
+/// returned `FontRef`s index.
 fn plan_fonts(
     title: &str,
     pages: &[pdfwrite::PageSpec],
     blobs: &mut Vec<Vec<u8>>,
+    japanese: &mut dyn FnMut() -> Option<JapaneseFiles>,
 ) -> (Vec<pdfwrite::FontRef>, Vec<PrintPdfWarning>) {
     let mut spec = pdfwrite::PdfSpec {
         title: title.to_string(),
@@ -541,37 +657,80 @@ fn plan_fonts(
             needs.insert((pdfwrite::Face::Sans, *bold));
         }
     }
-    let fonts: Vec<pdfwrite::FontRef> = needs
-        .into_iter()
-        .map(|(face, bold)| {
-            blobs.push(font_file(face, bold).to_vec());
-            pdfwrite::FontRef {
-                face,
-                bold,
-                blob: blobs.len() - 1,
-            }
-        })
-        .collect();
-    spec.fonts = fonts.clone();
-    let second = {
-        let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
-        pdfwrite::plan(&spec, &refs)
+    let files = if needs
+        .iter()
+        .any(|(face, _)| *face == pdfwrite::Face::Japanese)
+    {
+        japanese()
+    } else {
+        None
     };
+    // One blob per distinct Japanese file: a bold weight without a file of
+    // its own shares the regular one.
+    let japanese_blobs = files.map(|f| {
+        blobs.push(f.regular);
+        let regular = blobs.len() - 1;
+        let bold = f.bold.map_or(regular, |b| {
+            blobs.push(b);
+            blobs.len() - 1
+        });
+        (regular, bold)
+    });
+    let mut fonts: Vec<pdfwrite::FontRef> = Vec::new();
+    for (face, bold) in needs {
+        let blob = if face == pdfwrite::Face::Japanese {
+            let Some((regular, heavy)) = japanese_blobs else {
+                continue;
+            };
+            if bold { heavy } else { regular }
+        } else {
+            blobs.push(font_file(face, bold).to_vec());
+            blobs.len() - 1
+        };
+        fonts.push(pdfwrite::FontRef { face, bold, blob });
+    }
+    spec.fonts = fonts.clone();
+    let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
+    let warnings = text_not_drawn(&spec, &refs).into_iter().collect();
+    (fonts, warnings)
+}
+
+/// The warning naming the strings `spec`'s fonts cannot draw, if any.
+fn text_not_drawn(spec: &pdfwrite::PdfSpec, blobs: &[&[u8]]) -> Option<PrintPdfWarning> {
     let mut strings: Vec<String> = Vec::new();
-    for u in second.uncovered {
+    for u in pdfwrite::plan(spec, blobs).uncovered {
         if !strings.contains(&u.text) {
             strings.push(u.text);
         }
     }
-    let warnings = if strings.is_empty() {
-        Vec::new()
-    } else {
-        vec![PrintPdfWarning {
-            code: "pdf_text_not_drawn".to_string(),
-            strings,
-        }]
-    };
-    (fonts, warnings)
+    (!strings.is_empty()).then(|| PrintPdfWarning {
+        code: "pdf_text_not_drawn".to_string(),
+        strings,
+    })
+}
+
+/// Builds the PDF. A failed Japanese font costs only the Japanese text (D15):
+/// when a build with one errs or panics, the PDF is built again without it,
+/// and `warnings` names the strings that are then boxes.
+fn build_pdf(
+    spec: &mut pdfwrite::PdfSpec,
+    blobs: &[Vec<u8>],
+    warnings: &mut Vec<PrintPdfWarning>,
+) -> Result<Vec<u8>, pdfwrite::PdfError> {
+    let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
+    let japanese = |f: &pdfwrite::FontRef| f.face == pdfwrite::Face::Japanese;
+    if spec.fonts.iter().any(japanese) {
+        if let Ok(Ok(pdf)) = catch_unwind(AssertUnwindSafe(|| pdfwrite::build(spec, &refs))) {
+            return Ok(pdf);
+        }
+        spec.fonts.retain(|f| !japanese(f));
+        // The new list replaces the first plan's, in the same first place.
+        warnings.retain(|w| w.code != "pdf_text_not_drawn");
+        if let Some(warning) = text_not_drawn(spec, &refs) {
+            warnings.insert(0, warning);
+        }
+    }
+    pdfwrite::build(spec, &refs)
 }
 
 /// A rendered tile as paper RGB (softrender's background tint becomes
@@ -641,6 +800,66 @@ fn push_vector(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const JAPANESE_TTC: &[u8] =
+        include_bytes!("../../pdfwrite/tests/fixtures/japanese/noto-sans-jp-cff.ttc");
+
+    fn page_of(texts: &[&str]) -> Vec<pdfwrite::PageSpec> {
+        let furniture: Vec<Furniture> = texts
+            .iter()
+            .map(|t| Furniture::Text {
+                x: 10.0,
+                y: 10.0,
+                size_mm: 4.0,
+                text: t.to_string(),
+                gray: 0.0,
+                bold: false,
+                align: pl::TextAlign::Left,
+                rotate_deg: 0.0,
+                builtin: false,
+            })
+            .collect();
+        vec![pdfwrite::PageSpec {
+            w_mm: 210.0,
+            h_mm: 297.0,
+            items: furniture_to_pdf(&furniture),
+        }]
+    }
+
+    /// The installed fonts are searched only when the first plan lists the
+    /// Japanese face (docs/design/japanese-pdf-font.md D15).
+    #[test]
+    fn text_with_no_japanese_never_looks_for_a_japanese_font() {
+        for texts in [
+            &["Table Leg"][..],
+            &["\u{062a}\u{062d}\u{0642}\u{0642}", "\u{0416}"],
+        ] {
+            let mut blobs = Vec::new();
+            plan_fonts("t", &page_of(texts), &mut blobs, &mut || {
+                panic!("looked for a Japanese font")
+            });
+        }
+    }
+
+    #[test]
+    fn japanese_text_looks_once_and_passes_the_font_to_the_writer() {
+        let mut looked = 0;
+        let mut blobs = Vec::new();
+        let pages = page_of(&["\u{65e5}\u{672c}", "\u{8a9e}"]);
+        let (fonts, warnings) = plan_fonts("t", &pages, &mut blobs, &mut || {
+            looked += 1;
+            Some(JapaneseFiles {
+                regular: pdfwrite::sysfont::extract_ttc_face(JAPANESE_TTC, 0).unwrap(),
+                bold: None,
+            })
+        });
+        assert_eq!(looked, 1);
+        assert_eq!(warnings, Vec::new());
+        assert!(
+            fonts.iter().any(|f| f.face == pdfwrite::Face::Japanese),
+            "{fonts:?}"
+        );
+    }
 
     /// A box and a drawn line beside it.
     fn box_and_line() -> Document {

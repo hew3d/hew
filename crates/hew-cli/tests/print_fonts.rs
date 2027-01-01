@@ -10,7 +10,14 @@
 //!
 //! The PDF reader and the hash are F0's test support in `pdfwrite`, shared
 //! here by path so the original is never copied or edited.
+//!
+//! Japanese text (docs/design/japanese-pdf-font.md D15, D16) is drawn from an
+//! installed font. Every test whose text could reach the Japanese face runs
+//! `hew-cli` with `HEW_PDF_FONT_DIR` set to a scratch directory, so the answer
+//! does not depend on the fonts of the machine.
 
+#[path = "common/broken_font.rs"]
+mod broken_font;
 #[path = "../../pdfwrite/tests/support/pdf.rs"]
 #[allow(dead_code)]
 mod pdf;
@@ -18,6 +25,7 @@ mod pdf;
 #[allow(dead_code)]
 mod sha256;
 
+use broken_font::{break_glyph, ttc_face};
 use pdf::{Pdf, Type0Font};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -189,51 +197,152 @@ fn arabic_title_embeds_a_font_and_has_no_warnings() {
     }
 }
 
-#[test]
-fn unsupported_title_warns_and_draws_boxes_on_glyph_zero() {
-    let title = "\u{56fe}\u{7eb8}"; // 图纸
+/// The fixture collection (two CFF faces, weights 400 and 700, reporting a
+/// candidate family of every OS).
+const JAPANESE_TTC: &[u8] =
+    include_bytes!("../../pdfwrite/tests/fixtures/japanese/noto-sans-jp-cff.ttc");
+
+/// A font directory holding `files`, and nothing else.
+fn font_dir(tag: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let dir = scratch_dir(tag);
+    for (name, bytes) in files {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    dir
+}
+
+/// One `hew-cli dispatch hew.print.pdf` with a title block titled `title` and
+/// only `fonts` to search for Japanese: the PDF, the result and stderr. The
+/// run must succeed.
+fn print_japanese(fonts: &Path, title: &str) -> (Vec<u8>, Value, String) {
+    let dir = scratch_dir("japanese");
+    let file = make_hew_file(&dir);
+    let pdf_path = dir.join("out.pdf");
     let mut params = plain_params();
     params["title"] = json!(title);
     params["title_block"] = json!(true);
-    let (bytes, result) = print_both("han", params);
+    params["path"] = json!(pdf_path);
+    let (stdout, stderr) = dispatch_stderr(fonts, &file, &params);
+    let reply: Value = serde_json::from_str(&stdout).expect("one JSON reply");
+    let bytes = std::fs::read(&pdf_path).expect("the PDF was written");
+    let _ = std::fs::remove_dir_all(&dir);
+    (bytes, reply["result"].clone(), stderr)
+}
+
+/// Every character of `text` is extractable and draws a real glyph from a CFF
+/// font.
+fn assert_real_cff_text(bytes: &[u8], text: &str) {
+    let fonts = type0(bytes);
+    for ch in text.chars().filter(|c| !c.is_ascii()) {
+        let want = ch.to_string();
+        let found: Vec<(&Type0Font, u32)> = fonts
+            .iter()
+            .flat_map(|f| {
+                f.to_unicode
+                    .iter()
+                    .filter(|(_, t)| **t == want)
+                    .map(move |(&c, _)| (f, c))
+            })
+            .collect();
+        assert!(!found.is_empty(), "no CID has ToUnicode {ch:?}");
+        for (f, cid) in found {
+            assert_eq!(f.cid_subtype, "CIDFontType0", "{ch:?}");
+            assert_ne!(f.gid(cid), Some(0), "{ch:?} is drawn as a box");
+        }
+    }
+}
+
+/// The Japanese text of the PDF is boxes on glyph 0, from no installed font,
+/// and the warning names the string.
+fn assert_boxes_and_warning(bytes: &[u8], result: &Value, title: &str) {
     assert_eq!(
         result["warnings"],
         json!([{ "code": "pdf_text_not_drawn", "strings": [title] }]),
         "{result}"
     );
-    let fonts = type0(&bytes);
+    let fonts = type0(bytes);
     assert!(
-        !fonts.is_empty(),
-        "unsupported text is drawn in embedded mode"
+        fonts.iter().all(|f| f.cid_subtype != "CIDFontType0"),
+        "an installed font was embedded"
     );
-    for ch in ["\u{56fe}", "\u{7eb8}"] {
-        let cids: Vec<(usize, u32)> = fonts
+    for ch in title.chars().filter(|c| !c.is_ascii()) {
+        let want = ch.to_string();
+        let cids: Vec<(&Type0Font, u32)> = fonts
             .iter()
-            .enumerate()
-            .flat_map(|(i, f)| {
+            .flat_map(|f| {
                 f.to_unicode
                     .iter()
-                    .filter(|(_, t)| t.as_str() == ch)
-                    .map(move |(&c, _)| (i, c))
+                    .filter(|(_, t)| **t == want)
+                    .map(move |(&c, _)| (f, c))
             })
             .collect();
         assert!(!cids.is_empty(), "no CID has ToUnicode {ch:?}");
-        for (i, cid) in cids {
-            assert_eq!(fonts[i].gid(cid), Some(0), "{ch:?} is not on glyph 0");
+        for (f, cid) in cids {
+            assert_eq!(f.gid(cid), Some(0), "{ch:?} is not on glyph 0");
             assert_ne!(cid, 0, "CID 0 carries no text");
         }
     }
-    // Two distinct CIDs: one per character.
-    let han: std::collections::BTreeSet<u32> = fonts
-        .iter()
-        .flat_map(|f| {
-            f.to_unicode
-                .iter()
-                .filter(|(_, t)| t.as_str() == "\u{56fe}" || t.as_str() == "\u{7eb8}")
-                .map(|(&c, _)| c)
-        })
-        .collect();
-    assert_eq!(han.len(), 2, "{han:?}");
+}
+
+#[test]
+fn a_japanese_title_is_real_text_from_the_installed_font() {
+    let fonts = font_dir("fixture", &[("japanese.ttc", JAPANESE_TTC)]);
+    let title = "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{56f3}\u{9762} 12"; // 日本語の図面
+    let (bytes, result, stderr) = print_japanese(&fonts, title);
+    assert!(result.get("warnings").is_none(), "{result}");
+    assert_eq!(stderr, "");
+    assert_real_cff_text(&bytes, title);
+    let _ = std::fs::remove_dir_all(&fonts);
+}
+
+#[test]
+fn a_japanese_title_with_no_japanese_font_warns_and_draws_boxes() {
+    let fonts = font_dir("empty", &[]);
+    let title = "\u{65e5}\u{672c}\u{8a9e}"; // 日本語
+    let (bytes, result, stderr) = print_japanese(&fonts, title);
+    assert_boxes_and_warning(&bytes, &result, title);
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 1, "{stderr:?}");
+    assert!(lines[0].contains("pdf_text_not_drawn"), "{stderr:?}");
+    assert!(lines[0].contains(title), "{stderr:?}");
+    assert!(!lines[0].contains("bundled"), "{stderr:?}");
+    let _ = std::fs::remove_dir_all(&fonts);
+}
+
+#[test]
+fn a_character_the_installed_font_lacks_is_boxes_and_named() {
+    let fonts = font_dir("lacks", &[("japanese.ttc", JAPANESE_TTC)]);
+    let title = "\u{56fe}\u{7eb8}"; // 图纸, not in the fixture
+    let (bytes, result, _) = print_japanese(&fonts, title);
+    assert_eq!(
+        result["warnings"],
+        json!([{ "code": "pdf_text_not_drawn", "strings": [title] }]),
+        "{result}"
+    );
+    assert!(!type0(&bytes).is_empty());
+    let _ = std::fs::remove_dir_all(&fonts);
+}
+
+/// D15: a font that passes the probe and then fails the build costs only the
+/// Japanese text. The font's digit 1 has a broken outline; the probe has no
+/// digit, and a digit after kanji is drawn from the Japanese face.
+#[test]
+fn a_japanese_font_that_fails_the_build_costs_only_the_japanese_text() {
+    let mut face = ttc_face(JAPANESE_TTC, 0);
+    break_glyph(&mut face, '1');
+    let fonts = font_dir("broken", &[("japanese.otf", &face)]);
+
+    // The font is chosen and used when the broken glyph is not asked for.
+    let good = "\u{56f3}\u{9762}2"; // 図面2
+    let (bytes, result, _) = print_japanese(&fonts, good);
+    assert!(result.get("warnings").is_none(), "{result}");
+    assert_real_cff_text(&bytes, good);
+
+    let bad = "\u{56f3}\u{9762}1"; // 図面1
+    let (bytes, result, stderr) = print_japanese(&fonts, bad);
+    assert_boxes_and_warning(&bytes, &result, bad);
+    assert!(stderr.contains("pdf_text_not_drawn"), "{stderr:?}");
+    let _ = std::fs::remove_dir_all(&fonts);
 }
 
 #[test]
@@ -262,7 +371,7 @@ fn make_hew_file(dir: &Path) -> PathBuf {
     out
 }
 
-fn dispatch_stderr(file: &Path, params: &Value) -> (String, String) {
+fn dispatch_stderr(fonts: &Path, file: &Path, params: &Value) -> (String, String) {
     let out = std::process::Command::new(
         std::env::var_os("CARGO_BIN_EXE_hew-cli").expect("run the tests through cargo"),
     )
@@ -271,6 +380,7 @@ fn dispatch_stderr(file: &Path, params: &Value) -> (String, String) {
     .arg(params.to_string())
     .arg("--file")
     .arg(file)
+    .env("HEW_PDF_FONT_DIR", fonts)
     .output()
     .expect("hew-cli runs");
     assert!(out.status.success(), "{out:?}");
@@ -284,10 +394,11 @@ fn dispatch_stderr(file: &Path, params: &Value) -> (String, String) {
 fn one_shot_dispatch_prints_one_stderr_line_for_a_warning() {
     let dir = scratch_dir("stderr");
     let file = make_hew_file(&dir);
+    let fonts = font_dir("stderr-fonts", &[]);
     let mut params = plain_params();
     params["title"] = json!("\u{56fe}\u{7eb8}");
     params["path"] = json!(dir.join("han.pdf"));
-    let (stdout, stderr) = dispatch_stderr(&file, &params);
+    let (stdout, stderr) = dispatch_stderr(&fonts, &file, &params);
     assert!(stdout.contains("pdf_text_not_drawn"), "{stdout}");
     let lines: Vec<&str> = stderr.lines().collect();
     assert_eq!(lines.len(), 1, "{stderr:?}");
@@ -296,14 +407,15 @@ fn one_shot_dispatch_prints_one_stderr_line_for_a_warning() {
     // Nothing to say: nothing on stderr.
     let mut quiet = plain_params();
     quiet["path"] = json!(dir.join("plain.pdf"));
-    let (stdout, stderr) = dispatch_stderr(&file, &quiet);
+    let (stdout, stderr) = dispatch_stderr(&fonts, &file, &quiet);
     assert!(!stdout.contains("warnings"), "{stdout}");
     assert_eq!(stderr, "", "plain output is silent");
 
     let mut arabic = plain_params();
     arabic["title"] = json!("\u{062a}\u{062d}\u{0642}\u{0642}");
     arabic["path"] = json!(dir.join("ar.pdf"));
-    let (_, stderr) = dispatch_stderr(&file, &arabic);
+    let (_, stderr) = dispatch_stderr(&fonts, &file, &arabic);
     assert_eq!(stderr, "", "a drawable title is silent");
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&fonts);
 }

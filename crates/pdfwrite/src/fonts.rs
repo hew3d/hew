@@ -7,24 +7,27 @@
 
 use unicode_script::{Script as UScript, UnicodeScript};
 
-/// An embedded face family. Each has a Regular and a Bold file.
+/// An embedded face family. Each is used in a Regular and a Bold weight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Face {
     /// Noto Sans: Latin, Greek and Cyrillic, plus the Common characters.
     Sans,
     /// Noto Sans Arabic.
     Arabic,
+    /// An installed Japanese font, supplied by the host.
+    Japanese,
 }
 
 impl Face {
     /// Every face, in the order the writer numbers their fonts.
-    pub const ALL: [Face; 2] = [Face::Sans, Face::Arabic];
+    pub const ALL: [Face; 3] = [Face::Sans, Face::Arabic, Face::Japanese];
 
     /// The face's name in the `build_pdf` JSON spec.
     pub fn name(self) -> &'static str {
         match self {
             Face::Sans => "sans",
             Face::Arabic => "arabic",
+            Face::Japanese => "japanese",
         }
     }
 
@@ -77,6 +80,13 @@ pub(crate) const FACE_TABLE: &[FaceRow] = &[
         scripts: &[UScript::Arabic],
         shaping: Some((b"Arab", "ar")),
     },
+    // Chinese text takes these forms too: no locale reaches the writer
+    // (docs/design/japanese-pdf-font.md D3, D4).
+    FaceRow {
+        face: Face::Japanese,
+        scripts: &[UScript::Han, UScript::Hiragana, UScript::Katakana],
+        shaping: Some((b"Kana", "ja")),
+    },
 ];
 
 pub(crate) fn face_row(face: Face) -> Option<&'static FaceRow> {
@@ -94,6 +104,21 @@ pub(crate) fn script_face(ch: char) -> Option<Face> {
 
 fn is_common_or_inherited(ch: char) -> bool {
     matches!(ch.script(), UScript::Common | UScript::Inherited)
+}
+
+/// The East Asian set (docs/design/japanese-pdf-font.md D3): the enclosed,
+/// CJK symbol, kana, compatibility and full-width blocks. The Japanese face
+/// is tried last for any of their characters that nothing else draws,
+/// whatever its script, with or without Han or kana beside it.
+pub(crate) fn is_east_asian(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2460}'..='\u{24FF}'
+            | '\u{3000}'..='\u{30FF}'
+            | '\u{3200}'..='\u{33FF}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FFEF}'
+    )
 }
 
 /// Decision 6, bullet 1.
@@ -121,6 +146,8 @@ pub(crate) fn step_with(ch: char, context_face: Face, has: &dyn Fn(Face, char) -
     if let Some(face) = script_face(ch) {
         return if has(face, ch) {
             Step::Face(face)
+        } else if is_east_asian(ch) && has(Face::Japanese, ch) {
+            Step::Face(Face::Japanese)
         } else {
             Step::Uncovered
         };
@@ -137,6 +164,8 @@ pub(crate) fn step_with(ch: char, context_face: Face, has: &dyn Fn(Face, char) -
         Step::Symbol
     } else if crate::dingbat_glyph(ch).is_some() {
         Step::Dingbats
+    } else if is_east_asian(ch) && has(Face::Japanese, ch) {
+        Step::Face(Face::Japanese)
     } else {
         Step::Uncovered
     }
@@ -215,12 +244,12 @@ pub fn string_needs_font(text: &str) -> bool {
 
 // ------------------------------------------------------------ sfnt reading
 
-fn rd16(d: &[u8], o: usize) -> Option<u16> {
+pub(crate) fn rd16(d: &[u8], o: usize) -> Option<u16> {
     let b = d.get(o..o.checked_add(2)?)?;
     Some(u16::from_be_bytes([b[0], b[1]]))
 }
 
-fn rd32(d: &[u8], o: usize) -> Option<u32> {
+pub(crate) fn rd32(d: &[u8], o: usize) -> Option<u32> {
     let b = d.get(o..o.checked_add(4)?)?;
     Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
@@ -387,6 +416,30 @@ pub(crate) fn descriptor_metrics(font: &[u8]) -> Option<DescriptorMetrics> {
         descent,
         cap_height,
     })
+}
+
+/// The OS/2 `fsType` embedding permission bits.
+pub(crate) fn fs_type(font: &[u8]) -> Option<u16> {
+    rd16(table(font, b"OS/2")?, 8)
+}
+
+/// The range of the font's `wght` variation axis, from `fvar`; `None` when
+/// it has none. The ends are ordered, whatever the file says.
+pub(crate) fn wght_range(font: &[u8]) -> Option<(f32, f32)> {
+    let fvar = table(font, b"fvar")?;
+    let axes = rd16(fvar, 4)? as usize;
+    let count = rd16(fvar, 8)? as usize;
+    let size = rd16(fvar, 10)? as usize;
+    let fixed = |o: usize| rd32(fvar, o).map(|v| v as i32 as f32 / 65536.0);
+    for i in 0..count {
+        let r = axes.checked_add(i.checked_mul(size)?)?;
+        if fvar.get(r..r.checked_add(4)?)? != b"wght" {
+            continue;
+        }
+        let (min, max) = (fixed(r + 4)?, fixed(r + 12)?);
+        return Some((min.min(max), min.max(max)));
+    }
+    None
 }
 
 /// The PostScript name (`name` id 6), reduced to characters a PDF name

@@ -12,7 +12,7 @@ import { assemblePdf, type AssembleSpec, type TextPlan } from './assemblePdf'
 import { assertNever, type FurnitureItem, type ShapeOp } from './furniture'
 import type { PrintLayout, TileSpec } from './layout'
 import { createMaskMaker } from './pdfMask'
-import { loadPdfFonts } from './pdfFonts'
+import { loadPdfFonts, loadPdfJapaneseFont } from './pdfFonts'
 import { arrowheadPath, labelAnchor, labelHalfSizeMm, LINE_ART_WEIGHTS_MM, type AnnotationOverlay, type LineDrawingData } from './lineArt'
 
 /**
@@ -292,6 +292,7 @@ export async function buildPdfFromSpec(spec: PdfSpec, blobs: Uint8Array[]): Prom
         return plan
       },
       loadFonts: loadPdfFonts,
+      loadJapanese: loadPdfJapaneseFont,
       makeMask: createMaskMaker(),
       buildPdf: (s, b) => build_pdf(JSON.stringify(s), b),
     },

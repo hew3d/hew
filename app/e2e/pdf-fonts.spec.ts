@@ -173,10 +173,11 @@ test.describe('PDF fonts render check', () => {
     expectWithin(await renderCheck(pdf, plan))
   })
 
-  test('Japanese UI: a part name no embedded face covers is a mask, and matches the same string set in the preview stack', async ({ page }) => {
+  test('Japanese UI: the web has no Japanese font, so a Japanese part name is a mask, and matches the same string set in the preview stack', async ({ page }) => {
     await boot(page, 'ja', ['日本語', 'Shed'])
     const pdf = await savePdf(page)
     const plan = await planOf(page)
+    expect(plan.faces.some((f) => f.face === 'japanese')).toBe(true)
     expect(plan.uncovered.some((u) => u.text.includes('日本語'))).toBe(true)
     const checked = await renderCheck(pdf, plan)
     expect(checked.errors.some((e) => e.mode === 'stack' && e.rotate === 0)).toBe(true)
@@ -208,6 +209,8 @@ test.describe('PDF fonts render check', () => {
     }
     const bytes = await page.evaluate((s) => window.__hew_test!.print.buildPdfFromSpec(s as never), spec)
     const plan = await planOf(page)
+    // The web asks for no installed font: all Han and kana stay uncovered.
+    expect(plan.faces.some((f) => f.face === 'japanese')).toBe(true)
     expect(plan.uncovered.length).toBe(4)
     const checked = await renderCheck(Uint8Array.from(bytes), plan)
     const masks = checked.errors.filter((e) => e.mode === 'stack')

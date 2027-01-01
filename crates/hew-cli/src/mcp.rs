@@ -1124,7 +1124,7 @@ pub fn generate_tools(registry: &Registry, grant: &Grant) -> Vec<Value> {
     {
         tools.push(json!({
             "name": "hew_print_pdf",
-            "description": "Print the document to a PDF the way Save PDF in File ▸ Print… does — a drawing at an exact scale (default 1:10, parallel projection, hidden lines removed, tiled across pages with a scale bar and title block), or a one-page standard view. Pass a path; the inline bytes get large. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) comes out as empty boxes, and the result then lists those strings under warnings.",
+            "description": "Print the document to a PDF the way Save PDF in File ▸ Print… does — a drawing at an exact scale (default 1:10, parallel projection, hidden lines removed, tiled across pages with a scale bar and title block), or a one-page standard view. Pass a path; the inline bytes get large. Japanese text is drawn from a font installed on the machine, and Chinese text uses the same font with Japanese character forms. Text no font covers (Hebrew, Korean or Thai, some symbols, and Japanese when no usable font is installed) comes out as empty boxes, and the result then lists those strings under warnings.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

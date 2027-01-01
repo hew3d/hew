@@ -2,7 +2,7 @@
 //! faces a document needs, and which text items no font can draw.
 
 use crate::fonts::{
-    FaceCmaps, builtin_encodable, is_ignorable, resolve_context_faces, script_face,
+    FaceCmaps, builtin_encodable, is_east_asian, is_ignorable, resolve_context_faces, script_face,
     string_needs_font,
 };
 use crate::{Face, Item, PdfSpec, Step, clean_text};
@@ -65,7 +65,8 @@ pub fn plan(spec: &PdfSpec, blobs: &[&[u8]]) -> TextPlan {
                 },
             );
             for ch in text.chars() {
-                if let Some(face) = script_face(ch) {
+                let east_asian = is_east_asian(ch).then_some(Face::Japanese);
+                for face in script_face(ch).into_iter().chain(east_asian) {
                     add(&mut faces, FaceNeed { face, bold });
                 }
             }

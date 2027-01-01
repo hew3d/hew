@@ -732,7 +732,7 @@ fn note_pdf_warnings(reply: &serde_json::Value) {
             Some("pdf_text_not_drawn") => {
                 let quoted: Vec<String> = strings.iter().map(|s| format!("{s:?}")).collect();
                 eprintln!(
-                    "hew-cli: pdf_text_not_drawn: the PDF has no font for {}, so it shows empty boxes",
+                    "hew-cli: pdf_text_not_drawn: the PDF shows empty boxes for {}. hew-cli has its own fonts for Latin, Greek, Cyrillic and Arabic and draws Japanese from a font installed on this machine; none it could use has every character of this text",
                     quoted.join(", ")
                 );
             }

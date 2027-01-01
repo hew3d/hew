@@ -30,6 +30,7 @@ mod embed;
 mod fonts;
 mod outline;
 mod plan;
+pub mod sysfont;
 
 pub use fonts::{
     Face, FontRef, Step, builtin_encodable, resolve_context_faces, step_for, string_needs_font,
@@ -214,7 +215,7 @@ pub enum PdfError {
         actual: usize,
     },
     NoPages,
-    /// A font blob that is not a usable TrueType font.
+    /// A font blob that is not a usable font.
     BadFont(usize),
 }
 
@@ -239,7 +240,7 @@ impl std::fmt::Display for PdfError {
                 "pdf: mask blob {index} has {actual} bytes, expected {expected}"
             ),
             PdfError::NoPages => write!(f, "pdf: no pages"),
-            PdfError::BadFont(i) => write!(f, "pdf: font blob {i} is not a usable TrueType font"),
+            PdfError::BadFont(i) => write!(f, "pdf: font blob {i} is not a usable font"),
         }
     }
 }

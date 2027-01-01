@@ -4981,6 +4981,7 @@ fn main() {
             updater_available,
             fonts::list_system_fonts,
             fonts::read_font_file,
+            fonts::find_pdf_japanese_fonts,
             qr::qr_svg,
             print::print_document,
             print::print_defaults,

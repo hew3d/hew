@@ -2112,9 +2112,15 @@ below.
 - **PDF fonts** (done): when a document has text beyond Western European,
   `crates/pdfwrite` embeds subset Noto Sans (Noto Sans Arabic for Arabic),
   so Latin, Greek, Cyrillic and Arabic text prints as written and can be
-  selected and searched. The app draws other scripts, and symbols the
-  fonts lack, as images; headless they print as empty boxes, and `hew.print.pdf` names them in
-  `warnings`. Japanese and Hebrew fonts are not bundled.
+  selected and searched. The desktop app and `hew-cli` draw Japanese
+  from a font installed on the machine (Hiragino Sans, Yu Gothic or
+  Noto Sans CJK JP, each with fallbacks), embedded as a CFF or TrueType
+  subset; Chinese text uses the same font, with Japanese character
+  forms. The web app draws Japanese as an image, and so does the desktop
+  app when no usable font is installed. The app draws other scripts, and
+  symbols the fonts lack, as images; headless, text no font covers
+  prints as empty boxes, and `hew.print.pdf` names it in `warnings`. No
+  Japanese or Hebrew font is bundled.
 - Pages: Each Scene prints one page or tile set per Scene, from that
   Scene's own camera, hidden set, and section plane, with page numbers
   running across the whole job; a Cut list page appends every part once

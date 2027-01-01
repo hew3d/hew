@@ -10351,7 +10351,7 @@ Ask every window running plugins to reload a plugin loaded from a developer fold
 - **Served:** host
 - **Permission:** model.read
 
-Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across as many pages as the drawing needs (up to 1000; beyond that print_too_many_pages) with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings. Dimensions and leader texts are not printed; warnings names them too.
+Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across as many pages as the drawing needs (up to 1000; beyond that print_too_many_pages) with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Japanese text is drawn from a font installed on the machine; Chinese text uses the same font and takes Japanese character forms. Text no font covers (Hebrew, Korean or Thai, some symbols, and Japanese when no usable font is installed) is drawn as empty boxes and named under warnings. Dimensions and leader texts are not printed; warnings names them too.
 
 **Params schema:**
 
@@ -10501,7 +10501,7 @@ Print the document to a PDF the way Save PDF in File ▸ Print… does: standard
       "type": "integer"
     },
     "warnings": {
-      "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used. pdf_textures_not_drawn: the strings name the materials whose texture image cannot be read, so the shaded pages show their plain color. pdf_line_art_bitmap: the model is too complex for vector line work, so line art prints as shaded bitmap pages instead, and the strings say whether drawn lines are left out of the bitmap.",
+      "description": "present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character no font draws, so the PDF shows empty boxes for them. That is Hebrew, Korean or Thai text and some symbols, and Japanese or Chinese text when no usable Japanese font is installed or the installed one lacks a character. pdf_annotations_not_drawn: the strings name the dimensions and leader texts left off the pages. pdf_dpi_reduced: the sheet is too large to draw shaded pages at 300 dpi, and the string is the dpi used. pdf_textures_not_drawn: the strings name the materials whose texture image cannot be read, so the shaded pages show their plain color. pdf_line_art_bitmap: the model is too complex for vector line work, so line art prints as shaded bitmap pages instead, and the strings say whether drawn lines are left out of the bitmap.",
       "items": {
         "properties": {
           "code": {

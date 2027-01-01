@@ -2450,9 +2450,12 @@ clips.
 
 In Save PDF a plugin's text is written the way the text of Hew's own
 pages is. Latin, Greek, Cyrillic and Arabic text uses the embedded fonts
-and can be selected and searched. Text in a script Hew bundles no font
-for (Japanese, Hebrew, Chinese, Korean, Thai) is drawn as an image: it
-prints correctly and cannot be selected.
+and can be selected and searched. In the desktop app, Japanese text is
+drawn from a Japanese font installed on the machine and can be selected
+too; Chinese text uses that font, with Japanese character forms. Text
+no font covers (Hebrew, Korean, Thai, all Japanese in the web app, and
+Japanese on a desktop with no usable Japanese font) is drawn as an
+image: it prints correctly and cannot be selected.
 
 ### Limits
 

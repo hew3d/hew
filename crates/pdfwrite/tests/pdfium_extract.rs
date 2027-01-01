@@ -29,6 +29,8 @@
 //! stays required is that no control character leaks and that the day, the
 //! month and the year are each found by search.
 
+mod support;
+
 use std::process::Command;
 
 use pdfwrite::{Align, Face, FontRef, Item, PageSpec, PdfSpec, build};
@@ -220,4 +222,30 @@ fn pdfium_mixed_date_has_every_piece() {
         "PDFium extraction {text:?}\n{}",
         problems.join("\n")
     );
+}
+
+/// Japanese from the CFF and CFF2 fixtures: PDFium returns each line exactly,
+/// and finds it by search (docs/design/japanese-pdf-font.md D6, D9).
+fn check_japanese(test: &str, regular: Vec<u8>, bold: Option<Vec<u8>>) {
+    let strings = [support::japanese::PROBE, "（日本）の図面・3", "0123456789"];
+    let lines = [(strings[0], false), (strings[1], true), (strings[2], false)];
+    let (fonts, blobs) = support::japanese::fonts(regular, bold);
+    let pdf = support::japanese::build_lines(&lines, &fonts, &blobs).expect("build");
+    let Some((text, counts)) = pdfium_extract(test, &pdf, &strings) else {
+        return;
+    };
+    let got: Vec<&str> = text.split(['\r', '\n']).filter(|l| !l.is_empty()).collect();
+    assert_eq!(got, strings, "PDFium extraction {text:?}");
+    assert!(counts.iter().all(|&c| c > 0), "search counts {counts:?}");
+}
+
+#[test]
+fn pdfium_japanese_from_static_cff_is_exact() {
+    use support::japanese::ttc_face;
+    check_japanese("pdfium_cff", ttc_face(0), Some(ttc_face(1)));
+}
+
+#[test]
+fn pdfium_japanese_from_cff2_is_exact() {
+    check_japanese("pdfium_cff2", support::japanese::cff2(), None);
 }

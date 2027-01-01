@@ -1,10 +1,17 @@
 //! Embedded-mode text (docs/design/pdf-fonts.md decisions 12 to 16): bidi
 //! with a left-to-right base, visual runs split by step, shaping per face
 //! piece, `TJ`/`Ts` positioning, and one Type0 font per used face and
-//! weight with a subset `FontFile2`, a `/CIDToGIDMap` stream, `/W` and a
-//! ToUnicode CMap.
+//! weight with a subset font file, `/W` and a ToUnicode CMap.
 //!
-//! Content streams write CIDs, not glyph ids. Each distinct pair of glyph
+//! A TrueType font is written as `CIDFontType2` with `FontFile2` and a
+//! `/CIDToGIDMap` stream; a CFF2 font is instanced to TrueType and written
+//! the same way. A CFF font is written as `CIDFontType0` with its subset
+//! `CFF ` table as `FontFile3`, where a CID is the subset glyph id and each
+//! glyph copies as the first text it was used for
+//! (docs/design/japanese-pdf-font.md D5 to D9).
+//!
+//! In a TrueType font, content streams write CIDs, not glyph ids. Each
+//! distinct pair of glyph
 //! and copied text has its own CID, so a glyph that Noto Sans Arabic shares
 //! between letters (a dotless body, a dot glyph) copies back as the right
 //! letter each time. In a cluster, the first glyph with an advance carries
@@ -16,13 +23,45 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use harfrust::{Buffer, Direction, GlyphId, Language, Script, ShapeOptions, ShaperFont};
+use harfrust::{Buffer, Direction, GlyphId, Language, Script, ShapeOptions, ShaperFont, Tag};
 use subsetter::GlyphRemapper;
 use unicode_bidi::{Level, ParagraphBidiInfo};
 
 use crate::fonts::{self, Cmap, Face, FontRef, Step};
 use crate::outline::{Glyf, Outline};
 use crate::{PdfError, fine, fmt, obj_body, pdf_string};
+
+/// Where a font's outlines are, which decides how it is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outlines {
+    /// `glyf` and `loca`.
+    TrueType,
+    /// `CFF2`, which the subsetter turns into `glyf`.
+    Cff2,
+    /// `CFF `, written as it is.
+    Cff,
+}
+
+impl Outlines {
+    fn of(data: &[u8]) -> Option<Self> {
+        let truetype = data.get(..4) == Some(&[0, 1, 0, 0][..]);
+        if !truetype && data.get(..4) != Some(&b"OTTO"[..]) {
+            return None;
+        }
+        if truetype
+            && fonts::table(data, b"glyf").is_some()
+            && fonts::table(data, b"loca").is_some()
+        {
+            Some(Outlines::TrueType)
+        } else if fonts::table(data, b"CFF2").is_some() {
+            Some(Outlines::Cff2)
+        } else if fonts::table(data, b"CFF ").is_some() {
+            Some(Outlines::Cff)
+        } else {
+            None
+        }
+    }
+}
 
 /// One loaded font file: a face in one weight.
 struct Slot<'a> {
@@ -38,6 +77,10 @@ struct Slot<'a> {
     remap: GlyphRemapper,
     used: bool,
     cids: Cids,
+    outline_kind: Outlines,
+    /// The `wght` value this slot is instanced at, when the file has that
+    /// axis. Shaping, `/W` and the subset all use it.
+    wght: Option<f32>,
     /// `glyf` and `loca`, for marks drawn as paths (decision 14).
     glyf: Option<Glyf<'a>>,
     /// Outlines read so far, by original glyph id.
@@ -66,10 +109,14 @@ pub(crate) fn set_force_mark_text(on: bool) {
 /// Most CIDs a font can hold, CID 0 included (CIDs are two bytes).
 const CID_LIMIT: usize = 0x1_0000;
 
-/// The CIDs of one font (decision 16). CID 0 is glyph 0 with no text and is
-/// never written; from CID 1, one CID per distinct (glyph, text) pair in
-/// order of first use.
+/// The CIDs of one font (decision 16).
+///
+/// For a TrueType font, CID 0 is glyph 0 with no text and is never written;
+/// from CID 1, one CID per distinct (glyph, text) pair in order of first
+/// use. With `identity`, for a CFF font, a CID is the subset glyph id and
+/// keeps the first text given to it.
 struct Cids {
+    identity: bool,
     /// CID → subset glyph id.
     subset_gid: Vec<u16>,
     /// CID → glyph id in the original font, for `/W`.
@@ -89,6 +136,7 @@ struct Cids {
 impl Cids {
     fn new(num_glyphs: usize, limit: usize) -> Self {
         Cids {
+            identity: false,
             subset_gid: vec![0],
             gid: vec![0],
             text: vec![None],
@@ -102,6 +150,9 @@ impl Cids {
     /// The CID for glyph `gid` (subset id `subset_gid`) copying as `text`.
     /// Past the limit, a new pair reuses the first CID given to its glyph.
     fn cid(&mut self, gid: u16, subset_gid: u16, text: Option<String>) -> u16 {
+        if self.identity {
+            return self.identity_cid(gid, subset_gid, text);
+        }
         let key = (gid, text);
         if let Some(&c) = self.pairs.get(&key) {
             return c;
@@ -120,6 +171,30 @@ impl Cids {
         self.first.entry(gid).or_insert(cid);
         self.pairs.insert(key, cid);
         cid
+    }
+}
+
+impl Cids {
+    /// `cid` for a font whose CIDs are its subset glyph ids.
+    fn identity_cid(&mut self, gid: u16, subset_gid: u16, text: Option<String>) -> u16 {
+        let at = subset_gid as usize;
+        if at >= self.subset_gid.len() {
+            self.subset_gid.resize(at + 1, 0);
+            self.gid.resize(at + 1, 0);
+            self.text.resize(at + 1, None);
+        }
+        if let (Some(s), Some(g), Some(t)) = (
+            self.subset_gid.get_mut(at),
+            self.gid.get_mut(at),
+            self.text.get_mut(at),
+        ) {
+            *s = subset_gid;
+            *g = gid;
+            if t.is_none() {
+                *t = text;
+            }
+        }
+        subset_gid
     }
 }
 
@@ -158,7 +233,7 @@ pub(crate) struct Embedder<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapedPiece {
     pub text: String,
-    /// `sans`, `arabic`, `symbol` or `dingbats`.
+    /// `sans`, `arabic`, `japanese`, `symbol` or `dingbats`.
     pub face: &'static str,
     pub rtl: bool,
     pub gids: Vec<u16>,
@@ -190,7 +265,7 @@ struct MarkPath {
 
 impl<'a> Embedder<'a> {
     /// Load every font in `fonts`. A missing blob or a file that is not a
-    /// usable TrueType font is an error, so the caller can fall back to a
+    /// usable font is an error, so the caller can fall back to a
     /// build without fonts. The first `FontRef` for a face and weight wins.
     pub(crate) fn new(fonts: &[FontRef], blobs: &[&'a [u8]]) -> Result<Self, PdfError> {
         let mut order: Vec<FontRef> = Vec::new();
@@ -201,20 +276,34 @@ impl<'a> Embedder<'a> {
         }
         order.sort_by_key(|f| (f.face, f.bold));
         let mut slots = Vec::with_capacity(order.len());
-        for (i, f) in order.into_iter().enumerate() {
+        for (i, f) in order.iter().enumerate() {
             let data: &'a [u8] = blobs.get(f.blob).ok_or(PdfError::MissingBlob(f.blob))?;
-            // TrueType outlines only: a CFF face needs FontFile3 (decision 3).
-            let is_truetype = data.get(..4) == Some(&[0, 1, 0, 0][..])
-                && fonts::table(data, b"glyf").is_some()
-                && fonts::table(data, b"loca").is_some();
+            let outline_kind = Outlines::of(data);
             let metrics = fonts::descriptor_metrics(data);
             let font = harfrust::Font::new(data.to_vec(), 0);
             let num_glyphs = fonts::table(data, b"maxp")
                 .and_then(|m| m.get(4..6))
                 .map_or(CID_LIMIT, |b| u16::from_be_bytes([b[0], b[1]]) as usize);
-            let (Some(font), Some(metrics), true) = (font, metrics, is_truetype) else {
+            let (Some(font), Some(metrics), Some(outline_kind)) = (font, metrics, outline_kind)
+            else {
                 return Err(PdfError::BadFont(f.blob));
             };
+            // Only a CFF table cannot vary.
+            let wght = fonts::wght_range(data)
+                .filter(|_| outline_kind != Outlines::Cff)
+                .map(|(min, max)| {
+                    let want: f32 = if f.bold { 700.0 } else { 400.0 };
+                    want.max(min).min(max)
+                });
+            let font = match wght {
+                Some(w) => font
+                    .instance_builder()
+                    .variations([(Tag::new(b"wght"), w)])
+                    .build(),
+                None => font,
+            };
+            let mut cids = Cids::new(num_glyphs, CID_LIMIT);
+            cids.identity = outline_kind == Outlines::Cff;
             slots.push(Slot {
                 face: f.face,
                 bold: f.bold,
@@ -222,13 +311,16 @@ impl<'a> Embedder<'a> {
                 data,
                 font,
                 cmap: Cmap::parse(data),
-                glyf: Glyf::new(data),
+                // `glyf` holds the default instance's outlines only.
+                glyf: Glyf::new(data).filter(|_| wght.is_none()),
                 outlines: BTreeMap::new(),
                 units_per_em: metrics.units_per_em as f64,
                 resource: format!("F{}", 5 + i),
                 remap: GlyphRemapper::new(),
                 used: false,
-                cids: Cids::new(num_glyphs, CID_LIMIT),
+                cids,
+                outline_kind,
+                wght,
             });
         }
         Ok(Embedder { slots })
@@ -536,22 +628,43 @@ impl<'a> Embedder<'a> {
         let mut resources = String::new();
         let mut bodies = Vec::new();
         for slot in self.slots.into_iter().filter(|s| s.used) {
+            let cff = slot.outline_kind == Outlines::Cff;
+            // A CFF font has no `CIDToGIDMap`, the last of the six.
             let base = *next_obj;
-            *next_obj += 6;
+            *next_obj += if cff { 5 } else { 6 };
             let (type0, cid, desc, file, tounicode, map) =
                 (base, base + 1, base + 2, base + 3, base + 4, base + 5);
             let _ = write!(resources, " /{} {type0} 0 R", slot.resource);
 
-            let sub = subsetter::subset(slot.data, 0, &slot.remap)
-                .map_err(|_| PdfError::BadFont(slot.blob))?;
+            let coords: Vec<(subsetter::Tag, f32)> = slot
+                .wght
+                .map(|w| (subsetter::Tag::new(b"wght"), w))
+                .into_iter()
+                .collect();
+            let sub = if coords.is_empty() && slot.outline_kind != Outlines::Cff2 {
+                subsetter::subset(slot.data, 0, &slot.remap)
+            } else {
+                subsetter::subset_with_variations(slot.data, 0, &coords, &slot.remap)
+            }
+            .map_err(|_| PdfError::BadFont(slot.blob))?;
+            // `FontFile2` holds TrueType only. A font with both `CFF ` and
+            // `CFF2` comes out of the subsetter as `OTTO`.
+            if !cff && !sub.starts_with(&[0, 1, 0, 0]) {
+                return Err(PdfError::BadFont(slot.blob));
+            }
             let metrics =
                 fonts::descriptor_metrics(slot.data).ok_or(PdfError::BadFont(slot.blob))?;
             let old_ids: Vec<u16> = slot.remap.remapped_gids().collect();
-            let name = format!(
-                "{}+{}",
-                subset_tag(slot.face, slot.bold, &old_ids),
-                fonts::postscript_name(slot.data).unwrap_or_else(|| default_name(&slot))
-            );
+            // The instances of one file share its name, and a document may
+            // hold the bold one alone.
+            let bold_instance = slot.bold && slot.wght.is_some();
+            // `default_name` already says the weight.
+            let base_name = match fonts::postscript_name(slot.data) {
+                Some(n) if bold_instance => format!("{n}-Bold"),
+                Some(n) => n,
+                None => default_name(&slot),
+            };
+            let name = format!("{}+{base_name}", subset_tag(slot.face, slot.bold, &old_ids));
             let scale = 1000.0 / slot.units_per_em;
             let shaper = ShaperFont::new(&slot.font);
             // `/W` is indexed by CID: each CID's glyph's nominal advance.
@@ -574,12 +687,21 @@ impl<'a> Embedder<'a> {
                     None,
                 ),
             ));
+            let (subtype, to_gid, file_key) = if cff {
+                ("CIDFontType0", String::new(), "FontFile3")
+            } else {
+                (
+                    "CIDFontType2",
+                    format!(" /CIDToGIDMap {map} 0 R"),
+                    "FontFile2",
+                )
+            };
             bodies.push((
                 cid,
                 obj_body(
                     cid,
                     format!(
-                        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {desc} 0 R /W [0 [{}]] /CIDToGIDMap {map} 0 R >>",
+                        "<< /Type /Font /Subtype /{subtype} /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {desc} 0 R /W [0 [{}]]{to_gid} >>",
                         widths.join(" ")
                     )
                     .as_bytes(),
@@ -591,7 +713,7 @@ impl<'a> Embedder<'a> {
                 obj_body(
                     desc,
                     format!(
-                        "<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [{} {} {} {}] /ItalicAngle 0 /Ascent {} /Descent {} /CapHeight {} /StemV {} /FontFile2 {file} 0 R >>",
+                        "<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [{} {} {} {}] /ItalicAngle 0 /Ascent {} /Descent {} /CapHeight {} /StemV {} /{file_key} {file} 0 R >>",
                         s(metrics.bbox[0]),
                         s(metrics.bbox[1]),
                         s(metrics.bbox[2]),
@@ -605,17 +727,24 @@ impl<'a> Embedder<'a> {
                     None,
                 ),
             ));
-            let packed = crate::deflate(&sub);
+            // PDF 1.4 takes CID-keyed CFF as the bare table.
+            let program = if cff {
+                fonts::table(&sub, b"CFF ").ok_or(PdfError::BadFont(slot.blob))?
+            } else {
+                &sub[..]
+            };
+            let packed = crate::deflate(program);
+            let kind = if cff {
+                "/Subtype /CIDFontType0C".to_string()
+            } else {
+                format!("/Length1 {}", program.len())
+            };
             bodies.push((
                 file,
                 obj_body(
                     file,
-                    format!(
-                        "<< /Length {} /Length1 {} /Filter /FlateDecode >>",
-                        packed.len(),
-                        sub.len()
-                    )
-                    .as_bytes(),
+                    format!("<< /Length {} {kind} /Filter /FlateDecode >>", packed.len())
+                        .as_bytes(),
                     Some(&packed),
                 ),
             ));
@@ -628,6 +757,9 @@ impl<'a> Embedder<'a> {
                     Some(&cmap),
                 ),
             ));
+            if cff {
+                continue;
+            }
             let gids: Vec<u8> = slot
                 .cids
                 .subset_gid
@@ -668,6 +800,7 @@ fn default_name(slot: &Slot<'_>) -> String {
     let face = match slot.face {
         Face::Sans => "Sans",
         Face::Arabic => "Arabic",
+        Face::Japanese => "Japanese",
     };
     let weight = if slot.bold { "Bold" } else { "Regular" };
     format!("Hew{face}-{weight}")

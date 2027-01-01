@@ -171,20 +171,26 @@ fn arabic_weight_follows_its_string() {
 }
 
 #[test]
-fn japanese_alone_needs_no_face_and_is_uncovered() {
+fn japanese_alone_needs_the_japanese_face_and_is_uncovered_without_it() {
     let p = run(&spec(vec![vec![text("日本語", false, false)]], vec![]));
-    assert!(p.faces.is_empty());
+    assert_eq!(
+        sorted(p.faces),
+        vec![need(Face::Sans, false), need(Face::Japanese, false)]
+    );
     assert_eq!(p.uncovered, vec![unc(0, 0, "日本語")]);
 }
 
 #[test]
-fn japanese_among_latin_with_fonts_is_uncovered() {
+fn japanese_among_latin_without_a_japanese_font_is_uncovered() {
     let p = run(&spec(
         vec![vec![text("Part 日本語", false, false)]],
         all_fonts(),
     ));
-    // No string needs a font (decision 9), so no faces.
-    assert!(p.faces.is_empty());
+    // The plan names the face whether or not a font for it was handed in.
+    assert_eq!(
+        sorted(p.faces),
+        vec![need(Face::Sans, false), need(Face::Japanese, false)]
+    );
     assert_eq!(p.uncovered, vec![unc(0, 0, "Part 日本語")]);
 }
 

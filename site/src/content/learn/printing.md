@@ -66,7 +66,9 @@ Standard mode defaults to As shown; Scaled defaults to Line art — switch eithe
 
 **Save PDF…** skips the OS print system entirely: Hew writes the PDF itself, with the identical pages — vector Line art pages stay vector in the file, not rasterized — and asks where to put it with the ordinary save dialog. It's the surest route to a PDF that measures exactly right, and it's the same code path on desktop, web, and phone. The file is named after the job — "Café table — 1:10.pdf".
 
-Text in a saved PDF is real text in Latin, Greek, Cyrillic, and Arabic: you can select it, search it, and copy it. A part named `Zażółć` or `Привет` prints as written, an Arabic cut list prints joined and right to left, and a fraction such as ⅜ in a scale prints as one character. Any other text — Japanese, Hebrew, Chinese, Korean, Thai, and some symbols, such as ✓ — is drawn into the PDF as a picture that matches the preview. It prints the same; it can't be selected or searched.
+Text in a saved PDF is real text in Latin, Greek, Cyrillic, and Arabic: you can select it, search it, and copy it. A part named `Zażółć` or `Привет` prints as written, an Arabic cut list prints joined and right to left, and a fraction such as ⅜ in a scale prints as one character. Any other text — Hebrew, Korean, Thai, and some symbols, such as ✓ — is drawn into the PDF as a picture that matches the preview. It prints the same; it can't be selected or searched.
+
+Japanese is real text too in the Mac, Windows, and Linux apps, in regular and bold. Hew takes it from a Japanese font already on your computer: Hiragino Sans on a Mac, Yu Gothic on Windows, Noto Sans CJK JP on Linux, or the next Japanese font it finds. Only the characters you used go into the file. If the computer has no Japanese font Hew can use, the text is drawn as a picture, and in the browser it always is. Chinese text prints in the same Japanese font, so some characters take their Japanese shapes.
 
 A PDF with only Western European text is set in Helvetica. One string beyond that — a Polish name, a ⅜, anything in Greek, Cyrillic, or Arabic — sets the whole document in Noto Sans instead, so the letters match from line to line. Noto Sans is a little wider, and text runs 5 to 10 % longer.
 
@@ -106,6 +108,6 @@ For a laser cutter, a CNC workflow, or any vector tool, **File ▸ Export…** h
 hew-cli dispatch hew.print.pdf '{"view":"top","scale":1,"paper":"letter","path":"out.pdf"}' --file model.hew
 ```
 
-`hew-cli` has no picture fallback for text. A string its fonts don't cover — Japanese, Hebrew, Chinese, Korean, Thai, and some symbols — prints as empty boxes, and the result lists it under `warnings` with the code `pdf_text_not_drawn`.
+`hew-cli` draws Japanese from an installed font the same way the desktop app does. It has no picture fallback for text. A string no font covers — Hebrew, Korean, Thai, some symbols, and Japanese on a machine with no usable Japanese font — prints as empty boxes, and the result lists it under `warnings` with the code `pdf_text_not_drawn`.
 
 See the [Hew API reference](https://github.com/hew3d/hew/blob/main/docs/API_REFERENCE.gen.md) for the full parameter list.

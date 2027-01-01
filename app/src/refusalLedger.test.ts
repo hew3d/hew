@@ -955,11 +955,18 @@ mod tests {
     ['main.rs', 'read_file'],
     ['main.rs', 'library_reveal'],
     ['main.rs', 'percent_decode'],
-    ['fonts.rs', 'extract_ttc_face'],
   ])('takes no code from the plain strings of %s: %s', (file, prefix) => {
     const source = read(`${SHELL}/${file}`)
     expect(source).toContain(`"${prefix}: `)
     expect(extractShellCodes(source).map((m) => m.code)).not.toContain(prefix)
+  })
+
+  // The collection splitter lives in pdfwrite, shared with hew-cli; its plain
+  // strings still reach the app through the shell's read_font_file.
+  it('takes no code from the plain strings of the collection splitter', () => {
+    const source = read('crates/pdfwrite/src/sysfont.rs')
+    expect(source).toContain('"extract_ttc_face: ')
+    expect(extractShellCodes(source).map((m) => m.code)).not.toContain('extract_ttc_face')
   })
 })
 

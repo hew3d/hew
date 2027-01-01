@@ -4,7 +4,7 @@
  *
  * Contract: new module `app/src/print/assemblePdf.ts` exporting
  *
- *   type PdfFace = 'sans' | 'arabic'
+ *   type PdfFace = 'sans' | 'arabic' | 'japanese'
  *   interface FaceNeed { face: PdfFace; bold: boolean }
  *   interface Uncovered { page: number; item: number; text: string }  // zero-based
  *   interface TextPlan { faces: FaceNeed[]; uncovered: Uncovered[] }
@@ -23,6 +23,7 @@
  *     loadFonts(faces: FaceNeed[]): Promise<FontFile[] | null>   // null = any face failed
  *     makeMask(item: AssembleTextItem): MaskImage                // canvas drawing, decision 20
  *     buildPdf(spec: AssembleSpec, blobs: Uint8Array[]): Uint8Array
+ *     loadJapanese?(): Promise<{ regular: Uint8Array; bold: Uint8Array | null } | null>
  *   }
  *   assemblePdf(deps, spec: AssembleSpec, blobs: Uint8Array[]): Promise<Uint8Array>
  *
@@ -33,6 +34,11 @@
  * align, rotate (0 when absent) and gray from the text item; w, ascent,
  * descent, px_w and px_h from makeMask. buildPdf's own errors propagate when
  * no fonts were passed. No error is surfaced for a font failure.
+ *
+ * docs/design/japanese-pdf-font.md D14 and D15: the Japanese face is never
+ * asked of `loadFonts`; when the first plan lists it, `loadJapanese` is asked
+ * and its answer becomes a regular and a bold `japanese` entry, one blob per
+ * distinct file. A failed build that holds them is redone without them.
  */
 import { describe, expect, it, vi, type Mock } from 'vitest'
 import { assemblePdf, type AssembleDeps, type AssembleSpec, type FontFile, type TextPlan } from './assemblePdf'
@@ -50,12 +56,13 @@ function specOf(items: unknown[], extra: Record<string, unknown> = {}): Assemble
 const noPlan: TextPlan = { faces: [], uncovered: [] }
 const mask = { w: 12.5, ascent: 2.4, descent: 0.6, px_w: 4, px_h: 2, alpha: new Uint8Array(8).fill(255) }
 
-type DepsMocks = { [K in keyof AssembleDeps]: Mock<AssembleDeps[K]> }
+type DepsMocks = { [K in keyof AssembleDeps]-?: Mock<NonNullable<AssembleDeps[K]>> }
 
 function deps(over: Partial<AssembleDeps> = {}): DepsMocks {
   const d = {
     plan: vi.fn<AssembleDeps['plan']>(() => noPlan),
     loadFonts: vi.fn<AssembleDeps['loadFonts']>(async () => []),
+    loadJapanese: vi.fn<NonNullable<AssembleDeps['loadJapanese']>>(async () => null),
     makeMask: vi.fn<AssembleDeps['makeMask']>(() => mask),
     buildPdf: vi.fn<AssembleDeps['buildPdf']>(() => BYTES),
     ...over,
@@ -258,5 +265,113 @@ describe('assemblePdf, the build fails (step 6)', () => {
     })
     await expect(assemblePdf(d, specOf([text('x')]), [])).rejects.toThrow('nope')
     expect(d.buildPdf).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('assemblePdf, the Japanese face (japanese-pdf-font.md D14, D15)', () => {
+  const sansNeed = { face: 'sans' as const, bold: false }
+  const jpNeed = { face: 'japanese' as const, bold: false }
+  const faces = [sansNeed, jpNeed]
+  const regular = new Uint8Array([3, 3, 3])
+  const boldBytes = new Uint8Array([4, 4, 4, 4])
+  const step1 = { faces, uncovered: [{ page: 0, item: 0, text: '日本' }] }
+
+  /** A plan that covers Japanese only when the spec holds a Japanese font. */
+  const planning = () =>
+    vi.fn<AssembleDeps['plan']>((spec) => ({
+      faces,
+      uncovered: spec.fonts?.some((f) => f.face === 'japanese') ? [] : step1.uncovered,
+    }))
+  const kinds = (spec: AssembleSpec) => (spec.pages[0].items as { kind: string }[]).map((i) => i.kind)
+  const fontsOf = (spec: AssembleSpec, face: string) => (spec.fonts ?? []).filter((f) => f.face === face)
+
+  function jpDeps(over: Partial<AssembleDeps> = {}) {
+    return deps({
+      plan: planning(),
+      loadFonts: vi.fn(async () => [sansReg]),
+      loadJapanese: vi.fn(async () => ({ regular, bold: boldBytes })),
+      ...over,
+    })
+  }
+
+  it('asks the second source once, and the bundled loader for the other faces only', async () => {
+    const d = jpDeps()
+    await assemblePdf(d, specOf([text('日本')]), [])
+    expect(d.loadJapanese).toHaveBeenCalledTimes(1)
+    expect(d.loadFonts).toHaveBeenCalledTimes(1)
+    expect(d.loadFonts.mock.calls[0][0]).toEqual([sansNeed])
+  })
+
+  it('does not ask when the plan lists no Japanese face', async () => {
+    const d = jpDeps({ plan: vi.fn(() => ({ faces: [sansNeed], uncovered: [] })) })
+    await assemblePdf(d, specOf([text('Привет')]), [])
+    expect(d.loadJapanese).not.toHaveBeenCalled()
+  })
+
+  it('gives the writer a regular and a bold Japanese font with their bytes', async () => {
+    const d = jpDeps()
+    await assemblePdf(d, specOf([text('日本')]), [new Uint8Array([7])])
+    const spec = builtSpec(d)
+    const blobs = builtBlobs(d)
+    const jp = fontsOf(spec, 'japanese').sort((a, b) => Number(a.bold) - Number(b.bold))
+    expect(jp.map((f) => f.bold)).toEqual([false, true])
+    expect(blobs[jp[0].blob]).toBe(regular)
+    expect(blobs[jp[1].blob]).toBe(boldBytes)
+    expect(blobs[fontsOf(spec, 'sans')[0].blob]).toBe(sansReg.bytes)
+    expect(blobs[0]).toEqual(new Uint8Array([7]))
+    expect(kinds(spec)).toEqual(['text'])
+  })
+
+  it('a regular-only answer is two Japanese fonts on one blob', async () => {
+    const d = jpDeps({ loadJapanese: vi.fn(async () => ({ regular, bold: null })) })
+    await assemblePdf(d, specOf([text('日本')]), [])
+    const jp = fontsOf(builtSpec(d), 'japanese')
+    expect(jp.map((f) => f.bold).sort()).toEqual([false, true])
+    expect(jp[0].blob).toBe(jp[1].blob)
+    expect(builtBlobs(d).filter((b) => b === regular)).toHaveLength(1)
+  })
+
+  it('with no Japanese font the bundled faces stay and the Japanese item is an image', async () => {
+    const d = jpDeps({ loadJapanese: vi.fn(async () => null) })
+    await assemblePdf(d, specOf([text('日本'), text('Leg')]), [])
+    expect(d.loadJapanese).toHaveBeenCalledTimes(1)
+    expect(d.loadFonts.mock.calls[0][0]).toEqual([sansNeed])
+    expect(fontsOf(builtSpec(d), 'japanese')).toEqual([])
+    expect(fontsOf(builtSpec(d), 'sans')).toHaveLength(1)
+    expect(kinds(builtSpec(d))).toEqual(['mask', 'text'])
+  })
+
+  it('a build that fails with the Japanese font is redone without it, keeping the others', async () => {
+    const d = jpDeps({
+      buildPdf: vi.fn((spec: AssembleSpec) => {
+        if (spec.fonts?.some((f) => f.face === 'japanese')) throw new Error('font parse')
+        return BYTES
+      }),
+    })
+    const out = await assemblePdf(d, specOf([text('日本'), text('Leg')]), [])
+    expect(out).toBe(BYTES)
+    expect(d.buildPdf).toHaveBeenCalledTimes(2)
+    expect(d.plan).toHaveBeenCalledTimes(3)
+    expect(fontsOf(builtSpec(d, 0), 'japanese')).toHaveLength(2)
+    expect(fontsOf(builtSpec(d, 1), 'japanese')).toEqual([])
+    expect(fontsOf(builtSpec(d, 1), 'sans')).toHaveLength(1)
+    expect(kinds(builtSpec(d, 1))).toEqual(['mask', 'text'])
+    expect(d.plan.mock.calls[2][0].fonts).toEqual(builtSpec(d, 1).fonts)
+  })
+
+  it('when that build fails too, the last one has no fonts at all', async () => {
+    const d = jpDeps({
+      buildPdf: vi.fn((spec: AssembleSpec) => {
+        if (spec.fonts !== undefined && spec.fonts.length > 0) throw new Error('font parse')
+        return BYTES
+      }),
+    })
+    const out = await assemblePdf(d, specOf([text('日本')]), [])
+    expect(out).toBe(BYTES)
+    expect(d.buildPdf).toHaveBeenCalledTimes(3)
+    expect(fontsOf(builtSpec(d, 1), 'japanese')).toEqual([])
+    expect(fontsOf(builtSpec(d, 1), 'sans')).toHaveLength(1)
+    expect(builtSpec(d, 2).fonts ?? []).toEqual([])
+    expect(kinds(builtSpec(d, 2))).toEqual(['mask'])
   })
 })

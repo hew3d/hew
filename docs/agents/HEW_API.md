@@ -2771,10 +2771,17 @@ filesystem-capable host — the same split `hew.view.snapshot` and
 Text in the PDF is Helvetica when every string is Western European. A
 string with a character Helvetica cannot write (Arabic, Cyrillic, Polish
 letters, a fraction such as ⅜) sets the whole PDF in the Noto fonts
-that `hew-cli` carries, and the text stays selectable. Those fonts have
-no Japanese, Hebrew, Chinese, Korean or Thai, and they lack some
-symbols, such as ✓: the headless writer draws text they do not cover as
-empty boxes, where the app draws an image. The result then
+that `hew-cli` carries, and the text stays selectable. Japanese text
+is drawn from a Japanese font installed on the machine, searched for in
+a fixed order per operating system (Hiragino Sans first on macOS, Yu
+Gothic on Windows, Noto Sans CJK JP on Linux), and it is selectable
+too. Chinese text uses the same font and takes Japanese character
+forms. The same call can therefore give different PDFs on different
+machines, and the result does not name the font. No font draws Hebrew,
+Korean or Thai, or some symbols, such as ✓, and none draws Japanese
+when no usable Japanese font is installed or the one chosen lacks a
+character. The headless writer draws such a string as empty boxes,
+where the app draws an image. The result then
 carries `warnings`, `[{"code": "pdf_text_not_drawn", "strings":
 ["…"]}]`, in both the inline and the `path` shape; the field is absent
 when there is nothing to report. The one-shot `hew-cli dispatch` also

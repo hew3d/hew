@@ -4,7 +4,7 @@
  *
  * Contract: new module `app/src/print/pdfFonts.ts` exporting
  *
- *   type PdfFace = 'sans' | 'arabic'
+ *   type PdfFace = 'sans' | 'arabic' | 'japanese'
  *   interface FaceNeed { face: PdfFace; bold: boolean }   // as in the plan JSON
  *   interface FontFile { face: PdfFace; bold: boolean; bytes: Uint8Array }
  *   type FontKey = 'sans-regular' | 'sans-bold' | 'arabic-regular' | 'arabic-bold'
@@ -25,9 +25,13 @@
  * successful file is kept for the loader's lifetime. Concurrent callers for
  * one key share one in-flight fetch. A failure is not cached: the next call
  * fetches again.
+ *
+ * The Japanese face has a second source (docs/design/japanese-pdf-font.md
+ * D13, D14), `createJapaneseFontSource`: the desktop's installed font, read
+ * by token. The bundled loader above does not change for it.
  */
-import { describe, expect, it } from 'vitest'
-import { createFontLoader, type FontKey } from './pdfFonts'
+import { describe, expect, it, vi } from 'vitest'
+import { createFontLoader, createJapaneseFontSource, type FontKey } from './pdfFonts'
 
 const LEN: Record<FontKey, number> = { 'sans-regular': 16, 'sans-bold': 20, 'arabic-regular': 24, 'arabic-bold': 28 }
 
@@ -163,5 +167,106 @@ describe('pdfFonts loader (decision 21)', () => {
     expect(await load(faces)).toBeNull()
     expect(await load(faces)).not.toBeNull()
     expect(calls.filter((k) => k === 'sans-regular')).toHaveLength(1)
+  })
+})
+
+describe('the Japanese font source', () => {
+  const sfnt = (tag: number[], fill: number) => {
+    const b = new Uint8Array(12).fill(fill)
+    b.set(tag, 0)
+    return b
+  }
+  const TTF = sfnt([0, 1, 0, 0], 1)
+  const OTTO = sfnt([0x4f, 0x54, 0x54, 0x4f], 2)
+
+  type Find = () => Promise<unknown>
+  const two: Find = async () => ({ regular: 'r', bold: 'b' })
+
+  /** A source over a fake shell; `finds` answer the lookups in order, the last one repeating. */
+  function source(finds: Find[] = [two], files: Record<string, Uint8Array> = { r: OTTO, b: TTF }, desktop = true) {
+    const calls: string[] = []
+    let n = 0
+    const load = createJapaneseFontSource({
+      desktop,
+      invoke: (cmd, args) => {
+        if (cmd === 'find_pdf_japanese_fonts') {
+          calls.push('find')
+          return finds[Math.min(n++, finds.length - 1)]()
+        }
+        if (cmd === 'read_font_file') {
+          const token = String(args?.token)
+          calls.push(`read ${token}`)
+          return Promise.resolve(files[token].slice().buffer)
+        }
+        return Promise.reject(new Error(`unknown command ${cmd}`))
+      },
+    })
+    return { load, calls }
+  }
+
+  it('the web asks nothing', async () => {
+    const { load, calls } = source([two], {}, false)
+    expect(await load()).toBeNull()
+    expect(calls).toEqual([])
+  })
+
+  it('reads both tokens; CFF and TrueType headers are accepted', async () => {
+    const { load, calls } = source()
+    expect(await load()).toEqual({ regular: OTTO, bold: TTF })
+    expect([...calls].sort()).toEqual(['find', 'read b', 'read r'])
+  })
+
+  it('a regular-only answer reads one file', async () => {
+    const { load, calls } = source([async () => ({ regular: 'r', bold: null })])
+    expect(await load()).toEqual({ regular: OTTO, bold: null })
+    expect(calls).toEqual(['find', 'read r'])
+  })
+
+  it('a file with neither header is not a font', async () => {
+    const { load, calls } = source([two], { r: new TextEncoder().encode('<!DOCTYPE html>'), b: TTF })
+    expect(await load()).toBeNull()
+    expect(calls).toContain('read r')
+  })
+
+  it('keeps a successful answer for the page lifetime', async () => {
+    const { load, calls } = source()
+    const first = await load()
+    expect(first).not.toBeNull()
+    expect(await load()).toEqual(first)
+    expect(calls).toHaveLength(3)
+  })
+
+  it('keeps a completed "none" too', async () => {
+    const { load, calls } = source([async () => null])
+    expect(await load()).toBeNull()
+    expect(await load()).toBeNull()
+    expect(calls).toEqual(['find'])
+  })
+
+  it.each<[string, Find]>([
+    ['a throw', () => Promise.reject(new Error('scan failed'))],
+    ['an unknown command', () => Promise.reject('Command find_pdf_japanese_fonts not found')],
+  ])('%s is none for this print and is not kept', async (_what, fail) => {
+    const { load, calls } = source([fail, two])
+    expect(await load()).toBeNull()
+    expect(await load()).not.toBeNull()
+    expect(calls.filter((c) => c === 'find')).toHaveLength(2)
+  })
+
+  it('a lookup still pending after 20 seconds is none and is not kept', async () => {
+    vi.useFakeTimers()
+    try {
+      const { load, calls } = source([() => new Promise<never>(() => {}), two])
+      let settled: unknown = 'pending'
+      void load().then((v) => (settled = v))
+      await vi.advanceTimersByTimeAsync(19_000)
+      expect(settled).toBe('pending')
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(settled).toBeNull()
+      expect(await load()).not.toBeNull()
+      expect(calls.filter((c) => c === 'find')).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

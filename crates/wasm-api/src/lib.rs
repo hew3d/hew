@@ -2078,7 +2078,7 @@ impl GhostMeshJs {
 /// `{kind: "rect", rect, stroke_mm?, fill_gray?, gray}` — every length in
 /// millimetres from the page's top-left. `blobs` is an array of Uint8Array
 /// (JPEG bytes or raw RGB rows) indexed by `data`. A top-level
-/// `fonts: [{face: "sans"|"arabic", bold, blob: <blob index>}]` (font files
+/// `fonts: [{face: "sans"|"arabic"|"japanese", bold, blob: <blob index>}]` (font files
 /// in `blobs`) switches the document to embedded fonts
 /// (docs/design/pdf-fonts.md). Returns the PDF bytes.
 #[wasm_bindgen]
@@ -2137,7 +2137,9 @@ fn parse_pdf_fonts(v: &serde_json::Value) -> Result<Vec<pdfwrite::FontRef>, Stri
             let face = f["face"]
                 .as_str()
                 .and_then(pdfwrite::Face::from_name)
-                .ok_or_else(|| format!("fonts[{i}]: face must be \"sans\" or \"arabic\""))?;
+                .ok_or_else(|| {
+                    format!("fonts[{i}]: face must be \"sans\", \"arabic\" or \"japanese\"")
+                })?;
             let blob = f["blob"]
                 .as_u64()
                 .ok_or_else(|| format!("fonts[{i}]: blob must be a blob index"))?
@@ -35208,7 +35210,21 @@ mod pdf_plan_tests {
         );
         assert_eq!(
             text_plan_json(&pdfwrite::plan(&s, &[])),
-            r#"{"faces":[],"uncovered":[{"item":1,"page":0,"text":"日本語"}]}"#
+            concat!(
+                r#"{"faces":[{"bold":false,"face":"sans"},{"bold":false,"face":"japanese"}],"#,
+                r#""uncovered":[{"item":1,"page":0,"text":"日本語"}]}"#
+            )
         );
+    }
+
+    #[test]
+    fn the_japanese_face_parses_and_the_face_error_names_it() {
+        let s = spec(r#"{"pages":[],"fonts":[{"face":"japanese","bold":true,"blob":1}]}"#);
+        assert_eq!(s.fonts[0].face, pdfwrite::Face::Japanese);
+        let e =
+            super::parse_pdf_fonts(&serde_json::json!([{"face": "serif", "blob": 0}])).unwrap_err();
+        for name in ["\"sans\"", "\"arabic\"", "\"japanese\""] {
+            assert!(e.contains(name), "{e}");
+        }
     }
 }

@@ -4,7 +4,7 @@
 //! Contract the specs assume (all exported from the crate root):
 //!
 //! ```text
-//! pub enum Face { Sans, Arabic }                       // Debug, Clone, Copy, PartialEq
+//! pub enum Face { Sans, Arabic, Japanese }             // Debug, Clone, Copy, PartialEq
 //! pub enum Step { Face(Face), Symbol, Dingbats, Ignored, Uncovered }  // Debug, Clone, Copy, PartialEq
 //! pub struct FontRef { pub face: Face, pub bold: bool, pub blob: usize }
 //! pub fn step_for(ch: char, context_face: Face, fonts: &[FontRef], blobs: &[&[u8]]) -> Step
@@ -186,7 +186,7 @@ const IGNORABLE: [char; 7] = [
 #[test]
 fn rule1_ignorables_are_ignored_with_all_fonts() {
     for ch in IGNORABLE {
-        for ctx in [Face::Sans, Face::Arabic] {
+        for ctx in [Face::Sans, Face::Arabic, Face::Japanese] {
             assert_eq!(full(ch, ctx), Step::Ignored, "U+{:04X} {ctx:?}", ch as u32);
         }
     }
@@ -247,7 +247,7 @@ fn rule2_script_beats_context() {
 #[test]
 fn rule2_arabic_letters_draw_from_arabic_in_any_context() {
     for ch in ['ا', 'ق', 'ك', 'ی', '\u{06A9}'] {
-        for ctx in [Face::Sans, Face::Arabic] {
+        for ctx in [Face::Sans, Face::Arabic, Face::Japanese] {
             assert_eq!(full(ch, ctx), Step::Face(Face::Arabic), "{ch} {ctx:?}");
         }
     }
@@ -283,7 +283,7 @@ fn rule2_a_single_weight_of_the_face_is_enough() {
 fn rule2_needs_the_glyph_in_the_face() {
     // Latin and Arabic characters the bundled fonts lack: no fallback to
     // the other face, no Symbol or Dingbats: Uncovered.
-    for ctx in [Face::Sans, Face::Arabic] {
+    for ctx in [Face::Sans, Face::Arabic, Face::Japanese] {
         assert_eq!(
             full('\u{A7CE}', ctx),
             Step::Uncovered,
@@ -380,7 +380,7 @@ fn rule3_sans_beats_symbol_when_sans_has_the_glyph() {
 #[test]
 fn rule4_symbol_for_arrows_and_math_sans_lacks() {
     for ch in ['←', '↑', '→', '↓', '≈', '≤', '≥'] {
-        for ctx in [Face::Sans, Face::Arabic] {
+        for ctx in [Face::Sans, Face::Arabic, Face::Japanese] {
             assert_eq!(full(ch, ctx), Step::Symbol, "{ch} {ctx:?}");
         }
     }
@@ -389,7 +389,7 @@ fn rule4_symbol_for_arrows_and_math_sans_lacks() {
 #[test]
 fn rule4_dingbats_for_scissors() {
     for ch in ['✂', '✁', '✃', '✄'] {
-        for ctx in [Face::Sans, Face::Arabic] {
+        for ctx in [Face::Sans, Face::Arabic, Face::Japanese] {
             assert_eq!(full(ch, ctx), Step::Dingbats, "{ch} {ctx:?}");
         }
     }
@@ -407,10 +407,11 @@ fn rule4_symbol_and_dingbats_work_with_no_fonts() {
 
 #[test]
 fn rule5_everything_else_is_uncovered() {
+    // No Japanese font is in `all_fonts`, so Han and kana are uncovered too.
     for ch in [
         '日', '本', '語', 'あ', '한', 'अ', '😀', '✓', '≠', '\u{A7CE}',
     ] {
-        for ctx in [Face::Sans, Face::Arabic] {
+        for ctx in [Face::Sans, Face::Arabic, Face::Japanese] {
             assert_eq!(full(ch, ctx), Step::Uncovered, "{ch} {ctx:?}");
         }
     }
@@ -427,7 +428,7 @@ fn rule5_uncovered_with_empty_fonts_for_plain_text() {
 // Decision 7: context_face resolved on the logical text.
 // ---------------------------------------------------------------------
 
-use Face::{Arabic as Ar, Sans as Sa};
+use Face::{Arabic as Ar, Japanese as Ja, Sans as Sa};
 
 #[test]
 fn d7_one_face_per_char_in_logical_order() {
@@ -469,10 +470,12 @@ fn d7_sans_when_no_char_has_a_face() {
 
 #[test]
 fn d7_unmapped_scripts_do_not_count() {
-    // Han maps to no face: it neither supplies nor blocks context.
-    assert_eq!(resolve_context_faces("日ا"), vec![Ar, Ar]);
-    assert_eq!(resolve_context_faces("A日"), vec![Sa, Sa]);
-    assert_eq!(resolve_context_faces("日本語"), vec![Sa; 3]);
+    // Emoji and Hangul map to no face: they neither supply nor block
+    // context. Han and the kana map to the Japanese face.
+    assert_eq!(resolve_context_faces("日ا"), vec![Ja, Ar]);
+    assert_eq!(resolve_context_faces("A日"), vec![Sa, Ja]);
+    assert_eq!(resolve_context_faces("日本語"), vec![Ja; 3]);
+    assert_eq!(resolve_context_faces("한ا"), vec![Ar, Ar]);
     assert_eq!(resolve_context_faces("😀ا"), vec![Ar, Ar]);
 }
 
@@ -570,7 +573,7 @@ fn d9_the_named_cases() {
     assert!(!string_needs_font("→"), "built-in encodable");
     assert!(!string_needs_font("Müller"), "WinAnsi");
     assert!(string_needs_font("Привет"), "Cyrillic is sans");
-    assert!(!string_needs_font("日本語"), "no face draws Han");
+    assert!(string_needs_font("日本語"), "Han is the Japanese face");
 }
 
 #[test]
@@ -590,7 +593,7 @@ fn d9_one_needy_character_is_enough() {
 
 #[test]
 fn d9_uncovered_characters_do_not_make_a_string_need_a_font_alone() {
-    assert!(!string_needs_font("Part 日本語"));
+    assert!(!string_needs_font("Part 한"));
     assert!(!string_needs_font("한"));
 }
 

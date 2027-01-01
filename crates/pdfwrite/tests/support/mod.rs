@@ -10,6 +10,7 @@
 //! - [`sha256`]: a hash for the byte-pin test.
 #![allow(dead_code)]
 
+pub mod japanese;
 pub mod oracle;
 pub mod pdf;
 pub mod raster;
