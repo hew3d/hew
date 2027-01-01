@@ -18,7 +18,7 @@ import { actionOffered } from '../curveActions'
 import { isTauri } from '../io/fileHost'
 import { isMac } from '../platform'
 import { makeSetting } from '../settings/view'
-import { formatChordString, hasCommandModifier, normalizeChord, parseChord } from './chord'
+import { chordFromEvent, chordToString, formatChordString, hasCommandModifier, normalizeChord, parseChord } from './chord'
 import { defaultBindings, type Bindings, type KeymapPlatform } from './defaults'
 import { MAC_SYSTEM_CHORDS, PINNED_NATIVE_CHORDS } from './nativeMenu'
 
@@ -177,6 +177,13 @@ function currentDefaults(): Keymap {
 /** The chords a command answers to now. */
 export function chordsFor(id: string): readonly string[] {
   return currentKeymap().bindings[id] ?? []
+}
+
+/** Whether a keydown is a chord `id` answers to now. For a focused control
+ *  that runs a command on itself instead of leaving it to the dispatcher. */
+export function isCommandChord(ev: Parameters<typeof chordFromEvent>[0], id: string): boolean {
+  const chord = chordFromEvent(ev, isMac)
+  return chord !== null && chordsFor(id).includes(chordToString(chord))
 }
 
 /** The command a chord runs, if any. */

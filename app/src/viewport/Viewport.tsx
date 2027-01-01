@@ -158,6 +158,7 @@ import {
   type FovDragState,
 } from './fovDrag'
 import { shouldSkipToolSwitch } from './toolSwitchGuard'
+import { NO_REST, isEmptyRest, resolveHideRest, sameRest, type HiddenIds } from './hideRest'
 import { effectiveHidden, isPickHidden, isolationBaseline, resolveIsolation, sameTargets, sameView, type IsolationBaseline, type IsolationScene, type IsolationTarget, type IsolationView } from './isolation'
 import { worldBoundsForSelection } from '../panels/objectBounds'
 import type { Snap, SnapConstraint, StrokeSample, StrokeSolid, Tool, EditContext, OnMeasurement } from '../tools/types'
@@ -585,6 +586,11 @@ interface Props {
    *  isolation ended (`ViewportApi.isolate` / `clearIsolation`, Escape, a
    *  document change that removed every target). */
   onIsolationChange?: (shown: number | null) => void
+  /** View ▸ Hide Rest of Model. Off unless the shell passes it (Shop Mode does not). */
+  hideRestOfModel?: boolean
+  /** Hide Rest of Model changed what is hidden: push `getEffectiveHiddenIds`
+   *  to the kernel. */
+  onHiddenRestChange?: () => void
   /** The isolation's targets changed: the targets now isolated, or null when
    *  isolation ended. Called at every change of the viewport's isolation
    *  state (`createIsolationController`), so a mirror of it never goes
@@ -1171,7 +1177,8 @@ export interface ViewportApi {
    *  including what isolation hides on top. */
   getHiddenIds: () => { objects: bigint[]; instances: bigint[] }
   /** What is really hidden right now: `getHiddenIds` plus everything outside
-   *  the isolated set. The app hands THIS to the kernel's inference-hide. */
+   *  the isolated set and what Hide Rest of Model hides. The app hands THIS
+   *  to the kernel's inference-hide. */
   getEffectiveHiddenIds: () => { objects: bigint[]; instances: bigint[] }
   /**
    * View-only isolation (docs/design/import-health.md, "Isolation"): show
@@ -1984,6 +1991,15 @@ export function keyboardBelongsToFieldOrDialog(target: EventTarget | null): bool
   if (el !== null && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable === true)) {
     return true
   }
+  return modalDialogIsOpen()
+}
+
+/** Whether a modal dialog is open. A dialog's own window keydown listener
+ *  (the Print Layout's Escape, for one) only hears a key the viewport has
+ *  not already spent: the viewport's Escape branches that pop a context or
+ *  close a session re-render and re-subscribe that listener mid-dispatch,
+ *  so they yield to an open dialog. */
+export function modalDialogIsOpen(): boolean {
   return document.querySelector('[role="dialog"]:not([aria-modal="false"])') !== null
 }
 
@@ -2646,6 +2662,8 @@ export default function Viewport({
   onEnterContext,
   onExitContext,
   onIsolationChange,
+  hideRestOfModel = false,
+  onHiddenRestChange,
   onIsolationTargetsChange,
   onExitAllContexts,
   onSessionChange,
@@ -2710,6 +2728,10 @@ export default function Viewport({
   onExitContextRef.current = onExitContext
   const onIsolationChangeRef = useRef(onIsolationChange)
   onIsolationChangeRef.current = onIsolationChange
+  const hideRestRef = useRef(hideRestOfModel)
+  const onHiddenRestChangeRef = useRef(onHiddenRestChange)
+  onHiddenRestChangeRef.current = onHiddenRestChange
+  const updateHideRestRef = useRef<(() => void) | null>(null)
   const onIsolationTargetsChangeRef = useRef(onIsolationTargetsChange)
   onIsolationTargetsChangeRef.current = onIsolationTargetsChange
   const onExitAllContextsRef = useRef(onExitAllContexts)
@@ -3410,6 +3432,8 @@ export default function Viewport({
     // on every copy as the commit will. Its own scene-level group: a tool's
     // `clearPreview` disposes what it finds under the preview group, and
     // the mirrors share the ghosts' geometry. Synced before each render.
+    // What View ▸ Hide Rest of Model hides right now (`updateHideRest`).
+    let hiddenRest: HiddenIds = NO_REST
     const siblingPreviewGroup = new THREE.Group()
     siblingPreviewGroup.name = 'SiblingPreview'
     threeScene.add(siblingPreviewGroup)
@@ -6036,6 +6060,8 @@ export default function Viewport({
       // viewport click/marquee/Select-All until the next boundary).
       if (sessionStackRef.current.length > 0) {
         refreshSessionScope()
+      } else {
+        updateHideRest()
       }
       queueAdmitVisibleModel()
       scheduleRender()
@@ -6896,6 +6922,8 @@ export default function Viewport({
         lastPushedSessionRef.current = labeled
         onSessionChangeRef.current?.(labeled)
       }
+      // The scope just pushed decides what Hide Rest of Model hides.
+      updateHideRest()
     }
 
     /** Open a COMPONENT session on `instanceId`. Returns whether it
@@ -7876,9 +7904,9 @@ export default function Viewport({
       },
     ): ViewPlaneExtent {
       const override = opts.hiddenOverride ?? null
-      // Isolation never reaches a print: measure the document as the person
-      // hid it, which `beginPrintPass` restores for the walk.
-      if (opts.restrictTo === null && override === null && isolationCtl.state() === null) return computeViewPlaneExtent(sceneRenderer, dir, up, opts)
+      // Isolation and Hide Rest never reach a print: measure the document as
+      // the person hid it, which `beginPrintPass` restores for the walk.
+      if (opts.restrictTo === null && override === null && isolationCtl.state() === null && isEmptyRest(hiddenRest)) return computeViewPlaneExtent(sceneRenderer, dir, up, opts)
       // Selection extent / a Scene's hidden set: measure with the pass's
       // visibility applied (begun and ended around the walk — no render).
       sceneRenderer.beginPrintPass({ style: 'shaded', restrictTo: opts.restrictTo, includeGuides: true, hiddenOverride: override })
@@ -8494,15 +8522,59 @@ export default function Viewport({
     })
     const isolationView = (): IsolationView | null => isolationCtl.state()?.view ?? null
 
+    /** Everything the renderer dims for the open context, when View ▸ Hide
+     *  Rest of Model is on; selected nodes and isolation targets stay. */
+    function computeHideRest(): HiddenIds {
+      if (!hideRestRef.current) return NO_REST
+      return resolveHideRest({
+        lit: sceneRenderer.getContextLit(),
+        objectIds: () => wasmScene.object_ids(),
+        instanceIds: () => wasmScene.instance_ids(),
+        shown: () => {
+          const view = isolationView()
+          const objects = new Set<bigint>(view?.explicitObjects)
+          const instances = new Set<bigint>(view?.explicitInstances)
+          const members = (groupId: bigint): NodeRef[] => wasmScene.group_members(groupId).map(nodeRefFromJs)
+          for (const node of selectedIdsRef.current) {
+            if (node.kind !== 'object' && node.kind !== 'group' && node.kind !== 'instance') continue
+            const leaves = collectLeafIds(node, members)
+            for (const id of leaves.objectIds) objects.add(id)
+            for (const id of leaves.instanceIds) instances.add(id)
+          }
+          return { objects, instances }
+        },
+      })
+    }
+
+    /** Re-derive the rest after a change of context, document, selection or
+     *  setting; costs the renderer and the kernel nothing when it is the same. */
+    function updateHideRest(): void {
+      if (sameRest(computeHideRest(), hiddenRest)) return
+      applyHidden()
+      onHiddenRestChangeRef.current?.()
+    }
+    updateHideRestRef.current = updateHideRest
+
     function applyHidden(opts?: { fadeMs?: number }): void {
       const isolation = isolationView()
-      const eff = effectiveHidden(baseHidden, isolation)
+      hiddenRest = computeHideRest()
+      const eff = effectiveHidden(baseHidden, isolation, hiddenRest)
       // A placement hidden, shown, or isolated away mid-gesture gains or
       // loses its mirror on the next sync.
       siblingPreview.invalidate()
       hiddenObjectIdsRef.current = new Set(eff.objects)
       hiddenInstanceIdsRef.current = new Set(eff.instances)
-      sceneRenderer.setIsolationFade(isolation === null ? null : isolation.fade, {
+      sceneRenderer.setRestBaseHidden(isEmptyRest(hiddenRest) ? null : baseHidden)
+      // Isolation fades within what Hide Rest leaves.
+      let fade = isolation === null ? null : isolation.fade
+      if (fade !== null && !isEmptyRest(hiddenRest)) {
+        const objects = new Set(fade.objects)
+        const instances = new Map(fade.instances)
+        for (const id of hiddenRest.objects) objects.delete(id)
+        for (const id of hiddenRest.instances) instances.delete(id)
+        fade = { objects, instances }
+      }
+      sceneRenderer.setIsolationFade(fade, {
         objects: baseHidden.objects,
         instances: baseHidden.instances,
       })
@@ -8531,7 +8603,7 @@ export default function Viewport({
     }
 
     function getEffectiveHiddenIds(): { objects: bigint[]; instances: bigint[] } {
-      return effectiveHidden(baseHidden, isolationView())
+      return effectiveHidden(baseHidden, isolationView(), hiddenRest)
     }
 
     /** Frame the isolated set (a member target frames its whole instance). */
@@ -12847,7 +12919,7 @@ export default function Viewport({
       // gesture is armed, which consumes the key first (below). Isolation
       // outranks popping an editing context: it is the outermost, most
       // recently asked-for view state.
-      if (ev.key === 'Escape' && isolationCtl.state() !== null && !toolHasArmedGesture(toolController.activeTool)) {
+      if (ev.key === 'Escape' && isolationCtl.state() !== null && !toolHasArmedGesture(toolController.activeTool) && !modalDialogIsOpen()) {
         clearIsolation()
         return
       }
@@ -12864,7 +12936,7 @@ export default function Viewport({
       // cancelled by the Escape the user actually pressed. Only when the
       // tool has nothing armed does Escape fall through to its traditional
       // meaning of popping one level off the context path.
-      if (ev.key === 'Escape' && activeContextRef.current.length > 0) {
+      if (ev.key === 'Escape' && activeContextRef.current.length > 0 && !modalDialogIsOpen()) {
         const activeTool = toolController.activeTool
         if (toolHasArmedGesture(activeTool)) {
           activeTool.onKey(ev)
@@ -12890,7 +12962,7 @@ export default function Viewport({
       // first (docs/design/group-session.md: pop the object context, else
       // close the innermost frame — one layer per Escape), with the same
       // armed-gesture priority.
-      if (ev.key === 'Escape' && sessionStackRef.current.length > 0) {
+      if (ev.key === 'Escape' && sessionStackRef.current.length > 0 && !modalDialogIsOpen()) {
         const activeTool = toolController.activeTool
         if (toolHasArmedGesture(activeTool)) {
           activeTool.onKey(ev)
@@ -14284,6 +14356,7 @@ export default function Viewport({
     // (Blocker 3, mirrors the tool-switch clear above).
     drawPlaneCueLayerRef.current?.clear()
     faceCueLayerRef.current?.clear()
+    updateHideRestRef.current?.()
     // The parked pointer's cue must follow the new pick scope now, not on the
     // next move: the same deferred, gated replay a mutation gets.
     queueMutationReplayRef.current?.()
@@ -14337,12 +14410,19 @@ export default function Viewport({
     sceneRendererRef.current?.setSelectedSketchInstance(
       activeInstance,
     )
+    // A selected node outside the context shows while it is selected.
+    updateHideRestRef.current?.()
     rebuildPartAxesRef.current()
     // A selection now present ends the transform tools' hover; one cleared
     // brings it back under a resting cursor.
     refreshAcquireHoverRef.current?.()
     scheduleRenderRef.current()
   }, [selectedIds, activeContext])
+
+  useEffect(() => {
+    hideRestRef.current = hideRestOfModel
+    updateHideRestRef.current?.()
+  }, [hideRestOfModel])
 
   // Reflect the guide target into the active tool (Move's guide target,
   // like Tool.setSelection).

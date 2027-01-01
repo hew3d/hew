@@ -620,6 +620,23 @@ exports[`with no contributed props > the menu bar with Edit open 1`] = `
 </div>
 <div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
 </div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Hide</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Unhide Last</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Unhide All</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
 <div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
 <span style="display: flex; align-items: center; gap: 6px;">
 <span style="width: 12px;" aria-hidden="true">
@@ -1090,6 +1107,11 @@ exports[`with no contributed props > the menu bar with View open 1`] = `
 <span style="display: flex; align-items: center; gap: 6px;">
 <span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
 </span>Part Axes</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Hide Rest of Model</span>
 </div>
 <div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
 <span style="display: flex; align-items: center; gap: 6px;">

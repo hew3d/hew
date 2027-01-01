@@ -23,6 +23,9 @@ import {
   getShowPartAxes,
   setShowPartAxes,
   subscribeShowPartAxes,
+  getHideRestOfModel,
+  setHideRestOfModel,
+  subscribeHideRestOfModel,
 } from './view'
 
 
@@ -89,7 +92,7 @@ describe('settings-changed from another window (desktop shell)', () => {
     })
     vi.resetModules()
     const fresh = await import('./view')
-    await vi.waitFor(() => expect(callbacks).toHaveLength(8))
+    await vi.waitFor(() => expect(callbacks).toHaveLength(9))
     const handlers = callbacks
     expect(handlers.length).toBeGreaterThan(0)
     const cb = vi.fn()
@@ -105,6 +108,8 @@ describe('settings-changed from another window (desktop shell)', () => {
     expect(fresh.getShowToolHints()).toBe(false)
     send({ showPartAxes: true })
     expect(fresh.getShowPartAxes()).toBe(true)
+    send({ hideRestOfModel: true })
+    expect(fresh.getHideRestOfModel()).toBe(true)
     send({ realisticMaterials: false })
     expect(fresh.getRealisticMaterials()).toBe(false)
     send({ outlinerSort: 'name' })
@@ -231,5 +236,33 @@ describe('part axes setting', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'hew.settings.showPartAxes', newValue: 'junk' }))
     expect(reloaded.getShowPartAxes()).toBe(false)
     reloaded.setShowPartAxes(false)
+  })
+})
+
+describe('hide rest of model setting', () => {
+  it('hide_rest_default_off_and_persist_and_sync', async () => {
+    localStorage.clear()
+    vi.resetModules()
+    const fresh = await import('./view')
+    expect(fresh.getHideRestOfModel()).toBe(false)
+
+    const cb = vi.fn()
+    const off = subscribeHideRestOfModel(cb)
+    setHideRestOfModel(true)
+    expect(cb).toHaveBeenCalledWith(true)
+    expect(localStorage.getItem('hew.settings.hideRestOfModel')).toBe('true')
+    off()
+
+    // A reload over the stored value starts on.
+    vi.resetModules()
+    const reloaded = await import('./view')
+    expect(reloaded.getHideRestOfModel()).toBe(true)
+
+    // Another window's change arrives through the storage event; garbage is ignored.
+    window.dispatchEvent(new StorageEvent('storage', { key: 'hew.settings.hideRestOfModel', newValue: 'false' }))
+    expect(reloaded.getHideRestOfModel()).toBe(false)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'hew.settings.hideRestOfModel', newValue: 'junk' }))
+    expect(reloaded.getHideRestOfModel()).toBe(false)
+    reloaded.setHideRestOfModel(false)
   })
 })

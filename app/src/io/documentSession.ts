@@ -92,6 +92,11 @@ export const NON_UNDOABLE_REASON = {
   get tagsAdded() {
     return t`Tags added`
   },
+  // Hidden and shown objects, groups and tags: saved with the file, but not
+  // in the kernel's undo history.
+  get visibilityChanged() {
+    return t`Visibility changed`
+  },
   get libraryMetadata() {
     return t`Library metadata`
   },

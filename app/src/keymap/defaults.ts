@@ -91,6 +91,7 @@ function allDefaultBindings({ isMac, isDesktop }: KeymapPlatform): Bindings {
     'edit-select-none': ['Mod+Shift+A'],
     'edit-group': ['Mod+G'],
     'edit-ungroup': ['Mod+Shift+G'],
+    'edit-rename': ['F2'],
 
     // ---- Window ----
     'toggle-model-info': ['Mod+Shift+I'],

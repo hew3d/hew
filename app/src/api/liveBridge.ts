@@ -250,7 +250,30 @@ export function addedLibraryMaterials(reply: string): boolean {
 /** What a command can write into the saved document without an undo entry,
  * besides a Library material item (`addedLibraryMaterials`). The kernel's
  * saved mark cannot see any of these. */
-export type UnrecordedWrite = 'materials' | 'tags' | 'scenes' | 'libraryMetadata'
+export type UnrecordedWrite = 'materials' | 'tags' | 'scenes' | 'libraryMetadata' | 'visibility'
+
+/** The commands that hide or show a node, or a tag: view state the document
+ * saves, which records no undo entry. */
+const VISIBILITY_SETTING: ReadonlySet<string> = new Set([
+  'hew.view.hide',
+  'hew.view.show',
+  'hew.view.show_all',
+  'hew.tag.set_visible',
+  'hew.tag.create',
+])
+
+/** Every hidden flag the document saves, node and tag alike, as one string to
+ * compare before and after a dispatch. Only the hidden tags are listed, so a
+ * tag registered by the dispatch (already a `tags` write) adds nothing. */
+function visibilityFingerprint(scene: Scene): string {
+  const paths = scene.tag_meta_paths()
+  const flags = scene.tag_meta_hidden()
+  return JSON.stringify([
+    Array.from(scene.user_hidden_kinds()),
+    Array.from(scene.user_hidden_ids(), (id) => String(id)),
+    paths.filter((_, i) => flags[i] === 1),
+  ])
+}
 
 /** The commands that record no undo entry whenever they change a Scene
  * (docs/agents/HEW_API.md §6.4). `hew.scenes.apply` is not one of them: like
@@ -326,15 +349,21 @@ export function openingHolds(deps: LiveBridgeDeps, scene: Scene, frame: string):
  *
  * Judged apart from whether the command "mutates": `hew.library.save` is
  * read-only to the registry, yet links the saved parts to their new item.
- * A tag counts only when it is new to the registry. Showing or hiding a tag
- * the document already has is view state, as it is in the Tags panel.
+ * A tag counts only when it is new to the registry. Showing or hiding counts
+ * when it changes a hidden flag the document saves, a node's or a tag's.
  */
 export function watchUnrecordedWrites(scene: Scene, frame: string): (deps: LiveBridgeDeps, reply: string) => void {
   const commands = frameCommands(frame)
   const tagsBefore = commands.some(mayRegisterTag) ? new Set(scene.tag_meta_paths()) : undefined
+  const visibilityBefore = commands.some(({ method }) => typeof method === 'string' && VISIBILITY_SETTING.has(method))
+    ? visibilityFingerprint(scene)
+    : undefined
   return (deps, reply) => {
     if (!replySucceeded(reply)) return
     const writes = new Set<UnrecordedWrite>()
+    // A show of a row already shown, or a hide of a tag already hidden, moves
+    // no flag and marks nothing.
+    if (visibilityBefore !== undefined && visibilityFingerprint(scene) !== visibilityBefore) writes.add('visibility')
     for (const { method, params } of commands) {
       if (typeof method !== 'string') continue
       if (method === 'hew.material.create') writes.add('materials')

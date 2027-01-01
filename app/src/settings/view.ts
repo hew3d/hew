@@ -253,6 +253,18 @@ export const setShowPartAxes = showPartAxes.set
 export const subscribeShowPartAxes = showPartAxes.subscribe
 
 // ---------------------------------------------------------------------------
+// Hide Rest of Model
+// ---------------------------------------------------------------------------
+
+/** View ▸ Hide Rest of Model: while a context is open, hide everything outside it. */
+const hideRestOfModel = makeSetting<boolean>(
+  'hew.settings.hideRestOfModel', 'hideRestOfModel', false, parseBool, String,
+)
+export const getHideRestOfModel = hideRestOfModel.get
+export const setHideRestOfModel = hideRestOfModel.set
+export const subscribeHideRestOfModel = hideRestOfModel.subscribe
+
+// ---------------------------------------------------------------------------
 // Realistic materials
 // ---------------------------------------------------------------------------
 

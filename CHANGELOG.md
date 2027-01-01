@@ -47,6 +47,11 @@ files altogether says so under **Changed**.
 - Windows and Linux: **Settings ▸ General** shows the version you have, with a **Check for updates** button.
 - Settings has an **About Hew** page on Windows, on Linux, and in the browser, with the version and buttons for Hew Help, the release notes, the website, Report Bug, and Sent Reports.
 - Mac: **Hew ▸ About Hew** opens a Hew window with the icon, the version, and the same five buttons. Report Bug and Sent Reports open in the Hew window and leave About Hew open. A number beside Sent Reports counts the reports with news, as the Help menu does. The window replaces the system About panel.
+- **View ▸ Hide Rest of Model** hides what is outside the group or component you are editing, where it used to dim. The objects, groups, and components outside, the other copies of an open component included, are not drawn and can't be clicked or snapped to. Lines and shapes drawn outside stay dimmed, and guides, dimensions, and text are unchanged. Something you select from the Outliner while editing shows dimmed. The setting is kept for the app on this computer, every window follows it, and it starts off. Prints show the whole model, and Scenes and saved files don't record it. ([#92])
+- **Edit ▸ Hide**, **Unhide Last**, and **Unhide All**. Hide hides the selected objects, groups, and components. Unhide Last shows what the most recent hide took, from the command or from the Outliner, and is forgotten when a file is opened. Unhide All shows every hidden object, group, and component in the model and leaves hidden tags alone. None has a key by default; give them one in **Settings ▸ Keyboard shortcuts**. Each is grayed out when it would do nothing. ([#185])
+- `F2` renames. With one thing selected it goes to the name field in Object Info, opening the tray if it was closed, and selects the name; for a component that is Definition Name. With a row focused in the Scenes, Components, Tags, or Materials panel it renames that row in place. The command is named Rename in the command palette and in **Settings ▸ Keyboard shortcuts**, where its key can be changed. ([#155])
+- Tag and Material rows take keyboard focus: `Tab` reaches them, and `Enter` or `Space` selects as a click does.
+- The add-tag field in Object Info lists the model's tags. Typing narrows the list, `↓` and `↑` move through it, and `Enter` or a click adds the highlighted tag. A name no tag has gets a **Create** row at the end. Picking a tag whose name contains a `/` adds that tag and no longer makes a nested one.
 
 ### Changed
 
@@ -122,6 +127,9 @@ files altogether says so under **Changed**.
 - The Tape Measure reading in the Measurements box follows a change of units or precision. It used to keep the old format until the next measurement.
 - **Show on startup** on the welcome screen and the setting behind it stay in step in every open window.
 - Mac: **Help ▸ Hew Help**, **Report Bug**, **Sent Reports**, and **Debug Log** work while the Settings, About Hew, Library, or update window is in front. They used to do nothing there. Report Bug, Sent Reports, and Debug Log bring the Hew window forward first. **File ▸ Open Recent ▸ Clear Recent** works there too.
+- Hiding or showing something marks the document unsaved. Hiding an object or a tag and then closing used to lose the change without a prompt, though both are saved in the file. The same holds for a hide made through the API. Applying a Scene still leaves the document as it was.
+- `Esc` in a name field in Object Info abandons the edit and keeps the old name. Inside a group or component it used to step out of it as well.
+- `Esc` closes an open dialog, such as Print, while you are editing inside a group or component. It used to step out of the group and leave the dialog open.
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 
@@ -1038,4 +1046,7 @@ modeling tools working and builds for every platform.
 [#22]: https://github.com/hew3d/hew/issues/22
 [#31]: https://github.com/hew3d/hew/pull/31
 [#38]: https://github.com/hew3d/hew/issues/38
+[#92]: https://github.com/hew3d/hew/issues/92
+[#155]: https://github.com/hew3d/hew/issues/155
+[#185]: https://github.com/hew3d/hew/issues/185
 [#203]: https://github.com/hew3d/hew/pull/203

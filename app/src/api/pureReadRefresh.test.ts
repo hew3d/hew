@@ -47,6 +47,9 @@ function world(answer: string) {
     // The registry's own answer: an envelope may mutate.
     api_method_mutates: vi.fn((m: string) => m === 'hew.doc.transact'),
     tag_meta_paths: vi.fn((): string[] => []),
+    tag_meta_hidden: vi.fn(() => new Uint8Array()),
+    user_hidden_kinds: vi.fn(() => new Uint8Array()),
+    user_hidden_ids: vi.fn(() => new BigUint64Array()),
     take_pending_view_directives: vi.fn(() => '[]'),
     drain_events: vi.fn(() => '[]'),
     busy: vi.fn(() => false),

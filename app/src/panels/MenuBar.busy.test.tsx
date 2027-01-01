@@ -35,7 +35,7 @@ function props(log: string[], open: boolean): MenuBarProps {
   const gates = {
     canGroup: open, canUngroup: open, canMakeComponent: open, canPlaceCopy: open, canExplode: open, canMakeUnique: open,
     canUnlink: open, canUnlinkAll: open, canLinkSimilar: open, canPromote: open, canFlip: open, canLock: open,
-    canUnlock: open, canUnlockAll: open, canBoolean: open, canSmooth: open, canSoften: open, smoothLevel: 0,
+    canUnlock: open, canUnlockAll: open, canHide: open, canUnhideLast: open, canUnhideAll: open, canBoolean: open, canSmooth: open, canSoften: open, smoothLevel: 0,
     canSaveSelectionToLibrary: open, canImport: open, canDrawText: open, hasStructuralSelection: open, clipboardHasContent: open,
   }
   return {
@@ -81,6 +81,7 @@ function props(log: string[], open: boolean): MenuBarProps {
     onToggleLibrary: run('toggle-library'),
     onToggleAxes: run('toggle-axes'),
     onTogglePartAxes: run('toggle-part-axes'),
+    onToggleHideRestOfModel: run('toggle-hide-rest'),
     onToggleRealisticMaterials: run('toggle-realistic-materials'),
     onResetAxes: run('reset-axes'),
     onToggleGrid: run('toggle-grid'),

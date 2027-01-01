@@ -3788,6 +3788,10 @@ msgstr "Количество или масштаб"
 msgid "cove"
 msgstr "выкружка"
 
+#: src/panels/TagCombobox.tsx
+msgid "Create \"{name}\""
+msgstr "Создать «{name}»"
+
 #: src/palette/registry.ts
 msgid "create component"
 msgstr "создать компонент"
@@ -4643,6 +4647,10 @@ msgstr "Правка грани"
 #: src/i18n/historyLabels.ts
 msgid "Edit group"
 msgstr "Правка группы"
+
+#: src/palette/registry.ts
+msgid "Edit the name of the selected object, group, or component."
+msgstr "Изменить имя выбранного объекта, группы или компонента."
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -6308,6 +6316,9 @@ msgstr "скрытые линии удалены, истинный размер 
 msgid "Hidden objects"
 msgstr "Скрытые объекты"
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
 #: src/panels/ReportBugDialog.tsx
 msgid "Hide"
 msgstr "Скрыть"
@@ -6333,6 +6344,10 @@ msgstr "скрыть док"
 msgid "hide edges"
 msgstr "скрыть рёбра"
 
+#: src/palette/registry.ts
+msgid "Hide everything outside the open group or component while you edit inside it."
+msgstr "Скрывать всё за пределами открытой группы или компонента, пока вы редактируете внутри него."
+
 #: src/i18n/nativeMenu.ts
 msgid "Hide Hew"
 msgstr "Скрыть Hew"
@@ -6345,6 +6360,11 @@ msgstr "Скрыть остальные"
 msgid "hide panels"
 msgstr "скрыть панели"
 
+#: src/i18n/nativeMenu.ts
+#: src/panels/MenuBar.tsx
+msgid "Hide Rest of Model"
+msgstr "Скрыть остальную часть модели"
+
 #: src/panels/TagsPanel.tsx
 msgid "Hide tagged objects"
 msgstr "Скрыть объекты с тегами"
@@ -6356,6 +6376,10 @@ msgstr "Скрывать линии на рёбрах с изгибом мень
 #: src/palette/curveEntries.ts
 msgid "Hide the lines on gentle edges of the selected objects so curved shapes look smooth."
 msgstr "Скрыть линии на пологих рёбрах выбранных объектов, чтобы изогнутые формы выглядели гладкими."
+
+#: src/palette/registry.ts
+msgid "Hide the selected objects, groups, and components."
+msgstr "Скрыть выбранные объекты, группы и компоненты."
 
 #: src/palette/registry.ts
 msgid "hide tray"
@@ -6781,6 +6805,10 @@ msgstr "инвертировать выделение"
 #: src/panels/MenuBar.tsx
 msgid "Invert Selection"
 msgstr "Инвертировать выделение"
+
+#: src/palette/registry.ts
+msgid "invisible"
+msgstr "невидимый"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -8166,6 +8194,10 @@ msgstr "Мой профиль"
 msgid "n-gon"
 msgstr "n-угольник"
 
+#: src/palette/registry.ts
+msgid "name"
+msgstr "имя"
+
 #. Library list column header
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
@@ -8232,6 +8264,10 @@ msgstr "Требуется более новая версия Hew."
 msgid "needs a selection"
 msgstr "требуется выделение"
 
+#: src/App.tsx
+msgid "needs an object, group or component"
+msgstr "нужен объект, группа или компонент"
+
 #: src/panels/ReportBugDialog.tsx
 msgid "Needs at least {DESCRIPTION_MIN} characters ({trimmedLength} so far)"
 msgstr "Нужно не менее {DESCRIPTION_MIN} символов (сейчас {trimmedLength})"
@@ -8251,6 +8287,10 @@ msgstr "Требуется Hew {needed}. У вас Hew {running}."
 #: src/health/healthCopy.ts
 msgid "Needs mending"
 msgstr "Требует исправления"
+
+#: src/App.tsx
+msgid "needs one thing with an editable name"
+msgstr "нужен один элемент с редактируемым именем"
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Needs your help"
@@ -8285,6 +8325,10 @@ msgstr "Новое после версии {fromVersion}"
 #: src/i18n/dialogText.ts
 msgid "New since v{version}:"
 msgstr "Новое после версии v{version}:"
+
+#: src/panels/ObjectInfoPanel.tsx
+msgid "New tag"
+msgstr "Новый тег"
 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "New tag for all selected"
@@ -8613,6 +8657,10 @@ msgstr "Пока ничего не происходило."
 msgid "Nothing here to select. Double-click empty space to leave this context."
 msgstr "Здесь нечего выбирать. Двойной щелчок по пустому месту — выйти из этого контекста."
 
+#: src/App.tsx
+msgid "nothing is hidden"
+msgstr "ничего не скрыто"
+
 #: src/palette/CommandPalette.tsx
 msgid "nothing is locked"
 msgstr "ничего не заблокировано"
@@ -8745,6 +8793,10 @@ msgstr "Ничего не вырезано: тела только касаютс
 #: src/health/healthCopy.ts
 msgid "Nothing was given a thickness."
 msgstr "Ничему не задана толщина."
+
+#: src/App.tsx
+msgid "nothing was hidden lately"
+msgstr "недавно ничего не скрывали"
 
 #: src/plugins/DevRequestNotice.tsx
 #: src/plugins/pluginRows.ts
@@ -10539,6 +10591,7 @@ msgstr "После удаления этих наложений части ос�
 
 #: src/i18n/historyLabels.ts
 #: src/linkedCopies.ts
+#: src/palette/registry.ts
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
@@ -10840,6 +10893,10 @@ msgstr "Восстановить"
 #: src/plugins/PluginsSide.tsx
 msgid "Retry"
 msgstr "Повторить"
+
+#: src/palette/registry.ts
+msgid "reveal"
+msgstr "показать"
 
 #: src/panels/library/LibraryMenu.tsx
 msgid "Reveal in Finder"
@@ -11802,6 +11859,10 @@ msgstr "Показать {rowLabel}"
 msgid "Show 200 more"
 msgstr "Показать ещё 200"
 
+#: src/palette/registry.ts
+msgid "show all"
+msgstr "показать все"
+
 #: src/health/healthCopy.ts
 #: src/shop/PartsSheet.tsx
 #: src/shop/ShopApp.tsx
@@ -11827,6 +11888,10 @@ msgstr "Показать все объекты"
 #: src/palette/registry.ts
 msgid "show dock"
 msgstr "показать док"
+
+#: src/palette/registry.ts
+msgid "Show every hidden object, group, and component. Hidden tags stay hidden."
+msgstr "Показать все скрытые объекты, группы и компоненты. Скрытые теги остаются скрытыми."
 
 #: src/health/healthCopy.ts
 #: src/viewport/IsolationBar.tsx
@@ -11865,6 +11930,10 @@ msgstr "Показать на панели «Теги»"
 #: src/health/healthCopy.ts
 msgid "Show kept panels and sheets"
 msgstr "Показать сохранённые панели и листы"
+
+#: src/palette/registry.ts
+msgid "show last hidden"
+msgstr "показать последнее скрытое"
 
 #: src/panels/WelcomeScreen.tsx
 msgid "Show on startup"
@@ -11957,6 +12026,10 @@ msgstr "показать панель"
 #: src/panels/TrayToggle.tsx
 msgid "Show tray"
 msgstr "Показать панель"
+
+#: src/palette/registry.ts
+msgid "Show what was hidden most recently."
+msgstr "Показать то, что было скрыто последним."
 
 #: src/health/healthCopy.ts
 msgid "Showing one object"
@@ -12398,8 +12471,7 @@ msgid "Store its own data on parts, materials, and the document"
 msgstr "Сохранять свои данные в деталях, материалах и документе"
 
 #. Example tag path shown as placeholder text
-#. Example tag path shown as placeholder text
-#: src/panels/ObjectInfoPanel.tsx
+#: src/panels/TagCombobox.tsx
 msgid "Structure/Roof"
 msgstr "Конструкция/Крыша"
 
@@ -14490,6 +14562,10 @@ msgid "Toggle Guides"
 msgstr "Показать/скрыть направляющие"
 
 #: src/palette/registry.ts
+msgid "Toggle Hide Rest of Model"
+msgstr "Переключить «Скрыть остальную часть модели»"
+
+#: src/palette/registry.ts
 msgid "Toggle Materials"
 msgstr "Показать/скрыть материалы"
 
@@ -14943,6 +15019,18 @@ msgstr "разморозить всё"
 msgid "Ungroup"
 msgstr "Разгруппировать"
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide All"
+msgstr "Показать все"
+
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide Last"
+msgstr "Показать последнее скрытое"
+
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx
 msgid "Uninstall"
@@ -15358,6 +15446,10 @@ msgstr "Виды"
 #: src/settings/settingsList.ts
 msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
 msgstr "Виды, сцены и масштаб плавно занимают своё место, а вращение вида плавно останавливается. Выключите — и камера мгновенно переместится туда и остановится, как только вы отпустите."
+
+#: src/io/documentSession.ts
+msgid "Visibility changed"
+msgstr "Видимость изменена"
 
 #: src/scenes/scenesModel.ts
 msgid "Visible tags"

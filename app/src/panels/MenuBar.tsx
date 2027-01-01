@@ -199,6 +199,9 @@ export interface MenuBarProps {
   /** Whether part axes are drawn for the selected or edited component (View ▸ Part Axes). */
   showPartAxes?: boolean
   onTogglePartAxes?: () => void
+  /** Whether everything outside the open context is hidden (View ▸ Hide Rest of Model). */
+  hideRestOfModel?: boolean
+  onToggleHideRestOfModel?: () => void
   /** Whether realistic materials are drawn (View ▸ Realistic Materials), the resolved value. */
   showRealisticMaterials?: boolean
   onToggleRealisticMaterials?: () => void
@@ -261,6 +264,12 @@ export interface MenuBarProps {
     canUnlock?: boolean
     /** Anything in the document is locked (Unlock ▸ All). */
     canUnlockAll?: boolean
+    /** A selected object, group or component is not hidden yet (Hide). */
+    canHide?: boolean
+    /** Something the last hide action took is still hidden (Unhide Last). */
+    canUnhideLast?: boolean
+    /** Anything in the document carries its own hidden flag (Unhide All). */
+    canUnhideAll?: boolean
     canBoolean: boolean
     /** One or more solids selected — Object ▸ Smooth ▸ … and Bake Smooth.
      *  Defaults to disabled when omitted. */
@@ -1022,6 +1031,8 @@ export function MenuBar({
   onToggleAxes,
   showPartAxes = false,
   onTogglePartAxes,
+  hideRestOfModel = false,
+  onToggleHideRestOfModel,
   showRealisticMaterials = false,
   onToggleRealisticMaterials,
   onResetAxes,
@@ -1428,6 +1439,22 @@ export function MenuBar({
             </SubMenu>
             <div style={SEPARATOR_STYLE} />
             <MenuItem
+              label={t`Hide`} command="edit-hide"
+              disabled={!(editGates?.canHide ?? false)}
+              onClick={withClose(() => onEditAction?.('edit-hide'))}
+            />
+            <MenuItem
+              label={t`Unhide Last`} command="edit-unhide-last"
+              disabled={!(editGates?.canUnhideLast ?? false)}
+              onClick={withClose(() => onEditAction?.('edit-unhide-last'))}
+            />
+            <MenuItem
+              label={t`Unhide All`} command="edit-unhide-all"
+              disabled={!(editGates?.canUnhideAll ?? false)}
+              onClick={withClose(() => onEditAction?.('edit-unhide-all'))}
+            />
+            <div style={SEPARATOR_STYLE} />
+            <MenuItem
               label={t`Delete Guide Lines`} command="edit-delete-guides"
               shortcut={sc('edit-delete-guides')}
               onClick={withClose(() => onDeleteGuides?.())}
@@ -1614,6 +1641,11 @@ export function MenuBar({
               label={t`Part Axes`} command="toggle-part-axes"
               checked={showPartAxes}
               onClick={withClose(() => onTogglePartAxes?.())}
+            />
+            <CheckMenuItem
+              label={t`Hide Rest of Model`} command="toggle-hide-rest"
+              checked={hideRestOfModel}
+              onClick={withClose(() => onToggleHideRestOfModel?.())}
             />
             <CheckMenuItem
               label={t`Realistic Materials`} command="toggle-realistic-materials"

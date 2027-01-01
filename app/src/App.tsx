@@ -73,7 +73,7 @@ import { ChangesPanel } from './panels/ChangesPanel'
 import { ModelHealthPanel, selectionObjectIds } from './panels/ModelHealthPanel'
 import { bakeSmooth, setSmoothLevel, smoothDenseToasts, smoothLevels, smoothRefusal } from './panels/smoothActions'
 import { ACTION_TOAST_MS, toastActionFor, type ToastAction } from './toastActions'
-import { anyLocked, allLockableNodes, isLocked, isLockToastCode, gateSelection, leftBehindMessage, lockBlockFor, lockHintFor, parseLockedHintCode, lockToastSteps } from './lock/lockModel'
+import { anyLocked, allLockableNodes, frozenCause, isLocked, isLockToastCode, gateSelection, leftBehindMessage, lockBlockFor, lockHintFor, parseLockedHintCode, lockToastSteps } from './lock/lockModel'
 import { lockedAmong, setNodesLocked, unlockedAmong } from './lock/lockActions'
 import { leaveBehind, refuseIfLocked, toastLocked } from './lock/lockGate'
 import { HISTORY_TRIM_NOTE_MS, HISTORY_TRIM_TOOLTIP, historyTrimNote, takeHistoryTrim } from './historyTrim'
@@ -162,6 +162,7 @@ import { nextRelativeTimeBoundary } from './io/relativeTime'
 import { makeRecoveryStore, shouldPromptRecovery, type RecoveryListing, type RecoverySnapshot, type RecoveryMeta } from './io/recoveryStore'
 import { isNodeHidden, nodeAndGroupsAbove } from './io/hiddenNodes'
 import { loadHewBytes, isPanicError, isSceneEmpty, seedHiddenKeysFromRegistry, seedHiddenTagPathsFromRegistry, unionHiddenLeafIds } from './io/documentLoad'
+import { liveNodes, liveUserHiddenNodes, nodesWithHiddenFlag } from './io/hiddenNodes'
 import { writeShellModeOverride } from './shop/shellMode'
 import { listRecents, recordRecent, type RecentEntry } from './io/recents'
 import { ImportReportDialog } from './panels/ImportReportDialog'
@@ -248,7 +249,7 @@ import { SettingsPage, type SettingsPageActions } from './settings/page/Settings
 import type { PageId } from './settings/settingsList'
 import { getDebugMode, subscribe as subscribeDebugMode } from './settings/debugMode'
 import { getTrayLayout, setTrayLayout, subscribe as subscribeTrayLayout } from './settings/trayLayout'
-import { getMeasurementsPosition, subscribeMeasurementsPosition, getShowPartAxes, setShowPartAxes, subscribeShowPartAxes, getRealisticMaterials, setRealisticMaterials, subscribeRealisticMaterials, resolveRealisticMaterials, currentRealisticMaterials } from './settings/view'
+import { getMeasurementsPosition, subscribeMeasurementsPosition, getShowPartAxes, setShowPartAxes, subscribeShowPartAxes, getHideRestOfModel, setHideRestOfModel, subscribeHideRestOfModel, getRealisticMaterials, setRealisticMaterials, subscribeRealisticMaterials, resolveRealisticMaterials, currentRealisticMaterials } from './settings/view'
 import { sessionRenderProfile } from './viewport/gpuCapability'
 import { useViewSetting } from './settings/useViewSetting'
 import { getSceneTransitions, setSceneTransitions, subscribe as subscribeSceneTransitions } from './settings/sceneTransitions'
@@ -967,6 +968,9 @@ export default function App() {
   selectedAnnotationsLive.current = selectedAnnotations
   /** Session-only hidden node set (keyed by nodeKey). Cleared on load/new. */
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(new Set())
+  /** The nodes the person's most recent hide action changed (Edit ▸ Unhide
+   *  Last). This window's only; cleared when a document replaces this one. */
+  const [lastHidden, setLastHidden] = useState<NodeRef[]>([])
   /** Whether Paste/Paste In Place have something to work with — gates the
    *  Edit menu items, the native menu (sync_menu_state), and the palette.
    *  Reflects THIS window's local clipboard cache; refreshed from the
@@ -1784,6 +1788,8 @@ export default function App() {
   const copiesLinked = useViewSetting(getCopiesLinked, subscribeCopiesLinked)
   /** View ▸ Part Axes: an app-wide setting kept in localStorage and synced across windows (settings/view.ts). */
   const showPartAxes = useViewSetting(getShowPartAxes, subscribeShowPartAxes)
+  /** View ▸ Hide Rest of Model: an app-wide setting, synced across windows (settings/view.ts). */
+  const hideRestOfModel = useViewSetting(getHideRestOfModel, subscribeHideRestOfModel)
   /** View ▸ Realistic Materials, resolved: the stored choice, or what suits this GPU. */
   const realisticMaterials = resolveRealisticMaterials(
     useViewSetting(getRealisticMaterials, subscribeRealisticMaterials),
@@ -3044,6 +3050,7 @@ export default function App() {
           tags: NON_UNDOABLE_REASON.tagsAdded,
           scenes: NON_UNDOABLE_REASON.scenesEdited,
           libraryMetadata: NON_UNDOABLE_REASON.libraryMetadata,
+          visibility: NON_UNDOABLE_REASON.visibilityChanged,
         }[write],
       ),
   }
@@ -3746,7 +3753,32 @@ export default function App() {
     } catch {
       canLock = canUnlock = canUnlockAll = false
     }
+    let canHide = false
+    let canUnhideLast = false
+    let canUnhideAll = false
+    try {
+      canHide = nodesWithHiddenFlag(scene, selectedIds, false).length > 0
+      canUnhideLast = nodesWithHiddenFlag(scene, liveNodes(scene, lastHidden), true).length > 0
+      canUnhideAll = liveUserHiddenNodes(scene).length > 0
+    } catch {
+      canHide = canUnhideLast = canUnhideAll = false
+    }
+    // Exactly one thing is selected, it is a node, and it is not frozen: a
+    // node that is not frozen always has one writable name field.
+    let canRename = false
+    const only = selectedIds.length === 1 && selectedGuides.length === 0 && selectedAnnotations.length === 0 ? selectedIds[0] : null
+    if (only !== null && nodeKindToNumber(only.kind) >= 0) {
+      try {
+        canRename = frozenCause(scene, only) === null
+      } catch {
+        canRename = false
+      }
+    }
     return {
+      canRename,
+      canHide,
+      canUnhideLast,
+      canUnhideAll,
       canLock,
       canUnlock,
       canUnlockAll,
@@ -3807,7 +3839,7 @@ export default function App() {
     }
     // docRev: entity lists change on every mutation without changing identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, selectedIds, activeContext, docRev, sessionStack, clipboardAvailable, clipboardRev])
+  }, [state, selectedIds, activeContext, docRev, sessionStack, clipboardAvailable, clipboardRev, hiddenKeys, lastHidden, selectedGuides, selectedAnnotations])
 
   // Choosing a Draw tool at top level clears the selection (see the hook).
   useClearSelectionOnDrawTool(activeTool, DRAW_TOOLS, activeContext.length > 0, () =>
@@ -3902,6 +3934,10 @@ export default function App() {
   /** Bumped on each Object Info → Materials reveal so the palette scrolls the
    *  swatch into view even when it was already the current material. */
   const [materialRevealNonce, setMaterialRevealNonce] = useState(0)
+  /** A Rename command Object Info has yet to act on (a nonce; null once the
+   *  panel has focused its name field, so a later remount does not). */
+  const [renameRequest, setRenameRequest] = useState<number | null>(null)
+  const handleRenameFocused = useCallback(() => setRenameRequest(null), [])
 
   /** The one "select and reveal" for Object Info's links: bring the tray back,
    *  open the pane, select the target in it, and have the pane expand and
@@ -4129,6 +4165,8 @@ export default function App() {
     // thumbnails carried over — a stale sid could otherwise collide with a
     // same-numbered Scene in the newly opened file.
     scenesRef.current.resetForDocument()
+    // Handles are reused across documents: what was hidden last means nothing now.
+    setLastHidden([])
     // Seed from the just-loaded document's registries rather than clearing —
     // hidden .skp layers/nodes (or a re-opened .hew with tags/nodes previously
     // hidden via the eye toggle) must come up hidden on first render, not
@@ -8828,6 +8866,7 @@ export default function App() {
       case 'toggle-debug-log':    setShowDebugLog((v) => !v); break
       case 'toggle-axes':         setShowAxes((v) => !v); break
       case 'toggle-part-axes':    setShowPartAxes(!getShowPartAxes()); break
+      case 'toggle-hide-rest':    setHideRestOfModel(!getHideRestOfModel()); break
       case 'toggle-realistic-materials': setRealisticMaterials(!currentRealisticMaterials()); break
       case 'reset-axes':         viewportApi.current?.resetAxes(); break
       case 'toggle-grid':         setShowGrid((v) => !v); break
@@ -8958,6 +8997,10 @@ export default function App() {
       case 'edit-lock': handleLock(); break
       case 'edit-unlock-selected': handleUnlock(false); break
       case 'edit-unlock-all': handleUnlock(true); break
+      case 'edit-hide': handleHide(); break
+      case 'edit-unhide-last': handleUnhideLast(); break
+      case 'edit-unhide-all': handleUnhideAll(); break
+      case 'edit-rename': handleRename(); break
       case 'edit-flip-red': handleFlipAlong(0); break
       case 'edit-flip-green': handleFlipAlong(1); break
       case 'edit-flip-blue': handleFlipAlong(2); break
@@ -9639,6 +9682,7 @@ export default function App() {
     const checked: Record<string, boolean> = {
       'view-axes': showAxes,
       'view-part-axes': showPartAxes,
+      'view-hide-rest': hideRestOfModel,
       'view-realistic-materials': realisticMaterials,
       'view-grid': showGrid,
       'view-xray': xrayOn,
@@ -9690,6 +9734,9 @@ export default function App() {
       'edit-lock': menuGates?.canLock ?? false,
       'edit-unlock-selected': menuGates?.canUnlock ?? false,
       'edit-unlock-all': menuGates?.canUnlockAll ?? false,
+      'edit-hide': menuGates?.canHide ?? false,
+      'edit-unhide-last': menuGates?.canUnhideLast ?? false,
+      'edit-unhide-all': menuGates?.canUnhideAll ?? false,
       'edit-flip-red': menuGates?.canFlip ?? false,
       'edit-flip-green': menuGates?.canFlip ?? false,
       'edit-flip-blue': menuGates?.canFlip ?? false,
@@ -9769,6 +9816,7 @@ export default function App() {
     deformMode,
     showAxes,
     showPartAxes,
+    hideRestOfModel,
     realisticMaterials,
     showGrid,
     xrayOn,
@@ -10040,6 +10088,7 @@ export default function App() {
     }
     setHiddenKeys(next)
     pushUnionHidden(next, hiddenTagPaths)
+    markUnsaved(NON_UNDOABLE_REASON.visibilityChanged)
   }
 
   const handleToggleHidden = (node: NodeRef) => {
@@ -10065,8 +10114,10 @@ export default function App() {
     // renderer reads a definition member's hidden state from it.
     const kindNum = nodeKindToNumber(node.kind)
     if (kindNum >= 0) sceneRef.current?.set_node_user_hidden(kindNum, node.id, nowHidden)
+    if (kindNum >= 0 && nowHidden) setLastHidden([node])
     setHiddenKeys(next)
     pushUnionHidden(next, hiddenTagPaths)
+    markUnsaved(NON_UNDOABLE_REASON.visibilityChanged)
   }
   handleToggleHiddenRef.current = handleToggleHidden
 
@@ -10086,15 +10137,58 @@ export default function App() {
       else next.delete(k)
     }
     const scene = sceneRef.current
+    // The kernel's flags are what is saved, and may be set where `hiddenKeys`
+    // has no key (a copy unlinked while hidden).
+    let changes = false
     if (scene !== null) {
+      // Read before the writes. A hide that changes nothing leaves the last
+      // hidden set alone.
+      const differing = nodesWithHiddenFlag(scene, nodes, !hidden)
+      changes = differing.length > 0
+      const changed = hidden ? differing : []
       for (const n of nodes) {
         const kindNum = nodeKindToNumber(n.kind)
         if (kindNum >= 0) scene.set_node_user_hidden(kindNum, n.id, hidden)
       }
+      if (changed.length > 0) setLastHidden(changed)
     }
     setHiddenKeys(next)
     pushUnionHidden(next, hiddenTagPaths)
-  }, [hiddenKeys, hiddenTagPaths, pushUnionHidden])
+    // Nothing to save when every row already had the flag asked for.
+    if (changes) markUnsaved(NON_UNDOABLE_REASON.visibilityChanged)
+  }, [hiddenKeys, hiddenTagPaths, pushUnionHidden, markUnsaved])
+
+  /** Edit ▸ Hide: the selected objects, groups and instances not yet hidden. */
+  const handleHide = () => {
+    const scene = sceneRef.current
+    if (scene !== null) handleSetHiddenMany(nodesWithHiddenFlag(scene, selectedIds, false), true)
+  }
+
+  /** Edit ▸ Unhide Last: what is left of the last hidden set, then forget it. */
+  const handleUnhideLast = () => {
+    const scene = sceneRef.current
+    if (scene === null) return
+    const nodes = nodesWithHiddenFlag(scene, liveNodes(scene, lastHidden), true)
+    if (nodes.length === 0) return
+    handleSetHiddenMany(nodes, false)
+    setLastHidden([])
+  }
+
+  /** Edit ▸ Unhide All: every live node's own flag, whatever context is open.
+   *  Hidden tags stay hidden. */
+  const handleUnhideAll = () => {
+    const scene = sceneRef.current
+    if (scene !== null) handleSetHiddenMany(liveUserHiddenNodes(scene), false)
+  }
+
+  /** Edit the selected thing's name: bring Object Info into view and ask it
+   *  to focus the field. */
+  const handleRename = () => {
+    if (menuGates?.canRename !== true) return
+    setShowObjectInfo(true)
+    showTray()
+    setRenameRequest((n) => (n ?? 0) + 1)
+  }
 
   const handleToggleTagPath = useCallback((path: string[]) => {
     const key = tagPathKey(path)
@@ -10112,9 +10206,10 @@ export default function App() {
     if (sceneRef.current !== null) setTagHidden(sceneRef.current, path, nowHidden)
     setHiddenTagPaths(next)
     pushUnionHidden(hiddenKeys, next)
+    markUnsaved(NON_UNDOABLE_REASON.visibilityChanged)
     // A guide or annotation now on a hidden tag leaves the selection.
     pruneSelection()
-  }, [hiddenTagPaths, hiddenKeys, pushUnionHidden, pruneSelection])
+  }, [hiddenTagPaths, hiddenKeys, pushUnionHidden, pruneSelection, markUnsaved])
   toggleTagPathRef.current = handleToggleTagPath
 
   // Hiding a selected thing deselects it, whatever hid it. A hidden row
@@ -10966,6 +11061,8 @@ export default function App() {
         }}
         showPartAxes={showPartAxes}
         onTogglePartAxes={() => setShowPartAxes(!getShowPartAxes())}
+        hideRestOfModel={hideRestOfModel}
+        onToggleHideRestOfModel={() => setHideRestOfModel(!getHideRestOfModel())}
         showRealisticMaterials={realisticMaterials}
         onToggleRealisticMaterials={() => setRealisticMaterials(!currentRealisticMaterials())}
         onResetAxes={() => menuActionRef.current('reset-axes')}
@@ -10997,6 +11094,9 @@ export default function App() {
           canLock: menuGates?.canLock ?? false,
           canUnlock: menuGates?.canUnlock ?? false,
           canUnlockAll: menuGates?.canUnlockAll ?? false,
+          canHide: menuGates?.canHide ?? false,
+          canUnhideLast: menuGates?.canUnhideLast ?? false,
+          canUnhideAll: menuGates?.canUnhideAll ?? false,
           canBoolean,
           canSmooth: menuGates?.canSmooth ?? false,
           canSoften: menuGates?.canSoften ?? false,
@@ -11169,6 +11269,8 @@ export default function App() {
             onEnterContext={handleEnterContext}
             onExitContext={handleExitContext}
             onIsolationChange={handleIsolationChange}
+            hideRestOfModel={hideRestOfModel}
+            onHiddenRestChange={syncKernelHidden}
             onIsolationTargetsChange={handleIsolationTargetsChange}
             onExitAllContexts={handleExitAllContexts}
             onSessionChange={handleSessionChange}
@@ -11692,6 +11794,8 @@ export default function App() {
               // Segments rebuilds a circle's chords, so it needs the repaint
               // path like every other tray panel that edits geometry; names
               // change nothing drawn and skip the re-tessellation.
+              renameRequest={renameRequest}
+              onRenameFocused={handleRenameFocused}
               onNameChanged={handleNameChanged}
               onGeometryChanged={refreshAfterPanelMutation}
               onTagsChanged={handleObjectInfoTagsChanged}
@@ -12469,6 +12573,10 @@ export default function App() {
         extraGroupTitle={pluginView?.words.paletteGroup}
         gateReasons={{
           canExplode: t`needs a component`,
+          canHide: t`needs an object, group or component`,
+          canRename: t`needs one thing with an editable name`,
+          canUnhideLast: t`nothing was hidden lately`,
+          canUnhideAll: t`nothing is hidden`,
           canLock: componentFrameOpen ? t`close the component first` : undefined,
           canPasteLinked: copiesLinked ? t`Paste already makes linked copies` : t`nothing copied can be linked`,
         }}
@@ -12488,6 +12596,10 @@ export default function App() {
           canLock: menuGates?.canLock ?? false,
           canUnlock: menuGates?.canUnlock ?? false,
           canUnlockAll: menuGates?.canUnlockAll ?? false,
+          canHide: menuGates?.canHide ?? false,
+          canUnhideLast: menuGates?.canUnhideLast ?? false,
+          canUnhideAll: menuGates?.canUnhideAll ?? false,
+          canRename: menuGates?.canRename ?? false,
           canPasteLinked: (menuGates?.canPasteLinked ?? false) && !copiesLinked,
           canBoolean: menuGates?.canBoolean ?? false,
           canSoften: menuGates?.canSoften ?? false,

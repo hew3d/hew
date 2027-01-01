@@ -98,6 +98,9 @@ describe('installLiveBridge', () => {
     set_host_document_id: ReturnType<typeof vi.fn>
     set_ui_gesture_armed: ReturnType<typeof vi.fn>
     tag_meta_paths: ReturnType<typeof vi.fn>
+    tag_meta_hidden: ReturnType<typeof vi.fn>
+    user_hidden_kinds: ReturnType<typeof vi.fn>
+    user_hidden_ids: ReturnType<typeof vi.fn>
   }
   let uninstall: (() => void) | null = null
   let refreshScene: ReturnType<typeof vi.fn>
@@ -135,6 +138,9 @@ describe('installLiveBridge', () => {
       // reads and the hew.view.* host effects (mutates_document = false)
       // it explicitly exercises.
       tag_meta_paths: vi.fn(() => []),
+      tag_meta_hidden: vi.fn(() => new Uint8Array()),
+      user_hidden_kinds: vi.fn(() => new Uint8Array()),
+      user_hidden_ids: vi.fn(() => new BigUint64Array()),
       api_method_mutates: vi.fn(
         (m: string) =>
           !m.startsWith('hew.query.') &&
@@ -1802,6 +1808,10 @@ describe('dispatchFrameNow', () => {
       set_ui_gesture_armed: vi.fn(),
       api_dispatch: vi.fn(() => tagged('{"jsonrpc":"2.0","id":4,"result":{"hidden":[]}}')),
       api_method_mutates: vi.fn(() => false),
+      tag_meta_paths: vi.fn(() => []),
+      tag_meta_hidden: vi.fn(() => new Uint8Array()),
+      user_hidden_kinds: vi.fn(() => new Uint8Array()),
+      user_hidden_ids: vi.fn(() => new BigUint64Array()),
       take_pending_view_directives: vi.fn(() =>
         JSON.stringify([
           { kind: 'hidden_changed' },
@@ -1981,13 +1991,21 @@ describe('watchUnrecordedWrites', () => {
   const ok = '{"jsonrpc":"2.0","id":1,"result":{}}'
   const refused = '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"refused"}}'
 
-  /** What one dispatch reports, with the tag registry before and after it. */
-  const reported = (request: string, reply = ok, before: string[] = [], after = before): string[] => {
+  /** What one dispatch reports, with the tag registry and its hidden flags
+   * (one digit per tag) before and after it. */
+  const reported = (request: string, reply = ok, before: string[] = [], after = before, flagsBefore = '', flagsAfter = flagsBefore): string[] => {
     let tags = before
-    const scene = { tag_meta_paths: () => tags } as unknown as Scene
+    let flags = flagsBefore
+    const scene = {
+      tag_meta_paths: () => tags,
+      tag_meta_hidden: () => new Uint8Array(Array.from(flags, Number)),
+      user_hidden_kinds: () => new Uint8Array(),
+      user_hidden_ids: () => new BigUint64Array(),
+    } as unknown as Scene
     const markUnrecordedWrite = vi.fn<(write: string) => void>()
     const tail = watchUnrecordedWrites(scene, request)
     tags = after
+    flags = flagsAfter
     tail({ markUnrecordedWrite } as unknown as LiveBridgeDeps, reply)
     return markUnrecordedWrite.mock.calls.map(([write]) => write)
   }
@@ -2001,8 +2019,16 @@ describe('watchUnrecordedWrites', () => {
   it('reports a tag only when the registry gained one', () => {
     for (const method of ['hew.tag.create', 'hew.tag.set_visible']) {
       expect(reported(frame(method), ok, [], ['Structure'])).toEqual(['tags'])
-      expect(reported(frame(method), ok, ['Structure'])).toEqual([])
     }
+    expect(reported(frame('hew.tag.create'), ok, ['Structure'])).toEqual([])
+  })
+
+  it('reports a show or hide that moves a saved flag, and nothing that leaves one as it was', () => {
+    expect(reported(frame('hew.tag.set_visible'), ok, ['Structure'], ['Structure'], '0', '1')).toEqual(['visibility'])
+    expect(reported(frame('hew.tag.set_visible'), ok, ['Structure'], ['Structure'], '1', '1')).toEqual([])
+    expect(reported(frame('hew.view.hide'), ok, ['Structure'], ['Structure'], '0', '1')).toEqual(['visibility'])
+    expect(reported(frame('hew.view.show_all'), ok, ['Structure'], ['Structure'], '1', '1')).toEqual([])
+    expect(reported(frame('hew.tag.set_visible'), refused, ['Structure'], ['Structure'], '0', '1')).toEqual([])
   })
 
   it('reports a tag an assignment registered, though the assignment is undoable', () => {
@@ -2030,6 +2056,11 @@ describe('watchUnrecordedWrites', () => {
     }
     expect(reported(frame('hew.scenes.apply'))).toEqual([])
     expect(reported(frame('hew.scenes.list'))).toEqual([])
+  })
+
+  it('does not report a Scene a script applies, though it moves hidden flags', () => {
+    expect(reported(frame('hew.scenes.apply'), ok, ['Structure'], ['Structure'], '0', '1')).toEqual([])
+    expect(reported(transact(['hew.scenes.apply']), ok, ['Structure'], ['Structure'], '1', '0')).toEqual([])
   })
 
   it('reports a Library save that links parts of the model', () => {

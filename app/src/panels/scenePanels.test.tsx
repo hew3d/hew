@@ -231,7 +231,7 @@ describe('ObjectInfoPanel', () => {
 
     // + → type → Enter: one add_node_tag_many over the taggable selection.
     fireEvent.click(screen.getByRole('button', { name: 'Add tag to all selected' }))
-    const input = screen.getByRole('textbox', { name: 'New tag for all selected' })
+    const input = screen.getByRole('combobox', { name: 'New tag for all selected' })
     fireEvent.change(input, { target: { value: 'Walnut/Legs' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(add_node_tag_many).toHaveBeenCalledTimes(1)
@@ -997,6 +997,9 @@ describe('ObjectInfoPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add tag' }))
     const tagInput = screen.getByPlaceholderText('Structure/Roof')
     fireEvent.change(tagInput, { target: { value: 'Half-typed' } })
+    // The first Escape closes the list of tags, the second cancels the field.
+    fireEvent.keyDown(tagInput, { key: 'Escape' })
+    expect(screen.getByPlaceholderText('Structure/Roof')).toBeInTheDocument()
     fireEvent.keyDown(tagInput, { key: 'Escape' })
     expect((scene as any).add_node_tag).not.toHaveBeenCalled()
     expect(screen.queryByPlaceholderText('Structure/Roof')).not.toBeInTheDocument()

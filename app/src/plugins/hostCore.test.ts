@@ -213,6 +213,9 @@ function fakeScene() {
     set_host_document_id: vi.fn(),
     api_method_mutates: vi.fn((m: string) => m === 'hew.tag.create'),
     tag_meta_paths: vi.fn((): string[] => []),
+    tag_meta_hidden: vi.fn(() => new Uint8Array()),
+    user_hidden_kinds: vi.fn(() => new Uint8Array()),
+    user_hidden_ids: vi.fn(() => new BigUint64Array()),
     take_pending_view_directives: vi.fn(() => '[]'),
     emitted,
     /** Queues an event the next drain sends to every connection

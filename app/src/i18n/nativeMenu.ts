@@ -103,6 +103,9 @@ export const NATIVE_MENU_LABELS: Record<string, MessageDescriptor> = {
   'submenu:unlock': msg`Unlock`,
   'edit-unlock-selected': msg`Selected`,
   'edit-unlock-all': msg`All`,
+  'edit-hide': msg`Hide`,
+  'edit-unhide-last': msg`Unhide Last`,
+  'edit-unhide-all': msg`Unhide All`,
   'submenu:flip-along': msg`Flip Along`,
   'edit-flip-red': msg`Red`,
   'edit-flip-green': msg`Green`,
@@ -131,6 +134,7 @@ export const NATIVE_MENU_LABELS: Record<string, MessageDescriptor> = {
   // View
   'view-axes': msg`Axes`,
   'view-part-axes': msg`Part Axes`,
+  'view-hide-rest': msg`Hide Rest of Model`,
   'view-realistic-materials': msg`Realistic Materials`,
   'view-grid': msg`Grid`,
   'view-guides': msg`Guides`,

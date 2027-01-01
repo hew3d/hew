@@ -19,6 +19,7 @@ import {
   isToolSwitchAllowedUnderReadOnly,
   mapUndoRedoError,
   keyboardBelongsToFieldOrDialog,
+  modalDialogIsOpen,
   cursorFor,
   createIsolationController,
   instancePaintRefresh,
@@ -310,6 +311,23 @@ describe('mapUndoRedoError', () => {
 // #36 follow-up: digits typed into Save to Library's name field reached the
 // last rectangle's typed-measurement buffer. The viewport's key handler now
 // asks this predicate before it routes anything to a tool.
+describe('modalDialogIsOpen', () => {
+  it('is true only for an open modal dialog, so Escape yields to it', () => {
+    expect(modalDialogIsOpen()).toBe(false)
+    const sheet = document.createElement('div')
+    sheet.setAttribute('role', 'dialog')
+    sheet.setAttribute('aria-modal', 'true')
+    document.body.appendChild(sheet)
+    try {
+      expect(modalDialogIsOpen()).toBe(true)
+      sheet.setAttribute('aria-modal', 'false')
+      expect(modalDialogIsOpen()).toBe(false)
+    } finally {
+      sheet.remove()
+    }
+  })
+})
+
 describe('keyboardBelongsToFieldOrDialog', () => {
   it('is true for text fields and contenteditable, false for the page body', () => {
     const input = document.createElement('input')

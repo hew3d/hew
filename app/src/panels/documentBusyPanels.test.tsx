@@ -57,6 +57,8 @@ describe('document_busy: Components panel', () => {
     hold()
     expectBlockedRow(row)
     expectPulse(() => fireEvent.click(row))
+    // A row takes Enter and Space only when Tab brought the focus to it.
+    fireEvent.keyDown(document.body, { key: 'Tab' })
     expectPulse(() => fireEvent.keyDown(row, { key: 'Enter' }))
     expectPulse(() => fireEvent.keyDown(row, { key: ' ' }))
     expect(props.onSelectNodes).not.toHaveBeenCalled()
@@ -178,6 +180,8 @@ describe('document_busy: Scenes panel', () => {
     const row = rows()[1]
     expectBlockedRow(row)
     expectPulse(() => fireEvent.click(row))
+    // A row takes Enter and Space only when Tab brought the focus to it.
+    fireEvent.keyDown(document.body, { key: 'Tab' })
     expectPulse(() => fireEvent.keyDown(row, { key: 'Enter' }))
     expectPulse(() => fireEvent.keyDown(row, { key: ' ' }))
     expect(c.activate).not.toHaveBeenCalled()

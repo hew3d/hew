@@ -1600,6 +1600,9 @@ fn menu_action_for(id: &str) -> Option<&'static str> {
         "edit-lock" => "edit-lock",
         "edit-unlock-selected" => "edit-unlock-selected",
         "edit-unlock-all" => "edit-unlock-all",
+        "edit-hide" => "edit-hide",
+        "edit-unhide-last" => "edit-unhide-last",
+        "edit-unhide-all" => "edit-unhide-all",
         "edit-delete-guides" => "edit-delete-guides",
         "edit-select-all" => "edit-select-all",
         "edit-select-none" => "edit-select-none",
@@ -1631,6 +1634,7 @@ fn menu_action_for(id: &str) -> Option<&'static str> {
         "object-model-health" => "model-health",
         "view-axes" => "toggle-axes",
         "view-part-axes" => "toggle-part-axes",
+        "view-hide-rest" => "toggle-hide-rest",
         "view-realistic-materials" => "toggle-realistic-materials",
         "view-reset-axes" => "reset-axes",
         "view-grid" => "toggle-grid",
@@ -5574,6 +5578,32 @@ fn main() {
                 None,
                 None,
             )?;
+            // Hide block (Edit ▸ Hide / Unhide Last / Unhide All). Gated like
+            // the Unlock entries; no accelerator.
+            let edit_hide = gated_item(
+                handle,
+                &mut gated,
+                "edit-hide",
+                lbl!("edit-hide"),
+                None,
+                None,
+            )?;
+            let edit_unhide_last = gated_item(
+                handle,
+                &mut gated,
+                "edit-unhide-last",
+                lbl!("edit-unhide-last"),
+                None,
+                None,
+            )?;
+            let edit_unhide_all = gated_item(
+                handle,
+                &mut gated,
+                "edit-unhide-all",
+                lbl!("edit-unhide-all"),
+                None,
+                None,
+            )?;
             let edit_link_identical_copies = gated_item(
                 handle,
                 &mut gated,
@@ -5653,6 +5683,9 @@ fn main() {
                 &edit_lock,
                 &edit_unlock_selected,
                 &edit_unlock_all,
+                &edit_hide,
+                &edit_unhide_last,
+                &edit_unhide_all,
                 &edit_link_identical_copies,
                 &edit_select_all_copies,
                 &edit_flip_red,
@@ -5693,6 +5726,10 @@ fn main() {
                 .separator()
                 .item(&edit_lock)
                 .item(&unlock_menu)
+                .separator()
+                .item(&edit_hide)
+                .item(&edit_unhide_last)
+                .item(&edit_unhide_all)
                 .separator()
                 .item(&edit_delete_guides)
                 .build()?;
@@ -5852,6 +5889,15 @@ fn main() {
                 &mut checks,
                 "view-part-axes",
                 lbl!("view-part-axes"),
+                None,
+                None,
+            )?;
+            // Hide Rest of Model: while a context is open, hide everything outside it.
+            let view_hide_rest = check_item(
+                handle,
+                &mut checks,
+                "view-hide-rest",
+                lbl!("view-hide-rest"),
                 None,
                 None,
             )?;
@@ -6119,6 +6165,7 @@ fn main() {
             let view_menu = SubmenuBuilder::with_id(handle, "submenu:view", lbl!("submenu:view"))
                 .item(&view_axes)
                 .item(&view_part_axes)
+                .item(&view_hide_rest)
                 .item(&view_realistic_materials)
                 .item(&view_reset_axes)
                 .item(&view_grid)

@@ -1074,6 +1074,8 @@ export class SceneRenderer {
   /** The user's own hidden sets under isolation — what a print pass shows
    *  instead of the isolated view. */
   private isolationBaseHidden: { objects: ReadonlySet<bigint>; instances: ReadonlySet<bigint> } | null = null
+  /** See `setRestBaseHidden`. */
+  private restBaseHidden: { objects: ReadonlySet<bigint>; instances: ReadonlySet<bigint> } | null = null
   /** In-flight opacity tweens started by `setHiddenFaded` (Shop Mode's
    *  isolate fade, design_handoff_shop_mode/README.md §4), keyed by
    *  `` `${kind}:${id}` ``. Advanced once per rendered frame by `tickFades`
@@ -4603,6 +4605,20 @@ export class SceneRenderer {
     this._applyIsolation()
   }
 
+  /** The lit sets `setActiveContext` was last given (both `null` at top level). */
+  getContextLit(): { objects: ReadonlySet<bigint> | null; instances: ReadonlySet<bigint> | null } {
+    return { objects: this.activeLitSet, instances: this.activeLitInstanceSet }
+  }
+
+  /**
+   * While View ▸ Hide Rest of Model hides something, the hidden sets without
+   * it — what a print pass draws instead; `null` otherwise. The hiding itself
+   * arrives through `setHidden` with everything else.
+   */
+  setRestBaseHidden(base: { objects: Iterable<bigint>; instances: Iterable<bigint> } | null): void {
+    this.restBaseHidden = base === null ? null : { objects: new Set(base.objects), instances: new Set(base.instances) }
+  }
+
   /**
    * Re-apply the current isolation fade with today's theme-tuned dim
    * opacity (`_dimOpacity`) — call after a LIVE theme change (Settings >
@@ -4907,17 +4923,19 @@ export class SceneRenderer {
       })
     }
 
-    // Isolation is a view aid, never part of a print: the pass shows the
-    // document as the person hid it (no faded context, nothing isolation hid).
-    if (this.isolationFade !== null) {
+    // Isolation and Hide Rest of Model are view aids, never part of a print:
+    // the pass shows the document as the person hid it (no faded context,
+    // nothing either of them hid).
+    if (this.isolationFade !== null || this.restBaseHidden !== null) {
       const savedFade = this.isolationFade
       const savedBase = this.isolationBaseHidden
       const savedObjects = this.hiddenObjectIds
       const savedInstances = this.hiddenInstanceIds
       this.isolationFade = null
       this.isolationBaseHidden = null
-      this.hiddenObjectIds = new Set(savedBase?.objects ?? [])
-      this.hiddenInstanceIds = new Set(savedBase?.instances ?? [])
+      const base = savedBase ?? this.restBaseHidden
+      this.hiddenObjectIds = new Set(base?.objects ?? [])
+      this.hiddenInstanceIds = new Set(base?.instances ?? [])
       this._applyIsolation()
       this._applyHidden()
       undo.push(() => {

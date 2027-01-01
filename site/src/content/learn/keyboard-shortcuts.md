@@ -52,6 +52,11 @@ Polygon, Flip, Follow Me, Dimension, Protractor, Slice, Section Plane, and Edit 
 | Paste | `⌘V` | `Ctrl+V` |
 | Paste In Place | `⇧⌘V` | `Ctrl+Shift+V` |
 | Delete selection | `Delete` / `⌫` | `Delete` / `Backspace` |
+| Rename | `F2` | `F2` |
+| Hide | — | — |
+| Unhide Last | — | — |
+| Unhide All | — | — |
+| Hide Rest of Model | — | — |
 | Group | `⌘G` | `Ctrl+G` |
 | Ungroup | `⇧⌘G` | `Ctrl+Shift+G` |
 | Toggle Outliner (Model Info) | `⇧⌘I` | `Ctrl+Shift+I` |
@@ -62,6 +67,10 @@ Polygon, Flip, Follow Me, Dimension, Protractor, Slice, Section Plane, and Edit 
 | Next Scene / Previous Scene | `Page Down` / `Page Up` | `Page Down` / `Page Up` |
 | Library | `⇧L` (viewport) / `⇧⌘L` | `Shift+L` (viewport) / `Ctrl+Shift+L` |
 | Settings | `⌘,` | `Ctrl+,` |
+
+**Rename** acts on what has the keyboard. With a row focused in the Scenes, Components, Tags, or Materials panel (click the row, or `Tab` to it), `F2` opens that row's name for editing in place. Anywhere else it goes to the name of the one selected thing in Object Info, opening the tray if it was closed; for a component that is Definition Name. It does nothing with no selection, with several things selected, or when the selection is locked or has no name to edit. The Default material can't be renamed, so `F2` on its row acts on the selection. `Esc` abandons a name edit in any of these places and keeps the old name. Rename is in the command palette and has no menu item; from the palette it always acts on the selection. Move it to another key in Settings ▸ Keyboard shortcuts and the panel rows follow.
+
+Hide, Unhide Last, and Unhide All are in the Edit menu, and Hide Rest of Model is in the View menu. None has a key until you give it one ([Organizing your model](/learn/organizing/#hide-and-unhide), [Viewing your model](/learn/viewing/#controlling-what-you-see)).
 
 While a plugin command runs, the shortcuts for commands that change the model do nothing except pulse the notice at the top of the window. Navigation, Settings, and the command palette keep their keys. See [While a plugin runs](/learn/interface/#while-a-plugin-runs).
 

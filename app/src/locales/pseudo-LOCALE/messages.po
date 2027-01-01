@@ -3914,6 +3914,10 @@ msgstr ""
 msgid "cove"
 msgstr ""
 
+#: src/panels/TagCombobox.tsx
+msgid "Create \"{name}\""
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "create component"
 msgstr ""
@@ -4811,6 +4815,10 @@ msgstr ""
 
 #: src/i18n/historyLabels.ts
 msgid "Edit group"
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "Edit the name of the selected object, group, or component."
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
@@ -6490,6 +6498,9 @@ msgstr ""
 msgid "Hidden objects"
 msgstr ""
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
 #: src/panels/ReportBugDialog.tsx
 msgid "Hide"
 msgstr ""
@@ -6515,6 +6526,10 @@ msgstr ""
 msgid "hide edges"
 msgstr ""
 
+#: src/palette/registry.ts
+msgid "Hide everything outside the open group or component while you edit inside it."
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 msgid "Hide Hew"
 msgstr ""
@@ -6527,6 +6542,11 @@ msgstr ""
 msgid "hide panels"
 msgstr ""
 
+#: src/i18n/nativeMenu.ts
+#: src/panels/MenuBar.tsx
+msgid "Hide Rest of Model"
+msgstr ""
+
 #: src/panels/TagsPanel.tsx
 msgid "Hide tagged objects"
 msgstr ""
@@ -6537,6 +6557,10 @@ msgstr ""
 
 #: src/palette/curveEntries.ts
 msgid "Hide the lines on gentle edges of the selected objects so curved shapes look smooth."
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "Hide the selected objects, groups, and components."
 msgstr ""
 
 #: src/palette/registry.ts
@@ -6962,6 +6986,10 @@ msgstr ""
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
 msgid "Invert Selection"
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "invisible"
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
@@ -8364,6 +8392,10 @@ msgstr ""
 msgid "n-gon"
 msgstr ""
 
+#: src/palette/registry.ts
+msgid "name"
+msgstr ""
+
 #. Library list column header
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
@@ -8435,6 +8467,10 @@ msgstr ""
 msgid "needs a selection"
 msgstr ""
 
+#: src/App.tsx
+msgid "needs an object, group or component"
+msgstr ""
+
 #: src/panels/ReportBugDialog.tsx
 msgid "Needs at least {DESCRIPTION_MIN} characters ({trimmedLength} so far)"
 msgstr ""
@@ -8453,6 +8489,10 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Needs mending"
+msgstr ""
+
+#: src/App.tsx
+msgid "needs one thing with an editable name"
 msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
@@ -8487,6 +8527,10 @@ msgstr ""
 
 #: src/i18n/dialogText.ts
 msgid "New since v{version}:"
+msgstr ""
+
+#: src/panels/ObjectInfoPanel.tsx
+msgid "New tag"
 msgstr ""
 
 #: src/panels/ObjectInfoPanel.tsx
@@ -8816,6 +8860,10 @@ msgstr ""
 msgid "Nothing here to select. Double-click empty space to leave this context."
 msgstr ""
 
+#: src/App.tsx
+msgid "nothing is hidden"
+msgstr ""
+
 #: src/palette/CommandPalette.tsx
 msgid "nothing is locked"
 msgstr ""
@@ -8951,6 +8999,10 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Nothing was given a thickness."
+msgstr ""
+
+#: src/App.tsx
+msgid "nothing was hidden lately"
 msgstr ""
 
 #: src/plugins/DevRequestNotice.tsx
@@ -10806,6 +10858,7 @@ msgstr ""
 
 #: src/i18n/historyLabels.ts
 #: src/linkedCopies.ts
+#: src/palette/registry.ts
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
@@ -11108,6 +11161,10 @@ msgstr ""
 #: src/plugins/GetPlugins.tsx
 #: src/plugins/PluginsSide.tsx
 msgid "Retry"
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "reveal"
 msgstr ""
 
 #: src/panels/library/LibraryMenu.tsx
@@ -12079,6 +12136,10 @@ msgstr ""
 msgid "Show 200 more"
 msgstr ""
 
+#: src/palette/registry.ts
+msgid "show all"
+msgstr ""
+
 #: src/health/healthCopy.ts
 #: src/shop/PartsSheet.tsx
 #: src/shop/ShopApp.tsx
@@ -12103,6 +12164,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "show dock"
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "Show every hidden object, group, and component. Hidden tags stay hidden."
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -12141,6 +12206,10 @@ msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Show kept panels and sheets"
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "show last hidden"
 msgstr ""
 
 #: src/panels/WelcomeScreen.tsx
@@ -12237,6 +12306,10 @@ msgstr ""
 
 #: src/panels/TrayToggle.tsx
 msgid "Show tray"
+msgstr ""
+
+#: src/palette/registry.ts
+msgid "Show what was hidden most recently."
 msgstr ""
 
 #: src/health/healthCopy.ts
@@ -12719,8 +12792,7 @@ msgid "Store its own data on parts, materials, and the document"
 msgstr ""
 
 #. Example tag path shown as placeholder text
-#. Example tag path shown as placeholder text
-#: src/panels/ObjectInfoPanel.tsx
+#: src/panels/TagCombobox.tsx
 msgid "Structure/Roof"
 msgstr ""
 
@@ -14890,6 +14962,10 @@ msgid "Toggle Guides"
 msgstr ""
 
 #: src/palette/registry.ts
+msgid "Toggle Hide Rest of Model"
+msgstr ""
+
+#: src/palette/registry.ts
 msgid "Toggle Materials"
 msgstr ""
 
@@ -15351,6 +15427,18 @@ msgstr ""
 msgid "Ungroup"
 msgstr ""
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide All"
+msgstr ""
+
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide Last"
+msgstr ""
+
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx
 msgid "Uninstall"
@@ -15773,6 +15861,10 @@ msgstr ""
 
 #: src/settings/settingsList.ts
 msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
+msgstr ""
+
+#: src/io/documentSession.ts
+msgid "Visibility changed"
 msgstr ""
 
 #: src/scenes/scenesModel.ts

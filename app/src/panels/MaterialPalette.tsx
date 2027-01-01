@@ -47,6 +47,8 @@ import { useLibrarySettingUnreadable } from './library/LibrarySettingUnreadable'
 import { isComposingKey } from '../input/keyboard'
 import { compareNames } from './nameSort'
 import { pulseBusy } from '../api/busyState'
+import { isCommandChord } from '../keymap/keymap'
+import { isRowActivationKey } from '../keymap/rowActivation'
 import { useBusyReason } from './busyReason'
 
 interface Props {
@@ -309,6 +311,17 @@ export function MaterialPalette({
   const [editingMaterialId, setEditingMaterialId] = useState<bigint | null>(null)
   const [editingText, setEditingText] = useState('')
   const [editingError, setEditingError] = useState<string | null>(null)
+  // The row whose name takes the focus back once its editor has closed.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const refocusIdRef = useRef<bigint | null>(null)
+  const materialName = (id: bigint) =>
+    rootRef.current?.querySelector<HTMLElement>(`[data-material-name="${id}"]`)
+  useEffect(() => {
+    const id = refocusIdRef.current
+    if (id === null || editingMaterialId !== null) return
+    refocusIdRef.current = null
+    materialName(id)?.focus()
+  })
 
   // A double-click on a swatch renames it — detected by hand from the two
   // clicks rather than the browser's `dblclick`: selecting a material on the
@@ -350,7 +363,13 @@ export function MaterialPalette({
     setEditingText('')
     setEditingError(null)
   }
-  function commitRename(id: bigint, currentName: string) {
+  // `refocus`: the rename ended from the keyboard (Enter or Escape), so the
+  // row's name gets the focus back; a blur leaves the focus where it went.
+  function endRename(id: bigint, refocus: boolean) {
+    if (refocus) refocusIdRef.current = id
+    cancelRename()
+  }
+  function commitRename(id: bigint, currentName: string, refocus = false) {
     if (onRenameMaterial === undefined) return
     // A held name keeps its text and commits nothing (D10, D16).
     if (busy) {
@@ -359,7 +378,7 @@ export function MaterialPalette({
     }
     const next = editingText.trim()
     if (next.length === 0 || next === currentName) {
-      cancelRename()
+      endRename(id, refocus)
       return
     }
     const err = onRenameMaterial(id, next)
@@ -367,7 +386,17 @@ export function MaterialPalette({
       setEditingError(err)
       return
     }
-    cancelRename()
+    endRename(id, refocus)
+  }
+  // Enter or Space on a row's name: pick the material, as a click does,
+  // without counting toward the second click that opens rename.
+  function selectRow(id: bigint) {
+    if (busy) {
+      pulseBusy()
+      return
+    }
+    lastSwatchClickRef.current = null
+    onSelectMaterial(id)
   }
 
   // --- Opacity state ---
@@ -526,7 +555,7 @@ export function MaterialPalette({
   const thumbCache = thumbCacheRef.current
 
   return (
-    <div style={PANEL_STYLE}>
+    <div ref={rootRef} style={PANEL_STYLE}>
       {/* Filter */}
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
         <span
@@ -641,7 +670,20 @@ export function MaterialPalette({
         return (
           <div
             key={id.toString()}
+            // A click anywhere in the row, its buttons included, leaves the
+            // focus on the name (absent while the editor is open). A button
+            // worked from the keyboard (`detail` 0) keeps it.
+            onClickCapture={(e) => {
+              if (e.detail === 0 && (e.target as Element).closest('button') !== null) return
+              materialName(id)?.focus()
+            }}
             onClick={() => clickSwatch(id, name)}
+            onKeyDown={(e) => {
+              if (isEditing || !isCommandChord(e, 'edit-rename')) return
+              e.preventDefault()
+              e.stopPropagation()
+              startRename(id, name)
+            }}
             aria-disabled={busy ? 'true' : undefined}
             title={busyReason}
           >
@@ -669,10 +711,10 @@ export function MaterialPalette({
                     if (isComposingKey(e)) return
                     if (e.key === 'Enter') {
                       e.preventDefault()
-                      commitRename(id, name)
+                      commitRename(id, name, true)
                     } else if (e.key === 'Escape') {
                       e.stopPropagation()
-                      cancelRename()
+                      endRename(id, true)
                     }
                   }}
                   onBlur={() => commitRename(id, name)}
@@ -692,6 +734,16 @@ export function MaterialPalette({
                 />
               ) : (
                 <span
+                  role="button"
+                  tabIndex={0}
+                  data-material-name={id.toString()}
+                  aria-disabled={busy ? 'true' : undefined}
+                  onKeyDown={(e) => {
+                    if (!isRowActivationKey(e)) return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    selectRow(id)
+                  }}
                   style={{
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',

@@ -201,6 +201,7 @@ const invokeMock = vi.fn(async (cmd: string): Promise<unknown> => {
   switch (cmd) {
     case 'get_recents':
     case 'list_windows':
+    case 'plugin_list':
       return []
     case 'take_pending_recovery':
     case 'take_pending_window_open':
@@ -270,6 +271,7 @@ beforeEach(() => {
     switch (cmd) {
       case 'get_recents':
       case 'list_windows':
+      case 'plugin_list':
         return []
       case 'take_pending_recovery':
       case 'take_pending_window_open':
@@ -311,6 +313,7 @@ describe('WB1: window-open-refused carries its code into the log line', () => {
           return false
         case 'get_recents':
         case 'list_windows':
+        case 'plugin_list':
           return []
         case 'read_file':
           return new ArrayBuffer(0)

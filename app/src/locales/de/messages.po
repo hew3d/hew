@@ -3850,6 +3850,10 @@ msgstr "Anzahl oder Maßstab"
 msgid "cove"
 msgstr "Hohlkehle"
 
+#: src/panels/TagCombobox.tsx
+msgid "Create \"{name}\""
+msgstr "„{name}“ erstellen"
+
 #: src/palette/registry.ts
 msgid "create component"
 msgstr "Komponente erstellen"
@@ -4741,6 +4745,10 @@ msgstr "Fläche bearbeiten"
 #: src/i18n/historyLabels.ts
 msgid "Edit group"
 msgstr "Gruppe bearbeiten"
+
+#: src/palette/registry.ts
+msgid "Edit the name of the selected object, group, or component."
+msgstr "Den Namen des ausgewählten Objekts, der Gruppe oder Komponente bearbeiten."
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -6418,6 +6426,9 @@ msgstr "verdeckte Linien entfernt, wahre Größe in einem Zeichnungsmaßstab"
 msgid "Hidden objects"
 msgstr "Ausgeblendete Objekte"
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
 #: src/panels/ReportBugDialog.tsx
 msgid "Hide"
 msgstr "Ausblenden"
@@ -6443,6 +6454,10 @@ msgstr "Leiste ausblenden"
 msgid "hide edges"
 msgstr "Kanten ausblenden"
 
+#: src/palette/registry.ts
+msgid "Hide everything outside the open group or component while you edit inside it."
+msgstr "Alles außerhalb der geöffneten Gruppe oder Komponente ausblenden, während Sie darin arbeiten."
+
 #: src/i18n/nativeMenu.ts
 msgid "Hide Hew"
 msgstr "Hew ausblenden"
@@ -6455,6 +6470,11 @@ msgstr "Andere ausblenden"
 msgid "hide panels"
 msgstr "Bereiche ausblenden"
 
+#: src/i18n/nativeMenu.ts
+#: src/panels/MenuBar.tsx
+msgid "Hide Rest of Model"
+msgstr "Rest des Modells ausblenden"
+
 #: src/panels/TagsPanel.tsx
 msgid "Hide tagged objects"
 msgstr "Getaggte Objekte ausblenden"
@@ -6466,6 +6486,10 @@ msgstr "Linien auf Kanten ausblenden, die sich weniger als um diesen Winkel bieg
 #: src/palette/curveEntries.ts
 msgid "Hide the lines on gentle edges of the selected objects so curved shapes look smooth."
 msgstr "Linien auf flachen Kanten der ausgewählten Objekte ausblenden, damit gekrümmte Formen glatt aussehen."
+
+#: src/palette/registry.ts
+msgid "Hide the selected objects, groups, and components."
+msgstr "Die ausgewählten Objekte, Gruppen und Komponenten ausblenden."
 
 #: src/palette/registry.ts
 msgid "hide tray"
@@ -6891,6 +6915,10 @@ msgstr "Auswahl umkehren"
 #: src/panels/MenuBar.tsx
 msgid "Invert Selection"
 msgstr "Auswahl umkehren"
+
+#: src/palette/registry.ts
+msgid "invisible"
+msgstr "unsichtbar"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -8281,6 +8309,10 @@ msgstr "Mein Profil"
 msgid "n-gon"
 msgstr "N-Eck"
 
+#: src/palette/registry.ts
+msgid "name"
+msgstr "Name"
+
 #. Library list column header
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
@@ -8352,6 +8384,10 @@ msgstr "Benötigt eine neuere Hew-Version."
 msgid "needs a selection"
 msgstr "braucht eine Auswahl"
 
+#: src/App.tsx
+msgid "needs an object, group or component"
+msgstr "benötigt ein Objekt, eine Gruppe oder eine Komponente"
+
 #: src/panels/ReportBugDialog.tsx
 msgid "Needs at least {DESCRIPTION_MIN} characters ({trimmedLength} so far)"
 msgstr "Mindestens {DESCRIPTION_MIN} Zeichen erforderlich (bisher {trimmedLength})"
@@ -8371,6 +8407,10 @@ msgstr "Benötigt Hew {needed}. Dies ist Hew {running}."
 #: src/health/healthCopy.ts
 msgid "Needs mending"
 msgstr "Muss repariert werden"
+
+#: src/App.tsx
+msgid "needs one thing with an editable name"
+msgstr "benötigt genau ein Element mit bearbeitbarem Namen"
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Needs your help"
@@ -8405,6 +8445,10 @@ msgstr "Neu seit {fromVersion}"
 #: src/i18n/dialogText.ts
 msgid "New since v{version}:"
 msgstr "Neu seit v{version}:"
+
+#: src/panels/ObjectInfoPanel.tsx
+msgid "New tag"
+msgstr "Neuer Tag"
 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "New tag for all selected"
@@ -8733,6 +8777,10 @@ msgstr "Noch ist nichts passiert."
 msgid "Nothing here to select. Double-click empty space to leave this context."
 msgstr "Hier gibt es nichts auszuwählen. Doppelklicken Sie in einen leeren Bereich, um diesen Kontext zu verlassen."
 
+#: src/App.tsx
+msgid "nothing is hidden"
+msgstr "nichts ist ausgeblendet"
+
 #: src/palette/CommandPalette.tsx
 msgid "nothing is locked"
 msgstr "nichts ist gesperrt"
@@ -8865,6 +8913,10 @@ msgstr "Nichts wurde weggeschnitten: Die Volumenkörper berühren sich nur oder 
 #: src/health/healthCopy.ts
 msgid "Nothing was given a thickness."
 msgstr "Nichts hat eine Dicke erhalten."
+
+#: src/App.tsx
+msgid "nothing was hidden lately"
+msgstr "zuletzt wurde nichts ausgeblendet"
 
 #: src/plugins/DevRequestNotice.tsx
 #: src/plugins/pluginRows.ts
@@ -10675,6 +10727,7 @@ msgstr "Das Entfernen dieser Überlappungen würde Teile hinterlassen, die sich 
 
 #: src/i18n/historyLabels.ts
 #: src/linkedCopies.ts
+#: src/palette/registry.ts
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
@@ -10980,6 +11033,10 @@ msgstr "Wiederherstellen"
 #: src/plugins/PluginsSide.tsx
 msgid "Retry"
 msgstr "Wiederholen"
+
+#: src/palette/registry.ts
+msgid "reveal"
+msgstr "anzeigen"
 
 #: src/panels/library/LibraryMenu.tsx
 msgid "Reveal in Finder"
@@ -11946,6 +12003,10 @@ msgstr "{rowLabel} einblenden"
 msgid "Show 200 more"
 msgstr "200 weitere anzeigen"
 
+#: src/palette/registry.ts
+msgid "show all"
+msgstr "alle anzeigen"
+
 #: src/health/healthCopy.ts
 #: src/shop/PartsSheet.tsx
 #: src/shop/ShopApp.tsx
@@ -11971,6 +12032,10 @@ msgstr "Alle Objekte anzeigen"
 #: src/palette/registry.ts
 msgid "show dock"
 msgstr "Leiste einblenden"
+
+#: src/palette/registry.ts
+msgid "Show every hidden object, group, and component. Hidden tags stay hidden."
+msgstr "Jedes ausgeblendete Objekt, jede Gruppe und jede Komponente einblenden. Ausgeblendete Tags bleiben ausgeblendet."
 
 #: src/health/healthCopy.ts
 #: src/viewport/IsolationBar.tsx
@@ -12009,6 +12074,10 @@ msgstr "Im Tags-Bereich zeigen"
 #: src/health/healthCopy.ts
 msgid "Show kept panels and sheets"
 msgstr "Beibehaltene Platten und Folien anzeigen"
+
+#: src/palette/registry.ts
+msgid "show last hidden"
+msgstr "zuletzt Ausgeblendetes anzeigen"
 
 #: src/panels/WelcomeScreen.tsx
 msgid "Show on startup"
@@ -12101,6 +12170,10 @@ msgstr "Ablage einblenden"
 #: src/panels/TrayToggle.tsx
 msgid "Show tray"
 msgstr "Ablage einblenden"
+
+#: src/palette/registry.ts
+msgid "Show what was hidden most recently."
+msgstr "Das zuletzt Ausgeblendete einblenden."
 
 #: src/health/healthCopy.ts
 msgid "Showing one object"
@@ -12542,8 +12615,7 @@ msgid "Store its own data on parts, materials, and the document"
 msgstr "Eigene Daten an Teilen, Materialien und im Dokument speichern"
 
 #. Example tag path shown as placeholder text
-#. Example tag path shown as placeholder text
-#: src/panels/ObjectInfoPanel.tsx
+#: src/panels/TagCombobox.tsx
 msgid "Structure/Roof"
 msgstr "Tragwerk/Dach"
 
@@ -14675,6 +14747,10 @@ msgid "Toggle Guides"
 msgstr "Hilfslinien umschalten"
 
 #: src/palette/registry.ts
+msgid "Toggle Hide Rest of Model"
+msgstr "„Rest des Modells ausblenden“ umschalten"
+
+#: src/palette/registry.ts
 msgid "Toggle Materials"
 msgstr "Materialien umschalten"
 
@@ -15128,6 +15204,18 @@ msgstr "alle freigeben"
 msgid "Ungroup"
 msgstr "Gruppierung aufheben"
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide All"
+msgstr "Alle einblenden"
+
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide Last"
+msgstr "Zuletzt Ausgeblendetes einblenden"
+
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx
 msgid "Uninstall"
@@ -15551,6 +15639,10 @@ msgstr "Ansichten"
 #: src/settings/settingsList.ts
 msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
 msgstr "Ansichten, Szenen und Zoom fliegen an ihren Platz, und Orbit läuft sanft aus. Schalten Sie dies aus, springt die Kamera direkt dorthin und hält an, sobald Sie loslassen."
+
+#: src/io/documentSession.ts
+msgid "Visibility changed"
+msgstr "Sichtbarkeit geändert"
 
 #: src/scenes/scenesModel.ts
 msgid "Visible tags"

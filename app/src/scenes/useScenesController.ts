@@ -239,7 +239,14 @@ export function useScenesController(deps: ScenesControllerDeps): ScenesControlle
       requestAnimationFrame(() => {
         const api = viewportApi.current
         if (api === null) return
-        const frame = api.captureFrame()
+        let frame: ReturnType<ViewportApi['captureFrame']>
+        try {
+          frame = api.captureFrame()
+        } catch (err) {
+          // A thumbnail is best effort: no drawing context, no picture.
+          console.warn('[Scenes] could not capture a thumbnail:', err)
+          return
+        }
         const url = buildFrameThumbnail(frame, SCENE_THUMB_WIDTH_PX, SCENE_THUMB_HEIGHT_PX, SCENE_THUMB_QUALITY)
         if (url === null) return
         setThumbnails((prev) => {

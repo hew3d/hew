@@ -69,6 +69,7 @@ const DEFAULT_CLASSES: Record<string, ForwardClass> = {
   'edit-select-none': 'never',
   'edit-group': 'never',
   'edit-ungroup': 'never',
+  'edit-rename': 'never',
   'toggle-model-info': 'never',
   'toggle-object-info': 'never',
   'toggle-materials': 'never',

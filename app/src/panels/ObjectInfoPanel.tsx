@@ -53,7 +53,8 @@ import { useBusyReason } from './busyReason'
 import { isDocumentHeld, pulseBusy } from '../api/busyState'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { tagPathKey } from './tagModel'
-import { nodeTagPaths, typedTagPath } from './tagPaths'
+import { nodeTagPaths } from './tagPaths'
+import { TagCombobox } from './TagCombobox'
 import { entityLabel, resolveLabel, sharedLinkedLabel, linkedSetKind, makeLabelFor, nodeKindToNumber, nodeKey, nodeRefFromJs, buildTreeIndexMap, isDraftKind, type NodeRef } from './treeModel'
 import { pathAbove } from './selectionPath'
 import {
@@ -120,6 +121,10 @@ interface Props {
    * changes, so no re-tessellation.
    */
   onNameChanged: () => void
+  /** A pending Rename command: focus the name field and select its text. */
+  renameRequest?: number | null
+  /** The request above has been acted on. */
+  onRenameFocused?: () => void
   /**
    * Called after a mutation that changes drawn geometry (Segments rebuilds
    * a circle's chords): the bookkeeping above plus a re-tessellation, or
@@ -291,7 +296,7 @@ const ADD_TAG_BUTTON_STYLE: React.CSSProperties = {
   flexShrink: 0,
 }
 
-export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onGeometryChanged, onTagsChanged, onSelectMany, onSelectTag, onSelectMaterial, onToast, onShowHealth, selectedAnnotations = NO_IDS, selectedGuides = NO_IDS, sessionStack, sessionMembers = null, onLockChanged }: Props) {
+export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onGeometryChanged, onTagsChanged, onSelectMany, onSelectTag, onSelectMaterial, onToast, onShowHealth, selectedAnnotations = NO_IDS, selectedGuides = NO_IDS, sessionStack, sessionMembers = null, onLockChanged, renameRequest = null, onRenameFocused }: Props) {
   const { t } = useLingui()
   const busyReason = useBusyReason()
   const busy = busyReason !== undefined
@@ -662,6 +667,24 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   }, [nodeInfo?.nameFromScene, syncKey])
 
   // --------------------------------------------------------------------------
+  // Rename: the first writable name field, Definition Name before Instance
+  // Name. Also runs on mount, for a panel the command itself brought into view.
+  // --------------------------------------------------------------------------
+  const nameInputRef = useRef<HTMLInputElement>(null)
+  const defNameInputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (renameRequest === null) return
+    const input = [defNameInputRef.current, nameInputRef.current].find((el) => el !== null && !el.readOnly)
+    input?.focus()
+    input?.select()
+    onRenameFocused?.()
+  }, [renameRequest, onRenameFocused])
+
+  // Escape abandons a name edit by blurring the field, and blur commits: this
+  // tells the two apart.
+  const nameCancelledRef = useRef(false)
+
+  // --------------------------------------------------------------------------
   // Name commit: called on Enter or blur.
   // --------------------------------------------------------------------------
   // The kernel's own lock refusal from any edit made here shows the standard
@@ -676,6 +699,10 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   }, [onToast])
 
   const commitName = useCallback(() => {
+    if (nameCancelledRef.current) {
+      nameCancelledRef.current = false
+      return
+    }
     if (busy) {
       // A commit blocked by busy leaves no stale typed text behind.
       setLocalName(nodeInfo?.nameFromScene ?? '')
@@ -722,6 +749,10 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   }, [nodeInfo?.defName, defSyncKey])
 
   const commitDefName = useCallback(() => {
+    if (nameCancelledRef.current) {
+      nameCancelledRef.current = false
+      return
+    }
     if (busy) {
       setLocalDefName(nodeInfo?.defName ?? '')
       return
@@ -746,6 +777,22 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
     }
     onNameChanged()
   }, [nodeInfo, localDefName, scene, onNameChanged, onToast, toastLockRefusal, busy])
+
+  /** Enter commits through blur; Escape restores the shown name and leaves
+   *  the field, and goes no further (the viewport's ladder would end
+   *  isolation or leave the context). */
+  const handleNameKey = (e: React.KeyboardEvent<HTMLInputElement>, restore: () => void) => {
+    if (isComposingKey(e)) return
+    if (e.key === 'Enter') {
+      e.currentTarget.blur()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      nameCancelledRef.current = true
+      restore()
+      e.currentTarget.blur()
+    }
+  }
 
   // --------------------------------------------------------------------------
   // "(N instances)" click: select every instance of the definition. The
@@ -919,8 +966,8 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
 
   // --------------------------------------------------------------------------
   // Tag add state — hidden behind a "+" affordance (HIG-style disclosure).
-  // The field auto-focuses when revealed; Enter commits, Esc cancels, blurring
-  // with an empty field closes it again.
+  // The field is a TagCombobox: a list of the document's tags under a text
+  // input. Its text is held here.
   // --------------------------------------------------------------------------
   const [addingTag, setAddingTag] = useState(false)
   const [tagInput, setTagInput] = useState('')
@@ -1033,37 +1080,41 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
     onLockChanged?.()
   }, [lockState, scene, onToast, onLockChanged, busy])
 
-  const handleAddTag = useCallback(() => {
-    if (busy) return
-    const segments = typedTagPath(scene, tagInput)
-    if (segments.length === 0) return
+  const handleAddTag = useCallback((segments: string[]): boolean => {
+    if (busy || segments.length === 0) return false
     if (nodeInfo !== null && nodeInfo.kindNum !== null) {
       try {
         scene.add_node_tag(nodeInfo.kindNum, nodeInfo.id, segments)
       } catch (err) {
         if (!toastLockRefusal(err)) throw err
-        return
+        return false
       }
     } else if (multi !== null) {
       // One undo step across the whole selection (kernel compound). Locked
       // items are left behind (OW-1), with one toast saying so.
       try {
         const go = leaveBehindIds(scene, multi, onToast)
-        if (go === null) return
+        if (go === null) return false
         scene.add_node_tag_many(new Uint8Array(go.kinds), new BigUint64Array(go.ids), segments)
       } catch (err) {
-        if (toastLockRefusal(err)) return
+        if (toastLockRefusal(err)) return false
         const errorText = err instanceof Error ? err.message : String(err)
         onToast?.(t`Add tag failed: ${errorText}`)
-        return
+        return false
       }
     } else {
-      return
+      return false
     }
     setTagInput('')
     setAddingTag(false)
     onTagsChanged()
-  }, [nodeInfo, multi, tagInput, scene, onTagsChanged, onToast, toastLockRefusal, busy])
+    return true
+  }, [nodeInfo, multi, scene, onTagsChanged, onToast, toastLockRefusal, busy])
+
+  const cancelAddTag = useCallback(() => {
+    setTagInput('')
+    setAddingTag(false)
+  }, [])
 
   const handleRemoveTagFromAll = useCallback((path: string[]) => {
     if (busy) return
@@ -1255,32 +1306,16 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
               </div>
             )}
             {addingTag && !busy && (
-              <input
-                style={{ ...INPUT_STYLE, marginTop: multi.tags.length > 0 ? '6px' : '2px' }}
-                autoFocus
-                aria-label={t`New tag for all selected`}
+              <TagCombobox
+                scene={scene}
                 value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (isComposingKey(e)) return
-                  if (e.key === 'Enter') {
-                    handleAddTag()
-                  } else if (e.key === 'Escape') {
-                    e.stopPropagation()
-                    setTagInput('')
-                    setAddingTag(false)
-                  }
-                }}
-                onBlur={() => {
-                  if (tagInput.trim() === '') {
-                    setTagInput('')
-                    setAddingTag(false)
-                  } else {
-                    handleAddTag()
-                  }
-                }}
-                placeholder={t({ comment: 'Example tag path shown as placeholder text', message: 'Structure/Roof' })}
-                spellCheck={false}
+                onValueChange={setTagInput}
+                carried={new Set(multi.tags.map(tagPathKey))}
+                onAdd={handleAddTag}
+                onCancel={cancelAddTag}
+                label={t`New tag for all selected`}
+                inputStyle={INPUT_STYLE}
+                style={{ marginTop: multi.tags.length > 0 ? '6px' : '2px' }}
               />
             )}
           </div>
@@ -1314,17 +1349,13 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
             <div style={LABEL_STYLE}><Trans>Definition Name</Trans></div>
             <input
               style={INPUT_STYLE}
+              ref={defNameInputRef}
               aria-label={t`Definition Name`}
               value={localDefName}
               readOnly={defNameLocked || busy}
               onChange={(e) => setLocalDefName(e.target.value)}
               onBlur={commitDefName}
-              onKeyDown={(e) => {
-                if (isComposingKey(e)) return
-                if (e.key === 'Enter') {
-                  e.currentTarget.blur()
-                }
-              }}
+              onKeyDown={(e) => handleNameKey(e, () => setLocalDefName(nodeInfo.defName ?? ''))}
               title={t`Shared by every instance of this component`}
               spellCheck={false}
             />
@@ -1333,17 +1364,13 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
             <div style={LABEL_STYLE}><Trans>Instance Name</Trans></div>
             <input
               style={INPUT_STYLE}
+              ref={nameInputRef}
               aria-label={t`Instance Name`}
               value={localName}
               readOnly={frozenSingle || busy}
               onChange={(e) => setLocalName(e.target.value)}
               onBlur={commitName}
-              onKeyDown={(e) => {
-                if (isComposingKey(e)) return
-                if (e.key === 'Enter') {
-                  e.currentTarget.blur()
-                }
-              }}
+              onKeyDown={(e) => handleNameKey(e, () => setLocalName(nodeInfo.nameFromScene ?? ''))}
               placeholder={nodeInfo.defaultLabel}
               title={t`This instance only — leave empty to show the definition name`}
               spellCheck={false}
@@ -1354,17 +1381,13 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
         <div>
           <div style={LABEL_STYLE}><Trans>Name</Trans></div>
           <input
+            ref={nameInputRef}
             style={INPUT_STYLE}
             value={localName}
             readOnly={frozenSingle || busy}
             onChange={(e) => setLocalName(e.target.value)}
             onBlur={commitName}
-            onKeyDown={(e) => {
-              if (isComposingKey(e)) return
-              if (e.key === 'Enter') {
-                e.currentTarget.blur()
-              }
-            }}
+            onKeyDown={(e) => handleNameKey(e, () => setLocalName(nodeInfo.nameFromScene ?? ''))}
             placeholder={nodeInfo.defaultLabel}
             spellCheck={false}
           />
@@ -1686,37 +1709,18 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
           </div>
         )}
 
-        {/* Add-tag field — revealed by the "+" button. Auto-focused; Enter
-         * commits, Esc cancels, blur with an empty field closes. */}
+        {/* Add-tag field — revealed by the "+" button. */}
         {addingTag && !busy && (
-          <input
-            style={{ ...INPUT_STYLE, marginTop: nodeInfo.tags.length > 0 ? '6px' : '2px' }}
-            autoFocus
+          <TagCombobox
+            scene={scene}
             value={tagInput}
-            onChange={(e) => setTagInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (isComposingKey(e)) return
-              if (e.key === 'Enter') {
-                handleAddTag()
-              } else if (e.key === 'Escape') {
-                // Same reasoning as the Segments field above: dismissing the
-                // transient add-tag input on Escape must not also pop the
-                // group/component edit context underneath it.
-                e.stopPropagation()
-                setTagInput('')
-                setAddingTag(false)
-              }
-            }}
-            onBlur={() => {
-              if (tagInput.trim() === '') {
-                setTagInput('')
-                setAddingTag(false)
-              } else {
-                handleAddTag()
-              }
-            }}
-            placeholder={t({ comment: 'Example tag path shown as placeholder text', message: 'Structure/Roof' })}
-            spellCheck={false}
+            onValueChange={setTagInput}
+            carried={new Set(nodeInfo.tags.map(tagPathKey))}
+            onAdd={handleAddTag}
+            onCancel={cancelAddTag}
+            label={t`New tag`}
+            inputStyle={INPUT_STYLE}
+            style={{ marginTop: nodeInfo.tags.length > 0 ? '6px' : '2px' }}
           />
         )}
       </div>

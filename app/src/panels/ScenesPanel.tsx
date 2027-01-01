@@ -30,6 +30,8 @@ import {
 import type { ScenesController } from '../scenes/useScenesController'
 import { isComposingKey } from '../input/keyboard'
 import { pulseBusy } from '../api/busyState'
+import { isCommandChord } from '../keymap/keymap'
+import { isRowActivationKey } from '../keymap/rowActivation'
 import { useBusyReason } from './busyReason'
 
 export interface ScenesPanelProps {
@@ -398,12 +400,14 @@ function SceneRow({
         aria-label={t`Scene ${sceneName}`}
         onKeyDown={(e) => {
           if (isEditing) return
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (isRowActivationKey(e)) {
             e.preventDefault()
+            e.stopPropagation()
             if (busy) pulseBusy()
             else onActivate()
-          } else if (e.key === 'F2') {
+          } else if (isCommandChord(e, 'edit-rename')) {
             e.preventDefault()
+            e.stopPropagation()
             if (busy) pulseBusy()
             else onStartRename()
           }

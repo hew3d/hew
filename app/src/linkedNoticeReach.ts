@@ -6,6 +6,7 @@
 
 import type { Scene as WasmScene } from './wasm/loader'
 import { nodeRefFromJs, linkedSetKind } from './panels/treeModel'
+import { getHideRestOfModel } from './settings/view'
 
 /** `u64::MAX`: the Default swatch / no material. */
 const NO_MATERIAL = BigInt('18446744073709551615')
@@ -129,6 +130,45 @@ export function scaledSiblings(
   return scaled > 0 ? { others: others.length, scaled } : null
 }
 
+/** `outer` × `inner`, two row-major 3×4 affines: the linear part only. */
+function composedScales(outer: ArrayLike<number>, inner: ArrayLike<number>): number[] {
+  return [0, 1, 2].map((c) => Math.hypot(...[0, 1, 2].map((r) =>
+    [0, 1, 2].reduce((sum, k) => sum + outer[4 * r + k] * inner[4 * k + c], 0))))
+}
+
+/**
+ * The scale of every image of the open session's shape on another copy, the
+ * copies Hide Rest hides included and the ones the person hid left out.
+ * `session_sibling_frames` is what is drawn, so with Hide Rest on it lists
+ * none; this builds the same frames from the placements' own poses.
+ */
+function siblingScales(scene: WasmScene, def: bigint): number[][] {
+  if (!getHideRestOfModel()) {
+    const frames = scene.session_sibling_frames()
+    return Array.from({ length: frames.length / 12 }, (_v, i) => scales(frames, 12 * i))
+  }
+  // The inverse of the entered copy's pose.
+  const entered = scene.component_sketch_frame(def)
+  const solids = new Set(scene.explode_session_objects() ?? [])
+  return Array.from(scene.session_placements()).flatMap((i) => {
+    const pose = scene.instance_pose(i)
+    if (pose === undefined || scene.node_effectively_hidden(2, i)) return []
+    if (scene.instance_def(i) === def) return [composedScales(pose, entered)]
+    // A copy of a component that nests this one: one image per distinct
+    // place the shared solids land in it.
+    const members = scene.instance_expanded_members(i)
+    const poses = scene.instance_expanded_local_poses(i)
+    const shown = scene.instance_expanded_shown(i)
+    const locals = new Map<string, Float64Array>()
+    members.forEach((object, at) => {
+      if (shown[at] !== 1 || !solids.has(object)) return
+      const local = poses.slice(12 * at, 12 * at + 12)
+      locals.set(local.join(','), local)
+    })
+    return [...locals.values()].map((local) => composedScales(pose, local))
+  })
+}
+
 /**
  * The shared shape under an open component session, or under `entered` (a copy
  * edited in place, with no session), when some other copy is scaled differently.
@@ -137,10 +177,8 @@ export function watchedShape(scene: WasmScene, entered: bigint | null): WatchedS
   if (scene.explode_session_component?.() !== undefined) {
     const session = sessionSet(scene)
     if (session === null) return null
-    // Each frame maps the entered copy onto a sibling.
-    const frames = scene.session_sibling_frames()
-    let scaled = 0
-    for (let at = 0; at + 11 < frames.length; at += 12) if (differs([1, 1, 1], scales(frames, at))) scaled++
+    // Each scale is of the map from the entered copy onto a sibling.
+    const scaled = siblingScales(scene, session.def).filter((s) => differs([1, 1, 1], s)).length
     if (scaled === 0) return null
     return {
       def: session.def,

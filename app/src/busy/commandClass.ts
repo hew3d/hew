@@ -71,6 +71,10 @@ const CLASSES: Readonly<Record<string, BusyClass>> = {
   'edit-lock': 'blocked',
   'edit-unlock-selected': 'blocked',
   'edit-unlock-all': 'blocked',
+  'edit-hide': 'blocked',
+  'edit-unhide-last': 'blocked',
+  'edit-unhide-all': 'blocked',
+  'edit-rename': 'blocked',
   'edit-flip-red': 'blocked',
   'edit-flip-green': 'blocked',
   'edit-flip-blue': 'blocked',
@@ -151,6 +155,7 @@ const CLASSES: Readonly<Record<string, BusyClass>> = {
   'toggle-wireframe': 'live',
   'toggle-tangent-edges': 'live',
   'toggle-part-axes': 'live',
+  'toggle-hide-rest': 'live',
   'toggle-realistic-materials': 'live',
   // The document records these two.
   'toggle-axes': 'blocked',

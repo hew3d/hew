@@ -61,14 +61,14 @@ export const CATEGORY_COMMANDS: Readonly<Record<ShortcutCategoryId, readonly str
   edit: [
     'undo', 'redo', 'edit-select-all', 'edit-select-none', 'edit-invert-selection', 'edit-cut', 'edit-copy',
     'edit-paste', 'edit-paste-in-place', 'edit-paste-independent', 'edit-paste-linked', 'edit-delete',
-    'edit-delete-guides', 'edit-group', 'edit-ungroup', 'edit-make-component', 'edit-place-copy',
+    'edit-delete-guides', 'edit-hide', 'edit-unhide-last', 'edit-unhide-all', 'edit-rename', 'edit-group', 'edit-ungroup', 'edit-make-component', 'edit-place-copy',
     'edit-explode', 'edit-make-unique', 'edit-unlink', 'edit-unlink-all', 'edit-link-identical-copies',
     'edit-select-all-copies', 'edit-lock', 'edit-unlock-selected', 'edit-unlock-all', 'edit-flip-red',
     'edit-flip-green', 'edit-flip-blue', 'edit-union', 'edit-subtract', 'edit-intersect', 'save-to-library',
     'make-solid', 'smooth-off', 'smooth-1', 'smooth-2', 'smooth-3', 'bake-smooth', 'soften-edges',
   ],
   view: [
-    'toggle-axes', 'toggle-part-axes', 'reset-axes', 'toggle-grid', 'toggle-guides', 'toggle-section-active',
+    'toggle-hide-rest', 'toggle-axes', 'toggle-part-axes', 'reset-axes', 'toggle-grid', 'toggle-guides', 'toggle-section-active',
     'toggle-xray', 'toggle-wireframe', 'toggle-realistic-materials', 'toggle-tangent-edges', 'scenes-add',
     'scenes-update', 'scenes-next', 'scenes-previous', 'scenes-transitions',
   ],

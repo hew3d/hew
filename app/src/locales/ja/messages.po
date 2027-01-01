@@ -3924,6 +3924,10 @@ msgstr "個数または倍率"
 msgid "cove"
 msgstr "内丸面取り"
 
+#: src/panels/TagCombobox.tsx
+msgid "Create \"{name}\""
+msgstr "「{name}」を作成"
+
 #: src/palette/registry.ts
 msgid "create component"
 msgstr "コンポーネントを作成"
@@ -4823,6 +4827,10 @@ msgstr "面を編集"
 #: src/i18n/historyLabels.ts
 msgid "Edit group"
 msgstr "グループを編集"
+
+#: src/palette/registry.ts
+msgid "Edit the name of the selected object, group, or component."
+msgstr "選択したオブジェクト、グループ、コンポーネントの名前を編集します。"
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -6502,6 +6510,9 @@ msgstr "隠線を除去し、図面の縮尺に合わせた実寸で表示"
 msgid "Hidden objects"
 msgstr "非表示のオブジェクト"
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
 #: src/panels/ReportBugDialog.tsx
 msgid "Hide"
 msgstr "非表示にする"
@@ -6527,6 +6538,10 @@ msgstr "ドックを非表示"
 msgid "hide edges"
 msgstr "エッジを隠す"
 
+#: src/palette/registry.ts
+msgid "Hide everything outside the open group or component while you edit inside it."
+msgstr "開いているグループまたはコンポーネントの中を編集している間、その外側をすべて非表示にします。"
+
 #: src/i18n/nativeMenu.ts
 msgid "Hide Hew"
 msgstr "Hewを非表示"
@@ -6539,6 +6554,11 @@ msgstr "ほかを非表示"
 msgid "hide panels"
 msgstr "パネルを非表示"
 
+#: src/i18n/nativeMenu.ts
+#: src/panels/MenuBar.tsx
+msgid "Hide Rest of Model"
+msgstr "モデルの残りを非表示"
+
 #: src/panels/TagsPanel.tsx
 msgid "Hide tagged objects"
 msgstr "タグ付きオブジェクトを非表示"
@@ -6550,6 +6570,10 @@ msgstr "折れ角がこの値未満のエッジを隠し、曲面を滑らかに
 #: src/palette/curveEntries.ts
 msgid "Hide the lines on gentle edges of the selected objects so curved shapes look smooth."
 msgstr "選択したオブジェクトの折れ角が小さいエッジを隠し、曲面を滑らかに見せます。"
+
+#: src/palette/registry.ts
+msgid "Hide the selected objects, groups, and components."
+msgstr "選択したオブジェクト、グループ、コンポーネントを非表示にします。"
 
 #: src/palette/registry.ts
 msgid "hide tray"
@@ -6975,6 +6999,10 @@ msgstr "選択を反転"
 #: src/panels/MenuBar.tsx
 msgid "Invert Selection"
 msgstr "選択を反転"
+
+#: src/palette/registry.ts
+msgid "invisible"
+msgstr "見えない"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -8378,6 +8406,10 @@ msgstr "自分の輪郭"
 msgid "n-gon"
 msgstr "多角形"
 
+#: src/palette/registry.ts
+msgid "name"
+msgstr "名前"
+
 #. Library list column header
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
@@ -8449,6 +8481,10 @@ msgstr "新しいバージョンのHewが必要です。"
 msgid "needs a selection"
 msgstr "選択が必要です"
 
+#: src/App.tsx
+msgid "needs an object, group or component"
+msgstr "オブジェクト、グループ、またはコンポーネントが必要です"
+
 #: src/panels/ReportBugDialog.tsx
 msgid "Needs at least {DESCRIPTION_MIN} characters ({trimmedLength} so far)"
 msgstr "{DESCRIPTION_MIN}文字以上必要です（現在{trimmedLength}文字）"
@@ -8468,6 +8504,10 @@ msgstr "Hew {needed} が必要です。現在は Hew {running} です。"
 #: src/health/healthCopy.ts
 msgid "Needs mending"
 msgstr "要修復"
+
+#: src/App.tsx
+msgid "needs one thing with an editable name"
+msgstr "名前を編集できるものが1つ必要です"
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Needs your help"
@@ -8502,6 +8542,10 @@ msgstr "{fromVersion} 以降に追加された要求"
 #: src/i18n/dialogText.ts
 msgid "New since v{version}:"
 msgstr "v{version} 以降に追加された要求："
+
+#: src/panels/ObjectInfoPanel.tsx
+msgid "New tag"
+msgstr "新しいタグ"
 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "New tag for all selected"
@@ -8830,6 +8874,10 @@ msgstr "まだアクティビティはありません。"
 msgid "Nothing here to select. Double-click empty space to leave this context."
 msgstr "ここには選択できるものがありません。何もない場所をダブルクリックしてこの編集階層を出ます。"
 
+#: src/App.tsx
+msgid "nothing is hidden"
+msgstr "非表示のものはありません"
+
 #: src/palette/CommandPalette.tsx
 msgid "nothing is locked"
 msgstr "ロック中の項目はありません"
@@ -8966,6 +9014,10 @@ msgstr "ソリッド同士が接しているだけか離れているため、何
 #: src/health/healthCopy.ts
 msgid "Nothing was given a thickness."
 msgstr "厚みを付けたものはありません。"
+
+#: src/App.tsx
+msgid "nothing was hidden lately"
+msgstr "最近非表示にしたものはありません"
 
 #: src/plugins/DevRequestNotice.tsx
 #: src/plugins/pluginRows.ts
@@ -10820,6 +10872,7 @@ msgstr "重なりを削除すると部品が一点で接します。「一点で
 
 #: src/i18n/historyLabels.ts
 #: src/linkedCopies.ts
+#: src/palette/registry.ts
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
@@ -11125,6 +11178,10 @@ msgstr "元のサイズに戻す"
 #: src/plugins/PluginsSide.tsx
 msgid "Retry"
 msgstr "再試行"
+
+#: src/palette/registry.ts
+msgid "reveal"
+msgstr "表示"
 
 #: src/panels/library/LibraryMenu.tsx
 msgid "Reveal in Finder"
@@ -12095,6 +12152,10 @@ msgstr "{rowLabel}を表示"
 msgid "Show 200 more"
 msgstr "さらに200件表示"
 
+#: src/palette/registry.ts
+msgid "show all"
+msgstr "すべて表示"
+
 #: src/health/healthCopy.ts
 #: src/shop/PartsSheet.tsx
 #: src/shop/ShopApp.tsx
@@ -12120,6 +12181,10 @@ msgstr "すべてのオブジェクトを表示"
 #: src/palette/registry.ts
 msgid "show dock"
 msgstr "ドックを表示"
+
+#: src/palette/registry.ts
+msgid "Show every hidden object, group, and component. Hidden tags stay hidden."
+msgstr "非表示のすべてのオブジェクト、グループ、コンポーネントを表示します。非表示のタグは非表示のままです。"
 
 #: src/health/healthCopy.ts
 #: src/viewport/IsolationBar.tsx
@@ -12158,6 +12223,10 @@ msgstr "タグパネルに表示"
 #: src/health/healthCopy.ts
 msgid "Show kept panels and sheets"
 msgstr "そのまま保持したパネルとシートを表示"
+
+#: src/palette/registry.ts
+msgid "show last hidden"
+msgstr "最後に非表示にしたものを表示"
 
 #: src/panels/WelcomeScreen.tsx
 msgid "Show on startup"
@@ -12254,6 +12323,10 @@ msgstr "トレイを表示"
 #: src/panels/TrayToggle.tsx
 msgid "Show tray"
 msgstr "トレイを表示"
+
+#: src/palette/registry.ts
+msgid "Show what was hidden most recently."
+msgstr "最後に非表示にしたものを表示します。"
 
 #: src/health/healthCopy.ts
 msgid "Showing one object"
@@ -12735,8 +12808,7 @@ msgid "Store its own data on parts, materials, and the document"
 msgstr "部品、マテリアル、ドキュメントに独自のデータを保存"
 
 #. Example tag path shown as placeholder text
-#. Example tag path shown as placeholder text
-#: src/panels/ObjectInfoPanel.tsx
+#: src/panels/TagCombobox.tsx
 msgid "Structure/Roof"
 msgstr "構造／屋根"
 
@@ -14907,6 +14979,10 @@ msgid "Toggle Guides"
 msgstr "ガイドの表示を切り替え"
 
 #: src/palette/registry.ts
+msgid "Toggle Hide Rest of Model"
+msgstr "モデルの残りの非表示を切り替え"
+
+#: src/palette/registry.ts
 msgid "Toggle Materials"
 msgstr "マテリアルの表示を切り替え"
 
@@ -15368,6 +15444,18 @@ msgstr "すべての固定を解除"
 msgid "Ungroup"
 msgstr "グループを解除"
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide All"
+msgstr "すべて表示"
+
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide Last"
+msgstr "最後に非表示にしたものを表示"
+
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx
 msgid "Uninstall"
@@ -15791,6 +15879,10 @@ msgstr "ビュー"
 #: src/settings/settingsList.ts
 msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
 msgstr "ビュー、シーン、ズームを滑らかに切り替え、オービットは徐々に減速して停止します。オフにするとカメラが瞬時に移動し、操作を放すとすぐに停止します。"
+
+#: src/io/documentSession.ts
+msgid "Visibility changed"
+msgstr "表示状態を変更"
 
 #: src/scenes/scenesModel.ts
 msgid "Visible tags"

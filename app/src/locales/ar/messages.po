@@ -3855,6 +3855,10 @@ msgstr "العدد أو المقياس"
 msgid "cove"
 msgstr "تقعير"
 
+#: src/panels/TagCombobox.tsx
+msgid "Create \"{name}\""
+msgstr "إنشاء «{name}»"
+
 #: src/palette/registry.ts
 msgid "create component"
 msgstr "إنشاء مكوّن"
@@ -4754,6 +4758,10 @@ msgstr "تحرير الوجه"
 #: src/i18n/historyLabels.ts
 msgid "Edit group"
 msgstr "تحرير المجموعة"
+
+#: src/palette/registry.ts
+msgid "Edit the name of the selected object, group, or component."
+msgstr "تحرير اسم الكائن أو المجموعة أو المكوّن المحدد."
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -6427,6 +6435,9 @@ msgstr "الخطوط المخفية محذوفة، الحجم الحقيقي ب�
 msgid "Hidden objects"
 msgstr "الكائنات المخفية"
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
 #: src/panels/ReportBugDialog.tsx
 msgid "Hide"
 msgstr "إخفاء"
@@ -6452,6 +6463,10 @@ msgstr "إخفاء شريط الإجراءات"
 msgid "hide edges"
 msgstr "إخفاء الحواف"
 
+#: src/palette/registry.ts
+msgid "Hide everything outside the open group or component while you edit inside it."
+msgstr "إخفاء كل شيء خارج المجموعة أو المكوّن المفتوح أثناء التحرير داخله."
+
 #: src/i18n/nativeMenu.ts
 msgid "Hide Hew"
 msgstr "إخفاء Hew"
@@ -6464,6 +6479,11 @@ msgstr "إخفاء الآخرين"
 msgid "hide panels"
 msgstr "إخفاء اللوحات"
 
+#: src/i18n/nativeMenu.ts
+#: src/panels/MenuBar.tsx
+msgid "Hide Rest of Model"
+msgstr "إخفاء باقي النموذج"
+
 #: src/panels/TagsPanel.tsx
 msgid "Hide tagged objects"
 msgstr "إخفاء الكائنات الموسومة"
@@ -6475,6 +6495,10 @@ msgstr "أخفِ الخطوط على الحواف التي ينثني بها ا�
 #: src/palette/curveEntries.ts
 msgid "Hide the lines on gentle edges of the selected objects so curved shapes look smooth."
 msgstr "أخفِ الخطوط على الحواف قليلة الانحناء في الكائنات المحددة لتبدو الأشكال المنحنية ناعمة."
+
+#: src/palette/registry.ts
+msgid "Hide the selected objects, groups, and components."
+msgstr "إخفاء الكائنات والمجموعات والمكوّنات المحددة."
 
 #: src/palette/registry.ts
 msgid "hide tray"
@@ -6900,6 +6924,10 @@ msgstr "عكس التحديد"
 #: src/panels/MenuBar.tsx
 msgid "Invert Selection"
 msgstr "عكس التحديد"
+
+#: src/palette/registry.ts
+msgid "invisible"
+msgstr "مخفي"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -8297,6 +8325,10 @@ msgstr "مقطعي"
 msgid "n-gon"
 msgstr "مضلّع n"
 
+#: src/palette/registry.ts
+msgid "name"
+msgstr "الاسم"
+
 #. Library list column header
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
@@ -8363,6 +8395,10 @@ msgstr "تتطلب إصدارًا أحدث من Hew."
 msgid "needs a selection"
 msgstr "يتطلب تحديدًا"
 
+#: src/App.tsx
+msgid "needs an object, group or component"
+msgstr "يحتاج إلى كائن أو مجموعة أو مكوّن"
+
 #: src/panels/ReportBugDialog.tsx
 msgid "Needs at least {DESCRIPTION_MIN} characters ({trimmedLength} so far)"
 msgstr "يلزم {DESCRIPTION_MIN} حرفًا على الأقل ({trimmedLength} حتى الآن)"
@@ -8382,6 +8418,10 @@ msgstr "تتطلب Hew {needed}. وهذا Hew {running}."
 #: src/health/healthCopy.ts
 msgid "Needs mending"
 msgstr "يحتاج إلى ترميم"
+
+#: src/App.tsx
+msgid "needs one thing with an editable name"
+msgstr "يحتاج إلى عنصر واحد له اسم قابل للتحرير"
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Needs your help"
@@ -8416,6 +8456,10 @@ msgstr "الجديد منذ {fromVersion}"
 #: src/i18n/dialogText.ts
 msgid "New since v{version}:"
 msgstr "الجديد منذ v{version}:"
+
+#: src/panels/ObjectInfoPanel.tsx
+msgid "New tag"
+msgstr "وسم جديد"
 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "New tag for all selected"
@@ -8744,6 +8788,10 @@ msgstr "لم يحدث شيء بعد."
 msgid "Nothing here to select. Double-click empty space to leave this context."
 msgstr "لا شيء هنا لتحديده. انقر نقرًا مزدوجًا على مساحة فارغة لمغادرة هذا السياق."
 
+#: src/App.tsx
+msgid "nothing is hidden"
+msgstr "لا شيء مخفي"
+
 #: src/palette/CommandPalette.tsx
 msgid "nothing is locked"
 msgstr "لا شيء مقفل"
@@ -8880,6 +8928,10 @@ msgstr "لم يُقطع شيء: المجسّمات المصمتة إما تتل�
 #: src/health/healthCopy.ts
 msgid "Nothing was given a thickness."
 msgstr "لم تُعطَ أي سماكة."
+
+#: src/App.tsx
+msgid "nothing was hidden lately"
+msgstr "لم يُخفَ شيء مؤخرًا"
 
 #: src/plugins/DevRequestNotice.tsx
 #: src/plugins/pluginRows.ts
@@ -10706,6 +10758,7 @@ msgstr "إزالة تلك التداخلات ستترك قطعًا تتلامس 
 
 #: src/i18n/historyLabels.ts
 #: src/linkedCopies.ts
+#: src/palette/registry.ts
 #: src/panels/DocumentTree.tsx
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
@@ -11011,6 +11064,10 @@ msgstr "استعادة"
 #: src/plugins/PluginsSide.tsx
 msgid "Retry"
 msgstr "إعادة المحاولة"
+
+#: src/palette/registry.ts
+msgid "reveal"
+msgstr "إظهار"
 
 #: src/panels/library/LibraryMenu.tsx
 msgid "Reveal in Finder"
@@ -11977,6 +12034,10 @@ msgstr "إظهار {rowLabel}"
 msgid "Show 200 more"
 msgstr "إظهار 200 أخرى"
 
+#: src/palette/registry.ts
+msgid "show all"
+msgstr "إظهار الكل"
+
 #: src/health/healthCopy.ts
 #: src/shop/PartsSheet.tsx
 #: src/shop/ShopApp.tsx
@@ -12002,6 +12063,10 @@ msgstr "إظهار كل الكائنات"
 #: src/palette/registry.ts
 msgid "show dock"
 msgstr "إظهار شريط الإجراءات"
+
+#: src/palette/registry.ts
+msgid "Show every hidden object, group, and component. Hidden tags stay hidden."
+msgstr "إظهار كل كائن ومجموعة ومكوّن مخفي. تبقى الوسوم المخفية مخفية."
 
 #: src/health/healthCopy.ts
 #: src/viewport/IsolationBar.tsx
@@ -12040,6 +12105,10 @@ msgstr "إظهار في لوحة الوسوم"
 #: src/health/healthCopy.ts
 msgid "Show kept panels and sheets"
 msgstr "إظهار الألواح والصفائح المُبقى عليها"
+
+#: src/palette/registry.ts
+msgid "show last hidden"
+msgstr "إظهار آخر مخفي"
 
 #: src/panels/WelcomeScreen.tsx
 msgid "Show on startup"
@@ -12132,6 +12201,10 @@ msgstr "إظهار الدرج"
 #: src/panels/TrayToggle.tsx
 msgid "Show tray"
 msgstr "إظهار الدرج"
+
+#: src/palette/registry.ts
+msgid "Show what was hidden most recently."
+msgstr "إظهار ما أُخفي مؤخرًا."
 
 #: src/health/healthCopy.ts
 msgid "Showing one object"
@@ -12586,8 +12659,7 @@ msgid "Store its own data on parts, materials, and the document"
 msgstr "تخزين بياناتها الخاصة على القطع والمواد والمستند"
 
 #. Example tag path shown as placeholder text
-#. Example tag path shown as placeholder text
-#: src/panels/ObjectInfoPanel.tsx
+#: src/panels/TagCombobox.tsx
 msgid "Structure/Roof"
 msgstr "هيكل/سقف"
 
@@ -14730,6 +14802,10 @@ msgid "Toggle Guides"
 msgstr "تبديل إظهار الخطوط الإرشادية"
 
 #: src/palette/registry.ts
+msgid "Toggle Hide Rest of Model"
+msgstr "تبديل إخفاء باقي النموذج"
+
+#: src/palette/registry.ts
 msgid "Toggle Materials"
 msgstr "تبديل إظهار المواد"
 
@@ -15191,6 +15267,18 @@ msgstr "إلغاء تجميد الكل"
 msgid "Ungroup"
 msgstr "فك التجميع"
 
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide All"
+msgstr "إظهار الكل"
+
+#: src/i18n/nativeMenu.ts
+#: src/palette/registry.ts
+#: src/panels/MenuBar.tsx
+msgid "Unhide Last"
+msgstr "إظهار آخر مخفي"
+
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx
 msgid "Uninstall"
@@ -15614,6 +15702,10 @@ msgstr "طرق العرض"
 #: src/settings/settingsList.ts
 msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
 msgstr "تنتقل طرق العرض والمشاهد والتقريب بسلاسة إلى أماكنها، ويتباطأ الدوران في المدار تدريجياً حتى يتوقف. أوقف تشغيل هذا وستقفز الكاميرا مباشرة إلى هناك وتتوقف فور إفلاتك."
+
+#: src/io/documentSession.ts
+msgid "Visibility changed"
+msgstr "تغيّر الظهور"
 
 #: src/scenes/scenesModel.ts
 msgid "Visible tags"

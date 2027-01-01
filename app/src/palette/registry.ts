@@ -71,6 +71,14 @@ export type PaletteGate =
   | 'canUnlock'
   /** Anything in the document is locked (Unlock ▸ All). */
   | 'canUnlockAll'
+  /** A selected object, group or component is not hidden yet (Hide). */
+  | 'canHide'
+  /** Something the last hide action took is still hidden (Unhide Last). */
+  | 'canUnhideLast'
+  /** Anything in the document carries its own hidden flag (Unhide All). */
+  | 'canUnhideAll'
+  /** One object, group or component with a name that can be edited (Rename). */
+  | 'canRename'
   /** Paste linked is the explicit form only while copies default to independent. */
   | 'canPasteLinked'
   | 'canBoolean'
@@ -257,6 +265,10 @@ function actionEntries(): PaletteEntry[] {
     { id: 'edit-lock', label: t`Lock`, description: t`Lock the selection so nothing can change it until it is unlocked. Locking one copy of a shared shape locks every copy.`, group: 'Actions', synonyms: [t`freeze`, t`protect`, t`pin`], gate: 'canLock' },
     { id: 'edit-unlock-selected', label: t`Unlock Selected`, description: t`Unlock the selected locked objects, groups, and components.`, group: 'Actions', synonyms: [t`unfreeze`], gate: 'canUnlock' },
     { id: 'edit-unlock-all', label: t`Unlock All`, description: t`Unlock everything in the model.`, group: 'Actions', synonyms: [t`unfreeze all`], gate: 'canUnlockAll' },
+    { id: 'edit-hide', label: t`Hide`, description: t`Hide the selected objects, groups, and components.`, group: 'Actions', synonyms: [t`invisible`], gate: 'canHide' },
+    { id: 'edit-unhide-last', label: t`Unhide Last`, description: t`Show what was hidden most recently.`, group: 'Actions', synonyms: [t`show last hidden`], gate: 'canUnhideLast' },
+    { id: 'edit-unhide-all', label: t`Unhide All`, description: t`Show every hidden object, group, and component. Hidden tags stay hidden.`, group: 'Actions', synonyms: [t`show all`, t`reveal`], gate: 'canUnhideAll' },
+    { id: 'edit-rename', label: t`Rename`, description: t`Edit the name of the selected object, group, or component.`, group: 'Actions', synonyms: [t`name`], gate: 'canRename' },
     { id: 'edit-flip-red', label: t`Flip Along Red`, description: t`Mirror the selection across the plane through its center, across the red axis.`, group: 'Actions', synonyms: [t`mirror`, t`flip x`], gate: 'canFlip' },
     { id: 'edit-flip-green', label: t`Flip Along Green`, description: t`Mirror the selection across the plane through its center, across the green axis.`, group: 'Actions', synonyms: [t`mirror`, t`flip y`], gate: 'canFlip' },
     { id: 'edit-flip-blue', label: t`Flip Along Blue`, description: t`Mirror the selection across the plane through its center, across the blue axis.`, group: 'Actions', synonyms: [t`mirror`, t`flip z`], gate: 'canFlip' },
@@ -267,6 +279,7 @@ function actionEntries(): PaletteEntry[] {
     { id: 'edit-intersect', label: t`Intersect`, description: t`Keep only the volume all the selected solids share (boolean intersection).`, group: 'Actions', synonyms: [t`boolean`, t`common`, t`overlap`], gate: 'canBoolean' },
     { id: 'toggle-axes', label: t`Toggle Axes`, description: t`Show or hide the world axes.`, group: 'Actions' },
     { id: 'toggle-part-axes', label: t`Toggle Part Axes`, description: t`Show or hide the axes of the selected components and parts.`, group: 'Actions' },
+    { id: 'toggle-hide-rest', label: t`Toggle Hide Rest of Model`, description: t`Hide everything outside the open group or component while you edit inside it.`, group: 'Actions' },
     { id: 'toggle-realistic-materials', label: t`Toggle Realistic Materials`, description: t`Turn realistic reflective materials on or off.`, group: 'Actions' },
     { id: 'reset-axes', label: t`Reset Drawing Axes`, description: t`Reset the movable drawing axes back to world identity.`, group: 'Actions', synonyms: [t`drawing axes`, t`origin`, t`reset axes`] },
     { id: 'toggle-grid', label: t`Toggle Grid`, description: t`Show or hide the ground grid.`, group: 'Actions' },

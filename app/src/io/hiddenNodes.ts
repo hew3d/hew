@@ -199,3 +199,41 @@ export function isNodeHidden(
   if (hiddenKeys.size > 0 && nodeAndGroupsAbove(scene, node).some((n) => hiddenKeys.has(nodeKey(n)))) return true
   return hidingTag(scene, node, hiddenTagPaths) !== null
 }
+
+type FlagScene = { node_user_hidden(kind: number, id: bigint): boolean }
+
+/** The objects, groups and instances among `nodes` whose own hidden flag is
+ *  clear (what Edit ▸ Hide takes) or, with `hidden`, set. */
+export function nodesWithHiddenFlag(scene: FlagScene, nodes: readonly NodeRef[], hidden: boolean): NodeRef[] {
+  return nodes.filter((n) => {
+    const kind = nodeKindToNumber(n.kind)
+    return kind >= 0 && scene.node_user_hidden(kind, n.id) === hidden
+  })
+}
+
+type LiveScene = Pick<HiddenScene, 'object_ids' | 'group_ids'> & {
+  /** The definition holding a live member node; undefined for any other. */
+  owner_definition(kind: number, id: bigint): bigint | undefined
+  instance_def(instance: bigint): bigint | undefined
+}
+
+/** The nodes among `nodes` that still exist. A deleted node keeps its hidden
+ *  flag, and a definition's members are not in `object_ids` or `group_ids`. */
+export function liveNodes(scene: LiveScene, nodes: readonly NodeRef[]): NodeRef[] {
+  if (nodes.length === 0) return []
+  const objects = new Set(scene.object_ids())
+  const groups = new Set(scene.group_ids())
+  const member = (n: NodeRef) => scene.owner_definition(nodeKindToNumber(n.kind), n.id) !== undefined
+  return nodes.filter((n) =>
+    n.kind === 'object' ? objects.has(n.id) || member(n)
+    : n.kind === 'group' ? groups.has(n.id) || member(n)
+    : n.kind === 'instance' && scene.instance_def(n.id) !== undefined)
+}
+
+/** Every live node carrying its own hidden flag (Edit ▸ Unhide All). */
+export function liveUserHiddenNodes(scene: LiveScene & Pick<HiddenScene, 'user_hidden_kinds' | 'user_hidden_ids'>): NodeRef[] {
+  const kinds = scene.user_hidden_kinds()
+  const ids = scene.user_hidden_ids()
+  const kindNames: NodeRef['kind'][] = ['object', 'group', 'instance']
+  return liveNodes(scene, Array.from(ids, (id, i) => ({ kind: kindNames[kinds[i]], id }) as NodeRef))
+}

@@ -55,6 +55,8 @@ import type { LibraryLink } from '../library/libraryUpdates'
 import { LibraryMark } from './LibraryMark'
 import { useBusyReason } from './busyReason'
 import { pulseBusy } from '../api/busyState'
+import { isCommandChord } from '../keymap/keymap'
+import { isRowActivationKey } from '../keymap/rowActivation'
 
 interface Props {
   scene: WasmScene
@@ -413,9 +415,15 @@ export function ComponentsPanel({
                     else startRename(id, name)
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (isRowActivationKey(e)) {
                       e.preventDefault()
+                      e.stopPropagation()
                       selectInstances(id)
+                    } else if (isCommandChord(e, 'edit-rename')) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      if (busyReason !== undefined) pulseBusy()
+                      else startRename(id, name)
                     }
                   }}
                   style={{

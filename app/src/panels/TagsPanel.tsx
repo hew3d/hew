@@ -21,10 +21,12 @@ import { Trans, useLingui } from '@lingui/react/macro'
 import { useBusyReason } from './busyReason'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { buildTagTree, collectTagDescendantNodes, filterTagKeys, tagPathKey, type TagTreeNode } from './tagModel'
-import { knownTagPaths, nodeTagPaths } from './tagPaths'
+import { knownTagPaths, taggedNodes } from './tagPaths'
 import { nodeRefFromJs, nodeKindToNumber, type NodeRef } from './treeModel'
 import { isComposingKey } from '../input/keyboard'
 import { pulseBusy } from '../api/busyState'
+import { isCommandChord } from '../keymap/keymap'
+import { isRowActivationKey } from '../keymap/rowActivation'
 
 /** A palette "jump to tag" request: which row to reveal (expand ancestors,
  * scroll into view, briefly highlight). `nonce` distinguishes repeat jumps
@@ -89,6 +91,16 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
   const [editingText, setEditingText] = useState('')
   const [editingError, setEditingError] = useState<string | null>(null)
   const lastClickRef = useRef<{ key: string; at: number } | null>(null)
+  // The row whose name takes the focus back once its editor has closed.
+  const listRef = useRef<HTMLDivElement>(null)
+  const refocusKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    const key = refocusKeyRef.current
+    if (key === null || editingKey !== null) return
+    refocusKeyRef.current = null
+    const names = listRef.current?.querySelectorAll<HTMLElement>('[data-tag-name]') ?? []
+    Array.from(names).find((el) => el.dataset.tagName === key)?.focus()
+  })
 
   // A reveal that asks to select makes its row the active one. Keyed on the
   // nonce so a repeat jump to the same tag re-selects after another click.
@@ -119,12 +131,18 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
       setEditingError(null)
     }
   }, [busyReason, editingKey])
-  const commitRename = (node: TagTreeNode) => {
+  // `refocus`: the rename ended from the keyboard (Enter or Escape), so the
+  // row's name gets the focus back; a blur leaves the focus where it went.
+  const endRename = (key: string, refocus: boolean) => {
+    if (refocus) refocusKeyRef.current = key
+    cancelRename()
+  }
+  const commitRename = (node: TagTreeNode, refocus = false) => {
     if (onRenameTag === undefined) return
     const next = editingText.trim()
     // Unchanged as typed: a name with outer spaces is not renamed by a blur.
     if (next.length === 0 || editingText === node.segment || next === node.segment) {
-      cancelRename()
+      endRename(tagPathKey(node.path), refocus)
       return
     }
     const err = onRenameTag(node.path, next)
@@ -133,8 +151,20 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
       return
     }
     // The renamed row re-keys; keep it active under its new path.
-    setActiveKey(tagPathKey([...node.path.slice(0, -1), next]))
-    cancelRename()
+    const nextKey = tagPathKey([...node.path.slice(0, -1), next])
+    setActiveKey(nextKey)
+    endRename(nextKey, refocus)
+  }
+  // Enter or Space on a row's name: select, as a click does, without counting
+  // toward the second click that opens rename.
+  const selectRow = (node: TagTreeNode) => {
+    if (busyReason !== undefined) {
+      pulseBusy()
+      return
+    }
+    lastClickRef.current = null
+    setActiveKey(tagPathKey(node.path))
+    onSelectNodes?.(collectTagDescendantNodes(node))
   }
   const clickRow = (node: TagTreeNode) => {
     // Selecting is blocked while a plugin command holds the document (D16).
@@ -156,19 +186,7 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
 
   // Re-query the scene on every docRev bump.
   const tagTree = useMemo(() => {
-    // Collect all nodes (objects, groups, instances) and parse their names.
-    const allNodes = [
-      ...Array.from(scene.object_ids()).map((id) => ({ kind: 'object' as const, id })),
-      ...Array.from(scene.group_ids()).map((id) => ({ kind: 'group' as const, id })),
-      ...Array.from(scene.instance_ids()).map((id) => ({ kind: 'instance' as const, id })),
-    ]
-
-    const tagged: { node: ReturnType<typeof nodeRefFromJs>; path: string[] }[] = []
-    for (const raw of allNodes) {
-      const node = nodeRefFromJs(raw)
-      const kindNum = nodeKindToNumber(node.kind)
-      for (const path of nodeTagPaths(scene, kindNum, node.id)) tagged.push({ node, path })
-    }
+    const tagged = taggedNodes(scene)
 
     // Union in every KNOWN tag path from the document's tag registry — this
     // includes tags no node currently carries (e.g. an imported .skp layer
@@ -283,7 +301,7 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
           </button>
         )}
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+      <div ref={listRef} style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
         {filterEmpty && (
           <div
             style={{
@@ -316,7 +334,8 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
             onStartRename={startRename}
             onEditingTextChange={setEditingText}
             onCommitRename={commitRename}
-            onCancelRename={cancelRename}
+            onCancelRename={(node) => endRename(tagPathKey(node.path), true)}
+            onSelectRow={selectRow}
             canRename={onRenameTag !== undefined && busyReason === undefined}
           />
         ))}
@@ -337,8 +356,9 @@ interface RowInteraction {
   onClickRow: (node: TagTreeNode) => void
   onStartRename: (node: TagTreeNode) => void
   onEditingTextChange: (text: string) => void
-  onCommitRename: (node: TagTreeNode) => void
-  onCancelRename: () => void
+  onCommitRename: (node: TagTreeNode, refocus?: boolean) => void
+  onCancelRename: (node: TagTreeNode) => void
+  onSelectRow: (node: TagTreeNode) => void
   canRename: boolean
 }
 
@@ -365,7 +385,7 @@ function TagRow({
   const { t } = useLingui()
   const busyReason = useBusyReason()
   const tagName = node.segment
-  const { activeKey, editingKey, editingText, editingError, onClickRow, onStartRename, onEditingTextChange, onCommitRename, onCancelRename, canRename } = rowInteraction
+  const { activeKey, editingKey, editingText, editingError, onClickRow, onStartRename, onEditingTextChange, onCommitRename, onCancelRename, onSelectRow, canRename } = rowInteraction
   const [expandedState, setExpanded] = useState(true)
   const rtl = useIsRtl()
   const key = tagPathKey(node.path)
@@ -389,6 +409,7 @@ function TagRow({
   const isRevealed = revealTag !== null && revealTag.key === key
   const onRevealPath = revealTag !== null && revealExpandKeys.has(key)
   const rowRef = useRef<HTMLDivElement>(null)
+  const nameRef = useRef<HTMLSpanElement>(null)
   const revealNonce = revealTag?.nonce
   useEffect(() => {
     if (onRevealPath) setExpanded(true)
@@ -413,8 +434,23 @@ function TagRow({
         aria-current={isActive ? 'true' : undefined}
         aria-disabled={busyReason !== undefined ? 'true' : undefined}
         title={busyReason}
+        // A click anywhere in the row, its buttons included, leaves the focus
+        // on the name.
+        // A button worked from the keyboard (a click with no pointer press,
+        // `detail` 0) keeps it.
+        onClickCapture={(e) => {
+          if (e.detail === 0 && (e.target as Element).closest('button') !== null) return
+          if (!isEditing) nameRef.current?.focus()
+        }}
         onClick={() => {
           if (!isEditing) onClickRow(node)
+        }}
+        onKeyDown={(e) => {
+          if (isEditing || !isCommandChord(e, 'edit-rename')) return
+          e.preventDefault()
+          e.stopPropagation()
+          if (busyReason !== undefined) pulseBusy()
+          else if (canRename) onStartRename(node)
         }}
         onDoubleClick={() => {
           if (!isEditing && canRename) onStartRename(node)
@@ -475,10 +511,10 @@ function TagRow({
               if (isComposingKey(e)) return
               if (e.key === 'Enter') {
                 e.preventDefault()
-                onCommitRename(node)
+                onCommitRename(node, true)
               } else if (e.key === 'Escape') {
                 e.stopPropagation()
-                onCancelRename()
+                onCancelRename(node)
               }
             }}
             onBlur={() => onCommitRename(node)}
@@ -498,7 +534,18 @@ function TagRow({
           />
         ) : (
           <span
+            ref={nameRef}
+            role="button"
+            tabIndex={0}
+            data-tag-name={key}
+            aria-disabled={busyReason !== undefined ? 'true' : undefined}
             title={busyReason}
+            onKeyDown={(e) => {
+              if (!isRowActivationKey(e)) return
+              e.preventDefault()
+              e.stopPropagation()
+              onSelectRow(node)
+            }}
             style={{
               flex: 1,
               minWidth: 0,

@@ -255,12 +255,19 @@ export function sameView(a: IsolationView, b: IsolationView): boolean {
 export function effectiveHidden(
   base: { objects: readonly bigint[]; instances: readonly bigint[] },
   view: IsolationView | null,
+  /** View ▸ Hide Rest of Model's derived set, added last (hideRest.ts). */
+  rest: { objects: readonly bigint[]; instances: readonly bigint[] } = { objects: [], instances: [] },
 ): { objects: bigint[]; instances: bigint[] } {
-  if (view === null) return { objects: [...base.objects], instances: [...base.instances] }
-  const objects = new Set<bigint>([...base.objects, ...view.hiddenObjects])
-  const instances = new Set<bigint>([...base.instances, ...view.hiddenInstances])
-  for (const o of view.explicitObjects) objects.delete(o)
-  for (const i of view.explicitInstances) instances.delete(i)
+  const objects = new Set<bigint>(base.objects)
+  const instances = new Set<bigint>(base.instances)
+  if (view !== null) {
+    for (const o of view.hiddenObjects) objects.add(o)
+    for (const i of view.hiddenInstances) instances.add(i)
+    for (const o of view.explicitObjects) objects.delete(o)
+    for (const i of view.explicitInstances) instances.delete(i)
+  }
+  for (const o of rest.objects) objects.add(o)
+  for (const i of rest.instances) instances.add(i)
   return { objects: [...objects], instances: [...instances] }
 }
 
