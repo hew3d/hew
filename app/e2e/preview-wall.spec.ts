@@ -124,11 +124,12 @@ test.describe('production-shape build', () => {
     const pane = page.getByRole('dialog', { name: 'Settings' })
     await page.locator('#settings-nav-advanced').click()
     await expect(pane.getByRole('heading', { name: 'Preview features' })).toHaveCount(0)
-    // Search finds no withheld command either (a no-match line repeats the query, so only result rows count).
+    // Search finds no withheld command either. Only command rows count: a no-match line repeats the query,
+    // and a shipped setting may share a word with a feature name (the Smooth camera setting, for Smooth).
     await page.locator('#settings-nav-shortcuts').click()
     for (const f of features) for (const n of namesOf(f)) {
       await pane.locator('#settings-search').fill(n)
-      await expect(pane.locator('[data-settings-result], [data-settings-result-command]')).toHaveCount(0)
+      await expect(pane.locator('[data-settings-result-command]')).toHaveCount(0)
     }
     await pane.locator('#settings-search').fill('')
   })

@@ -95,6 +95,14 @@ export function usePluginList(inst: PluginInstaller): PluginList {
   const latest = useRef(0)
   const fetchedAt = useRef<number | undefined>(undefined)
   const opened = useRef(false)
+  // A read or a fetch can outlive the window that asked; it then sets nothing.
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const checks = useCheckSources()
   const [pressed, setPressed] = useState(false)
   const has = typeof inst.indexView === 'function'
@@ -109,19 +117,20 @@ export function usePluginList(inst: PluginInstaller): PluginList {
       const next = await inst.indexView()
       if (mine !== latest.current) return next
       // A newer list than the one a failure was about: the failure is past.
-      if (next.fetchedAt !== undefined && fetchedAt.current !== undefined && next.fetchedAt !== fetchedAt.current) setError(null)
+      if (alive.current && next.fetchedAt !== undefined && fetchedAt.current !== undefined && next.fetchedAt !== fetchedAt.current) setError(null)
       fetchedAt.current = next.fetchedAt
       if (next.state === 'ready') {
         for (const [id, version] of marks) {
           if (offerOf(next, id)?.version !== version) marks.delete(id)
         }
       }
-      setView(next)
+      if (alive.current) setView(next)
       writeUpdates(next)
       return next
     } catch (e) {
       if (mine !== latest.current) return null
       logRefusal(e)
+      if (!alive.current) return null
       setError(errorText(e))
       setView((cur) => cur ?? { state: 'none', stale: false, plugins: [], installed: [], updates: 0 })
       return null
@@ -137,10 +146,10 @@ export function usePluginList(inst: PluginInstaller): PluginList {
     } catch (e) {
       ok = false
       logRefusal(e)
-      setError(errorText(e))
+      if (alive.current) setError(errorText(e))
     }
     const next = await reload()
-    setFetching(false)
+    if (alive.current) setFetching(false)
     return { ok, view: next }
   }, [inst, reload])
 
