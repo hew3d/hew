@@ -1,6 +1,6 @@
 /**
- * "Check for new and changed items" (Settings ▸ Folders, Windows Settings,
- * Get plugins, Settings ▸ Plugins): whether the
+ * "Check for new and changed items" (Settings ▸ Library, and Get plugins in
+ * Shop Mode): whether the
  * Library looks at the sources you added when it opens, and says what is new
  * or changed there (docs/design/shared-library-sources.md 7.4, 7.5). On by
  * default. Stored like `libraryUpdates.ts`: localStorage, with a change
@@ -15,7 +15,7 @@ import { useLayoutEffect, useState } from 'react'
 
 /**
  * The one label and help text for the check-sources switch, shared by
- * Settings > Folders, Windows Settings, Get plugins and Settings > Plugins.
+ * Settings > Library and Get plugins.
  * The stored key does not change.
  */
 export const CHECK_SOURCES_LABEL = msg`Check for new and changed items`
@@ -42,22 +42,26 @@ export function setCheckSources(on: boolean): void {
   window.dispatchEvent(new Event(CHANGE_EVENT))
 }
 
+/** Hears the setting change, here or in another window. */
+export function subscribeCheckSources(cb: () => void): () => void {
+  const onStorage = (e: StorageEvent): void => {
+    if (e.key === null || e.key === STORAGE_KEY) cb()
+  }
+  window.addEventListener(CHANGE_EVENT, cb)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(CHANGE_EVENT, cb)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
 /** The setting, kept current across this window and the Settings window. */
 export function useCheckSources(): boolean {
   const [on, setOn] = useState(getCheckSources)
   // A layout effect: listening by the time the switch is on screen, so a change
   // made right then (here or in another window) is not missed.
   useLayoutEffect(() => {
-    const read = (): void => setOn(getCheckSources())
-    const onStorage = (e: StorageEvent): void => {
-      if (e.key === null || e.key === STORAGE_KEY) read()
-    }
-    window.addEventListener(CHANGE_EVENT, read)
-    window.addEventListener('storage', onStorage)
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, read)
-      window.removeEventListener('storage', onStorage)
-    }
+    return subscribeCheckSources(() => setOn(getCheckSources()))
   }, [])
   return on
 }

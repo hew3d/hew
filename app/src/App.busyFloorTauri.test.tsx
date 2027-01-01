@@ -474,16 +474,19 @@ describe('the native menu while busy (D21)', () => {
 
   it('Settings opens as it does when free', async () => {
     await app()
+    const page = () => document.querySelector('[data-settings-page]')
+    act(() => void nativeMenu('open-settings'))
+    await settle()
+    expect(page()).not.toBeNull()
+    act(() => void nativeMenu('open-settings'))
+    await settle()
+    await hold()
+    const pulses = getBusyPulse()
     probe.shell.length = 0
     act(() => void nativeMenu('open-settings'))
     await settle()
-    const free = [...probe.shell]
-    expect(free.length).toBeGreaterThan(0)
-    await hold()
-    const pulses = getBusyPulse()
-    act(() => void nativeMenu('open-settings'))
-    await settle()
-    expect({ pulsed: getBusyPulse() > pulses, shell: probe.shell }).toEqual({ pulsed: false, shell: free })
+    expect({ pulsed: getBusyPulse() > pulses, open: page() !== null }).toEqual({ pulsed: false, open: true })
+    expect(probe.shell).not.toContain('open_settings_window')
   })
 })
 

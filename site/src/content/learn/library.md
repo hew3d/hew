@@ -16,11 +16,11 @@ Every item in the library is an ordinary `.hew` file — nothing is locked away 
 
 ## Where items live
 
-**On the desktop**, the library is a folder on disk — `Hew Library` in your home directory by default; change it under **Settings ▸ Folders**. Put that folder inside a synced one (Dropbox, Google Drive, iCloud Drive, Syncthing) and your library follows you to every machine.
+**On the desktop**, the library is a folder on disk — `Hew Library` in your home directory by default; change it under **Settings ▸ Library**. Put that folder inside a synced one (Dropbox, Google Drive, iCloud Drive, Syncthing) and your library follows you to every machine.
 
 **In the browser**, items are kept by the browser itself, on this device — private to this browser profile, and gone if you clear the site's data. The item detail pane's **Download…** hands any item back as a plain `.hew` file whenever you want one out.
 
-**In a browser with the folder-picker API** (Chrome and Edge; Brave ships it turned off, but `brave://flags` → "File System Access API" enables it), you can do better: **Settings ▸ Folders ▸ Change…** binds the library to a real folder on disk. Items become ordinary files you can see and back up — the same layout the desktop app uses, so the two can share one folder — and a cloud-synced folder makes the browser library follow you too. The browser may re-ask permission for the folder after a restart; the Library window shows a **Reconnect** button when it does.
+**In a browser with the folder-picker API** (Chrome and Edge; Brave ships it turned off, but `brave://flags` → "File System Access API" enables it), you can do better: **Settings ▸ Library ▸ Change…** binds the library to a real folder on disk. Items become ordinary files you can see and back up — the same layout the desktop app uses, so the two can share one folder — and a cloud-synced folder makes the browser library follow you too. The browser may re-ask permission for the folder after a restart; the Library window shows a **Reconnect** button when it does.
 
 Items come in three kinds, which the browser sorts into categories:
 
@@ -62,7 +62,7 @@ A small arrow beside a part in the Components panel and the Outliner shows where
 
 To send your own change the other way, select the part, choose **Save to Library**, and pick **Update "…" in the Library**. It replaces that item, keeping the name, keywords, and collection the Library has now, and other models that use it will be offered the update. If the Library item also changed since you inserted the part, or Hew can't tell which one is newer, it asks before replacing it. The option appears for the part you inserted or saved as a whole, not for a smaller part nested inside it, and not for a linked copy (make it a component or unlink it first). The previous version of the item is not kept. **Save as a new item** is right beneath it when you'd rather keep both.
 
-If you'd rather Hew didn't look, turn off **Settings ▸ Folders ▸ Check the Library for newer parts**. An item that has been deleted from the Library says nothing; the part keeps working.
+If you'd rather Hew didn't look, turn off **Settings ▸ Library ▸ Check the Library for newer parts**. An item that has been deleted from the Library says nothing; the part keeps working.
 
 ## Editing an item
 
@@ -150,7 +150,7 @@ An item you changed yourself, by editing it or by updating it from a model, is m
 
 To update one item, use **Update from source** in its menu or detail pane. **Unlink from Shop Hardware** (the menu names the source) cuts the tie instead: the item stays in your Library and gets no more updates.
 
-If you'd rather Hew didn't look when the Library opens, turn off **Settings ▸ Folders ▸ Check for new and changed items**. Hew then checks a source only when you press **Refresh**.
+If you'd rather Hew didn't look when the Library opens, turn off **Settings ▸ Library ▸ Check for new and changed items**. Hew then checks a source only when you press **Refresh**.
 
 ### When a source changes or goes away
 

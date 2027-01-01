@@ -248,8 +248,8 @@ const heightAt = (page: Page, w: Vec3) =>
 
 async function openEditingSettings(page: Page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Editing' }).click()
-  return page.getByRole('checkbox', { name: SWITCH })
+  await page.locator('#settings-nav-editing').click()
+  return page.getByRole('switch', { name: SWITCH })
 }
 
 async function undoKey(page: Page): Promise<void> {

@@ -4212,10 +4212,11 @@ mod tests {
     }
 
     /// Labels no plugin command of any family admits.
-    const UNLISTED: [&str; 11] = [
+    const UNLISTED: [&str; 12] = [
         "plugin-x",
         "",
         "update",
+        "about",
         "main-",
         "main-x",
         "mainx",

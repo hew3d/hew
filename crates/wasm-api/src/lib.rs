@@ -613,7 +613,7 @@ pub const BUSY_EXEMPT: &[&str] = &[
     // plugin command holds the document still writes it;
     "ensure_document_id",
     // the kernel's debug validation switch (session-only, never saved, no
-    // document content): Settings ▸ Debug Mode stays usable while busy;
+    // document content): Settings ▸ Advanced ▸ Debug mode stays usable while busy;
     "set_torture_mode",
     // the inference scene's guide candidates (crate-internal, run by the
     // rebuild after every compound end and abort);

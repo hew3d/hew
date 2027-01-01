@@ -153,6 +153,10 @@ msgstr "\"{path}\" changed while Hew was reading the folder. Try again."
 msgid "“{value}” needs a size greater than zero, so nothing was changed."
 msgstr "“{value}” needs a size greater than zero, so nothing was changed."
 
+#: src/settings/settingsList.ts
+msgid "“Use system setting” follows your OS's light or dark appearance."
+msgstr "“Use system setting” follows your OS's light or dark appearance."
+
 #. placeholder {0}: l.changed
 #: src/library/sourceModel.ts
 msgid "{0, plural, one {# changed item} other {# changed items}}"
@@ -202,8 +206,8 @@ msgstr "{0, plural, one {# part} other {# parts}}"
 
 #. placeholder {0}: items.length
 #: src/plugins/PluginsSettings.tsx
-msgid "{0, plural, one {# plugin installed} other {# plugins installed}}"
-msgstr "{0, plural, one {# plugin installed} other {# plugins installed}}"
+#~ msgid "{0, plural, one {# plugin installed} other {# plugins installed}}"
+#~ msgstr "{0, plural, one {# plugin installed} other {# plugins installed}}"
 
 #. placeholder {0}: item.summary.objects
 #: src/library/libraryModel.ts
@@ -286,19 +290,19 @@ msgstr "{bytes} B"
 msgid "{cap, plural, one {Array copy is limited to {limit} copy} other {Array copy is limited to {limit} copies}}"
 msgstr "{cap, plural, one {Array copy is limited to {limit} copy} other {Array copy is limited to {limit} copies}}"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} belongs to the tools and can’t be a shortcut."
 msgstr "{chordLabel} belongs to the tools and can’t be a shortcut."
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} is reserved by macOS and can’t be a shortcut."
 msgstr "{chordLabel} is reserved by macOS and can’t be a shortcut."
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} is used by {ownerLabel}."
 msgstr "{chordLabel} is used by {ownerLabel}."
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} stays with {ownerLabel} on this Mac and can’t be a shortcut."
 msgstr "{chordLabel} stays with {ownerLabel} on this Mac and can’t be a shortcut."
 
@@ -334,6 +338,18 @@ msgstr "{count, plural, one {{count} change undone since last save.} other {{cou
 msgid "{count, plural, one {{name}: # item} other {{name}: # items}}"
 msgstr "{count, plural, one {{name}: # item} other {{name}: # items}}"
 
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# changed} other {# changed}}"
+msgstr "{count, plural, one {# changed} other {# changed}}"
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# command you changed goes back to its defaults.} other {# commands you changed go back to their defaults.}}"
+msgstr "{count, plural, one {# command you changed goes back to its defaults.} other {# commands you changed go back to their defaults.}}"
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# command} other {# commands}}"
+msgstr "{count, plural, one {# command} other {# commands}}"
+
 #: src/newer/newerData.ts
 msgid "{count, plural, one {# item in this file no longer matches the model:} other {# items in this file no longer match the model:}}"
 msgstr "{count, plural, one {# item in this file no longer matches the model:} other {# items in this file no longer match the model:}}"
@@ -365,6 +381,10 @@ msgstr "{count, plural, one {# look-alike object can be linked} other {# look-al
 #: src/panels/LibraryUpdateBar.tsx
 msgid "{count, plural, one {# part has a newer version in the Library.} other {# parts have newer versions in the Library.}}"
 msgstr "{count, plural, one {# part has a newer version in the Library.} other {# parts have newer versions in the Library.}}"
+
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "{count, plural, one {# plugin installed} other {# plugins installed}}"
+msgstr "{count, plural, one {# plugin installed} other {# plugins installed}}"
 
 #: src/linkedCopyCopy.ts
 msgid "{count, plural, one {Cut all # copy} other {Cut all # copies}}"
@@ -1144,8 +1164,8 @@ msgid "{ok, plural, one {Rejoined # object.} other {Rejoined # objects.}}"
 msgstr "{ok, plural, one {Rejoined # object.} other {Rejoined # objects.}}"
 
 #: src/plugins/PluginsSettings.tsx
-msgid "{on} turned on · {updateCount}"
-msgstr "{on} turned on · {updateCount}"
+#~ msgid "{on} turned on · {updateCount}"
+#~ msgstr "{on} turned on · {updateCount}"
 
 #: src/health/healthCopy.ts
 msgid "{openings, plural, one {# opening} other {# openings}}"
@@ -1423,7 +1443,10 @@ msgstr "{unitLabel} (default)"
 msgid "{unreadable, plural, one {# not added: your Library has it in a file Hew cannot read, perhaps one made by a newer Hew.} other {# not added: your Library has them in files Hew cannot read, perhaps ones made by a newer Hew.}}"
 msgstr "{unreadable, plural, one {# not added: your Library has it in a file Hew cannot read, perhaps one made by a newer Hew.} other {# not added: your Library has them in files Hew cannot read, perhaps ones made by a newer Hew.}}"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "{updates, plural, one {# plugin has an update. Choose Manage plugins… to install it.} other {# plugins have updates. Choose Manage plugins… to install them.}}"
+msgstr "{updates, plural, one {# plugin has an update. Choose Manage plugins… to install it.} other {# plugins have updates. Choose Manage plugins… to install them.}}"
+
 #: src/plugins/PluginsSide.tsx
 msgid "{updates, plural, one {# update} other {# updates}}"
 msgstr "{updates, plural, one {# update} other {# updates}}"
@@ -1771,7 +1794,7 @@ msgstr "A Scene needs a name."
 msgid "A Scene with that name already exists. Choose a different name."
 msgstr "A Scene with that name already exists. Choose a different name."
 
-#: src/settings/AdvancedPane.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "A self-hosted server must serve the Hew web app too — the QR code points your phone at it — with the relay under <0>/relay/</0> (see the self-hosting guide). If it uses a certificate from your own authority, trust that authority on this computer and on the phone. Over plain <1>http://</1> the phone's in-app scanner can't open the camera; scan with the camera app instead."
 msgstr "A self-hosted server must serve the Hew web app too — the QR code points your phone at it — with the relay under <0>/relay/</0> (see the self-hosting guide). If it uses a certificate from your own authority, trust that authority on this computer and on the phone. Over plain <1>http://</1> the phone's in-app scanner can't open the camera; scan with the camera app instead."
 
@@ -1808,6 +1831,7 @@ msgid "About {approxSize} to send, compressed."
 msgstr "About {approxSize} to send, compressed."
 
 #: src/i18n/nativeMenu.ts
+#: src/settings/settingsList.ts
 msgid "About Hew"
 msgstr "About Hew"
 
@@ -1825,7 +1849,6 @@ msgid "action bar"
 msgstr "action bar"
 
 #: src/palette/CommandPalette.tsx
-#: src/settings/ControlsPane.tsx
 msgid "Actions"
 msgstr "Actions"
 
@@ -1879,11 +1902,11 @@ msgstr "Add {name}"
 msgid "Add a description — it shows on the phone."
 msgstr "Add a description — it shows on the phone."
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Add a shortcut"
 msgstr "Add a shortcut"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Add a shortcut to {label}"
 msgstr "Add a shortcut to {label}"
 
@@ -1983,6 +2006,8 @@ msgid "Adding {done} of {total}…"
 msgstr "Adding {done} of {total}…"
 
 #: src/plugins/folderParts.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Address"
 msgstr "Address"
 
@@ -1991,11 +2016,10 @@ msgid "Address of the source"
 msgstr "Address of the source"
 
 #: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
-msgid "Address:"
-msgstr "Address:"
+#~ msgid "Address:"
+#~ msgstr "Address:"
 
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Advanced"
 msgstr "Advanced"
 
@@ -2161,7 +2185,7 @@ msgstr "API"
 msgid "API connection: {connection}"
 msgstr "API connection: {connection}"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "App theme"
 msgstr "App theme"
 
@@ -2170,8 +2194,7 @@ msgid "App version and system"
 msgstr "App version and system"
 
 #: src/panels/PrintDialog.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 msgid "Appearance"
 msgstr "Appearance"
 
@@ -2265,8 +2288,8 @@ msgid "At that size a nested component would be too small to open for editing. T
 msgstr "At that size a nested component would be too small to open for editing. Type a longer length."
 
 #: src/settings/ViewPane.tsx
-msgid "At the cursor"
-msgstr "At the cursor"
+#~ msgid "At the cursor"
+#~ msgstr "At the cursor"
 
 #. placeholder {0}: failedOpen.name
 #: src/panels/SentReportsDialog.tsx
@@ -2298,16 +2321,14 @@ msgid "Author"
 msgstr "Author"
 
 #: src/panels/PrintDialog.tsx
-#: src/settings/ThemePane.tsx
 msgid "Auto"
 msgstr "Auto"
 
 #: src/settings/ThemePane.tsx
-msgid "Auto follows your OS's light/dark appearance setting."
-msgstr "Auto follows your OS's light/dark appearance setting."
+#~ msgid "Auto follows your OS's light/dark appearance setting."
+#~ msgstr "Auto follows your OS's light/dark appearance setting."
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Automatically download and install updates"
 msgstr "Automatically download and install updates"
 
@@ -2339,7 +2360,7 @@ msgstr "axis"
 #: src/health/healthCopy.ts
 #: src/plugins/PluginDetail.tsx
 #: src/plugins/PluginsSide.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/SettingsWindow.tsx
 msgid "Back"
 msgstr "Back"
 
@@ -2361,6 +2382,10 @@ msgstr "Back"
 #: src/viewer/LibraryViewer.tsx
 msgid "Back to Library"
 msgstr "Back to Library"
+
+#: src/settings/page/SettingsPage.tsx
+msgid "Back to the model"
+msgstr "Back to the model"
 
 #: src/i18n/nativeMenu.ts
 #: src/palette/curveEntries.ts
@@ -2470,7 +2495,7 @@ msgctxt "view"
 msgid "Bottom"
 msgstr "Bottom"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Bottom right"
 msgstr "Bottom right"
 
@@ -2552,7 +2577,7 @@ msgstr "Café Table"
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/scenes/scenesModel.ts
-#: src/settings/ViewPane.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Camera"
 msgstr "Camera"
 
@@ -2602,7 +2627,7 @@ msgstr "cancel"
 #: src/plugins/confirmSheets.tsx
 #: src/plugins/ConsentSheet.tsx
 #: src/plugins/OpenUrlSheet.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 #: src/shop/ReceiveConfirmSheet.tsx
 #: src/shop/ScanSheet.tsx
 msgid "Cancel"
@@ -2723,8 +2748,8 @@ msgstr "Change the model: draw, move, delete, and edit geometry"
 msgid "Change the selection, hide and show parts, and move the camera"
 msgstr "Change the selection, hide and show parts, and move the camera"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Change…"
 msgstr "Change…"
 
@@ -2732,7 +2757,7 @@ msgstr "Change…"
 msgid "Changed by the plugin {text} ({shownId})"
 msgstr "Changed by the plugin {text} ({shownId})"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Changed from the default"
 msgstr "Changed from the default"
 
@@ -2767,6 +2792,11 @@ msgstr "check"
 msgid "Check for new and changed items"
 msgstr "Check for new and changed items"
 
+#: src/settings/page/otherBlocks.tsx
+#: src/settings/settingsList.ts
+msgid "Check for updates"
+msgstr "Check for updates"
+
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/panels/SentReportsDialog.tsx
@@ -2791,8 +2821,7 @@ msgstr "Check that 'Use graphics acceleration when available' is turned on in th
 msgid "Check that your graphics drivers are installed and that hardware acceleration is turned on, then try again."
 msgstr "Check that your graphics drivers are installed and that hardware acceleration is turned on, then try again."
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/settingsList.ts
 msgid "Check the Library for newer parts"
 msgstr "Check the Library for newer parts"
 
@@ -2817,12 +2846,12 @@ msgid "Checking…"
 msgstr "Checking…"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Checks that the address serves a Hew relay and, if it needs one, that your upload key is accepted. Over plain http:// the phone's in-app scanner can't open the camera; scan with the camera app instead. A certificate from your own authority must be trusted on this computer and on the phone."
-msgstr "Checks that the address serves a Hew relay and, if it needs one, that your upload key is accepted. Over plain http:// the phone's in-app scanner can't open the camera; scan with the camera app instead. A certificate from your own authority must be trusted on this computer and on the phone."
+#~ msgid "Checks that the address serves a Hew relay and, if it needs one, that your upload key is accepted. Over plain http:// the phone's in-app scanner can't open the camera; scan with the camera app instead. A certificate from your own authority must be trusted on this computer and on the phone."
+#~ msgstr "Checks that the address serves a Hew relay and, if it needs one, that your upload key is accepted. Over plain http:// the phone's in-app scanner can't open the camera; scan with the camera app instead. A certificate from your own authority must be trusted on this computer and on the phone."
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Checks that the Hew cloud relay is reachable from this computer."
-msgstr "Checks that the Hew cloud relay is reachable from this computer."
+#~ msgid "Checks that the Hew cloud relay is reachable from this computer."
+#~ msgstr "Checks that the Hew cloud relay is reachable from this computer."
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Choose a file to attach"
@@ -3283,6 +3312,10 @@ msgstr "Close every opening with a flat face"
 msgid "Close list"
 msgstr "Close list"
 
+#: src/settings/page/SettingsPage.tsx
+msgid "Close navigation"
+msgstr "Close navigation"
+
 #: src/palette/registry.ts
 msgid "close openings"
 msgstr "close openings"
@@ -3297,8 +3330,8 @@ msgid "Close plugins"
 msgstr "Close plugins"
 
 #: src/App.tsx
-msgid "Close settings"
-msgstr "Close settings"
+#~ msgid "Close settings"
+#~ msgstr "Close settings"
 
 #: src/App.tsx
 msgid "close the component first"
@@ -3328,7 +3361,7 @@ msgstr "Close the pieces where they meet and remove the inside walls between the
 msgid "Close the pieces where they meet, remove the inside walls, and join the pieces into one solid"
 msgstr "Close the pieces where they meet, remove the inside walls, and join the pieces into one solid"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Close this document window."
 msgstr "Close this document window."
 
@@ -3336,7 +3369,7 @@ msgstr "Close this document window."
 msgid "Close this opening"
 msgstr "Close this opening"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Close Window"
 msgstr "Close Window"
 
@@ -3414,7 +3447,7 @@ msgstr "Command palette"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Command Palette…"
 msgstr "Command Palette…"
 
@@ -3520,12 +3553,12 @@ msgstr "Continue"
 
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
-msgid "Controls"
-msgstr "Controls"
+#~ msgid "Controls"
+#~ msgstr "Controls"
 
 #: src/settings/UnitsPane.tsx
-msgid "Controls how lengths are displayed (e.g. the Move tool's live measurement). Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice. Model geometry is always stored in meters internally."
-msgstr "Controls how lengths are displayed (e.g. the Move tool's live measurement). Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice. Model geometry is always stored in meters internally."
+#~ msgid "Controls how lengths are displayed (e.g. the Move tool's live measurement). Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice. Model geometry is always stored in meters internally."
+#~ msgstr "Controls how lengths are displayed (e.g. the Move tool's live measurement). Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice. Model geometry is always stored in meters internally."
 
 #: src/panels/GeoReferenceInfo.tsx
 msgid "Coordinate system"
@@ -3545,8 +3578,8 @@ msgid "Copied from a folder"
 msgstr "Copied from a folder"
 
 #: src/settings/EditingPane.tsx
-msgid "Copies"
-msgstr "Copies"
+#~ msgid "Copies"
+#~ msgstr "Copies"
 
 #. Row label for a placement of a linked set that has no name at all
 #: src/panels/treeModel.ts
@@ -3563,8 +3596,7 @@ msgstr "Copies"
 msgid "copies along path"
 msgstr "copies along path"
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Copies are linked"
 msgstr "Copies are linked"
 
@@ -3649,8 +3681,12 @@ msgid "Could not reach {host} — check the address, your connection, and that t
 msgstr "Could not reach {host} — check the address, your connection, and that the server is up."
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Advanced."
-msgstr "Could not reach {where} — check your connection and the server address in Settings ▸ Advanced."
+#~ msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Advanced."
+#~ msgstr "Could not reach {where} — check your connection and the server address in Settings ▸ Advanced."
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Server."
+msgstr "Could not reach {where} — check your connection and the server address in Settings ▸ Server."
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Could not reach {where} (status {status})."
@@ -4001,8 +4037,7 @@ msgstr "Cut with one solid at a time"
 msgid "Cutlist"
 msgstr "Cutlist"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 msgid "Dark"
 msgstr "Dark"
@@ -4013,23 +4048,23 @@ msgstr "Datum"
 
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
-msgid "Debug"
-msgstr "Debug"
+#~ msgid "Debug"
+#~ msgstr "Debug"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 msgid "Debug Log"
 msgstr "Debug Log"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Debug mode"
 msgstr "Debug mode"
 
 #: src/settings/DebugPane.tsx
-msgid "Debug Mode"
-msgstr "Debug Mode"
+#~ msgid "Debug Mode"
+#~ msgstr "Debug Mode"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/settingsList.ts
 msgid "Debug Mode enables the rolling diagnostic log <0>file</0>, low-level input recording, and kernel <1>torture mode</1> (extra validation and a re-tessellation self-check after every op — slower, but surfaces flakes at the exact op)."
 msgstr "Debug Mode enables the rolling diagnostic log <0>file</0>, low-level input recording, and kernel <1>torture mode</1> (extra validation and a re-tessellation self-check after every op — slower, but surfaces flakes at the exact op)."
 
@@ -4322,7 +4357,8 @@ msgstr "Developer folder…"
 msgid "Developer folders"
 msgstr "Developer folders"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Developer mode"
 msgstr "Developer mode"
 
@@ -4331,12 +4367,13 @@ msgid "Developer mode is off for now, but Hew could not save that, so it may be 
 msgstr "Developer mode is off for now, but Hew could not save that, so it may be on again the next time Hew starts."
 
 #: src/panels/ReportBugDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Diagnostic log"
 msgstr "Diagnostic log"
 
 #: src/settings/DebugPane.tsx
-msgid "Diagnostics"
-msgstr "Diagnostics"
+#~ msgid "Diagnostics"
+#~ msgstr "Diagnostics"
 
 #: src/palette/registry.ts
 msgid "diameter"
@@ -4489,11 +4526,16 @@ msgstr "Don’t Save"
 msgid "Done"
 msgstr "Done"
 
+#: src/settings/page/otherBlocks.tsx
+msgid "Door height"
+msgstr "Door height"
+
 #: src/shop/InspectCard.tsx
 msgid "double-tap zooms to part"
 msgstr "double-tap zooms to part"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/page/otherBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Download Diagnostic Log…"
 msgstr "Download Diagnostic Log…"
 
@@ -4634,6 +4676,7 @@ msgstr "drape"
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Draw"
 msgstr "Draw"
@@ -4759,6 +4802,7 @@ msgstr "edges only"
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Edit"
 msgstr "Edit"
 
@@ -4800,8 +4844,7 @@ msgstr "Edited {when}"
 msgid "editing"
 msgstr "editing"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Editing"
 msgstr "Editing"
 
@@ -4818,12 +4861,12 @@ msgid "emboss"
 msgstr "emboss"
 
 #: src/settings/DebugPane.tsx
-msgid "Enable Debug Mode"
-msgstr "Enable Debug Mode"
+#~ msgid "Enable Debug Mode"
+#~ msgstr "Enable Debug Mode"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Enables the rolling diagnostic log file (diagnostic.log in the app log directory), low-level input recording, and kernel torture mode — extra validation after every op; slower, but surfaces flakes at the exact op."
-msgstr "Enables the rolling diagnostic log file (diagnostic.log in the app log directory), low-level input recording, and kernel torture mode — extra validation after every op; slower, but surfaces flakes at the exact op."
+#~ msgid "Enables the rolling diagnostic log file (diagnostic.log in the app log directory), low-level input recording, and kernel torture mode — extra validation after every op; slower, but surfaces flakes at the exact op."
+#~ msgstr "Enables the rolling diagnostic log file (diagnostic.log in the app log directory), low-level input recording, and kernel torture mode — extra validation after every op; slower, but surfaces flakes at the exact op."
 
 #: src/tools/FollowMeTool.ts
 msgid "End {end}"
@@ -4912,7 +4955,7 @@ msgstr "Esc re-picks the path."
 msgid "esc to close"
 msgstr "esc to close"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Esc, Enter, Tab and the arrow keys stay with the tools (cancel, commit, axis lock), and so does the Measurements box while you type a value."
 msgstr "Esc, Enter, Tab and the arrow keys stay with the tools (cancel, commit, axis lock), and so does the Measurements box while you type a value."
 
@@ -5105,7 +5148,6 @@ msgid "Failed to load"
 msgstr "Failed to load"
 
 #: src/settings/view.ts
-#: src/settings/ViewPane.tsx
 msgid "Fast"
 msgstr "Fast"
 
@@ -5127,6 +5169,7 @@ msgstr "file"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "File"
 msgstr "File"
 
@@ -5398,8 +5441,8 @@ msgid "Folder name"
 msgstr "Folder name"
 
 #: src/settings/SettingsWindow.tsx
-msgid "Folders"
-msgstr "Folders"
+#~ msgid "Folders"
+#~ msgstr "Folders"
 
 #: src/panels/library/SourceBrowser.tsx
 msgid "Follow"
@@ -5452,6 +5495,10 @@ msgstr "Font — {selectedLabel}"
 msgid "Font family"
 msgstr "Font family"
 
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "For plugin authors"
+msgstr "For plugin authors"
+
 #: src/panels/SentReportsDialog.tsx
 msgid "Forget"
 msgstr "Forget"
@@ -5469,7 +5516,6 @@ msgid "Forget this report…"
 msgstr "Forget this report…"
 
 #: src/panels/ExportDialog.tsx
-#: src/settings/UnitsPane.tsx
 msgid "Format"
 msgstr "Format"
 
@@ -5591,6 +5637,10 @@ msgstr "Front"
 #: src/panels/ReportBugDialog.tsx
 msgid "Gathering details…"
 msgstr "Gathering details…"
+
+#: src/settings/settingsList.ts
+msgid "General"
+msgstr "General"
 
 #: src/log/RenderStatsReadout.tsx
 msgid "geo {geometries}"
@@ -5869,10 +5919,13 @@ msgstr "help"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Help"
 msgstr "Help"
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
+#: src/settings/page/otherBlocks.tsx
 msgid "Hew"
 msgstr "Hew"
 
@@ -6016,15 +6069,18 @@ msgstr "Hew cannot read this plugin's saved data; it is left as it is."
 #~ msgstr "Hew checks the plugin list when it starts. You can turn that off in Settings &gt; Plugins."
 
 #: src/plugins/ConsentSheet.tsx
-msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
-msgstr "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
+msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Library."
+msgstr "Hew checks the plugin list when it starts. You can turn that off in Settings > Library."
+
+#: src/plugins/ConsentSheet.tsx
+#~ msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
+#~ msgstr "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
 
 #: src/settings/checkSources.ts
 msgid "Hew checks your Library sources and the plugin list when it starts and when you open the Library. Turn this off and Hew checks only when you press Refresh."
 msgstr "Hew checks your Library sources and the plugin list when it starts and when you open the Library. Turn this off and Hew checks only when you press Refresh."
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Hew cloud ({cloudHost})"
 msgstr "Hew cloud ({cloudHost})"
 
@@ -6176,9 +6232,11 @@ msgstr "Hew has not checked the plugin list yet."
 msgid "Hew has not read this source yet. Press Refresh to check it."
 msgstr "Hew has not read this source yet. Press Refresh to check it."
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/settingsList.ts
 msgid "Hew Help"
 msgstr "Hew Help"
 
@@ -6501,9 +6559,13 @@ msgstr "hide tray"
 msgid "Hide tray"
 msgstr "Hide tray"
 
+#: src/settings/settingsList.ts
+msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge."
+msgstr "Hints are the small labels that follow the pointer, like Endpoint or On Edge."
+
 #: src/settings/ViewPane.tsx
-msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge. The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
-msgstr "Hints are the small labels that follow the pointer, like Endpoint or On Edge. The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
+#~ msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge. The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
+#~ msgstr "Hints are the small labels that follow the pointer, like Endpoint or On Edge. The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
 
 #: src/palette/registry.ts
 msgid "history"
@@ -6539,13 +6601,17 @@ msgstr "Host"
 msgid "Hover a solid's face before slicing"
 msgstr "Hover a solid's face before slicing"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "How far one turn of the mouse wheel moves the camera. The middle stop is the usual speed."
 msgstr "How far one turn of the mouse wheel moves the camera. The middle stop is the usual speed."
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "How lengths are displayed — e.g. the Move tool's live measurement."
 msgstr "How lengths are displayed — e.g. the Move tool's live measurement."
+
+#: src/settings/settingsList.ts
+msgid "How lengths read"
+msgstr "How lengths read"
 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "How many straight facets this circle is drawn with (minimum {MIN_CIRCLE_SEGMENTS}). Changing it rebuilds the circle."
@@ -6588,8 +6654,7 @@ msgstr "If this is a company-managed computer, ask IT to enable the EnableUnsafe
 msgid "image"
 msgstr "image"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Imperial"
 msgstr "Imperial"
 
@@ -6679,13 +6744,17 @@ msgstr "in model"
 msgid "In model"
 msgstr "In model"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here."
 msgstr "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here."
 
 #: src/settings/AdvancedPane.tsx
-msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
-msgstr "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
+#~ msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
+#~ msgstr "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
+
+#: src/settings/page/serverBlock.tsx
+msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Server."
+msgstr "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Server."
 
 #: src/kernelErrors.ts
 #~ msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
@@ -6780,6 +6849,7 @@ msgstr "inside"
 msgid "Inside something that is locked. Click to unlock it."
 msgstr "Inside something that is locked. Click to unlock it."
 
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Inspect"
 msgstr "Inspect"
@@ -6862,6 +6932,7 @@ msgstr "Installed"
 msgid "Installed from a developer folder"
 msgstr "Installed from a developer folder"
 
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/PluginsSidebar.tsx
 msgid "Installed plugins"
 msgstr "Installed plugins"
@@ -7085,15 +7156,15 @@ msgstr "Item name"
 msgid "Items"
 msgstr "Items"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. Brave ships with the folder-picker API turned off — enable \"File System Access API\" at brave://flags to keep items as ordinary .hew files in a folder instead."
 msgstr "Items are stored by this browser on this device. Brave ships with the folder-picker API turned off — enable \"File System Access API\" at brave://flags to keep items as ordinary .hew files in a folder instead."
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. Choose a folder to keep them as ordinary .hew files on disk instead — a cloud-synced folder makes the library follow you."
 msgstr "Items are stored by this browser on this device. Choose a folder to keep them as ordinary .hew files on disk instead — a cloud-synced folder makes the library follow you."
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. This browser doesn’t offer the folder-picker API needed to keep them on disk (Chrome and Edge do)."
 msgstr "Items are stored by this browser on this device. This browser doesn’t offer the folder-picker API needed to keep them on disk (Chrome and Edge do)."
 
@@ -7194,7 +7265,7 @@ msgstr "Keeps everything Hew stores."
 msgid "Kept yours"
 msgstr "Kept yours"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Keyboard shortcuts"
 msgstr "Keyboard shortcuts"
 
@@ -7238,9 +7309,7 @@ msgstr "Landscape"
 msgid "Landscape, set by {name}"
 msgstr "Landscape, set by {name}"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Language"
 msgstr "Language"
 
@@ -7346,7 +7415,7 @@ msgstr "Legal"
 msgid "Length"
 msgstr "Length"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Length format"
 msgstr "Length format"
 
@@ -7377,7 +7446,7 @@ msgstr "library"
 #: src/panels/LibraryWindow.tsx
 #: src/panels/MenuBar.tsx
 #: src/panels/ToolRail.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Library"
 msgstr "Library"
 
@@ -7385,10 +7454,13 @@ msgstr "Library"
 msgid "Library ({libraryKbd})"
 msgstr "Library ({libraryKbd})"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
+msgid "Library folder"
+msgstr "Library folder"
+
 #: src/settings/FoldersPane.tsx
-msgid "Library folder:"
-msgstr "Library folder:"
+#~ msgid "Library folder:"
+#~ msgstr "Library folder:"
 
 #: src/log/reportImports.ts
 msgid "Library item"
@@ -7427,8 +7499,7 @@ msgstr "License"
 msgid "License: {license}"
 msgstr "License: {license}"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 msgid "Light"
 msgstr "Light"
@@ -7554,9 +7625,8 @@ msgstr "Loading..."
 #: src/panels/LibraryDialog.tsx
 #: src/plugins/InstalledView.tsx
 #: src/plugins/PluginDetail.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/ShopPluginManager.tsx
-#: src/settings/FluentSettingsPage.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
 msgstr "Loading…"
@@ -7810,7 +7880,8 @@ msgstr "Make Unique"
 msgid "Manage installed plugins and get new ones"
 msgstr "Manage installed plugins and get new ones"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Manage plugins…"
 msgstr "Manage plugins…"
 
@@ -7899,15 +7970,15 @@ msgstr "Measurement locked to {axis} — {key} again or Down to release."
 msgid "Measurement locked to {axis} while Shift is held — release Shift, or press an arrow to keep it."
 msgstr "Measurement locked to {axis} while Shift is held — release Shift, or press an arrow to keep it."
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Measurement system"
 msgstr "Measurement system"
 
 #: src/settings/ViewPane.tsx
-msgid "Measurements box"
-msgstr "Measurements box"
+#~ msgid "Measurements box"
+#~ msgstr "Measurements box"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Measurements box position"
 msgstr "Measurements box position"
 
@@ -8017,8 +8088,7 @@ msgstr "Metallic for {selectedName}"
 msgid "Meters"
 msgstr "Meters"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Metric"
 msgstr "Metric"
 
@@ -8108,7 +8178,7 @@ msgstr "Model file"
 msgid "Model files (COLLADA, SketchUp, glTF, STL)"
 msgstr "Model files (COLLADA, SketchUp, glTF, STL)"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Model geometry is always stored in meters internally."
 msgstr "Model geometry is always stored in meters internally."
 
@@ -8130,6 +8200,7 @@ msgstr "Model Info"
 msgid "Models"
 msgstr "Models"
 
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Modify"
 msgstr "Modify"
@@ -8356,6 +8427,7 @@ msgid "Needs {names}. Install that first."
 msgstr "Needs {names}. Install that first."
 
 #: src/plugins/cardParts.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Needs {needed}"
 msgstr "Needs {needed}"
 
@@ -8364,6 +8436,7 @@ msgid "needs a component"
 msgstr "needs a component"
 
 #: src/plugins/cardParts.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Needs a different version of {wrongVersion}"
 msgstr "Needs a different version of {wrongVersion}"
 
@@ -8567,7 +8640,8 @@ msgid "No longer on the Hew plugin list."
 msgstr "No longer on the Hew plugin list."
 
 #: src/palette/CommandPalette.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/SettingsSearch.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "No matches for “{query}”."
 msgstr "No matches for “{query}”."
 
@@ -8604,7 +8678,7 @@ msgid "No pages"
 msgstr "No pages"
 
 #: src/plugins/InstalledView.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/ShopPluginManager.tsx
 msgid "No plugins are installed."
 msgstr "No plugins are installed."
@@ -8653,6 +8727,10 @@ msgstr "No reports from this computer are being followed. When you send one with
 msgid "No Scenes yet. Add Scene saves the current camera, visibility, and section cut."
 msgstr "No Scenes yet. Add Scene saves the current camera, visibility, and section cut."
 
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "No shortcut"
+msgstr "No shortcut"
+
 #: src/panels/library/CatalogView.tsx
 msgid "No sources are listed yet."
 msgstr "No sources are listed yet."
@@ -8673,8 +8751,7 @@ msgstr "No tags match"
 msgid "noclip"
 msgstr "noclip"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "none"
 msgstr "none"
 
@@ -8692,13 +8769,13 @@ msgstr "Normal"
 msgid "Northing"
 msgstr "Northing"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
 msgid "Not available"
 msgstr "Not available"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Not available in the browser build yet."
-msgstr "Not available in the browser build yet."
+#~ msgid "Not available in the browser build yet."
+#~ msgstr "Not available in the browser build yet."
 
 #: src/library/sourceModel.ts
 msgid "Not checked yet"
@@ -8923,8 +9000,8 @@ msgid "Nothing. It has no permissions."
 msgstr "Nothing. It has no permissions."
 
 #: src/settings/EditingPane.tsx
-msgid "Notices"
-msgstr "Notices"
+#~ msgid "Notices"
+#~ msgstr "Notices"
 
 #: src/plugins/ConsentSheet.tsx
 msgid "Now asks for"
@@ -8991,7 +9068,7 @@ msgstr "Object: {label}"
 #: src/panels/MenuBar.tsx
 #: src/plugins/cardParts.tsx
 #: src/plugins/InstalledView.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/primitives.tsx
 msgid "Off"
 msgstr "Off"
 
@@ -9066,7 +9143,7 @@ msgstr "OK"
 
 #: src/plugins/cardParts.tsx
 #: src/plugins/InstalledView.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/primitives.tsx
 msgid "On"
 msgstr "On"
 
@@ -9187,10 +9264,10 @@ msgid "Only flat panels can get a thickness this way. Close the openings of this
 msgstr "Only flat panels can get a thickness this way. Close the openings of this shape instead."
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Only if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
-msgstr "Only if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
+#~ msgid "Only if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
+#~ msgstr "Only if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
 
-#: src/settings/AdvancedPane.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Only needed if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
 msgstr "Only needed if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
 
@@ -9333,6 +9410,10 @@ msgstr "Open from desktop…"
 msgid "Open Hew Settings."
 msgstr "Open Hew Settings."
 
+#: src/settings/page/SettingsPage.tsx
+msgid "Open navigation"
+msgstr "Open navigation"
+
 #: src/panels/OpenNoticeBar.tsx
 #~ msgid "Open notice"
 #~ msgstr "Open notice"
@@ -9346,8 +9427,8 @@ msgid "Open on Phone"
 msgstr "Open on Phone"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Open on Phone server"
-msgstr "Open on Phone server"
+#~ msgid "Open on Phone server"
+#~ msgstr "Open on Phone server"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -9982,13 +10063,12 @@ msgstr "Plugin package"
 #: src/plugins/InstalledView.tsx
 #: src/plugins/loaderRoots.ts
 #: src/plugins/ShopPluginManager.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Plugins"
 msgstr "Plugins"
 
 #: src/plugins/InstalledView.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it."
 msgstr "Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it."
 
@@ -9996,6 +10076,10 @@ msgstr "Plugins are add-ons made by other people. A plugin that is turned on run
 #: src/shop/ShopApp.tsx
 msgid "Plugins are installed from the Library."
 msgstr "Plugins are installed from the Library."
+
+#: src/settings/page/otherBlocks.tsx
+msgid "Plywood thickness"
+msgstr "Plywood thickness"
 
 #: src/palette/registry.ts
 msgid "png"
@@ -10087,9 +10171,13 @@ msgstr "Position Texture has no value to type right now."
 msgid "Position Texture is scoped to what you are editing — press Esc to step out first"
 msgstr "Position Texture is scoped to what you are editing — press Esc to step out first"
 
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Precision"
 msgstr "Precision"
+
+#: src/settings/settingsList.ts
+msgid "Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice."
+msgstr "Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice."
 
 #: src/App.tsx
 msgid "Precision snap ({precisionKeys})"
@@ -10108,7 +10196,7 @@ msgstr "Preparing…"
 msgid "Presets"
 msgstr "Presets"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Press a key…"
 msgstr "Press a key…"
 
@@ -10383,8 +10471,12 @@ msgid "Reachable, but {host} isn't serving a Hew relay at /relay/."
 msgstr "Reachable, but {host} isn't serving a Hew relay at /relay/."
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced."
-msgstr "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced."
+#~ msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced."
+#~ msgstr "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced."
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Server."
+msgstr "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Server."
 
 #: src/settings/serverForm.ts
 msgid "Reachable, but the server rejected the upload key."
@@ -10398,8 +10490,7 @@ msgstr "Reachable, but the server's certificate isn't trusted by this computer �
 msgid "Reachable, but this server requires an upload key — enter the one its admin gave you."
 msgstr "Reachable, but this server requires an upload key — enter the one its admin gave you."
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Reachable: {reachableHost} — {reachableDetails}"
 msgstr "Reachable: {reachableHost} — {reachableDetails}"
 
@@ -10438,7 +10529,7 @@ msgstr "Ready"
 msgid "Realistic Materials"
 msgstr "Realistic Materials"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Reassign"
 msgstr "Reassign"
 
@@ -10608,6 +10699,8 @@ msgstr "Release blue plane  ↑"
 msgid "Release green plane  ←"
 msgstr "Release green plane  ←"
 
+#: src/about/AboutWindow.tsx
+#: src/settings/settingsList.ts
 #: src/updater/UpdateWindow.tsx
 msgid "Release notes"
 msgstr "Release notes"
@@ -10657,7 +10750,7 @@ msgstr "Remind Me Later"
 msgid "remove"
 msgstr "remove"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Remove"
 msgstr "Remove"
 
@@ -10665,7 +10758,7 @@ msgstr "Remove"
 msgid "Remove {label} and its settings?"
 msgstr "Remove {label} and its settings?"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Remove {shown} from {label}"
 msgstr "Remove {shown} from {label}"
 
@@ -10864,7 +10957,9 @@ msgstr "report"
 msgid "Report a Bug"
 msgstr "Report a Bug"
 
+#: src/about/AboutWindow.tsx
 #: src/panels/ReportBugDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Report Bug"
 msgstr "Report Bug"
 
@@ -10904,13 +10999,25 @@ msgstr "Request to load a plugin"
 msgid "Requesting camera access…"
 msgstr "Requesting camera access…"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Reset"
 msgstr "Reset"
 
+#: src/settings/page/primitives.tsx
+msgid "Reset {name} to default"
+msgstr "Reset {name} to default"
+
 #: src/settings/ControlsPane.tsx
-msgid "Reset All"
-msgstr "Reset All"
+#~ msgid "Reset All"
+#~ msgstr "Reset All"
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "Reset all shortcuts"
+msgstr "Reset all shortcuts"
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "Reset all shortcuts?"
+msgstr "Reset all shortcuts?"
 
 #: src/palette/registry.ts
 msgid "reset axes"
@@ -10929,6 +11036,10 @@ msgstr "Reset the camera to the default 3/4 home view and frame the whole model.
 #: src/palette/registry.ts
 msgid "Reset the movable drawing axes back to world identity."
 msgstr "Reset the movable drawing axes back to world identity."
+
+#: src/settings/page/primitives.tsx
+msgid "Reset to default"
+msgstr "Reset to default"
 
 #: src/palette/registry.ts
 msgid "reshape"
@@ -11216,7 +11327,7 @@ msgstr "Rows along {color} — press an arrow key to change them, or type anothe
 msgid "Rows cannot run along the move — pick another direction."
 msgstr "Rows cannot run along the move — pick another direction."
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Run a plugin you are writing straight from its folder. Turn this on only if you write plugins."
 msgstr "Run a plugin you are writing straight from its folder. Turn this on only if you write plugins."
 
@@ -11551,7 +11662,7 @@ msgstr "Scope"
 msgid "Search"
 msgstr "Search"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Search commands"
 msgstr "Search commands"
 
@@ -11559,11 +11670,11 @@ msgstr "Search commands"
 msgid "Search commands and help"
 msgstr "Search commands and help"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Search commands…"
 msgstr "Search commands…"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Search every tool and action."
 msgstr "Search every tool and action."
 
@@ -11574,6 +11685,19 @@ msgstr "Search name or keyword…"
 #: src/plugins/loaderRoots.ts
 msgid "Search plugins…"
 msgstr "Search plugins…"
+
+#: src/settings/page/SettingsPage.tsx
+msgid "Search results"
+msgstr "Search results"
+
+#: src/settings/page/SettingsPage.tsx
+#: src/settings/page/SettingsSearch.tsx
+msgid "Search settings"
+msgstr "Search settings"
+
+#: src/settings/page/SettingsSearch.tsx
+msgid "Search settings…"
+msgstr "Search settings…"
 
 #: src/panels/LibraryDialog.tsx
 msgid "Search the library"
@@ -11777,8 +11901,7 @@ msgstr "Selected plugin"
 msgid "Selection"
 msgstr "Selection"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Self-hosted"
 msgstr "Self-hosted"
 
@@ -11827,10 +11950,13 @@ msgstr "Sent privately to the Hew developer. Not posted publicly."
 msgid "Sent reports"
 msgstr "Sent reports"
 
+#: src/about/AboutWindow.tsx
 #: src/panels/SentReportsDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Sent Reports"
 msgstr "Sent Reports"
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
 msgid "Sent Reports ({n} new)…"
 msgstr "Sent Reports ({n} new)…"
@@ -11853,14 +11979,14 @@ msgstr "separate"
 msgid "Separate parts that touch at a point"
 msgstr "Separate parts that touch at a point"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Server"
 msgstr "Server"
 
 #: src/settings/AdvancedPane.tsx
-msgid "Server:"
-msgstr "Server:"
+#~ msgid "Server:"
+#~ msgstr "Server:"
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Server: {readyServerHost} — your phone must be able to reach it too."
@@ -11882,10 +12008,9 @@ msgstr "Set by {name}"
 msgid "Set geo-location"
 msgstr "Set geo-location"
 
-#: src/App.tsx
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/SettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
 #: src/shop/ShopApp.tsx
 msgid "Settings"
@@ -11930,6 +12055,10 @@ msgstr "Shared by every instance of this component"
 #: src/panels/ObjectInfoPanel.tsx
 #~ msgid "Shared by every linked copy"
 #~ msgstr "Shared by every linked copy"
+
+#: src/settings/page/otherBlocks.tsx
+msgid "Shelf width"
+msgstr "Shelf width"
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -12105,11 +12234,15 @@ msgstr "Show or hide the world axes."
 msgid "Show tagged objects"
 msgstr "Show tagged objects"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
+msgid "Show the welcome screen at startup"
+msgstr "Show the welcome screen at startup"
+
+#: src/settings/settingsList.ts
 msgid "Show tool hints"
 msgstr "Show tool hints"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Show tool pointer"
 msgstr "Show tool pointer"
 
@@ -12315,7 +12448,6 @@ msgid "Slide the camera parallel to the view plane."
 msgstr "Slide the camera parallel to the view plane."
 
 #: src/settings/view.ts
-#: src/settings/ViewPane.tsx
 msgid "Slow"
 msgstr "Slow"
 
@@ -12328,7 +12460,7 @@ msgstr "Slower"
 msgid "Smooth"
 msgstr "Smooth"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Smooth camera moves"
 msgstr "Smooth camera moves"
 
@@ -12415,8 +12547,13 @@ msgid "Source updates"
 msgstr "Source updates"
 
 #: src/panels/library/SourcesBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Sources"
 msgstr "Sources"
+
+#: src/settings/settingsList.ts
+msgid "Sources are published collections of Library items. Add, browse, and remove them in the Library."
+msgstr "Sources are published collections of Library items. Add, browse, and remove them in the Library."
 
 #: src/library/sourceMessages.ts
 #: src/library/sourceModel.ts
@@ -12674,18 +12811,15 @@ msgstr "Switch to the standard isometric view."
 
 #. Theme choice that follows the device appearance
 #: src/panels/TextDialog.tsx
-#: src/settings/UnitsPane.tsx
 #: src/shop/SettingsMenu.tsx
 msgid "System"
 msgstr "System"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
+#: src/settings/settingsList.ts
 msgid "System default"
 msgstr "System default"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
+#: src/settings/settingsList.ts
 msgid "System default follows your OS language, when Hew is available in it."
 msgstr "System default follows your OS language, when Hew is available in it."
 
@@ -12784,8 +12918,7 @@ msgstr "Taper"
 msgid "Taper has no value to type right now."
 msgstr "Taper has no value to type right now."
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Tell me when a change reaches linked copies"
 msgstr "Tell me when a change reaches linked copies"
 
@@ -12793,13 +12926,12 @@ msgstr "Tell me when a change reaches linked copies"
 msgid "template"
 msgstr "template"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Test connection"
 msgstr "Test connection"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Testing…"
 msgstr "Testing…"
 
@@ -13221,8 +13353,12 @@ msgid "The axis has to lie in the plane of the shape. Move the axis onto that pl
 msgstr "The axis has to lie in the plane of the shape. Move the axis onto that plane."
 
 #: src/panels/LibraryDialog.tsx
-msgid "The browser denied access. Pick the folder again under Settings ▸ Folders, or switch back to browser storage there."
-msgstr "The browser denied access. Pick the folder again under Settings ▸ Folders, or switch back to browser storage there."
+#~ msgid "The browser denied access. Pick the folder again under Settings ▸ Folders, or switch back to browser storage there."
+#~ msgstr "The browser denied access. Pick the folder again under Settings ▸ Folders, or switch back to browser storage there."
+
+#: src/panels/LibraryDialog.tsx
+msgid "The browser denied access. Pick the folder again under Settings ▸ Library, or switch back to browser storage there."
+msgstr "The browser denied access. Pick the folder again under Settings ▸ Library, or switch back to browser storage there."
 
 #: src/shop/ScanSheet.tsx
 msgid "The camera needs a secure (https) connection — open the installed Hew app rather than a local preview."
@@ -13421,11 +13557,11 @@ msgid "The Library has also changed since you inserted “{updateName}”. Repla
 msgstr "The Library has also changed since you inserted “{updateName}”. Replacing it will lose those changes."
 
 #: src/io/libraryStore.ts
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "The library is not available in this browser."
 msgstr "The library is not available in this browser."
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "The library is ordinary .hew files in the folder you picked. The browser may ask for permission to it again after a restart."
 msgstr "The library is ordinary .hew files in the folder you picked. The browser may ask for permission to it again after a restart."
 
@@ -13652,8 +13788,12 @@ msgid "The server redirected too many times."
 msgstr "The server redirected too many times."
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "The server rejected the upload key — check Settings ▸ Advanced."
-msgstr "The server rejected the upload key — check Settings ▸ Advanced."
+#~ msgid "The server rejected the upload key — check Settings ▸ Advanced."
+#~ msgstr "The server rejected the upload key — check Settings ▸ Advanced."
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "The server rejected the upload key — check Settings ▸ Server."
+msgstr "The server rejected the upload key — check Settings ▸ Server."
 
 #: src/settings/serverForm.ts
 msgid "The server rejected the upload key."
@@ -13756,6 +13896,10 @@ msgstr "The texture frame is degenerate — drag a pin to rebuild it first"
 msgid "The thickness must be more than zero."
 msgstr "The thickness must be more than zero."
 
+#: src/settings/settingsList.ts
+msgid "The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
+msgstr "The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
+
 #: src/kernelErrorCopy/blend.ts
 msgid "The two surfaces meet smoothly here, with no edge between them, as two pipes of the same size do. There's nothing to round, chamfer, or cove there. Make one part a little larger or smaller."
 msgstr "The two surfaces meet smoothly here, with no edge between them, as two pipes of the same size do. There's nothing to round, chamfer, or cove there. Make one part a little larger or smaller."
@@ -13812,11 +13956,14 @@ msgstr "The wall is too thick for this shape. Try a thinner wall."
 msgid "The walls this would create run into the object's other geometry. Try a different distance, or reshape the surrounding faces first."
 msgstr "The walls this would create run into the object's other geometry. Try a different distance, or reshape the surrounding faces first."
 
+#: src/settings/settingsList.ts
+msgid "The welcome screen appears when Hew starts without a file."
+msgstr "The welcome screen appears when Hew starts without a file."
+
 #: src/plugins/OpenUrlSheet.tsx
 msgid "The whole address:"
 msgstr "The whole address:"
 
-#: src/settings/SettingsWindow.tsx
 #: src/shop/SettingsMenu.tsx
 msgid "Theme"
 msgstr "Theme"
@@ -14865,7 +15012,6 @@ msgstr "Toolbars"
 #: src/palette/CommandPalette.tsx
 #: src/panels/MenuBar.tsx
 #: src/panels/ToolRail.tsx
-#: src/settings/ControlsPane.tsx
 msgid "Tools"
 msgstr "Tools"
 
@@ -14881,7 +15027,7 @@ msgctxt "view"
 msgid "Top"
 msgstr "Top"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Top right"
 msgstr "Top right"
 
@@ -14925,7 +15071,7 @@ msgstr "tri {triangles}"
 msgid "Try again"
 msgstr "Try again"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Try Another"
 msgstr "Try Another"
 
@@ -14991,8 +15137,7 @@ msgstr "Turn the placed section plane's clip on or off without removing it."
 msgid "Turn the selection into a reusable component definition."
 msgstr "Turn the selection into a reusable component definition."
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Turn this off to make copies independent; you can still choose a linked copy each time."
 msgstr "Turn this off to make copies independent; you can still choose a linked copy each time."
 
@@ -15256,8 +15401,7 @@ msgstr "unique component"
 
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 #: src/shop/UnitPicker.tsx
 msgid "Units"
@@ -15489,7 +15633,7 @@ msgid "Updated \"{name}\" in the Library"
 msgstr "Updated \"{name}\" in the Library"
 
 #: src/plugins/PluginsSidebar.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Updates"
 msgstr "Updates"
 
@@ -15498,10 +15642,11 @@ msgid "Updates from v{from} to v{to}."
 msgstr "Updates from v{from} to v{to}."
 
 #: src/settings/AdvancedPane.tsx
-msgid "Updates:"
-msgstr "Updates:"
+#~ msgid "Updates:"
+#~ msgstr "Updates:"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Upload key"
 msgstr "Upload key"
 
@@ -15510,8 +15655,8 @@ msgid "upload key required"
 msgstr "upload key required"
 
 #: src/settings/AdvancedPane.tsx
-msgid "Upload key:"
-msgstr "Upload key:"
+#~ msgid "Upload key:"
+#~ msgstr "Upload key:"
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Uploading the report…"
@@ -15538,7 +15683,8 @@ msgstr "Use"
 msgid "Use between 2 and 96 segments."
 msgstr "Use between 2 and 96 segments."
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Use browser storage"
 msgstr "Use browser storage"
 
@@ -15558,7 +15704,7 @@ msgstr "Use my system fonts…"
 msgid "Use recommended choices"
 msgstr "Use recommended choices"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Use system setting"
 msgstr "Use system setting"
 
@@ -15577,6 +15723,7 @@ msgstr "Value"
 #: src/io/savePanel.ts
 #: src/panels/ExportDialog.tsx
 #: src/panels/SaveFormatDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Version"
 msgstr "Version"
 
@@ -15593,6 +15740,11 @@ msgstr "Version {newer} needs a newer Hew."
 #: src/plugins/ConsentSheet.tsx
 msgid "Version {pluginVersion}"
 msgstr "Version {pluginVersion}"
+
+#: src/about/AboutWindow.tsx
+#: src/settings/page/otherBlocks.tsx
+msgid "Version {version}"
+msgstr "Version {version}"
 
 #: src/plugins/InstalledPane.tsx
 msgid "Version {version} is on the Hew plugin list."
@@ -15621,7 +15773,8 @@ msgstr "Vertical datum"
 #: src/panels/PrintDialog.tsx
 #: src/plugins/InstalledView.tsx
 #: src/plugins/ListedView.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
+#: src/settings/shortcutCategories.ts
 msgid "View"
 msgstr "View"
 
@@ -15640,7 +15793,7 @@ msgstr "View in AR…"
 msgid "Views"
 msgstr "Views"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
 msgstr "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
 
@@ -15741,6 +15894,11 @@ msgstr "Water"
 msgid "watertight"
 msgstr "watertight"
 
+#: src/about/AboutWindow.tsx
+#: src/settings/settingsList.ts
+msgid "Website"
+msgstr "Website"
+
 #: src/panels/WelcomeScreen.tsx
 msgid "Welcome to Hew"
 msgstr "Welcome to Hew"
@@ -15793,8 +15951,7 @@ msgstr "What’s New"
 msgid "What’s new in Hew {version}"
 msgstr "What’s new in Hew {version}"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "When a new version is out, Hew downloads it on its own and then asks before restarting. A version you skipped is never installed."
 msgstr "When a new version is out, Hew downloads it on its own and then asks before restarting. A version you skipped is never installed."
 
@@ -15803,8 +15960,7 @@ msgstr "When a new version is out, Hew downloads it on its own and then asks bef
 #~ msgid "When a part you inserted from the Library has a newer version there, Hew says so under the menu bar. It never changes anything until you choose to update."
 #~ msgstr "When a part you inserted from the Library has a newer version there, Hew says so under the menu bar. It never changes anything until you choose to update."
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/settingsList.ts
 msgid "When a part you inserted from the Library has a newer version there, Hew says so under the menu bar. It never changes anything until you choose to update. With this off, Hew stops checking by itself and never shows that note, but it still checks when you open the Components panel or the Library, or save a part to the Library."
 msgstr "When a part you inserted from the Library has a newer version there, Hew says so under the menu bar. It never changes anything until you choose to update. With this off, Hew stops checking by itself and never shows that note, but it still checks when you open the Components panel or the Library, or save a part to the Library."
 
@@ -15817,11 +15973,11 @@ msgstr "When a part you inserted from the Library has a newer version there, Hew
 msgid "Where its data is kept"
 msgstr "Where its data is kept"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Where the box that shows the number you are typing sits. The fly speed readout moves with it."
 msgstr "Where the box that shows the number you are typing sits. The fly speed readout moves with it."
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Where the desktop uploads and where the QR code points your phone. A self-hosted server must serve the Hew web app with the relay under /relay/ (see the self-hosting guide)."
 msgstr "Where the desktop uploads and where the QR code points your phone. A self-hosted server must serve the Hew web app with the relay under /relay/ (see the self-hosting guide)."
 
@@ -15855,6 +16011,7 @@ msgstr "Why it was blocked"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 #: src/viewport/Viewport.tsx
 msgid "Window"
 msgstr "Window"
@@ -15886,7 +16043,7 @@ msgstr "wrap"
 msgid "Write a reply"
 msgstr "Write a reply"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/page/otherBlocks.tsx
 msgid "Written to the app log directory as <0>diagnostic.log</0>."
 msgstr "Written to the app log directory as <0>diagnostic.log</0>."
 
@@ -16045,7 +16202,7 @@ msgstr "Zoom Extents"
 msgid "zoom to fit"
 msgstr "zoom to fit"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Zoom wheel speed"
 msgstr "Zoom wheel speed"
 

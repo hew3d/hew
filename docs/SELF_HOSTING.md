@@ -64,7 +64,7 @@ rests on one rule:
 > Whatever origin serves the Hew web app also serves the relay under
 > `/relay/`. The phone computes this itself
 > (`location.origin + '/relay/'`) — nothing to configure there. The desktop
-> has exactly one setting for this, **Settings ▸ Advanced ▸ Server**: Hew
+> has exactly one setting for this, **Settings ▸ Server**: Hew
 > cloud, or self-hosted with the origin you're running (plus an optional
 > upload key). It derives the upload URL (`<origin>/relay/drop`) and the
 > QR's receive URL (`<origin>/#recv=…`) from that one setting.
@@ -659,7 +659,7 @@ A summary screen lists every choice before it creates anything.
 ### What it prints at the end
 
 ```
-Desktop: Settings > Advanced > Server
+Desktop: Settings > Server
   https://hew.example.org
 Upload key (shown once — store it, it is not printed again):
   <the generated or provided key>
@@ -672,7 +672,7 @@ or from this host:
 ```
 
 The app's URL, the exact value to paste into the desktop's **Settings ▸
-Advanced ▸ Server** field, and — once — the upload key if one was generated
+Server ▸ Address** field, and — once — the upload key if one was generated
 or entered (it's never stored anywhere the script can print it again, so
 save it now); the `scp` hint only appears in self-signed HTTPS mode; the
 `--update` line always appears, with this run's CTID filled in, and in
@@ -856,8 +856,7 @@ keychain." — rather than silently failing or offering to bypass it.
 
 ## Connect the desktop and the phone
 
-**Desktop** (macOS/Linux: **Settings ▸ Advanced**; Windows has the same
-section on its Settings page):
+**Desktop** (**Settings ▸ Server**):
 
 1. **Server**: choose **Self-hosted** (the other option is **Hew cloud
    (app.hew3d.com)**).
@@ -952,7 +951,7 @@ and rerun with `HEW_RELAY_BUFFERS_BODY=1` to skip those two cases.
 | `/relay/` answers 502 | The relay process is down, or `relay.conf`'s proxy target is wrong (most often: a Docker/Podman-compose deployment where the `sed` rewrite to the service name was skipped). |
 | Desktop says "Reachable, but `<host>` isn't serving a Hew relay at /relay/" | `hew.d/relay.conf` was never copied in, `/etc/nginx/hew.d/` doesn't exist (the `include` glob silently matches nothing), or `nginx -t` was never run after adding it. |
 | Desktop says "the server's certificate isn't trusted by this computer" | The CA isn't in the OS keychain (desktop) or the device's trust store (phone) — see [HTTPS and certificates](#https-and-certificates). |
-| Desktop says "The server rejected the upload key" | The upload key in **Settings ▸ Advanced** doesn't match `HEW_RELAY_UPLOAD_KEY` on the server. |
+| Desktop says "The server rejected the upload key" | The upload key in **Settings ▸ Server** doesn't match `HEW_RELAY_UPLOAD_KEY` on the server. |
 | Phone's in-app scanner won't open the camera | The origin is plain `http://` — use the camera app instead, or add HTTPS. |
 | Phone says "This code is for `<host>`, not this server" | You scanned a code minted by a desktop pointed at a *different* server than the one the phone is open on — tap the button it offers, or open the phone at the matching origin. |
 | `/deploy/` is visible, or 404s | Expected either way — nginx's config explicitly 404s it, and it's harmless if you didn't get around to deleting it from the served tree. |

@@ -27,6 +27,25 @@ export function isComposingKey(ev: {
 }
 
 /**
+ * True for the Tab key, Shift+Tab included. WebKitGTK on Linux reports
+ * Shift+Tab with `key: 'Unidentified'` and `code: 'Tab'`, so a check on
+ * `key` alone misses it.
+ */
+export function isTabKey(ev: Pick<KeyboardEvent, 'key' | 'code'>): boolean {
+  return ev.key === 'Tab' || ev.code === 'Tab'
+}
+
+/**
+ * Focuses `el`. A key caused the move, so the ring shows (WebKitGTK shows none
+ * after a mouse click unless asked); a click leaves the ring as it was.
+ */
+export function focusAs(el: HTMLElement | null | undefined, byKey: boolean, preventScroll = false): void {
+  if (el === null || el === undefined) return
+  const options: FocusOptions & { focusVisible?: boolean } = byKey ? { preventScroll, focusVisible: true } : { preventScroll }
+  el.focus(options)
+}
+
+/**
  * The lowercase Latin letter a keydown's physical key stands for ("l" for
  * `KeyL`), or `null` when the key is not a letter key. Independent of the
  * active layout and IME, which is what a bare-letter tool shortcut wants.

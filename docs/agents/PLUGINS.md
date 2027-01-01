@@ -2839,7 +2839,9 @@ The command has no keyboard shortcut.
 
 Settings > Plugins manages nothing itself. It shows how many plugins are
 installed, how many are turned on and how many have an update, the "Manage
-plugins…" button, the switch "Check for new and changed items" and, on the desktop, the "Developer mode" switch.
+plugins…" button and, on the desktop, the "Developer mode" switch. The
+switch that stops Hew checking the plugin list by itself is "Check for new
+and changed items" in Settings > Library.
 
 **Which windows may call the shell.** On the desktop every plugin command
 first checks the label of the window that called it:
@@ -3013,7 +3015,10 @@ block and update notices one after another). Picking the `.hewplugin` file of a 
 refused `install_blocked` too. A plugin that requires a blocked one
 keeps running.
 
-**When Hew asks for the list.** The setting is the check-sources switch the Library uses, shown in Settings > Plugins, Settings > Folders and the Library's Get plugins card under the one label "Check for new and changed items" (`app/src/settings/checkSources.ts`). On the Windows Settings page the Plugins section does not repeat the switch; the Library card has it.
+**When Hew asks for the list.** The setting is the check-sources switch
+the Library uses, shown in Settings > Library and on the Library's Get
+plugins card under the one label "Check for new and changed items"
+(`app/src/settings/checkSources.ts`).
 
 | When | Request |
 |---|---|
@@ -3455,7 +3460,7 @@ hew-cli events --live --filter plugin_state
 - **Which limit** a `violation` broke is not in the activity list or the
   event: the plugin's own text never rides in either. It is in Hew's log
   as a `plugins` error line, "Plugin <id> <version> stopped
-  (violation): <what>". Turn on Debug Mode (Settings > Debug) and read
+  (violation): <what>". Turn on Debug Mode (Settings > Advanced) and read
   `diagnostic.log` in the app's log folder, or, in the app, Library >
   Plugins > Details > Activity, which shows the same kind in plain words.
 - **The plugin's console** is `hew.plugin.console` on the desktop:
@@ -3818,7 +3823,7 @@ in order:
   not come from the Hew plugin list, until signing exists. For one from
   the list, while the check-sources setting is on, the sheet says "Hew
   checks the plugin list when it starts. You can turn that off in
-  Settings > Plugins.";
+  Settings > Library.";
 - for an update, "Replaces <name> v<version>. Hew cannot check it is the
   same author."; for the installed version again, "Replaces the installed
   copy of v<version>." under the title "Install this plugin again?";

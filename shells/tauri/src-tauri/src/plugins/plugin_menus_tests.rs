@@ -498,7 +498,7 @@ fn only_a_document_window_pushes_menus() {
     for label in ["main", "doc-2"] {
         assert!(caller_allowed(label), "{label}");
     }
-    for label in ["settings", "library", "update"] {
+    for label in ["settings", "library", "update", "about"] {
         assert!(!caller_allowed(label), "{label}");
     }
 }

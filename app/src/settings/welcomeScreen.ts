@@ -2,28 +2,21 @@
  * Welcome-screen visibility — module-level singleton.
  *
  * One persisted flag: whether the welcome screen appears on a bare launch
- * (no file-association open, no recovery prompt, primary window). Persisted
- * to localStorage like the rest of settings/*; no cross-window sync — the
- * flag is only read once, at startup, by whichever window is deciding
- * whether to show the screen.
+ * (no file-association open, no recovery prompt, primary window). Settings
+ * and the welcome screen's own checkbox both change it, so persistence and
+ * cross-window sync come from the shared factory in `view.ts`: localStorage
+ * under `hew.settings.showWelcome`, the Tauri 'settings-changed' event under
+ * the payload key `showWelcome`, and the browser 'storage' event for web
+ * tabs.
  */
 
-const STORAGE_KEY = 'hew.settings.showWelcome'
+import { makeSetting, parseBool } from './view'
 
+const showWelcome = makeSetting<boolean>(
+  'hew.settings.showWelcome', 'showWelcome', true, parseBool, String,
+)
 /** Whether the welcome screen should show on a bare launch (default true). */
-export function getShowWelcome(): boolean {
-  try {
-    return localStorage.getItem(STORAGE_KEY) !== 'false'
-  } catch {
-    return true
-  }
-}
-
+export const getShowWelcome = showWelcome.get
 /** Persist the "show on startup" choice. */
-export function setShowWelcome(show: boolean): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, show ? 'true' : 'false')
-  } catch {
-    /* storage unavailable — the screen simply shows next launch */
-  }
-}
+export const setShowWelcome: (show: boolean) => void = showWelcome.set
+export const subscribeShowWelcome = showWelcome.subscribe

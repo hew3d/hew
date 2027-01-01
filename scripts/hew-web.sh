@@ -937,7 +937,7 @@ msg_ok "Hew web app running: ${origin}/"
 # needs to copy — it goes to real stdout, unlike the msg_* progress lines
 # above. The upload key is the only secret this script ever prints, and
 # only here, only once.
-echo "Desktop: Settings > Advanced > Server"
+echo "Desktop: Settings > Server"
 echo "  ${origin}"
 if [ -n "$RESOLVED_UPLOAD_KEY" ]; then
   echo "Upload key (shown once — store it, it is not printed again):"

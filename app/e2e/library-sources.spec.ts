@@ -142,12 +142,12 @@ async function localView(dialog: Locator): Promise<void> {
 /** The source view's tile for a part. */
 const sourceTile = (page: Page, part: string): Locator => page.getByTestId('source-browser').getByRole('option', { name: new RegExp(part) })
 
-/** Opens Settings ▸ Folders, as a user does, and returns the Settings dialog. */
+/** Opens Settings ▸ Library (the folder and the check switches), as a user does, and returns the Settings dialog. */
 async function openFoldersSettings(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click()
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await expect(settings).toBeVisible()
-  await settings.getByRole('tab', { name: 'Folders' }).click()
+  await settings.locator('#settings-nav-library').click()
   return settings
 }
 
@@ -1005,9 +1005,9 @@ test.describe('Library sources (section 11 acceptance)', () => {
     await addByAddress(page, aUrl)
     await page.keyboard.press('Escape')
 
-    // Settings ▸ Folders: switch "Check for new and changed items" off.
+    // Settings ▸ Library: switch "Check for new and changed items" off.
     const settings = await openFoldersSettings(page)
-    await settings.getByRole('checkbox', { name: 'Check for new and changed items' }).uncheck()
+    await settings.getByRole('switch', { name: 'Check for new and changed items' }).uncheck()
     await page.keyboard.press('Escape')
 
     const before = host.outside.length

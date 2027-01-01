@@ -338,7 +338,7 @@ test('row 09: Settings opens from the shortcut and the guide opens from Help', a
   await expect(page.getByRole('dialog').first()).toBeVisible()
   await page.screenshot({ path: info.outputPath('row-09-settings.png') })
   // Back, not Escape: Settings' Escape stands down while any floating window (the plugin's) is open.
-  await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close settings' }).click()
+  await page.getByRole('dialog', { name: 'Settings' }).locator('[data-settings-back]').click()
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden()
   const popup = page.waitForEvent('popup', { timeout: 10_000 }).catch(() => null)
   await openMenu(page, 'Help')

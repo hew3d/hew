@@ -202,10 +202,11 @@ async function closeSettings(page: Page): Promise<void> {
     await library.getByRole('button', { name: 'Close', exact: true }).click()
     await library.waitFor({ state: 'hidden' })
   }
-  const settings = page.getByRole('dialog', { name: 'Settings' })
-  if (await settings.isVisible()) {
-    await page.keyboard.press('Escape')
-    await settings.waitFor({ state: 'hidden' })
+  // Found by its attribute: the dialog's name changes with Hew's language.
+  const back = page.locator('[data-settings-back]')
+  if (await back.isVisible()) {
+    await back.click()
+    await back.waitFor({ state: 'hidden' })
   }
 }
 

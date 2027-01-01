@@ -73,6 +73,9 @@ function declaresWindow(manifest: PluginManifest): boolean {
 /** `onStage` runs as an install begins (the pane closes its menu). */
 export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?: () => void) {
   const [items, setItems] = useState<Listed[] | null>(null)
+  // Whether `items` has ever come from the store: a failed first read leaves
+  // it empty without that meaning nothing is installed.
+  const [listRead, setListRead] = useState(false)
   // The refusal at the top; `missing` names the plugins it needs.
   const [problem, setProblem] = useState<{ text: string; missing?: string[] } | null>(null)
   const error = problem?.text ?? null
@@ -110,6 +113,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
         pruneDevProblems(inst, listed.map((l) => (l.kind === 'installed' ? l.installed.id : l.id)))
         seedDevProblems(inst, listed)
         setItems(listed)
+        setListRead(true)
       }
     } catch (e) {
       if (mine !== latest.current) return
@@ -469,6 +473,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
   return {
     installer: inst,
     items,
+    listRead,
     refresh,
     icons,
     langs,

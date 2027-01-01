@@ -6,7 +6,7 @@
  *   - smooth camera      (animated camera moves and orbit inertia, default on)
  *   - show tool hints    (the text that follows the pointer, default on)
  *   - show tool pointer  (the tool-shaped cursor icon, default on)
- *   - Measurements box position (top right or bottom right, default top right)
+ *   - Measurements box position (top right or bottom right, default bottom right)
  *
  * Every default is today's behavior, so nothing changes until someone picks.
  *

@@ -13,15 +13,15 @@ import { requiresPreview } from '../test/requiresPreview'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const FEATURES = (JSON.parse(readFileSync(join(ROOT, 'preview-features.json'), 'utf8')) as { features: PreviewFeature[] }).features
 
-describe('Settings > Preview (preview builds)', () => {
+describe('Settings > Advanced, Preview features (preview builds)', () => {
   beforeEach((ctx) => { requiresPreview(ctx) })
   beforeEach(() => previewSwitches?.set({ off: [], on: [] }))
   afterEach(() => previewSwitches?.set({ off: [], on: [] }))
 
   it('lists one row per registry feature: name, state line, switch', () => {
     render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
-    const pane = screen.getByRole('tabpanel')
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }))
+    const pane = document.getElementById('settings-preview-features')!
     for (const f of FEATURES) {
       expect(within(pane).getByText(f.name)).toBeInTheDocument()
       expect(within(pane).getByText(f.state, { exact: false })).toBeInTheDocument()
@@ -31,15 +31,17 @@ describe('Settings > Preview (preview builds)', () => {
     expect(within(pane).getAllByRole('switch')).toHaveLength(FEATURES.length + 1)
     // Every feature starts on, except one the registry marks off until asked for.
     for (const f of FEATURES) {
-      expect((pane.querySelector(`[data-preview-switch="${f.id}"]`) as HTMLInputElement).checked, f.id).toBe(f.defaultOn !== false)
+      expect(pane.querySelector(`[data-preview-switch="${f.id}"]`)!.getAttribute('aria-checked'), f.id).toBe(String(f.defaultOn !== false))
+      expect(pane.querySelector(`[data-preview-switch="${f.id}"]`)!.closest('.hws-card'), f.id).not.toBeNull()
     }
   })
 
   it('stores a switch under the preview setting and says it applies at the next start', () => {
     render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }))
     const first = FEATURES[0]
-    const sw = document.querySelector(`[data-preview-switch="${first.id}"]`) as HTMLInputElement
+    const sw = document.querySelector(`[data-preview-switch="${first.id}"]`) as HTMLElement
+    expect(sw).toHaveAttribute('role', 'switch')
     fireEvent.click(sw)
     expect(previewSwitches?.get()).toEqual({ off: [first.id], on: [] })
     expect(localStorage.getItem('hew.settings.preview')).toBe(JSON.stringify({ off: [first.id] }))
@@ -52,7 +54,7 @@ describe('Settings > Preview (preview builds)', () => {
     localStorage.setItem('hew.settings.preview', JSON.stringify({ off: ['plugins'] }))
     window.dispatchEvent(new StorageEvent('storage', { key: 'hew.settings.preview', newValue: JSON.stringify({ off: ['plugins'] }) }))
     render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }))
     expect(document.querySelector('[data-preview-switch="plugins"]')).toBeNull()
     expect(screen.getByRole('tab', { name: 'Plugins' })).toBeInTheDocument()
   })
@@ -60,11 +62,12 @@ describe('Settings > Preview (preview builds)', () => {
   it("has the Loft tool's outline switch, on until switched off, under its own key", () => {
     localStorage.removeItem('hew.settings.loft-use-up-outlines')
     render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
-    const sw = screen.getByRole('switch', { name: new RegExp(PREVIEW_SETTINGS.loftUseUp.label) }) as HTMLInputElement
-    expect(sw.checked).toBe(true)
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }))
+    const sw = screen.getByRole('switch', { name: new RegExp(PREVIEW_SETTINGS.loftUseUp.label) })
+    expect(sw).toBeChecked()
+    expect(sw.closest('.hws-card')).not.toBeNull()
     fireEvent.click(sw)
-    expect(sw.checked).toBe(false)
+    expect(sw).not.toBeChecked()
     expect(loftUsesUpOutlines()).toBe(false)
     expect(localStorage.getItem('hew.settings.loft-use-up-outlines')).toBe('false')
     // Not a feature switch: the feature list is untouched.

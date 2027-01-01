@@ -99,6 +99,7 @@ fn function<'a>(source: &'a str, name: &str) -> &'a str {
 
 fn never_greyed_one_by_one(id: &str) -> bool {
     id == "app-settings"
+        || id == "app-about"
         || id == "app-check-updates"
         || id == "recent-clear"
         || id.starts_with("recent:")

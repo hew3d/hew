@@ -1309,6 +1309,71 @@ describe('TapeMeasureTool — persistent frozen readout', () => {
   })
 })
 
+// Units follow a frozen reading (settings.spec.ts line 14): the readout is
+// formatted from its meters, so a units change re-shows the frozen value in
+// the new units. A typed buffer is left as typed; a blank stays blank.
+describe('TapeMeasureTool — frozen readout follows the units', () => {
+  function commitTwoMetres(scene: WasmScene) {
+    const made = makeTool(scene)
+    made.tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    made.tool.onPointerMove(makeSnap({ x: 2, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    made.tool.onPointerDown(makeSnap({ x: 2, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    return made
+  }
+
+  it('a frozen reading is re-shown in the new units after refreshLengthReadout()', () => {
+    const prev = getLengthUnit()
+    try {
+      const { scene } = makeWasmScene()
+      const { tool, onMeasurement } = commitTwoMetres(scene)
+      const before = formatLength(2)
+
+      setLengthUnit('mm')
+      tool.refreshLengthReadout()
+
+      const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
+      expect(last).toEqual([formatLength(2), { frozen: true }])
+      expect(last[0]).not.toBe(before)
+    } finally {
+      setLengthUnit(prev)
+    }
+  })
+
+  it('a typed buffer open over the frozen reading is left as typed', () => {
+    const prev = getLengthUnit()
+    try {
+      const { scene } = makeWasmScene()
+      const { tool, onMeasurement } = commitTwoMetres(scene)
+      pressKey(tool, '5')
+      const typedCall = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
+
+      setLengthUnit('mm')
+      tool.refreshLengthReadout()
+
+      expect(onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]).toEqual(typedCall)
+    } finally {
+      setLengthUnit(prev)
+    }
+  })
+
+  it('after cancel() the readout is blank, and a units change does not bring it back', () => {
+    const prev = getLengthUnit()
+    try {
+      const { scene } = makeWasmScene()
+      const { tool, onMeasurement } = commitTwoMetres(scene)
+      tool.cancel()
+
+      setLengthUnit('mm')
+      tool.refreshLengthReadout()
+
+      const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
+      expect(last).toEqual(['', { frozen: false }])
+    } finally {
+      setLengthUnit(prev)
+    }
+  })
+})
+
 // Retroactive rescale (tape-measure-rework part 2): typing a length AFTER a
 // real two-click measurement (both ends on real geometry) re-arms the same
 // "resize the model?" confirmation the mid-gesture typed path already had,

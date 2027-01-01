@@ -42,7 +42,7 @@ Scan it from **inside Shop Mode**: open Shop Mode on your phone, tap **From your
 
 ### Using your own server
 
-The desktop app doesn't have to send "Open on Phone" through Hew's own servers. On the desktop, **Settings ▸ Advanced ▸ Server** offers **Hew cloud** or **Self-hosted** — pick self-hosted, paste the address of a server you're running, and use **Test connection** to confirm it's reachable before you rely on it.
+The desktop app doesn't have to send "Open on Phone" through Hew's own servers. On the desktop, **Settings ▸ Server** offers **Hew cloud** or **Self-hosted** — pick self-hosted, paste the address of a server you're running, and use **Test connection** to confirm it's reachable before you rely on it.
 
 For this to work, your phone has to reach that same server, not app.hew3d.com. Open Shop Mode at your self-hosted address instead of the public one, and if you use **Add to Home Screen**, do it from that address — a home-screen icon installed from app.hew3d.com will only ever look for handoffs from app.hew3d.com.
 

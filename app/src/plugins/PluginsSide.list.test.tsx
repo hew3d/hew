@@ -46,7 +46,7 @@ afterEach(() => {
 })
 
 const LISTED = /From the Hew plugin list\. Published at:?\s*github:acme\/tools/
-const START_CHECK = 'Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins.'
+const START_CHECK = 'Hew checks the plugin list when it starts. You can turn that off in Settings > Library.'
 const OFF_LINE = 'This copy of Hew does not reach the plugin list. Install from a file.'
 const OLD = () => Date.now() - 11 * MINUTE
 
@@ -179,7 +179,7 @@ describe('the view: header, rows and tiles (D19)', () => {
     expect(chip('All')).toHaveAttribute('aria-pressed', 'true')
     expect(chip('Not installed')).toHaveAttribute('aria-pressed', 'false')
     expect(viewButton('Grid view')).toBeInTheDocument()
-    // The check switch is in Settings > Plugins.
+    // The check switch is in Settings > Library.
     expect(screen.queryByRole('switch', { name: /Check the plugin list/ })).toBeNull()
   })
 

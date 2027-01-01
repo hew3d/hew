@@ -1,7 +1,7 @@
 /**
  * App — the doors to plugin management (docs/design/plugins/
- * LIBRARY-PLUGINS-SIDE.md D20 and D34): "Manage plugins…" in the web Settings
- * modal and in the Windows Settings page, and where the update mark shows.
+ * LIBRARY-PLUGINS-SIDE.md D20 and D34): "Manage plugins…" on the Settings page on
+ * the web and on the Windows desktop, and where the update mark shows.
  * (Mock setup copied from App.toastCodePanic.test.tsx.)
  */
 
@@ -302,24 +302,28 @@ const gear = () => screen.getByRole('button', { name: 'Settings' })
 const railLibrary = () => screen.getByRole('button', { name: 'Library' })
 
 describe('App — Manage plugins… in Settings', () => {
-  it('in the web Settings modal closes Settings and opens the Library on Plugins', async () => {
+  const manage = async () => {
+    fireEvent.click(document.getElementById('settings-nav-plugins')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage plugins…' }))
+  }
+
+  it('on the web closes Settings and opens the Library on Plugins', async () => {
     await renderAndLoad()
     fireEvent.click(gear())
-    fireEvent.click(within(settingsDialog()!).getByRole('tab', { name: /^Plugins/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Manage plugins…' }))
+    await manage()
     expect(settingsDialog()).toBeNull()
     expect(libraryDialog()).toBeInTheDocument()
     expect(await screen.findByTestId('plugins-side-stub')).toBeInTheDocument()
   })
 
-  it('in the Windows Settings page closes Settings and asks the shell for the Plugins side', async () => {
+  it('on the Windows desktop closes Settings and asks the shell for the Plugins side', async () => {
     seam.tauri = true
     seam.windows = true
     seam.inst = settingsInstaller({ tier: 'desktop' }).inst
     await renderAndLoad()
     fireEvent.click(gear())
     expect(settingsDialog()).toBeInTheDocument()
-    fireEvent.click(await screen.findByRole('button', { name: 'Manage plugins…' }))
+    await manage()
     expect(settingsDialog()).toBeNull()
     const opened = () => seam.invoke.mock.calls.filter(([cmd]) => cmd === 'open_library_window')
     await waitFor(() => expect(opened()).toHaveLength(1))

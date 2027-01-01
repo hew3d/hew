@@ -166,7 +166,7 @@ pub struct Feature {
     pub dock_chips: Vec<String>,
     pub api_commands: Vec<String>,
     pub behaviors: Vec<String>,
-    /// The switch's state before the user touches it (Settings > Preview).
+    /// The switch's state before the user touches it (Settings > Advanced).
     /// Absent means on. A feature that runs other people's code is off
     /// until asked for.
     #[serde(default = "default_on")]

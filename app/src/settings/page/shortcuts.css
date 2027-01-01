@@ -1,0 +1,172 @@
+/* The Keyboard shortcuts page. Colors and type come from page.css. */
+
+.hws-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hws-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block: 4px 8px;
+}
+
+.hws .hws-filter {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.hws-fly-title {
+  font-weight: 600;
+}
+
+.hws-fly-body {
+  margin: 4px 0 12px;
+}
+
+.hws-fly-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hws-cmd {
+  background: var(--hws-card);
+  border: 1px solid var(--hws-stroke);
+  border-radius: 4px;
+}
+
+.hws-cmd[data-settings-flash] {
+  animation: hws-flash 2.2s ease-out;
+}
+
+.hws-cmdhead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: start;
+}
+
+.hws-cmdhead:hover {
+  background: var(--hws-ctl-hover);
+}
+
+/* A zero basis: a long description wraps instead of squeezing the keys. */
+.hws-cmdname {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.hws-cmdname > span:first-child {
+  display: block;
+}
+
+.hws-modmark {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 8px;
+  border-radius: 3px;
+  background: var(--hws-accent);
+  vertical-align: 2px;
+}
+
+.hws-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 55%;
+}
+
+.hws-key {
+  display: inline-block;
+  min-width: 22px;
+  padding: 2px 6px;
+  border: 1px solid var(--hws-stroke);
+  border-block-end: 2px solid var(--hws-strong);
+  border-radius: 4px;
+  background: var(--hws-ctl);
+  font: 12px/16px var(--hws-font);
+  text-align: center;
+  direction: ltr;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+}
+
+.hws-nokey {
+  color: var(--hws-text2);
+  font-size: 12px;
+}
+
+.hws-cmdedit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 16px 12px;
+  border-block-start: 1px solid var(--hws-stroke);
+}
+
+.hws-editrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hws-editchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding-inline-start: 6px;
+  border: 1px solid var(--hws-stroke);
+  border-radius: 4px;
+}
+
+.hws-rec {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 2px solid var(--hws-accent);
+  border-radius: 4px;
+}
+
+.hws .hws-cmdreset {
+  margin-inline-start: auto;
+}
+
+.hws-warntext {
+  flex: 1 1 200px;
+}
+
+.hws-nomatch {
+  padding: 16px;
+  color: var(--hws-text2);
+  text-align: center;
+}
+
+.hws-keysnote {
+  margin: 12px 0 0;
+  color: var(--hws-text2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hws-cmd[data-settings-flash] {
+    animation: none;
+  }
+}

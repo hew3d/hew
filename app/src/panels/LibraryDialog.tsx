@@ -76,7 +76,7 @@ import { SOURCES_CSS } from './library/sourcesCss'
 import { SourceUpdateBar } from './SourceUpdateBar'
 import { SourceUpdateReview } from './SourceUpdateReview'
 import { LibraryTile, tileElementId } from './library/LibraryTile'
-import { isComposingKey } from '../input/keyboard'
+import { focusAs, isComposingKey, isTabKey } from '../input/keyboard'
 import { LibraryViewer, type LibraryViewerHandle } from '../viewer/LibraryViewer'
 import { parseKernelErrorCode } from '../kernelErrors'
 import { getBusy, pulseBusy } from '../api/busyState'
@@ -1498,7 +1498,7 @@ export function LibraryDialog({
         onClose()
         return
       }
-      if (e.key === 'Tab') {
+      if (isTabKey(e)) {
         // Focus trap (S21): cycle within the dialog root instead of leaking
         // focus out to whatever's behind the modal. Applies regardless of
         // menu/delete-confirm state — those are themselves inside
@@ -1516,10 +1516,10 @@ export function LibraryDialog({
         const last = focusable[focusable.length - 1]
         if (e.shiftKey && document.activeElement === first) {
           e.preventDefault()
-          last.focus()
+          focusAs(last, true)
         } else if (!e.shiftKey && document.activeElement === last) {
           e.preventDefault()
-          first.focus()
+          focusAs(first, true)
         }
         return
       }
@@ -1944,7 +1944,7 @@ export function LibraryDialog({
                     {reconnectDenied && (
                       <div style={{ marginTop: '10px' }}>
                         <Trans>
-                          The browser denied access. Pick the folder again under Settings ▸ Folders, or
+                          The browser denied access. Pick the folder again under Settings ▸ Library, or
                           switch back to browser storage there.
                         </Trans>
                       </div>

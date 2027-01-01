@@ -71,6 +71,7 @@ import { SectionManager } from './sectionManager'
 import { isVisiblePartSnap, isClearFaceSnap, classifyTapeHold } from './tapePartsGate'
 import * as inputRecorder from '../recording/inputRecorder'
 import { isViewerEvent } from '../viewer/viewerRoot'
+import { settingsPageOpen } from '../settingsEscape'
 import { isHeldModifierKey } from './heldModifierKey'
 import { getBusy, pulseBusy, subscribeBusy } from '../api/busyState'
 import { busyBlocks, busyClass } from '../busy/commandClass'
@@ -3220,6 +3221,10 @@ export default function Viewport({
     // would otherwise trigger a re-render of the annotation text.
     const unsubscribeLengthUnit = subscribeLengthUnit(() => {
       sceneRenderer.refreshAnnotations()
+      // A frozen Tape Measure reading is kept as meters, so it re-shows in
+      // the new units and precision (typed or blocked text is left as is).
+      const activeTool = toolControllerRef.current?.activeTool
+      if (activeTool instanceof TapeMeasureTool) activeTool.refreshLengthReadout()
       scheduleRenderRef.current()
     })
 
@@ -10593,7 +10598,7 @@ export default function Viewport({
       if (switchDragTo(controls, want, lastPointerClient.x, lastPointerClient.y)) scheduleRender()
     }
     function onShiftKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      if (isViewerEvent(ev) || settingsPageOpen()) return
       if (ev.key !== 'Shift') return
       switchLiveDragForShift(true)
       // Move's Shift-held axis lock, and the draw tools' idle plane pin
@@ -10686,7 +10691,7 @@ export default function Viewport({
     // key the person is still holding takes effect without a re-press.
     let modifierDroppedByBusy = false
     function noteModifierDuringBusy(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      if (isViewerEvent(ev) || settingsPageOpen()) return
       if (ev.key !== 'Shift' && ev.key !== 'Alt' && ev.key !== 'Control' && ev.key !== 'Meta') return
       if (busyDropsToolInput()) modifierDroppedByBusy = true
     }
@@ -10713,7 +10718,7 @@ export default function Viewport({
     // is a hold, not a tap: reset the clean-tap trackers so the eventual
     // release doesn't flip Scale's anchor / Push/Pull's mode.
     function onPreciseModifierKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      if (isViewerEvent(ev) || settingsPageOpen()) return
       if ((ev.key !== 'Control' && ev.key !== 'Meta') || ev.repeat) return
       preciseOrbitHeld = true
       setPreciseOrbit(controls, true)
@@ -10793,15 +10798,16 @@ export default function Viewport({
     const multiClick = new MultiClickTracker()
     const ctrlTap = new CleanModifierTap<Tool>((key) => key === 'Control')
     function onCtrlKeyDown(ev: KeyboardEvent): void {
-      // A tap armed outside is over once a key lands in a viewer.
-      if (isViewerEvent(ev) || busyDropsToolInput()) {
+      // A tap armed outside is over once a key lands in a viewer, or on the
+      // Settings page.
+      if (isViewerEvent(ev) || settingsPageOpen() || busyDropsToolInput()) {
         ctrlTap.reset()
         return
       }
       ctrlTap.onKeyDown(ev, toolController.activeTool)
     }
     function onCtrlKeyUp(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev) || busyDropsToolInput()) {
+      if (isViewerEvent(ev) || settingsPageOpen() || busyDropsToolInput()) {
         ctrlTap.reset()
         return
       }
@@ -10854,14 +10860,14 @@ export default function Viewport({
     // Meta on every platform.
     const modeModifierTap = new CleanModifierTap<Tool>((key) => key === 'Control' || key === 'Meta')
     function onModeModifierKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev) || busyDropsToolInput()) {
+      if (isViewerEvent(ev) || settingsPageOpen() || busyDropsToolInput()) {
         modeModifierTap.reset()
         return
       }
       modeModifierTap.onKeyDown(ev, toolController.activeTool)
     }
     function onModeModifierKeyUp(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev) || busyDropsToolInput()) {
+      if (isViewerEvent(ev) || settingsPageOpen() || busyDropsToolInput()) {
         modeModifierTap.reset()
         return
       }
@@ -10905,7 +10911,7 @@ export default function Viewport({
     // (macOS) both work, per this codebase's `metaKey || ctrlKey` convention
     // (see platform.ts).
     function onGuideSuppressKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev) || busyDropsToolInput()) return
+      if (isViewerEvent(ev) || settingsPageOpen() || busyDropsToolInput()) return
       if (ev.key !== 'Control' && ev.key !== 'Meta') return
       const at = toolController.activeTool
       if ('setGuideCreationSuppressed' in at) {
@@ -10946,7 +10952,7 @@ export default function Viewport({
     // THIS handler is the one that changed the cursor.
     let paintEyedropperActive = false
     function onAltKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev) || busyDropsToolInput()) return
+      if (isViewerEvent(ev) || settingsPageOpen() || busyDropsToolInput()) return
       if ((ev.key === 'Control' || ev.key === 'Meta') && ev.altKey) return
       if (ev.key !== 'Alt') return
       const at = toolController.activeTool
@@ -10981,7 +10987,7 @@ export default function Viewport({
     // Registered tools' own modifier holds (Fillet's Alt tap and Ctrl hold):
     // the active tool's registration reads the real key events.
     function onRegisteredToolKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev) || busyDropsToolInput()) return
+      if (isViewerEvent(ev) || settingsPageOpen() || busyDropsToolInput()) return
       const active = activeRegistration()
       active?.reg.onKeyDown?.(active.tool, ev, toolContext)
     }
@@ -10993,8 +10999,9 @@ export default function Viewport({
         if (isHeldModifierKey(ev.key)) active?.reg.onWindowBlur?.(active.tool)
         return
       }
-      // Busy: the same, so a release completes no tap.
-      if (busyDropsToolInput()) {
+      // Busy, or under the Settings page: the same, so a release completes
+      // no tap.
+      if (settingsPageOpen() || busyDropsToolInput()) {
         if (isHeldModifierKey(ev.key)) active?.reg.onWindowBlur?.(active.tool)
         return
       }
@@ -11151,7 +11158,7 @@ export default function Viewport({
     }
     function onPrecisionKey(ev: KeyboardEvent): void {
       const held = precisionHeld(ev)
-      if (held && (isViewerEvent(ev) || busyDropsToolInput())) return
+      if (held && (isViewerEvent(ev) || settingsPageOpen() || busyDropsToolInput())) return
       applyPrecision(held)
     }
     function onWindowBlurClearsPrecision(): void {
@@ -11423,11 +11430,12 @@ export default function Viewport({
       )
     }
     function onKeyDownRecord(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      // Nor what is typed into Settings (a server's upload key).
+      if (isViewerEvent(ev) || settingsPageOpen()) return
       inputRecorder.recordKey('keydown', ev)
     }
     function onKeyUpRecord(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      if (isViewerEvent(ev) || settingsPageOpen()) return
       inputRecorder.recordKey('keyup', ev)
     }
     window.addEventListener('keydown', onKeyDownRecord)
@@ -13350,7 +13358,9 @@ export default function Viewport({
     }
     const onDoubleClickTracked = (ev: MouseEvent) => { onDoubleClick(ev); reportToolHint() }
     const onKeyDownTracked = (ev: KeyboardEvent) => {
-      if (isViewerEvent(ev)) return
+      // While the Settings page covers the window no key is the viewport's
+      // or the tool's.
+      if (isViewerEvent(ev) || settingsPageOpen()) return
       onKeyDown(ev)
       reportToolHint()
       // Typing in a dock or panel field is not a viewport key: no re-pick
@@ -13904,7 +13914,7 @@ export default function Viewport({
       return 'capturingInput' in tool && (tool as { capturingInput(): boolean }).capturingInput()
     }
     function onFlyKeyDownCapture(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      if (isViewerEvent(ev) || settingsPageOpen()) return
       if (!flyEngaged()) return
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return
       if (flyKeyBelongsElsewhere(ev)) return

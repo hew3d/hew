@@ -1,0 +1,95 @@
+/* The Settings search box and its results. Colors and type come from page.css. */
+
+.hws-search {
+  position: relative;
+  margin: 4px 8px 6px;
+  flex: none;
+}
+
+.hws-searchinput {
+  width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  padding-block: 0;
+  padding-inline: 10px 32px;
+  border: 1px solid var(--hws-stroke);
+  border-bottom-color: var(--hws-strong);
+  border-radius: 4px;
+  background: var(--hws-ctl);
+  color: var(--hws-text);
+  font: inherit;
+  outline: none;
+}
+
+.hws-searchinput:hover {
+  background: var(--hws-ctl-hover);
+}
+
+.hws-searchinput:focus {
+  background: var(--hws-flyout);
+  border-bottom: 2px solid var(--hws-accent);
+}
+
+.hws-searchinput::-webkit-search-cancel-button {
+  display: none;
+}
+
+.hws-searchglass {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--hws-text2);
+  pointer-events: none;
+}
+
+/* The icon strip has no room for the box; its search button opens it above the content. */
+.hws[data-settings-nav='icons'] .hws-navtop .hws-search {
+  display: none;
+}
+
+/* The box above the content in the narrow widths. */
+.hws-searchtop {
+  padding: 8px 24px 0;
+  max-width: 420px;
+}
+
+.hws[data-settings-nav='overlay'] .hws-searchtop {
+  padding-inline: 12px;
+}
+
+.hws-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 640px;
+}
+
+.hws-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--hws-card);
+  border-radius: 6px;
+  background: var(--hws-card);
+  color: var(--hws-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hws-result:hover {
+  background: var(--hws-ctl-hover);
+}
+
+.hws-resultpath {
+  color: var(--hws-text2);
+  font-size: 12px;
+}

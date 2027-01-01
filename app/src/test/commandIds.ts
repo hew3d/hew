@@ -20,14 +20,14 @@ import { findBlock, scan } from './sourceScan'
 
 /**
  * Ids that never reach the funnel as commands and so are not in the table:
- * the two shell-only ids of the design's section 5, and the two names in the
+ * the shell-only ids (About, Check for Updates), and the two names in the
  * funnel's old busy allow-list, which the shell never sends (D21 deletes it).
  */
-const NOT_COMMANDS: ReadonlySet<string> = new Set(['app-check-updates', 'win-focus:', 'app-settings', 'help-'])
+const NOT_COMMANDS: ReadonlySet<string> = new Set(['app-about', 'app-check-updates', 'win-focus:', 'app-settings', 'help-'])
 
 /** Native menu ids that name no command: titles, shell-built text, and the
  *  items the shell handles itself. */
-const NATIVE_NOT_COMMANDS = /^(submenu:|predefined:|window:|dialog:|fallback:|updater:|app-check-updates$|recent-clear$|help-sent-reports-new$)/
+const NATIVE_NOT_COMMANDS = /^(submenu:|predefined:|window:|dialog:|fallback:|updater:|app-about$|app-check-updates$|recent-clear$|help-sent-reports-new$)/
 
 export interface IdSource {
   name: string

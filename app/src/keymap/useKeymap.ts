@@ -4,6 +4,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { getBusy } from '../api/busyState'
 import { busyBlocks } from '../busy/commandClass'
+import { settingsPageOpen } from '../settingsEscape'
 import { resolveKeydown, type DispatchContext } from './dispatch'
 import { commandForChord, currentKeymap, subscribeKeymap, type Keymap } from './keymap'
 import { nativeChord } from './nativeMenu'
@@ -41,6 +42,7 @@ export function dispatchContext(o: KeymapDispatchOptions): DispatchContext {
     isMac: o.isMac,
     nativeMenu: o.nativeMenu,
     welcomeOpen: o.welcomeOpen?.() ?? false,
+    settingsOpen: settingsPageOpen(),
     toolCapturesKey: (key) => o.toolCapturesKey?.(key) ?? false,
     dialogOpen: dialogOwnsKeyboard,
     commandForChord,

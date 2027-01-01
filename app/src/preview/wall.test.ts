@@ -256,7 +256,7 @@ describe('the registry file', () => {
     expect(offenders).toEqual([])
   })
   it('every loader pane is a Settings pane asked for through the wall', () => {
-    const settings = readFileSync(join(SRC, 'settings/SettingsWindow.tsx'), 'utf8')
+    const settings = readFileSync(join(SRC, 'settings/settingsList.ts'), 'utf8')
     const asked = [...settings.matchAll(/paneAllowed\('([^']+)'\)/g)].map((m) => m[1])
     expect([...new Set(asked)].sort()).toEqual(LOADERS.flatMap((f) => f.loader!.panes).sort())
   })

@@ -37,6 +37,7 @@ import type { StandardView } from '../viewport/Viewport'
 import { MENU } from '../health/healthCopy'
 import { isComposingKey } from '../input/keyboard'
 import { appVersionString, isBetaBuild } from '../buildInfo'
+import { BEHIND_SETTINGS } from '../settingsEscape'
 import type { ExtraMenuNode } from './extraItems'
 
 export interface MenuBarProps {
@@ -573,6 +574,8 @@ function DropdownPanel({
     <div
       ref={ref}
       data-menu-flyout={flyout ? '' : undefined}
+      // Drawn on the body, but part of the window the Settings page covers.
+      {...(flyout ? { [BEHIND_SETTINGS]: '' } : {})}
       style={{
         ...DROPDOWN_STYLE,
         ...style,

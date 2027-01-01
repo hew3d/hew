@@ -331,50 +331,65 @@ describe('web drop: a plugin package', () => {
 
   const settings = () => screen.queryByRole('dialog', { name: 'Settings' })
   const openSettings = () => fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-  /** The scrim around the Settings sheet closes it. */
-  const closeSettings = () => fireEvent.click(settings()!.parentElement!)
   const openButton = () => screen.findByRole('button', { name: 'Open Plugins' })
 
-  it('with a modal sheet open, Open Plugins closes the notice and opens nothing until the sheet closes', async () => {
+  /** A modal sheet of the app, which a notice's action never covers. */
+  function modalSheet() {
+    const el = document.createElement('div')
+    el.setAttribute('role', 'dialog')
+    el.setAttribute('aria-modal', 'true')
+    document.body.appendChild(el)
+    return { close: () => el.remove() }
+  }
+
+  it('with Settings open, Open Plugins closes Settings and opens the Library (D31)', async () => {
     await renderAndLoad()
     openSettings()
     dropFiles([pkg()])
     // The notice shows at once.
     fireEvent.click(await openButton())
+    expect(settings()).toBeNull()
+    expect(await screen.findByTestId('plugins-side-stub')).toBeInTheDocument()
+    expect(screen.getAllByRole('dialog', { name: 'Library' })).toHaveLength(1)
+  })
+
+  it('with a modal sheet open, Open Plugins closes the notice and opens nothing until the sheet closes', async () => {
+    await renderAndLoad()
+    const sheet = modalSheet()
+    dropFiles([pkg()])
+    fireEvent.click(await openButton())
     expect(screen.queryByText(NOTICE)).toBeNull()
     expect(libraryDialog()).toBeNull()
-    expect(settings()).toBeInTheDocument()
-    closeSettings()
+    sheet.close()
     expect(await screen.findByTestId('plugins-side-stub')).toBeInTheDocument()
     expect(screen.getAllByRole('dialog', { name: 'Library' })).toHaveLength(1)
   })
 
   it('a second drop and press adds no second pending open', async () => {
     await renderAndLoad()
-    openSettings()
+    const sheet = modalSheet()
     dropFiles([pkg()])
     fireEvent.click(await openButton())
     dropFiles([pkg()])
     fireEvent.click(await openButton())
     expect(libraryDialog()).toBeNull()
-    closeSettings()
+    sheet.close()
     await screen.findByTestId('plugins-side-stub')
     expect(screen.getAllByRole('dialog', { name: 'Library' })).toHaveLength(1)
     // Closed once, it stays closed through another sheet.
     fireEvent.keyDown(libraryDialog()!, { key: 'Escape' })
     await waitFor(() => expect(libraryDialog()).toBeNull())
-    openSettings()
-    closeSettings()
+    modalSheet().close()
     await new Promise((r) => setTimeout(r, 50))
     expect(libraryDialog()).toBeNull()
   })
 
   it('a notice left unpressed leaves nothing to open', async () => {
     await renderAndLoad()
-    openSettings()
+    const sheet = modalSheet()
     dropFiles([pkg()])
     await openButton()
-    closeSettings()
+    sheet.close()
     await new Promise((r) => setTimeout(r, 50))
     expect(libraryDialog()).toBeNull()
   })

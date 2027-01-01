@@ -17,8 +17,8 @@ use std::time::Instant;
 use menu_labels::MenuLabels;
 use tauri::{
     menu::{
-        AboutMetadata, CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItem, MenuItemBuilder,
-        MenuItemKind, PredefinedMenuItem, SubmenuBuilder,
+        CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItem, MenuItemBuilder, MenuItemKind,
+        PredefinedMenuItem, SubmenuBuilder,
     },
     Emitter, Manager,
 };
@@ -65,11 +65,12 @@ mod print;
 mod qr;
 // The native save panel with the format list (and its options) in it.
 mod save_panel;
+mod settings_resize;
 // Cut, Copy, Paste and Select All in native macOS panels.
 #[cfg(target_os = "macos")]
 mod panel_edit_menu;
 // The "Open on Phone" relay client + the server setting it is bound to
-// (Settings ▸ Advanced ▸ Server) — see its module doc for why the requests
+// (Settings ▸ Server) — see its module doc for why the requests
 // live in Rust rather than behind an HTTP plugin scope.
 mod follow;
 mod relay_client;
@@ -1719,7 +1720,7 @@ fn menu_action_for(id: &str) -> Option<&'static str> {
     })
 }
 
-/// Apply the keymap's accelerators (Settings ▸ Controls) to the native menu
+/// Apply the keymap's accelerators (Settings ▸ Keyboard shortcuts) to the native menu
 /// bar in place: `accelerators` maps an app command id to the accelerator
 /// its item should carry, `None` to carry none. Commands with no native item
 /// are ignored. Returns the command ids whose item took the new accelerator,
@@ -1875,6 +1876,9 @@ fn set_menu_locale(app: tauri::AppHandle, locale: String) -> Result<(), String> 
         }
         if let Some(window) = app.get_webview_window("update") {
             let _ = window.set_title(labels.get("updater:window-title"));
+        }
+        if let Some(window) = app.get_webview_window("about") {
+            let _ = window.set_title(labels.get("window:about"));
         }
         if let Some(state) = app.try_state::<Mutex<MenuLabels>>() {
             if let Ok(mut guard) = state.lock() {
@@ -3076,12 +3080,136 @@ fn frontend_ready(app: tauri::AppHandle, window: tauri::WebviewWindow) {
 }
 /// Whether a window label names a DOCUMENT window — the windows that hold a
 /// model and can receive menu actions, file opens, and library actions.
-/// The settings window, the library browser window and the update window are auxiliary: they
-/// must never be the "active document" target, never appear in the Window
-/// menu's focus list, and never absorb a routed open.
+/// The settings window, the library browser window, the update window and
+/// the about window are auxiliary: they must never be the "active document"
+/// target, never appear in the Window menu's focus list, and never absorb a
+/// routed open.
 fn is_document_window_label(label: &str) -> bool {
-    label != "settings" && label != "library" && label != "update"
+    label != "settings" && label != "library" && label != "update" && label != "about"
 }
+
+/// The shortest the Settings window is ever made, in points.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const AUX_FIT_FLOOR: f64 = 240.0;
+/// The least room under the Hew window that is worth capping to.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const AUX_FIT_USABLE: f64 = 360.0;
+
+/// The height of the Settings window's frame for a pane that needs
+/// `content_height`, and whether it was capped. `room_*` is the distance
+/// from the top edge of the window's frame down to that bottom edge;
+/// `chrome` is the frame height minus the content height.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn fit_height(
+    content_height: f64,
+    chrome: f64,
+    room_to_document: Option<f64>,
+    room_to_screen: f64,
+) -> (f64, bool) {
+    let limit = match room_to_document {
+        Some(room) if room >= AUX_FIT_USABLE => room.min(room_to_screen),
+        _ => room_to_screen,
+    };
+    let wanted = content_height + chrome;
+    let height = wanted.min(limit).max(AUX_FIT_FLOOR);
+    (height, wanted > height)
+}
+
+/// What the menu handler does with an item picked while an auxiliary
+/// window is focused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuxRoute {
+    /// Dropped, as most document commands are.
+    Drop,
+    /// Handled by the arms for an auxiliary window or by the shell.
+    AsToday,
+    /// Sent to the active document window as `menu-action`; `focus`
+    /// brings that window forward first.
+    Document { focus: bool },
+}
+
+fn aux_menu_route(id: &str) -> AuxRoute {
+    match id {
+        // Items the shell handles, or the auxiliary window's own arms take.
+        "app-about"
+        | "app-settings"
+        | "app-check-updates"
+        | "file-new"
+        | "file-open"
+        | "file-close"
+        | "edit-cut"
+        | "edit-copy"
+        | "edit-paste"
+        | "edit-select-all"
+        | "recent-clear"
+        | "win-library"
+        | "win-plugins"
+        | "win-more-plugin-commands" => AuxRoute::AsToday,
+        _ if id.starts_with("recent:") || id.starts_with("win-focus:") => AuxRoute::AsToday,
+        // Help items act on the Hew window, which comes forward first.
+        "help-report-bug" | "help-sent-reports" | "win-debug-log" => {
+            AuxRoute::Document { focus: true }
+        }
+        "help-guide" => AuxRoute::Document { focus: false },
+        _ => AuxRoute::Drop,
+    }
+}
+
+/// Whether the window `caller_label` may have `action` run in the active
+/// document window.
+fn document_action_allowed(caller_label: &str, action: &str) -> bool {
+    matches!(caller_label, "about" | "settings") && matches!(action, "report-bug" | "sent-reports")
+}
+
+/// Opens the About window, or brings the open one forward. Opened from the
+/// app menu (macOS), so it runs on the menu's thread like `focus_window_by_label`.
+fn open_about_window(app: &tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("about") {
+        let _ = existing.unminimize();
+        return existing.set_focus().map_err(|e| e.to_string());
+    }
+    let title = current_menu_labels(app).get("window:about").to_string();
+    tauri::WebviewWindowBuilder::new(
+        app,
+        "about",
+        tauri::WebviewUrl::App("index.html#about".into()),
+    )
+    .title(title)
+    .inner_size(340.0, 420.0)
+    .center()
+    .resizable(false)
+    .minimizable(false)
+    .maximizable(false)
+    .build()
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Runs a Help item that the About window asked for in the active document
+/// window (M31). The About window stays open. `Ok(false)` when there is no
+/// document window.
+#[tauri::command]
+fn open_in_document(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    action: String,
+) -> Result<bool, String> {
+    if !document_action_allowed(window.label(), &action) {
+        return Err(format!("{} may not ask for {action}", window.label()));
+    }
+    let Some(target) = active_document_window(&app) else {
+        return Ok(false);
+    };
+    let _ = target.unminimize();
+    target.set_focus().map_err(|e| e.to_string())?;
+    app.emit_to(target.label(), "menu-action", action)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[cfg(test)]
+#[path = "aux_window_tests.rs"]
+mod aux_window_tests;
 
 /// The document window menu/open events should land in: the focused
 /// non-settings window, else the most recently focused one that still
@@ -3336,31 +3464,481 @@ fn handle_second_launch<R: tauri::Runtime>(
 /// compromised webview must not be able to mint windows (new document
 /// windows are likewise created by the `new_window` command).
 ///
+/// The window is created hidden and placed; its first
+/// [`fit_settings_window`] sets the height and shows it, and
+/// [`SETTINGS_SHOW_FALLBACK`] shows it as placed if no fit arrives.
+///
 /// `async` is load-bearing: a synchronous command deadlocks WebView2 creation
 /// on Windows and yields a zombie window — see the note on [`new_window`].
 #[tauri::command]
 async fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("settings") {
-        return existing.set_focus().map_err(|e| e.to_string());
+        // A window still hidden may get no fit at all (the app was hidden
+        // before its first one), so choosing Settings again shows it.
+        if !existing.is_visible().map_err(|e| e.to_string())? {
+            existing.show().map_err(|e| e.to_string())?;
+        }
+        existing.set_focus().map_err(|e| e.to_string())?;
+        return Ok(());
     }
-    // Sized so the whole tab strip shows without scrolling, and resizable:
-    // translated tab labels and the longer panes need more room than any
-    // one fixed size gives them.
+    // Not resizable: the height follows the pane (`fit_settings_window`).
     let title = current_menu_labels(&app).get("window:settings").to_string();
-    tauri::WebviewWindowBuilder::new(
+    let window = tauri::WebviewWindowBuilder::new(
         &app,
         "settings",
         tauri::WebviewUrl::App("index.html#settings".into()),
     )
     .title(title)
     .inner_size(760.0, 520.0)
-    .min_inner_size(520.0, 360.0)
-    .resizable(true)
+    .resizable(false)
+    .visible(false)
     .minimizable(false)
     .maximizable(false)
     .build()
     .map_err(|e| e.to_string())?;
+    // Queued ahead of any fit, which needs the webview to have loaded.
+    #[cfg(target_os = "macos")]
+    {
+        let (handle, placed) = (app.clone(), window.clone());
+        app.run_on_main_thread(move || place_settings_window(&handle, &placed))
+            .map_err(|e| e.to_string())?;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(SETTINGS_SHOW_FALLBACK);
+        let target = window.clone();
+        let _ = window
+            .app_handle()
+            .run_on_main_thread(move || show_unfitted_settings(&target));
+    });
     Ok(())
+}
+
+/// How long the Settings window waits for its first fit before it is shown.
+const SETTINGS_SHOW_FALLBACK: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the fallback shows the Settings window, and whether it focuses
+/// it. A visible window needs neither, a hidden app is not brought back, and
+/// an app the person has switched away from keeps them where they are.
+fn fallback_show(visible: bool, app_hidden: bool, app_active: bool) -> (bool, bool) {
+    if visible || app_hidden {
+        (false, false)
+    } else {
+        (true, app_active)
+    }
+}
+
+/// Whether the app is hidden, and whether it is the active one. Main thread
+/// only; off macOS a window is always shown and focused.
+fn app_hidden_and_active() -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        return (app.isHidden(), app.isActive());
+    }
+    (false, true)
+}
+
+/// The fallback itself, for a window that got no fit. Main thread only.
+fn show_unfitted_settings(window: &tauri::WebviewWindow) {
+    // A window closed in the meantime answers with an error, and one opened
+    // after it is a different window.
+    let Ok(visible) = window.is_visible() else {
+        return;
+    };
+    let (hidden, active) = app_hidden_and_active();
+    let (show, focus) = fallback_show(visible, hidden, active);
+    if show {
+        let _ = window.show();
+    }
+    if focus {
+        let _ = window.set_focus();
+    }
+}
+
+/// How far below the top of the document window's frame the top of a new
+/// Settings window's frame sits.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SETTINGS_DROP: f64 = 72.0;
+
+/// A rectangle in AppKit's coordinates: `(x, y)` is the bottom left corner
+/// and y grows upward.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy)]
+struct ScreenRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// The origin of a new Settings window's frame of `width` by `height`:
+/// centered on the document window and dropped below its top, or centered on
+/// the screen with no document window, and in either case kept inside the
+/// screen's `visible` frame. A window too tall for it keeps its top there.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn settings_origin(
+    width: f64,
+    height: f64,
+    document: Option<ScreenRect>,
+    visible: ScreenRect,
+) -> (f64, f64) {
+    let (x, y) = match document {
+        Some(d) => (
+            d.x + (d.width - width) / 2.0,
+            d.y + d.height - SETTINGS_DROP - height,
+        ),
+        None => (
+            visible.x + (visible.width - width) / 2.0,
+            visible.y + (visible.height - height) / 2.0,
+        ),
+    };
+    (
+        x.min(visible.x + visible.width - width).max(visible.x),
+        y.max(visible.y).min(visible.y + visible.height - height),
+    )
+}
+
+#[cfg(test)]
+mod settings_origin_tests {
+    use super::{settings_origin, ScreenRect};
+
+    const VISIBLE: ScreenRect = ScreenRect {
+        x: 0.0,
+        y: 80.0,
+        width: 1600.0,
+        height: 900.0,
+    };
+
+    fn document(x: f64, y: f64) -> Option<ScreenRect> {
+        Some(ScreenRect {
+            x,
+            y,
+            width: 1000.0,
+            height: 700.0,
+        })
+    }
+
+    #[test]
+    fn it_is_centered_on_the_document_and_dropped_below_its_top() {
+        assert_eq!(
+            settings_origin(760.0, 548.0, document(100.0, 200.0), VISIBLE),
+            (220.0, 280.0)
+        );
+    }
+
+    #[test]
+    fn with_no_document_it_is_centered_on_the_screen() {
+        assert_eq!(settings_origin(760.0, 548.0, None, VISIBLE), (420.0, 256.0));
+    }
+
+    #[test]
+    fn it_is_moved_inside_the_visible_frame() {
+        assert_eq!(
+            settings_origin(760.0, 548.0, document(-500.0, -300.0), VISIBLE),
+            (0.0, 80.0)
+        );
+        assert_eq!(
+            settings_origin(760.0, 548.0, document(1400.0, 900.0), VISIBLE),
+            (840.0, 432.0)
+        );
+    }
+
+    #[test]
+    fn a_window_taller_than_the_screen_keeps_its_top_on_it() {
+        assert_eq!(
+            settings_origin(760.0, 1000.0, None, VISIBLE),
+            (420.0, -20.0)
+        );
+    }
+}
+
+/// `window`'s NSWindow. Main thread only.
+#[cfg(target_os = "macos")]
+fn ns_window_of(window: &tauri::WebviewWindow) -> Option<&objc2_app_kit::NSWindow> {
+    let ptr = window.ns_window().ok()? as *const objc2_app_kit::NSWindow;
+    // SAFETY: a non-null pointer is the live NSWindow `window` owns, and
+    // every caller is on the main thread, where it cannot be closed while
+    // the borrow of `window` lasts.
+    unsafe { ptr.as_ref() }
+}
+
+#[cfg(target_os = "macos")]
+fn screen_rect(rect: objc2_foundation::NSRect) -> ScreenRect {
+    ScreenRect {
+        x: rect.origin.x,
+        y: rect.origin.y,
+        width: rect.size.width,
+        height: rect.size.height,
+    }
+}
+
+/// Put a new Settings window where [`settings_origin`] says. Main thread only.
+#[cfg(target_os = "macos")]
+fn place_settings_window(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let Some(settings) = ns_window_of(window) else {
+        return;
+    };
+    let document = active_document_window(app);
+    let document = document.as_ref().and_then(ns_window_of);
+    let Some(screen) = document
+        .and_then(|d| d.screen())
+        .or_else(|| settings.screen())
+        .or_else(|| objc2_app_kit::NSScreen::mainScreen(mtm))
+    else {
+        return;
+    };
+    let mut frame = settings.frame();
+    let (x, y) = settings_origin(
+        frame.size.width,
+        frame.size.height,
+        document.map(|d| screen_rect(d.frame())),
+        screen_rect(screen.visibleFrame()),
+    );
+    frame.origin.x = x;
+    frame.origin.y = y;
+    settings.setFrame_display_animate(frame, false, false);
+}
+
+/// What [`fit_settings_window`] answers.
+#[derive(serde::Serialize)]
+struct SettingsFit {
+    /// Height of the web content area after the fit.
+    height: f64,
+    /// True when the content is taller than the window was allowed to be.
+    capped: bool,
+}
+
+/// Set the Settings window's height to suit `content_height`, the height the
+/// web content needs, keeping its top edge where it is ([`fit_height`]). The
+/// first fit of a hidden window also shows it.
+#[tauri::command]
+async fn fit_settings_window(
+    window: tauri::WebviewWindow,
+    content_height: f64,
+    animate: bool,
+    sequence: u64,
+) -> Result<SettingsFit, String> {
+    if window.label() != "settings" {
+        return Err("only the Settings window may fit itself".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Recorded here, before any waiting, so that a fit that arrives
+        // later with a higher number overtakes this one.
+        SETTINGS_FITS.arrive(sequence);
+        // The waits for the paint and for the main thread, which lasts as
+        // long as the animation, do not hold a runtime worker.
+        tauri::async_runtime::spawn_blocking(move || {
+            fit_in_turn(window, content_height, animate, sequence)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (content_height, animate, sequence);
+        let size = window.inner_size().map_err(|e| e.to_string())?;
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        Ok(SettingsFit {
+            height: size.to_logical::<f64>(scale).height,
+            capped: false,
+        })
+    }
+}
+
+/// The newest fit number to have arrived.
+#[cfg(target_os = "macos")]
+static SETTINGS_FITS: settings_resize::Latest = settings_resize::Latest::new();
+
+/// One fit at a time: the web view is pinned between two turns on the main
+/// thread, and a second fit must not find it like that.
+#[cfg(target_os = "macos")]
+static SETTINGS_RESIZING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// [`fit_settings_window`] off the main thread: start the fit, wait for the
+/// web view to paint if it has to, and finish it.
+#[cfg(target_os = "macos")]
+fn fit_in_turn(
+    window: tauri::WebviewWindow,
+    content_height: f64,
+    animate: bool,
+    sequence: u64,
+) -> Result<SettingsFit, String> {
+    let _turn = SETTINGS_RESIZING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let overtaken = SETTINGS_FITS.overtaken(sequence);
+    let target = window.clone();
+    let started = on_main(&window, move || {
+        start_fit(&target, content_height, animate, overtaken)
+    })??;
+    match started {
+        FitStep::Done(fit) => Ok(fit),
+        FitStep::Painting(pin, painted) => {
+            // Resize all the same if no answer comes.
+            let _ = painted.recv_timeout(settings_resize::PAINT_TIMEOUT);
+            let target = window.clone();
+            on_main(&window, move || {
+                finish_fit(&target, content_height, animate, sequence, &pin)
+            })?
+        }
+    }
+}
+
+/// Run `work` on the main thread and wait for what it returns.
+#[cfg(target_os = "macos")]
+fn on_main<T: Send + 'static>(
+    window: &tauri::WebviewWindow,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    window
+        .app_handle()
+        .run_on_main_thread(move || {
+            let _ = tx.send(work());
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())
+}
+
+/// What the Settings window's frame should become.
+#[cfg(target_os = "macos")]
+struct FitTarget {
+    frame: objc2_foundation::NSRect,
+    /// How much taller than now.
+    change: f64,
+    fit: SettingsFit,
+}
+
+#[cfg(target_os = "macos")]
+fn fit_target(
+    window: &tauri::WebviewWindow,
+    settings: &objc2_app_kit::NSWindow,
+    content_height: f64,
+) -> Result<FitTarget, String> {
+    let mtm = objc2::MainThreadMarker::new().ok_or("not on the main thread")?;
+    let mut frame = settings.frame();
+    let top = frame.origin.y + frame.size.height;
+    // What the title bar covers. The content view reaches under it (Tauri
+    // sets the full-size mask), so the content rect would not show it.
+    let chrome = frame.size.height - settings.contentLayoutRect().size.height;
+    let screen = settings
+        .screen()
+        .or_else(|| objc2_app_kit::NSScreen::mainScreen(mtm))
+        .ok_or("there is no screen")?;
+    let room_to_screen = top - screen.visibleFrame().origin.y;
+    let document = active_document_window(window.app_handle());
+    let room_to_document = document
+        .as_ref()
+        .and_then(ns_window_of)
+        .filter(|d| !d.isMiniaturized() && d.screen().is_some_and(|s| s.frame() == screen.frame()))
+        .map(|d| top - d.frame().origin.y);
+    // Frames are whole points; rounding up keeps the pane from scrolling
+    // by a fraction of one.
+    let (height, capped) = fit_height(
+        content_height.ceil(),
+        chrome,
+        room_to_document,
+        room_to_screen,
+    );
+    let change = height - frame.size.height;
+    frame.size.height = height;
+    frame.origin.y = top - height;
+    Ok(FitTarget {
+        frame,
+        change,
+        fit: SettingsFit {
+            height: height - chrome,
+            capped,
+        },
+    })
+}
+
+/// Where the first main-thread turn of a fit leaves it.
+#[cfg(target_os = "macos")]
+enum FitStep {
+    Done(SettingsFit),
+    /// The web view is pinned; the channel answers once it has painted.
+    Painting(settings_resize::Pin, std::sync::mpsc::Receiver<()>),
+}
+
+/// The first main-thread turn: a window nobody can see is resized here and
+/// now, and a visible one has its web view pinned. An `overtaken` fit
+/// changes nothing.
+#[cfg(target_os = "macos")]
+fn start_fit(
+    window: &tauri::WebviewWindow,
+    content_height: f64,
+    animate: bool,
+    overtaken: bool,
+) -> Result<FitStep, String> {
+    let settings = ns_window_of(window).ok_or("the Settings window is gone")?;
+    let target = fit_target(window, settings, content_height)?;
+    // A hidden app's windows read as not visible too, and a later fit must
+    // not bring the app back.
+    let (app_hidden, app_active) = app_hidden_and_active();
+    let first = !settings.isVisible() && !app_hidden;
+    // An overtaken fit leaves the size and the showing to the newer one: a
+    // hidden window is shown by the newest fit, at its size, and the
+    // fallback covers a newer fit that fails.
+    if !overtaken && target.change != 0.0 {
+        let occluded = !settings
+            .occlusionState()
+            .contains(objc2_app_kit::NSWindowOcclusionState::Visible);
+        let seen = settings_resize::waits_for_paint(settings.isVisible(), occluded);
+        if seen {
+            let (tx, painted) = std::sync::mpsc::channel();
+            let pin = settings_resize::pin(settings, target.change, move || {
+                let _ = tx.send(());
+            });
+            if let Some(pin) = pin {
+                return Ok(FitStep::Painting(pin, painted));
+            }
+        }
+        // With no web view to pin, a resize someone can see still animates.
+        if seen && animate {
+            settings_resize::animate_frame(settings, target.frame);
+        } else {
+            settings.setFrame_display_animate(target.frame, true, false);
+        }
+    }
+    if first && !overtaken {
+        window.show().map_err(|e| e.to_string())?;
+        // Showing does not activate the app; focusing would.
+        if app_active {
+            window.set_focus().map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(FitStep::Done(target.fit))
+}
+
+/// The second main-thread turn: resize the window over the painted web view
+/// and give the web view back. The target is worked out again, as the person
+/// may have moved a window in between. A fit overtaken by a newer one leaves
+/// the size alone, but the web view is always given back.
+#[cfg(target_os = "macos")]
+fn finish_fit(
+    window: &tauri::WebviewWindow,
+    content_height: f64,
+    animate: bool,
+    sequence: u64,
+    pin: &settings_resize::Pin,
+) -> Result<SettingsFit, String> {
+    let settings = ns_window_of(window).ok_or("the Settings window is gone")?;
+    let target = fit_target(window, settings, content_height);
+    // A newer fit has the window: this one leaves its size alone.
+    if let (Ok(target), false) = (&target, SETTINGS_FITS.overtaken(sequence)) {
+        if animate && settings.isVisible() {
+            settings_resize::animate_frame(settings, target.frame);
+        } else {
+            settings.setFrame_display_animate(target.frame, true, false);
+        }
+    }
+    settings_resize::unpin(settings, pin);
+    target.map(|t| t.fit)
 }
 
 /// The event that switches an open Library window to a side.
@@ -4325,6 +4903,7 @@ fn main() {
             set_window_title,
             fly_cursor::set_fly_cursor_lock,
             open_settings_window,
+            fit_settings_window,
             open_library_window,
             #[cfg(hew_updater)]
             updater::update_info,
@@ -4416,6 +4995,8 @@ fn main() {
             follow::follow_seen,
             follow::follow_attach,
             follow::follow_forget,
+            follow::follow_unread_count,
+            open_in_document,
             plugins::plugins::plugin_list,
             plugins::package_notice::take_pending_package_notice,
             plugins::plugins::plugin_pick_package,
@@ -4498,24 +5079,6 @@ fn main() {
                 predefined.push((key.to_string(), item.clone()));
                 item
             };
-            // The About panel's version comes from the stamped version, not
-            // the crate's own (a preview tag does not edit it). The other
-            // fields match what Tauri's default About metadata fills in.
-            let about_metadata = AboutMetadata {
-                name: Some(handle.package_info().name.clone()),
-                version: Some(version::VERSION.to_string()),
-                copyright: handle.config().bundle.copyright.clone(),
-                authors: handle.config().bundle.publisher.clone().map(|p| vec![p]),
-                ..Default::default()
-            };
-            let predef_about = predef(
-                "predefined:about",
-                PredefinedMenuItem::about(
-                    handle,
-                    Some(lbl!("predefined:about")),
-                    Some(about_metadata),
-                )?,
-            );
             let predef_services = predef(
                 "predefined:services",
                 PredefinedMenuItem::services(handle, Some(lbl!("predefined:services")))?,
@@ -4554,9 +5117,11 @@ fn main() {
 
             // "Check for Updates…" follows About (macOS convention), present
             // only in updater-enabled builds.
+            let app_about =
+                MenuItemBuilder::with_id("app-about", lbl!("app-about")).build(handle)?;
             let app_menu_builder =
                 SubmenuBuilder::with_id(handle, "submenu:app", lbl!("submenu:app"))
-                    .item(&predef_about);
+                    .item(&app_about);
             #[cfg(hew_updater)]
             let app_menu_builder = app_menu_builder.item(
                 &MenuItemBuilder::with_id("app-check-updates", lbl!("app-check-updates"))
@@ -6594,6 +7159,10 @@ fn main() {
                             if let Some(settings) = app.get_webview_window("settings") {
                                 let _ = settings.close();
                             }
+                            // About goes with the last document too (M32).
+                            if let Some(about) = app.get_webview_window("about") {
+                                let _ = about.close();
+                            }
                             // And the update window, except while a restart
                             // is closing the documents: it shows that
                             // restart's progress and its outcome. The
@@ -6676,36 +7245,42 @@ fn main() {
                 .find(|w| w.is_focused().unwrap_or(false))
             {
                 if !is_document_window_label(focused.label()) {
-                    match id {
-                        "file-close" => {
-                            let _ = focused.close();
-                            return;
-                        }
-                        // The text-editing items belong to whichever text
-                        // field is focused — an auxiliary window's own
-                        // (Settings' server address, Library's search). A
-                        // WebKit field on macOS gets Cmd+C/X/V/A only
-                        // through these items, so they go to the FOCUSED
-                        // window, which applies them to its field (see
-                        // useTextFieldMenuActions.ts); the document window
-                        // never sees them.
-                        "edit-cut" | "edit-copy" | "edit-paste" | "edit-select-all" => {
-                            let _ = app.emit_to(focused.label(), "menu-action", id);
-                            return;
-                        }
-                        // Window management and new-window creation behave
-                        // sensibly from anywhere.
-                        "file-new"
-                        | "file-open"
-                        | "app-settings"
-                        | "win-library"
-                        | "win-plugins"
-                        | "win-more-plugin-commands"
-                        | "app-check-updates" => {}
-                        _ if id.starts_with("win-focus:") || id.starts_with("recent:") => {}
+                    match aux_menu_route(id) {
                         // Anything else would mutate or reframe a document
                         // the user cannot see — drop it.
-                        _ => return,
+                        AuxRoute::Drop => return,
+                        AuxRoute::AsToday => match id {
+                            "file-close" => {
+                                let _ = focused.close();
+                                return;
+                            }
+                            // The text-editing items belong to whichever text
+                            // field is focused — an auxiliary window's own
+                            // (Settings' server address, Library's search). A
+                            // WebKit field on macOS gets Cmd+C/X/V/A only
+                            // through these items, so they go to the FOCUSED
+                            // window, which applies them to its field (see
+                            // useTextFieldMenuActions.ts); the document window
+                            // never sees them.
+                            "edit-cut" | "edit-copy" | "edit-paste" | "edit-select-all" => {
+                                let _ = app.emit_to(focused.label(), "menu-action", id);
+                                return;
+                            }
+                            // Window management, new-window creation and the
+                            // shell's own items behave sensibly from anywhere.
+                            _ => {}
+                        },
+                        // Help items act on the Hew window; `focus` brings it
+                        // forward first. The item then goes on to the document
+                        // below, as it does from a document window.
+                        AuxRoute::Document { focus } => {
+                            if focus {
+                                if let Some(doc) = active_document_window(app) {
+                                    let _ = doc.unminimize();
+                                    let _ = doc.set_focus();
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -6715,6 +7290,12 @@ fn main() {
             }
             if id == "recent-clear" {
                 let _ = clear_recent(app.clone());
+                return;
+            }
+            // Hew ▸ About Hew. Shell-handled, so it works with any window
+            // focused (M28).
+            if id == "app-about" {
+                let _ = open_about_window(app);
                 return;
             }
             if let Some(label) = id.strip_prefix("win-focus:") {
@@ -7305,14 +7886,19 @@ mod tests {
         assert!(active_document_window(app.handle()).is_none());
     }
 
-    /// Settings, the Library and the update window are never the window a
-    /// request is brought forward in.
+    /// Settings, the Library, About and the update window are never the
+    /// window a request is brought forward in.
     #[test]
     fn active_document_window_skips_the_auxiliary_windows() {
         let app = tauri::test::mock_builder()
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .expect("mock app");
-        for label in ["settings", "library", "update", "main-2"] {
+        // Asked directly too: which window is picked from the mock's map is
+        // not ordered, so the pick alone could pass by luck.
+        for label in ["settings", "library", "update", "about"] {
+            assert!(!is_document_window_label(label), "{label}");
+        }
+        for label in ["settings", "library", "update", "about", "main-2"] {
             tauri::WebviewWindowBuilder::new(&app, label, Default::default())
                 .build()
                 .expect("mock window");

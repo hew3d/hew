@@ -23,6 +23,7 @@ import { getRecent, recordRun, subscribe as subscribeRecent } from './recency'
 import { useKeymap } from '../keymap/useKeymap'
 import { isComposingKey } from '../input/keyboard'
 import { busyBlocks } from '../busy/commandClass'
+import { useOverSettingsZ } from '../panels/sheetZ'
 import { useBusyReason } from '../panels/busyReason'
 
 export interface CommandPaletteProps {
@@ -61,6 +62,8 @@ export function CommandPalette({ open, onClose, onRun, extraEntries, gates, init
   useKeymap()
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
+  // Above the sheets, which are above the Settings page while that is up.
+  const zIndex = useOverSettingsZ(500, 1300)
   const [recentIds, setRecentIds] = useState<string[]>(() => getRecent())
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -229,7 +232,7 @@ export function CommandPalette({ open, onClose, onRun, extraEntries, gates, init
         inset: 0,
         background: 'var(--backdrop-dim)',
         backdropFilter: 'blur(8px)',
-        zIndex: 500,
+        zIndex,
         display: 'flex',
         justifyContent: 'center',
         paddingTop: '70px',

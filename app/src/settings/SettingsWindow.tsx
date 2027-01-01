@@ -1,50 +1,43 @@
 /**
- * SettingsWindow — standalone shell rendered in the separate Settings webview
- * window (Tauri) when the URL hash is `#settings` (see main.tsx).
+ * SettingsWindow — the Mac's Settings window: a separate window with a tab
+ * strip, one tab per page of the shared list (settingsList.ts).
  *
- * macOS-HIG preferences layout (kept identical on Windows/Linux — the style
- * is neutral enough everywhere): a top toolbar-style tab strip with one tab
- * per pane (icon above a short label, centered horizontally, active tab in a
- * subtle rounded-rect highlight like macOS toolbar tabs), and the selected
- * pane below in the classic right-aligned-labels form grid (SettingsForm.tsx).
- * No OK/Cancel — every control applies instantly via its settings singleton.
+ * Each pane draws the list with the same cards and blocks as the Settings page
+ * of the other layouts (page/sections.tsx), under the Mac skin. No OK/Cancel:
+ * every control applies instantly through its binding. The window opens on
+ * General each time, and its height follows the pane (useWindowFit.ts).
  *
- * All colors come from theme tokens (app/src/theme/tokens.css) so both light
- * and dark themes render correctly; icons are inline monochrome stroke SVGs
- * on `currentColor` (same hand-drawn stroke style as TitleBar.tsx's glyphs).
+ * The tab strip's colors come from theme tokens (app/src/theme/tokens.css) so
+ * both light and dark themes render correctly; its icons are inline monochrome
+ * stroke SVGs on `currentColor`.
  */
 
-import { Suspense, useState, type CSSProperties, type ReactElement } from 'react'
-import { msg, t } from '@lingui/core/macro'
-import type { MessageDescriptor } from '@lingui/core'
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
 import { useLingui } from '@lingui/react/macro'
-import { UnitsPane } from './UnitsPane'
-import { ViewPane } from './ViewPane'
-import { EditingPane } from './EditingPane'
-import { ControlsPane } from './ControlsPane'
-import { ThemePane } from './ThemePane'
-import { LanguagePane } from './LanguagePane'
-import { DebugPane } from './DebugPane'
-import { FoldersPane } from './FoldersPane'
-import { AdvancedPane } from './AdvancedPane'
-import { previewBuild } from '../preview'
-import { PluginsSettings } from '../plugins/loaderRoots'
-import { PREVIEW_SETTINGS } from '../preview/copy'
-import { PreviewPane } from '../preview/PreviewPane'
+import {
+  pagesWithItems,
+  resolveText,
+  sectionsOfPage,
+  useAvailableItems,
+  type PageId,
+} from './settingsList'
+import { SettingText } from './SettingText'
+import { SHORTCUT_CATEGORIES } from './shortcutCategories'
+import { useWindowFit } from './useWindowFit'
+import { isRtl } from '../i18n/directionCore'
+import { isComposingKey } from '../input/keyboard'
+import { isAwaitingChord, isRecordingChord } from '../keymap/keymap'
+import { openExternal, USER_GUIDE_URL } from '../appLinks'
+import { childPopupOpen } from '../settingsEscape'
 import { useTextFieldMenuActions } from '../clipboard/useTextFieldMenuActions'
-
-type Category =
-  | 'units'
-  | 'view'
-  | 'controls'
-  | 'editing'
-  | 'theme'
-  | 'language'
-  | 'folders'
-  | 'advanced'
-  | 'debug'
-  | 'preview'
-  | 'plugins'
+import { onListKey, type ListMemory } from './page/pageKeys'
+import { Button, MessageBar, PageRootContext, SettingsSkinContext } from './page/primitives'
+import { Icon } from './page/icons'
+import { SectionGroup, SettingsItemView } from './page/sections'
+import type { SettingsPageActions } from './page/SettingsPage'
+import { useListStops, useSettingsFocus } from './page/useSettingsFocus'
+// After the sections, which pull in the block style sheets: the page's order.
+import './page/page.css'
 
 const iconProps = {
   width: 22,
@@ -111,27 +104,6 @@ function ThemeIcon() {
   )
 }
 
-/** Bug — Debug. */
-function DebugIcon() {
-  return (
-    <svg {...iconProps}>
-      <path d="M9.5 8.5a2.5 2.5 0 0 1 5 0" />
-      <ellipse cx="12" cy="13.5" rx="4" ry="5" />
-      <path d="M8 12H4.5M8 15.5l-3 1.8M16 12h3.5M16 15.5l3 1.8M9.9 8 7.8 5.6M14.1 8l2.1-2.4" />
-    </svg>
-  )
-}
-
-/** Globe — Language. */
-function LanguageIcon() {
-  return (
-    <svg {...iconProps}>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M3.5 12h17M12 3.5c2.6 2.6 2.6 14.4 0 17M12 3.5c-2.6 2.6-2.6 14.4 0 17" />
-    </svg>
-  )
-}
-
 /** Folder — Folders. */
 function FoldersIcon() {
   return (
@@ -153,12 +125,23 @@ function AdvancedIcon() {
   )
 }
 
-/** Flask — Preview (unfinished features). */
-function PreviewIcon() {
+/** Toggle — General. */
+function GeneralIcon() {
   return (
     <svg {...iconProps}>
-      <path d="M9.5 3.5h5M10.5 3.5v6L5 19a1.5 1.5 0 0 0 1.3 2.2h11.4A1.5 1.5 0 0 0 19 19l-5.5-9.5v-6" />
-      <path d="M7.5 15h9" />
+      <rect x="2.5" y="7" width="19" height="10" rx="5" />
+      <circle cx="7.5" cy="12" r="2.5" />
+    </svg>
+  )
+}
+
+/** Stacked servers — Server. */
+function ServerIcon() {
+  return (
+    <svg {...iconProps}>
+      <rect x="3.5" y="4" width="17" height="6.5" rx="1.5" />
+      <rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5" />
+      <path d="M7 7.25h.01M7 16.75h.01" />
     </svg>
   )
 }
@@ -172,21 +155,33 @@ function PluginsIcon() {
   )
 }
 
-/** A tab's label: a catalog message, or plain English for the Preview tab. */
-const TABS: { id: Category; label: MessageDescriptor | string; icon: ReactElement }[] = [
-  { id: 'units', label: msg`Units`, icon: <UnitsIcon /> },
-  { id: 'view', label: msg`View`, icon: <ViewIcon /> },
-  { id: 'controls', label: msg`Controls`, icon: <ControlsIcon /> },
-  { id: 'editing', label: msg`Editing`, icon: <EditingIcon /> },
-  { id: 'theme', label: msg`Theme`, icon: <ThemeIcon /> },
-  { id: 'language', label: msg`Language`, icon: <LanguageIcon /> },
-  { id: 'folders', label: msg`Folders`, icon: <FoldersIcon /> },
-  { id: 'plugins', label: msg`Plugins`, icon: <PluginsIcon /> },
-  { id: 'advanced', label: msg`Advanced`, icon: <AdvancedIcon /> },
-  { id: 'debug', label: msg`Debug`, icon: <DebugIcon /> },
-  // Preview builds only, and English only (src/preview).
-  ...(previewBuild ? [{ id: 'preview' as const, label: PREVIEW_SETTINGS.heading, icon: <PreviewIcon /> }] : []),
-]
+/** The tab's icon, by page. */
+function pageIcon(page: PageId): ReactElement {
+  switch (page) {
+    case 'general':
+      return <GeneralIcon />
+    case 'units':
+      return <UnitsIcon />
+    case 'view':
+      return <ViewIcon />
+    case 'editing':
+      return <EditingIcon />
+    case 'shortcuts':
+      return <ControlsIcon />
+    case 'appearance':
+      return <ThemeIcon />
+    case 'library':
+      return <FoldersIcon />
+    case 'plugins':
+      return <PluginsIcon />
+    case 'server':
+      return <ServerIcon />
+    case 'advanced':
+      return <AdvancedIcon />
+    case 'about':
+      return <Fragment />
+  }
+}
 
 const tabStyle: CSSProperties = {
   display: 'flex',
@@ -211,25 +206,106 @@ const activeTabStyle: CSSProperties = {
   color: 'var(--accent-text-on-tint, #bcd2ff)',
 }
 
-export function SettingsWindow({ onManagePlugins }: {
-  /** Given where Settings is drawn inside a document window (the web modal):
-   *  closes it and opens the Library on Plugins. */
-  onManagePlugins?: () => void
-} = {}) {
+/** A block leaves Settings open: there is nothing to close. */
+const stay = (): void => {}
+
+export function SettingsWindow() {
   const { t, i18n } = useLingui()
-  const [active, setActive] = useState<Category>('units')
+  const [active, setActive] = useState<PageId>('general')
   useTextFieldMenuActions()
+  const items = useAvailableItems('mac')
+  const pages = pagesWithItems(items, 'mac')
+  // The open page can go while it shows (its items stop being available).
+  const shown = pages.find((page) => page.id === active) ?? pages[0]
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+
+  // The shortcut category open on the Keyboard shortcuts pane.
+  const [sub, setSub] = useState<string | null>(null)
+  /** Why the last block action failed, and on which pane. */
+  const [error, setError] = useState<{ page: PageId; text: string } | null>(null)
+  const [root, setRoot] = useState<HTMLDivElement | null>(null)
+  const [strip, setStrip] = useState<HTMLDivElement | null>(null)
+  const [pane, setPane] = useState<HTMLDivElement | null>(null)
+  const [content, setContent] = useState<HTMLDivElement | null>(null)
+  const lists = useRef<ListMemory>(new Map())
+  const { openSub, leaveSub, rootHandlers } = useSettingsFocus({ root, lists, sub, setSub })
+  useListStops(root, lists)
+  const fits = useWindowFit(items, strip, content)
+
+  const choose = (page: PageId): void => {
+    if (page === shown?.id) return
+    setActive(page)
+    setSub(null)
+    setError(null)
+  }
+
+  // A tab strip: Left and Right move to the neighboring tab and select it,
+  // Home and End to the first and last. The strip is one Tab stop.
+  const onTabKey = (e: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const last = pages.length - 1
+    const previous = Math.max(0, index - 1)
+    const next = Math.min(last, index + 1)
+    // The strip is mirrored in a right-to-left language.
+    const to = {
+      ArrowLeft: isRtl() ? next : previous,
+      ArrowRight: isRtl() ? previous : next,
+      Home: 0,
+      End: last,
+    }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    choose(pages[to].id)
+    tabRefs.current[to]?.focus()
+  }
+
+  // Escape leaves an open category, unless a recording, a popup or the filter
+  // has it first. At the top level it does nothing: it never closes the window.
+  const escape = useRef({ root, sub, leaveSub })
+  escape.current = { root, sub, leaveSub }
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent): void => {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- KeyboardEvent.key identifier
+      if (e.key !== 'Escape' || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return
+      if (isComposingKey(e) || e.defaultPrevented || isAwaitingChord() || isRecordingChord()) return
+      const now = escape.current
+      if (now.sub === null || childPopupOpen(now.root)) return
+      e.preventDefault()
+      e.stopPropagation()
+      now.leaveSub(true)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
+  /** Runs a block's action; a failure shows on the pane it was asked from. */
+  const run = (command: string, args?: Record<string, unknown>): void => {
+    const page = shown?.id ?? active
+    setError(null)
+    void import('@tauri-apps/api/core')
+      .then(({ invoke }) => invoke(command, args))
+      .catch((e: unknown) => setError({ page, text: e instanceof Error ? e.message : String(e) }))
+  }
+  const actions: SettingsPageActions = {
+    openLibrary: () => run('open_library_window'),
+    managePlugins: () => run('open_library_window', { side: 'plugins' }),
+    openHelp: () => openExternal(USER_GUIDE_URL),
+    // Nothing on the Mac's list asks for these two.
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- an action id
+    reportBug: () => run('open_in_document', { action: 'report-bug' }),
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- an action id
+    sentReports: () => run('open_in_document', { action: 'sent-reports' }),
+  }
+  const blockProps = { onClose: stay, actions, sub, openSub }
+
+  const category = shown?.id === 'shortcuts' ? SHORTCUT_CATEGORIES.find((c) => c.id === sub) : undefined
 
   return (
     <div
+      ref={setRoot}
+      {...rootHandlers}
       style={{
         display: 'flex',
         flexDirection: 'column',
-        // 100% (not 100vh): the dedicated settings window fills the viewport
-        // through the html/body/#root height chain anyway, and the web build
-        // embeds this same component inside a fixed-height modal box — a
-        // viewport unit there overflows the clipped box and the tab panel's
-        // scrollbar can never engage.
         height: '100%',
         background: 'var(--surface-window, #1a1a1a)',
         color: 'var(--text-secondary, #ddd)',
@@ -239,14 +315,15 @@ export function SettingsWindow({ onManagePlugins }: {
         userSelect: 'none',
       }}
     >
-      {/* Toolbar-style tab strip (icon above label, centered). */}
+      {/* Toolbar-style tab strip (icon above label, centered), one tab per page. */}
       <div
+        ref={setStrip}
         role="tablist"
         aria-label={t`Settings`}
         style={{
           display: 'flex',
-          // `safe`: a strip wider than its window (the Preview tab makes ten)
-          // scrolls from the left instead of clipping both ends.
+          // `safe`: a strip wider than its window scrolls from the left instead
+          // of clipping both ends.
           justifyContent: 'safe center',
           overflowX: 'auto',
           gap: '2px',
@@ -256,49 +333,77 @@ export function SettingsWindow({ onManagePlugins }: {
           flexShrink: 0,
         }}
       >
-        {TABS.map((tab) => {
-          const selected = active === tab.id
+        {pages.map((page, index) => {
+          const selected = shown?.id === page.id
           return (
             <button
-              key={tab.id}
+              key={page.id}
+              ref={(el) => {
+                tabRefs.current[index] = el
+              }}
               type="button"
               role="tab"
-              id={`settings-tab-${tab.id}`}
+              id={`settings-tab-${page.id}`}
               aria-selected={selected}
-              aria-controls={`settings-pane-${tab.id}`}
-              onClick={() => setActive(tab.id)}
+              aria-controls={`settings-pane-${page.id}`}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => choose(page.id)}
+              onKeyDown={(e) => onTabKey(e, index)}
               style={selected ? activeTabStyle : tabStyle}
             >
-              {tab.icon}
-              <span>{typeof tab.label === 'string' ? tab.label : i18n._(tab.label)}</span>
+              {pageIcon(page.id)}
+              <span>{resolveText(page.label)}</span>
             </button>
           )
         })}
       </div>
 
-      {/* Active pane (classic form grid inside — see SettingsForm.tsx). */}
-      <div
-        role="tabpanel"
-        id={`settings-pane-${active}`}
-        aria-labelledby={`settings-tab-${active}`}
-        style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '20px 24px 22px' }}
-      >
-        {active === 'units' && <UnitsPane />}
-        {active === 'view' && <ViewPane />}
-        {active === 'controls' && <ControlsPane />}
-        {active === 'editing' && <EditingPane />}
-        {active === 'theme' && <ThemePane />}
-        {active === 'language' && <LanguagePane />}
-        {active === 'folders' && <FoldersPane />}
-        {active === 'advanced' && <AdvancedPane />}
-        {active === 'debug' && <DebugPane />}
-        {previewBuild && active === 'preview' && <PreviewPane />}
-        {active === 'plugins' && PluginsSettings !== null && (
-          <Suspense fallback={null}>
-            <PluginsSettings onManage={onManagePlugins} />
-          </Suspense>
-        )}
-      </div>
+      {shown !== undefined && (
+        <SettingsSkinContext value="mac">
+          <PageRootContext value={pane}>
+            {/* A new element for each pane and category: the scroll offset and
+                the blocks' own state start over. */}
+            <div
+              key={`${shown.id}/${sub ?? ''}`}
+              ref={setPane}
+              role="tabpanel"
+              id={`settings-pane-${shown.id}`}
+              aria-labelledby={`settings-tab-${shown.id}`}
+              className="hws hws-scroll"
+              data-settings-skin="mac"
+              tabIndex={-1}
+              style={{ overflowY: fits ? 'hidden' : undefined }}
+              onKeyDown={(e) => {
+                if (root !== null) onListKey(e.nativeEvent, root, lists.current)
+              }}
+            >
+              <div className="hws-col" ref={setContent}>
+                {error !== null && error.page === shown.id && (
+                  <MessageBar tone="error" role="alert">
+                    {error.text}
+                  </MessageBar>
+                )}
+                {category !== undefined && (
+                  <div className="hws-backrow">
+                    <Button onClick={() => leaveSub()}>
+                      <Icon name="back" flip />
+                      {t`Back`}
+                    </Button>
+                    <h2>{i18n._(category.label)}</h2>
+                  </div>
+                )}
+                {sectionsOfPage(items, shown.id).map(({ section, items: group }) => (
+                  <SectionGroup key={section?.id ?? ''} heading={section && <SettingText text={section.label} />}>
+                    {group.map((item) => (
+                      <SettingsItemView key={item.id} item={item} blockProps={blockProps} />
+                    ))}
+                  </SectionGroup>
+                ))}
+              </div>
+            </div>
+          </PageRootContext>
+        </SettingsSkinContext>
+      )}
     </div>
   )
 }

@@ -9,7 +9,7 @@
  * Three tiers of locale:
  *   - SOURCE_LOCALE: the language the source code is written in. Every
  *     message's key IS its English text (docs/LOCALIZATION.md).
- *   - SHIPPED_LOCALES: offered in Settings ▸ Language. A locale moves here
+ *   - SHIPPED_LOCALES: offered in Settings ▸ General. A locale moves here
  *     when its catalog is first complete. It may lag afterwards: a message
  *     added or reworded since shows in English until a translator catches
  *     up, and `scripts/i18n-check.mjs` reports the coverage.

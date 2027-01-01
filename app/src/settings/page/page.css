@@ -1,0 +1,945 @@
+/*
+ * The Settings page of the new layout (Windows, Linux and web). Layout,
+ * spacing, control states and motion follow the Windows mock-up; surfaces,
+ * text, borders and the accent come from theme/tokens.css, and what the
+ * tokens lack is added here. Logical properties throughout, so the page
+ * mirrors in right-to-left languages. No translucency, no OS accent.
+ */
+
+.hws {
+  /* Dark is the default, as in tokens.css. */
+  --hws-card: #1e232c;
+  --hws-ctl: #252b35;
+  --hws-ctl-hover: #2b323d;
+  --hws-ctl-press: #20252e;
+  --hws-flyout: #1f242d;
+  --hws-subtle: var(--surface-hover, rgba(255, 255, 255, 0.04));
+  --hws-strong: #7b8492;
+  --hws-knob: #ffffff;
+  --hws-ok-bg: #1f3328;
+  --hws-err-bg: #3b2224;
+  --hws-warn-bg: #3a311b;
+  --hws-accent: var(--accent-strong, #3b6ae8);
+  --hws-text: var(--text-primary, #e6e9ee);
+  --hws-text2: var(--text-tertiary, #aeb6c2);
+  --hws-stroke: var(--border-panel, rgba(255, 255, 255, 0.08));
+  --hws-font: var(--font-family-ui, system-ui, sans-serif);
+  --hws-font-title: var(--font-family-ui, system-ui, sans-serif);
+
+  color: var(--hws-text);
+}
+
+/* The page's own layout; `.hws` alone is the style scope, which any element
+ * may carry. */
+.hws-page {
+  position: fixed;
+  inset-inline: 0;
+  /* The host lowers the top edge to leave a custom title bar uncovered. */
+  inset-block-start: var(--settings-page-top, 0px);
+  inset-block-end: 0;
+  display: flex;
+  background: var(--surface-window, #15181d);
+  font: 14px/20px var(--hws-font);
+  outline: none;
+}
+
+[data-theme='light'] .hws {
+  --hws-card: #ffffff;
+  --hws-ctl: #ffffff;
+  --hws-ctl-hover: #f3f5f8;
+  --hws-ctl-press: #ebeef2;
+  --hws-flyout: #ffffff;
+  --hws-strong: #6b7686;
+  --hws-ok-bg: #dff6dd;
+  --hws-err-bg: #fde7e9;
+  --hws-warn-bg: #fff4ce;
+}
+
+.hws[data-settings-font='segoe'] {
+  --hws-font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --hws-font-title: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+}
+
+html[lang='ar'] .hws[data-settings-font='segoe'] {
+  --hws-font: var(--font-family-ui);
+  --hws-font-title: var(--font-family-ui);
+}
+
+.hws *,
+.hws *::before,
+.hws *::after {
+  box-sizing: border-box;
+}
+
+.hws button,
+.hws input,
+.hws select {
+  font: inherit;
+  color: inherit;
+}
+
+.hws button {
+  cursor: pointer;
+}
+
+.hws button:disabled {
+  cursor: default;
+}
+
+.hws :focus-visible {
+  outline: 2px solid var(--hws-text);
+  outline-offset: 1px;
+}
+
+.hws-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+[dir='rtl'] .hws-flip {
+  transform: scaleX(-1);
+}
+
+/* ---- navigation ----------------------------------------------------- */
+
+.hws-nav {
+  width: 280px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding-block: 4px 6px;
+  min-height: 0;
+}
+
+.hws-navtop {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-block-end: 6px;
+}
+
+.hws-navbtns {
+  display: flex;
+}
+
+.hws-navbtn {
+  width: 40px;
+  height: 36px;
+  margin-inline: 4px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+}
+
+.hws-navbtn:hover {
+  background: var(--hws-subtle);
+}
+
+.hws-navlist {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.hws-navfoot {
+  border-block-start: 1px solid var(--hws-stroke);
+  padding-block-start: 4px;
+}
+
+.hws-navitem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: calc(100% - 8px);
+  min-height: 36px;
+  margin: 2px 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: start;
+}
+
+.hws-navitem:hover,
+.hws-navitem[aria-current='page'] {
+  background: var(--hws-subtle);
+}
+
+.hws-navitem[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(50% - 8px);
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--hws-accent);
+}
+
+.hws-navitem .hws-navicon {
+  width: 40px;
+  flex: none;
+  display: flex;
+  justify-content: center;
+}
+
+.hws-navlabel {
+  flex: 1;
+  min-width: 0;
+  padding-block: 6px;
+  padding-inline-end: 8px;
+  overflow-wrap: anywhere;
+}
+
+.hws-badge {
+  flex: none;
+  margin-inline-end: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--hws-stroke);
+  border-radius: 8px;
+  color: var(--hws-text2);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.hws[data-settings-nav='icons'] .hws-nav {
+  width: 48px;
+}
+
+.hws[data-settings-nav='icons'] .hws-navitem {
+  width: 40px;
+}
+
+.hws[data-settings-nav='icons'] .hws-navlabel,
+.hws[data-settings-nav='icons'] .hws-badge {
+  display: none;
+}
+
+.hws[data-settings-nav='overlay'] .hws-nav {
+  display: none;
+}
+
+.hws[data-settings-nav='overlay'][data-settings-nav-open] .hws-nav {
+  display: flex;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 3;
+  max-width: 100%;
+  background: var(--hws-flyout);
+  border-inline-end: 1px solid var(--hws-stroke);
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.hws-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+/* ---- content -------------------------------------------------------- */
+
+.hws-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-panel, #171b21);
+  border-block-start: 1px solid var(--hws-stroke);
+  border-inline-start: 1px solid var(--hws-stroke);
+  border-start-start-radius: 8px;
+}
+
+.hws[data-settings-nav='overlay'] .hws-main {
+  border-inline-start: 0;
+  border-start-start-radius: 0;
+}
+
+.hws-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 20px 24px 4px;
+}
+
+.hws-head .hws-navbtn {
+  margin: 0;
+}
+
+.hws[data-settings-nav='overlay'] .hws-head {
+  padding: 8px 12px 4px;
+}
+
+.hws-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  font: 600 20px/28px var(--hws-font-title);
+}
+
+.hws-crumbs button {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--hws-text2);
+  font-weight: 600;
+}
+
+.hws-crumbs button:hover {
+  color: var(--hws-text);
+}
+
+.hws-crumbsep {
+  display: flex;
+  margin-inline: 6px 4px;
+  color: var(--hws-text2);
+}
+
+.hws-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 24px 48px;
+}
+
+/* It holds the focus so the arrow keys scroll it; it draws no ring. */
+.hws .hws-scroll:focus-visible {
+  outline: none;
+}
+
+.hws[data-settings-nav='overlay'] .hws-scroll {
+  padding: 0 12px 32px;
+}
+
+.hws-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 1000px;
+  padding-block-start: 12px;
+  container-type: inline-size;
+  animation: hws-in 0.18s ease-out;
+}
+
+@keyframes hws-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.hws-section {
+  margin: 22px 0 2px;
+  margin-inline-start: 1px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.hws-section:first-child {
+  margin-block-start: 0;
+}
+
+.hws-intro {
+  margin: 0 0 4px;
+  margin-inline-start: 1px;
+  color: var(--hws-text2);
+}
+
+/* ---- cards ---------------------------------------------------------- */
+
+.hws-card {
+  display: block;
+  width: 100%;
+  padding: 0;
+  background: var(--hws-card);
+  border: 1px solid var(--hws-stroke);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  text-align: start;
+}
+
+.hws-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 68px;
+  padding: 12px 16px;
+  text-align: start;
+}
+
+.hws-rowicon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline: 2px 20px;
+}
+
+.hws-rowicon .hws-icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.15;
+}
+
+.hws-rowtext {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-inline-end: 24px;
+  overflow-wrap: break-word;
+}
+
+.hws-title {
+  display: block;
+}
+
+.hws-desc {
+  display: block;
+  color: var(--hws-text2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.hws-rowctl {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 60%;
+  min-width: 0;
+}
+
+button.hws-card:hover,
+.hws-expanderhead:hover {
+  background: var(--hws-ctl-hover);
+}
+
+button.hws-card:active,
+.hws-expanderhead:active {
+  background: var(--hws-ctl-press);
+}
+
+.hws-expanderhead {
+  cursor: pointer;
+}
+
+.hws-sub {
+  border-block-start: 1px solid var(--hws-stroke);
+  min-height: 52px;
+  padding-block: 8px;
+  padding-inline: 54px 16px;
+}
+
+.hws-chevron {
+  transition: transform 0.15s;
+}
+
+[aria-expanded='true'] > .hws-chevron {
+  transform: rotate(180deg);
+}
+
+@container (max-width: 476px) {
+  .hws-row {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .hws-rowtext {
+    flex-basis: calc(100% - 42px);
+    margin-inline-end: 0;
+  }
+
+  .hws-rowctl {
+    flex: 0 0 100%;
+    max-width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .hws-rowicon ~ .hws-rowctl {
+    padding-inline-start: 42px;
+  }
+
+  /* A switch or a chevron stays beside its text. */
+  .hws-row.hws-inline {
+    flex-wrap: nowrap;
+  }
+
+  .hws-row.hws-inline > .hws-rowtext {
+    flex-basis: auto;
+    margin-inline-end: 12px;
+  }
+
+  .hws-row.hws-inline > .hws-rowctl {
+    flex-basis: auto;
+    padding-inline-start: 0;
+  }
+
+  .hws-sub {
+    padding-inline: 16px;
+  }
+}
+
+/* Set on the item's wrapper to draw the eye to a card. */
+[data-settings-item][data-settings-flash] > * {
+  animation: hws-flash 2.2s ease-out;
+}
+
+@keyframes hws-flash {
+  0%,
+  55% {
+    box-shadow:
+      0 0 0 2px var(--hws-accent),
+      0 0 0 6px color-mix(in srgb, var(--hws-accent) 30%, transparent);
+  }
+
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+/* ---- controls ------------------------------------------------------- */
+
+.hws-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 12px 6px;
+  border: 1px solid var(--hws-stroke);
+  border-radius: 4px;
+  background: var(--hws-ctl);
+}
+
+.hws-btn:hover:not(:disabled) {
+  background: var(--hws-ctl-hover);
+}
+
+.hws-btn:active:not(:disabled) {
+  background: var(--hws-ctl-press);
+}
+
+.hws-btn:disabled {
+  opacity: 0.5;
+}
+
+.hws button.hws-btn-accent {
+  background: var(--hws-accent);
+  color: var(--hws-knob);
+  border-color: transparent;
+}
+
+.hws button.hws-btn-accent:hover:not(:disabled),
+.hws button.hws-btn-accent:active:not(:disabled) {
+  background: var(--hws-accent);
+  filter: brightness(1.08);
+}
+
+.hws-btn-link {
+  min-height: 32px;
+  padding: 5px 12px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+}
+
+.hws button.hws-btn-link {
+  color: var(--accent-text-on-tint, #bcd2ff);
+}
+
+.hws-btn-link:hover:not(:disabled) {
+  background: var(--hws-subtle);
+}
+
+.hws-iconbtn {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--hws-text2);
+}
+
+.hws-iconbtn:hover:not(:disabled) {
+  background: var(--hws-subtle);
+}
+
+.hws-reset {
+  animation: hws-fade 0.15s;
+}
+
+@keyframes hws-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.hws-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hws-togglecap {
+  min-width: 22px;
+  text-align: end;
+}
+
+.hws-switch {
+  position: relative;
+  width: 40px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--hws-strong);
+  border-radius: 10px;
+  background: var(--hws-ctl);
+}
+
+.hws-switch::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 7px;
+  background: var(--hws-text2);
+  transition:
+    inset-inline-start 0.12s,
+    width 0.1s;
+}
+
+.hws-switch[aria-checked='true'] {
+  background: var(--hws-accent);
+  border-color: var(--hws-accent);
+}
+
+.hws-switch[aria-checked='true']::after {
+  inset-inline-start: 23px;
+  background: var(--hws-knob);
+}
+
+.hws-switch:disabled {
+  opacity: 0.4;
+}
+
+.hws-combo {
+  min-width: 220px;
+  max-width: 100%;
+  justify-content: space-between;
+  text-align: start;
+}
+
+.hws-popup {
+  position: fixed;
+  z-index: 4;
+  padding: 4px;
+  background: var(--hws-flyout);
+  border: 1px solid var(--hws-stroke);
+  border-radius: 8px;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.25);
+}
+
+.hws-listbox {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.hws-flyout {
+  width: 300px;
+  max-width: calc(100% - 16px);
+  padding: 16px;
+}
+
+.hws-option {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: start;
+}
+
+.hws-option:hover,
+.hws-option:focus-visible,
+.hws-option[aria-selected='true'] {
+  background: var(--hws-subtle);
+}
+
+.hws-option[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(50% - 8px);
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--hws-accent);
+}
+
+.hws-slider {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  max-width: 100%;
+}
+
+.hws-slider input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+}
+
+.hws-slider input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--hws-accent) var(--p), var(--hws-strong) var(--p));
+}
+
+[dir='rtl'] .hws-slider input::-webkit-slider-runnable-track {
+  background: linear-gradient(to left, var(--hws-accent) var(--p), var(--hws-strong) var(--p));
+}
+
+.hws-slider input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-block-start: -8px;
+  border: 5px solid var(--hws-flyout);
+  border-radius: 10px;
+  background: var(--hws-accent);
+  box-shadow: 0 0 0 1px var(--hws-stroke);
+}
+
+.hws-slider input::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hws-strong);
+}
+
+.hws-slider input::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hws-accent);
+}
+
+.hws-slider input::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 5px solid var(--hws-flyout);
+  border-radius: 10px;
+  background: var(--hws-accent);
+}
+
+.hws-scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--hws-text2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.hws-radios {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.hws-radio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: start;
+}
+
+.hws-radio i {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 1px solid var(--hws-strong);
+  border-radius: 10px;
+  background: var(--hws-ctl);
+}
+
+.hws-radio[aria-checked='true'] i {
+  border: 6px solid var(--hws-accent);
+  background: var(--hws-knob);
+}
+
+.hws-textbox {
+  width: 260px;
+  max-width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--hws-stroke);
+  border-block-end-color: var(--hws-strong);
+  border-radius: 4px;
+  background: var(--hws-ctl);
+  outline: none;
+}
+
+.hws-textbox:focus {
+  border-block-end: 2px solid var(--hws-accent);
+}
+
+.hws-textbox:disabled {
+  opacity: 0.5;
+}
+
+.hws-textbox[aria-invalid='true'] {
+  border-block-end-color: var(--danger-base, #e0574f);
+}
+
+.hws-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--hws-stroke);
+  border-radius: 4px;
+}
+
+.hws-message-ok {
+  background: var(--hws-ok-bg);
+}
+
+.hws-message-error {
+  background: var(--hws-err-bg);
+}
+
+.hws-message-warn {
+  background: var(--hws-warn-bg);
+}
+
+/* ---- Mac skin ------------------------------------------------------- */
+
+/* The same cards in the Mac's Settings and About windows: denser, rounder,
+ * no entry motion. On the element that carries `.hws` and the attribute. */
+.hws[data-settings-skin='mac'] {
+  background: var(--surface-window, #15181d);
+  font: 13px/18px var(--hws-font);
+}
+
+/* The pane scrolls itself; it replaces the page's scroller padding. */
+.hws[data-settings-skin='mac'].hws-scroll {
+  padding: 20px 24px 22px;
+}
+
+.hws[data-settings-skin='mac']:focus-visible {
+  outline: none;
+}
+
+.hws[data-settings-skin='mac'] .hws-col {
+  padding-block-start: 0;
+  animation: none;
+}
+
+/* The plugin cards are spaced as the column's other cards are. */
+.hws[data-settings-skin='mac'] [data-plugins-settings] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* The open shortcut category: Back, then its name. */
+.hws-backrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block-end: 8px;
+}
+
+.hws-backrow h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.hws[data-settings-skin='mac'] .hws-section {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.hws[data-settings-skin='mac'] :is(.hws-card, .hws-cmd, .hws-cmdhead) {
+  border-radius: 8px;
+}
+
+/* An expander's header keeps to the card's corners. */
+.hws[data-settings-skin='mac'] .hws-expanderhead {
+  border-radius: 7px;
+}
+
+.hws[data-settings-skin='mac'] :is(.hws-row, .hws-sub, .hws-cmdhead) {
+  min-height: 40px;
+}
+
+.hws[data-settings-skin='mac'] .hws-row {
+  padding-block: 8px;
+}
+
+.hws[data-settings-skin='mac'] .hws-cmdhead {
+  padding-block: 4px;
+}
+
+.hws[data-settings-skin='mac'] .hws-select {
+  min-width: 180px;
+  min-height: 28px;
+  padding-block: 3px 4px;
+  justify-content: start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hws-col,
+  .hws-reset,
+  [data-settings-item][data-settings-flash] > * {
+    animation: none;
+  }
+
+  .hws-chevron,
+  .hws-switch::after {
+    transition: none;
+  }
+}

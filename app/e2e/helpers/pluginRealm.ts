@@ -183,11 +183,13 @@ export async function closeLibrary(page: Page): Promise<void> {
   await page.mouse.move(view.width / 2, view.height / 2)
 }
 
-/** Closes Settings, so the window it covers takes real input. */
+/** Closes Settings, so the window it covers takes real input. Its back button, which closes from any level
+ *  (Escape steps up a sub-page first and stands down while a floating window is open). Found by its
+ *  attribute: the dialog's name changes with Hew's language. */
 export async function closeSettings(page: Page): Promise<void> {
-  const settings = page.getByRole('dialog', { name: 'Settings' })
-  await page.keyboard.press('Escape')
-  await expect(settings).toBeHidden()
+  const back = page.locator('[data-settings-back]')
+  if (await back.isVisible()) await back.click()
+  await expect(back).toBeHidden()
 }
 
 export const surfaceSelector = (pkg: SurfacePkg): string => `iframe[sandbox][title="${pkg.title}"]`

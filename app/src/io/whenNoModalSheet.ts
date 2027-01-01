@@ -1,11 +1,12 @@
 /**
  * Waits for the page to have no modal sheet open: a modal sheet is never
  * covered or closed by something a notice offers to open (D26). The Library
- * dialog does not count, since what waits for this opens inside it.
+ * dialog does not count, since what waits for this opens inside it, nor does
+ * the Settings page, which what waits for this closes first.
  */
 
 // oxlint-disable-next-line lingui/no-unlocalized-strings -- a CSS selector
-const SHEETS = '[aria-modal="true"]:not([data-library-dialog])'
+const SHEETS = '[aria-modal="true"]:not([data-library-dialog]):not([data-settings-page])'
 
 /** Runs `run` now when no modal sheet is open, else once the last one has
  *  closed. A second ask while one is waiting is dropped. */

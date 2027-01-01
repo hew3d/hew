@@ -12,7 +12,7 @@ It speaks exactly the contract of the public relay Worker
 `workers/share-relay/contract/` is the black-box suite both must pass) and
 is meant to sit behind the same web server that serves the Hew web app,
 under `/relay/` on the same origin. Full setup — nginx, Docker, Proxmox,
-HTTPS, and the desktop's *Settings ▸ Advanced ▸ Server* setting — is in
+HTTPS, and the desktop's *Settings ▸ Server* setting — is in
 `docs/SELF_HOSTING.md`.
 
 A phone downloads with `GET /drop/<token>?keep=1`, which leaves the drop

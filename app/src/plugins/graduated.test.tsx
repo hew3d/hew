@@ -17,7 +17,7 @@ vi.mock('./host', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./host')>()),
   startPluginHost: startHost,
 }))
-vi.mock('./PluginsSettings', () => ({ PluginsSettings: () => <div data-testid="plugins-settings" /> }))
+vi.mock('./PluginsSettingsPage', () => ({ PluginsSettingsPage: () => <div data-testid="plugins-settings" /> }))
 vi.mock('../api/eventPump', () => ({ pumpEvents: vi.fn() }))
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..').split(sep).join('/')
@@ -60,9 +60,13 @@ describe('a production build', () => {
   })
 
   it('has the Plugins section on the in-page Settings', async () => {
-    const { FluentSettingsPage } = await import('../settings/FluentSettingsPage')
-    render(<FluentSettingsPage onBack={() => {}} />)
-    expect(await screen.findByTestId('plugins-settings')).toBeTruthy()
+    // The real section, so it is its own marker that is found.
+    vi.doUnmock('./PluginsSettingsPage')
+    const { SettingsPage } = await import('../settings/page/SettingsPage')
+    const noop = () => {}
+    render(<SettingsPage onClose={noop} actions={{ openLibrary: noop, managePlugins: noop, reportBug: noop, sentReports: noop, openHelp: noop }} />)
+    fireEvent.click(document.getElementById('settings-nav-plugins')!)
+    await waitFor(() => expect(document.querySelector('[data-plugins-settings]')).not.toBeNull(), { timeout: 15_000 })
   })
 
   it('lists the Plugins command in the palette', async () => {
@@ -89,7 +93,7 @@ describe('a production build', () => {
   it('has every plugin root', async () => {
     const roots = (await import('./loaderRoots')) as unknown as Record<string, unknown>
     for (const name of [
-      'PluginsSettings',
+      'PluginsSettingsPage',
       'pluginsSide',
       'useUpdateCount',
       'UpdateDot',

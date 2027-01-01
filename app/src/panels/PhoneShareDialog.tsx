@@ -9,7 +9,7 @@
  * `workers/share-relay/README.md`'s "Security model" for the full
  * argument.
  *
- * Which server: Settings ▸ Advanced ▸ Server (`settings/server.ts`) — Hew
+ * Which server: Settings ▸ Server (`settings/server.ts`) — Hew
  * cloud (app.hew3d.com) or a self-hosted origin, optionally with an upload
  * key. Every relay request goes through the Rust relay client
  * (`io/relayClient.ts` → `relay_client.rs`), which reads that setting itself
@@ -239,11 +239,11 @@ export function describeUploadError(err: unknown, serverHost: string | null, max
       case 'unreachable':
         return serverHost === null
           ? t`Could not reach the share server — check your internet connection and try again.`
-          : t`Could not reach ${where} — check your connection and the server address in Settings ▸ Advanced.`
+          : t`Could not reach ${where} — check your connection and the server address in Settings ▸ Server.`
       case 'tls':
         return t`The server's certificate isn't trusted by this computer — install its certificate authority in the system keychain, then try again.`
       case 'unauthorized':
-        return t`The server rejected the upload key — check Settings ▸ Advanced.`
+        return t`The server rejected the upload key — check Settings ▸ Server.`
       case 'full':
         return t`The relay is full — try again in a minute, or ask its admin to raise the memory cap.`
       case 'tooLarge':
@@ -251,7 +251,7 @@ export function describeUploadError(err: unknown, serverHost: string | null, max
       case 'notARelay':
         return serverHost === null
           ? t`The share server isn’t answering as a Hew relay — try again later.`
-          : t`Reachable, but ${where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced.`
+          : t`Reachable, but ${where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Server.`
       case 'status':
         return t`Could not reach ${where} (status ${status}).`
       case 'invalidOrigin':

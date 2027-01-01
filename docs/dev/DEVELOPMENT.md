@@ -981,7 +981,7 @@ fails on any other handler string that names one.
 
 **Code loading.** A Preview feature that loads and runs code has entry
 points no table holds, so its entry carries a `loader` object and
-`"defaultOn": false`. Its switch in Settings ▸ Preview starts off, and
+`"defaultOn": false`. Its switch under Preview features in Settings ▸ Advanced starts off, and
 with the switch off a preview build behaves like a production one for
 that feature. No entry has a `loader` now: plugins were the first, and
 they graduated. The rules stay for the next one. The lists in `loader`,
@@ -990,7 +990,7 @@ and how each is kept out of a production build:
 | List | What it names | Production build |
 |---|---|---|
 | `roots` | window roots picked by location hash in `app/src/main.tsx` | `previewBuild && rootAllowed('<id>')` ahead of the hash test; the root's lazy import sits behind the build literal in the importing module, so the bundle has neither |
-| `panes` | Settings panes | `paneAllowed('<id>')` at the one tab table |
+| `panes` | Settings pages | `paneAllowed('<id>')` in the shared settings list, `app/src/settings/settingsList.ts` |
 | `shellCommands` | desktop commands | defined in a module compiled only with `cfg(hew_preview)`, and absent from the handler list every build registers |
 | `kernelExports` | exports of the WASM module | `#[cfg(hew_preview)]` in `crates/wasm-api` |
 | `cliCommands` | `hew-cli` subcommands | `#[cfg(hew_preview)]` on the match arm, the usage text, the "did you mean" list and the module behind it, so `hew-cli <word> --help` is answered as for any unknown word |
@@ -1157,7 +1157,7 @@ one checkable.
 3. Move the feature's lazy roots and shared types out of
    `app/src/preview/` into the feature's own folder. What stays in
    `app/src/preview/` is the machinery and the features still behind it.
-4. Remove the Settings ▸ Preview switch for it, and decide what each state
+4. Remove the switch for it under Preview features in Settings ▸ Advanced, and decide what each state
    the switch covered means now. A refusal or a message that tells a
    person to turn the switch on has to go, and the condition behind it
    may outlive the switch. For plugins it did: "no window runs a host"

@@ -1,0 +1,110 @@
+/* The cards only the Settings page's blocks have; the rest is page.css. */
+
+.hws-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hws-card.hws-preview {
+  padding: 16px;
+}
+
+.hws-preview h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.hws-samples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.hws-samplebox {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hws-stroke);
+  border-radius: 4px;
+  background: var(--hws-ctl);
+}
+
+.hws-samplebox small {
+  display: block;
+  color: var(--hws-text2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* A length reads left to right in every language. */
+.hws-samplebox output {
+  display: block;
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+[dir='rtl'] .hws-samplebox output {
+  text-align: end;
+}
+
+@container (max-width: 476px) {
+  .hws-samples {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hws .hws-path {
+  width: 100%;
+  margin-block-start: 6px;
+  direction: ltr;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 12px;
+}
+
+.hws-note {
+  display: block;
+  margin-block-start: 6px;
+  color: var(--hws-text2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.hws-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px 12px;
+}
+
+.hws-notices:empty {
+  display: none;
+}
+
+.hws-mono {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.hws-appicon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  margin-inline-end: 16px;
+}
+
+.hws-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px 8px;
+  border-block-start: 1px solid var(--hws-stroke);
+}

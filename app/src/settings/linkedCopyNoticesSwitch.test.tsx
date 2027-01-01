@@ -1,11 +1,11 @@
 /**
  * "Tell me when a change reaches linked copies" in both Settings surfaces:
- * the Editing pane and the Windows page (FluentSettingsPage).
+ * the Mac's Editing tab and the Editing page.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { EditingPane } from './EditingPane'
-import { FluentSettingsPage } from './FluentSettingsPage'
+import { renderTab } from './macKit'
+import { goTo, renderPage } from './page/pageKit'
 import {
   getLinkedCopyNotices,
   setLinkedCopyNoticesOn,
@@ -27,13 +27,15 @@ beforeEach(() => {
 })
 
 const surfaces = [
-  ['EditingPane', 'checkbox', () => render(<EditingPane />)],
-  ['FluentSettingsPage', 'switch', () => render(<FluentSettingsPage onBack={() => {}} />)],
+  ['the Mac Editing tab', 'switch', () => void renderTab('Editing')],
+  ['the Editing page', 'switch', () => {
+    renderPage()
+    goTo('editing')
+  }],
 ] as const
 
 describe.each(surfaces)('%s: linked-copy notices switch', (_name, role, mount) => {
-  const checked = (el: HTMLElement): boolean =>
-    role === 'checkbox' ? (el as HTMLInputElement).checked : el.getAttribute('aria-checked') === 'true'
+  const checked = (el: HTMLElement): boolean => el.getAttribute('aria-checked') === 'true'
 
   it('is on by default, and off then on resets the counts', async () => {
     takeLinkedCopyNotice('paint')

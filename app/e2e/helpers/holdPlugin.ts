@@ -14,7 +14,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
 import { storedZipOf as storedZip } from '../../src/plugins/storedZip'
-import { bootWithPlugins, closeSettings, installPackage, type Pkg } from './pluginRealm'
+import { bootWithPlugins, closeLibrary, installPackage, type Pkg } from './pluginRealm'
 
 const DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../fixtures/hold-plugin')
 
@@ -47,11 +47,11 @@ export async function chooseHoldItem(page: Page, item: string): Promise<void> {
 const releaseButton = (page: Page) =>
   page.frameLocator('iframe[sandbox][title="Hold Test"]').getByRole('button', { name: 'Release' })
 
-/** Boots, installs the plugin through Settings and opens its window. */
+/** Boots, installs the plugin through the Library and opens its window. */
 export async function installHoldPlugin(page: Page): Promise<void> {
   await bootWithPlugins(page)
   await installPackage(page, holdPackage())
-  await closeSettings(page)
+  await closeLibrary(page)
   await chooseHoldItem(page, HOLD_PANEL_ITEM)
   await expect(releaseButton(page)).toBeVisible({ timeout: 15_000 })
 }

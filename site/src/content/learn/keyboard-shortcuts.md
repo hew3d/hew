@@ -4,7 +4,7 @@ description: "Every default shortcut on one page, including the modifier keys th
 order: 23
 ---
 
-Tool shortcuts are plain letters, the same on every platform, matching SketchUp's defaults wherever SketchUp has one. Command shortcuts use `⌘` on macOS and `Ctrl` on Windows, Linux, and the web. Every key on this page is a default: you can change any of them, or give a key to a command that has none, in **Settings ▸ Controls** (see [Changing shortcuts](#changing-shortcuts) below).
+Tool shortcuts are plain letters, the same on every platform, matching SketchUp's defaults wherever SketchUp has one. Command shortcuts use `⌘` on macOS and `Ctrl` on Windows, Linux, and the web. Every key on this page is a default: you can change any of them, or give a key to a command that has none, in **Settings ▸ Keyboard shortcuts** (see [Changing shortcuts](#changing-shortcuts) below).
 
 ## Tools
 
@@ -29,7 +29,7 @@ Tool shortcuts are plain letters, the same on every platform, matching SketchUp'
 | Pan | `H` |
 | Zoom | `Z` |
 
-Polygon, Flip, Follow Me, Dimension, Protractor, Slice, Section Plane, and Edit Vertex have no default key, same as in SketchUp — reach them via the Draw/Tools menu or the command palette, or give them one in Settings ▸ Controls. On the macOS desktop app the tools also answer to SketchUp for Mac's `⌘`-combinations (`⌘K` Rectangle, `⌘D` Tape Measure, `⌘B` Orbit, …); those work too, but the letters above are the ones worth learning.
+Polygon, Flip, Follow Me, Dimension, Protractor, Slice, Section Plane, and Edit Vertex have no default key, same as in SketchUp — reach them via the Draw/Tools menu or the command palette, or give them one in Settings ▸ Keyboard shortcuts. On the macOS desktop app the tools also answer to SketchUp for Mac's `⌘`-combinations (`⌘K` Rectangle, `⌘D` Tape Measure, `⌘B` Orbit, …); those work too, but the letters above are the ones worth learning.
 
 ## Commands
 
@@ -67,12 +67,18 @@ While a plugin command runs, the shortcuts for commands that change the model do
 
 ## Changing shortcuts
 
-Open **Settings ▸ Controls**. The list shows every tool and command with its keys, and the search field finds a command by name, the same way the command palette does.
+Open **Settings ▸ Keyboard shortcuts**. Every tool and command is there with its keys.
 
-- **Add a key**: hover a command, click **+**, and press the key or combination you want. `Esc` cancels.
-- **Remove a key**: hover the command and click the **×** on that key.
-- **A key that is already taken**: Hew says which command uses it and asks before moving it. Choose **Reassign** to move it, or **Cancel** to keep things as they were.
-- **Back to the defaults**: a changed command is marked with a dot and gets a **Reset** button; **Reset All** puts every key back.
+The commands are sorted into nine categories: Draw, Modify, Inspect, Camera, File, Edit, View, Window, and Help. Each category is a card that shows how many commands it holds and how many you have changed. Click a card to see its commands, or type in **Search commands…** to list matching commands from every category. The search finds a command by name, the same way the command palette does, and by the keys it has now.
+
+- **Add a key**: click a command to open it, click **Add a shortcut**, and press the key or combination you want. `Esc` cancels.
+- **Remove a key**: open the command and click the **×** on that key.
+- **A key that is already taken**: Hew says which command uses it and asks before moving it. Choose **Reassign** to move it, **Try Another** to press a different key, or **Cancel** to keep things as they were.
+- **Back to the defaults**: a changed command is marked with a dot and gets a **Reset** button when you open it. **Reset all shortcuts** asks first, then puts every key back.
+
+A command with no key reads **No shortcut**. To go back from a category to the nine cards, click the title above the list. The Mac app has a **Back** button there.
+
+From the keyboard, `↑` and `↓` move through the cards and the commands, `Enter` opens one, and `Esc` goes back. `Alt+←` goes back too, except in the Mac app.
 
 A command can have several keys. The first one is the key the menus, the tool rail, and the command palette show. Changes apply at once, in every open window, and are kept for the next launch.
 

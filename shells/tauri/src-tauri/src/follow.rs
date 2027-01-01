@@ -814,6 +814,13 @@ pub fn follow_list(app: tauri::AppHandle) -> Vec<FollowedReport> {
     views(&read_records(&app))
 }
 
+/// The number the Mac's Help menu shows: reports with unread news. The
+/// About window reads it on open and on each `follow-changed` event.
+#[tauri::command]
+pub fn follow_unread_count(app: tauri::AppHandle) -> u32 {
+    unread_reports(&read_records(&app))
+}
+
 /// `reason`: `"launch"` applies the §6.3 policy; `"manual"` ignores the
 /// 6-hour rule and the 365-day cap. With `id`, only that report is checked
 /// (and a failure is returned as the error); without, every `following`

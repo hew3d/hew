@@ -22,7 +22,7 @@ Click **Start modeling** to head into the blank document.
 
 ![The welcome screen on a fresh launch: sample models, an Open card, and the Units dropdown set to Centimeters](/docs/welcome-screen.webp)
 
-(Did you turn the welcome screen off earlier? The same choice lives in [Settings](/learn/settings/).)
+(Did you turn the welcome screen off earlier? **Settings ▸ General ▸ Show the welcome screen at startup** turns it back on. See [Settings](/learn/settings/#general).)
 
 ## 2. Learn the elements of the Hew UI
 
@@ -43,7 +43,7 @@ On the very bottom of everything is the status bar. This shows the current tool 
 Pick the **Rectangle** tool — click it in the tool rail on the left, press `R`, or search for it in the command palette. The status bar along the bottom always spells out what the current tool wants next.
 
 1. **Click once** on the ground plane to set the first corner. The **origin** (where the three axes all meet) is a good starting point, but not at all necessary
-2. Move the cursor. A live preview follows, and once the first corner is down, a measurement box appears in the top-right of the viewport tracking the width × depth.
+2. Move the cursor. A live preview follows, and once the first corner is down, a measurement box appears in the bottom right of the viewport tracking the width × depth.
 3. Click again to set the opposite corner at roughly **24cm x 14cm**.
 
 ![A rectangle mid-draw with blue preview outline; VCB reading 24cm,14cm; status bar "Click the opposite corner"](/docs/tray-sketch.webp)

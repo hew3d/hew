@@ -16,7 +16,7 @@
  * saved, so the markers follow an edit while you are still inside the part.
  * An edit-triggered check makes one kernel pass and does not list the folder:
  * it reuses the last items and falls back to the full scan only when the
- * answer names an item it did not have. With Settings > Folders "Check the
+ * answer names an item it did not have. With Settings > Library "Check the
  * Library for newer parts" off, nothing runs on its own (open, quiet after an
  * edit, a Library change) and the bar is never raised, but a check still runs
  * when the Library or Components panel opens, or the Save to Library popover
@@ -75,7 +75,7 @@ export interface UseLibraryLinksOptions {
   docRev: number
   /** Bumped when a new document replaces this one. */
   docGeneration: number
-  /** Settings ▸ Folders: check on its own and raise the bar. Off still
+  /** Settings ▸ Library: check on its own and raise the bar. Off still
    *  checks when the Library or Components panel opens, or on `refreshNow`. */
   enabled: boolean
   /** A group or component is open for editing: a check runs when it opens and closes. */

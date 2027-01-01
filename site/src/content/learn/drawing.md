@@ -18,7 +18,7 @@ A closed loop of lines can also have no face at all: that is how a wire frame or
 
 Selection matches what you drew. Clicking a straight line selects just that line. Clicking a drawn arc or circle selects the curve up to wherever it crosses or touches other geometry — an untouched circle selects whole; a circle welded into an outline selects one run at a time, so you can delete the part inside without losing the rounded corner. Clicking inside a filled region selects the connected shape it belongs to, and shapes drawn apart from each other are independent: selecting, deleting, or moving one never touches the other, even though they share the working sketch.
 
-While any drawing tool is active, the status bar explains the next step, the top-right readout shows live dimensions, and everything you type goes into that readout (see "Typing exact values" below).
+While any drawing tool is active, the status bar explains the next step, the Measurements box in the bottom right of the viewport shows live dimensions, and everything you type goes into that box (see "Typing exact values" below).
 
 As in SketchUp, a tool's first two points also take a drag: press on the first point, drag, and let go on the second (a rectangle's two corners, a circle's or polygon's center and rim, an arc's chord, an offset's start and end), and a value typed right after you let go applies just as it would after a click; a short press is still a click, so click, move, click works exactly as before.
 
@@ -240,7 +240,7 @@ Not every visible point lends lines. In a floor plan that would put two lines th
 
 ## Typing exact values
 
-There's no input box to click, and none appears. With a tool mid-gesture, start typing: what you type appears in the top-right readout, `Enter` commits, `Backspace` edits. Every length-driven tool accepts:
+There's no input box to click, and none appears. With a tool mid-gesture, start typing: what you type appears in the Measurements box, `Enter` commits, `Backspace` edits. Every length-driven tool accepts:
 
 - A bare number, read in your current display unit (`1.5` = 1.5 m in Meters mode, 1.5" in an imperial mode).
 - An explicit unit that overrides the display unit: `mm`, `cm`, `m`, `km`, `in`, `ft` — `250mm`, `3.5cm`, `6"`, `2'`.

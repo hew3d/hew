@@ -122,7 +122,7 @@ In the desktop app, plugins are installed for your user account on this computer
 
 ## Checking the list
 
-**Check for new and changed items**, in **Settings ▸ Plugins** and **Settings ▸ Folders**, is one setting. On, Hew checks your Library sources when you open the Library, and the plugin list when you open Plugins and, if you have a plugin from the list, when Hew starts. Off, Hew checks only when you press **Refresh**. With it off, updates and blocks reach you only when you refresh. [What Hew fetches](/privacy/network/) says what those requests carry.
+**Check for new and changed items**, in **Settings ▸ Library**, covers plugins and Library sources alike. On, Hew checks your Library sources when you open the Library, and the plugin list when you open Plugins and, if you have a plugin from the list, when Hew starts. Off, Hew checks only when you press **Refresh**. With it off, updates and blocks reach you only when you refresh. [What Hew fetches](/privacy/network/) says what those requests carry.
 
 A copy of Hew that someone hosts with outside sources turned off can't reach the plugin list at all. It says so, and installs from a file.
 

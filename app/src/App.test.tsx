@@ -1268,7 +1268,7 @@ describe('App — keyboard shortcuts', () => {
     expect(arcItem?.textContent).toContain('✓')
   })
 
-  it('a key bound in Settings ▸ Controls runs its command and shows in the menus', async () => {
+  it('a key bound in Settings ▸ Keyboard shortcuts runs its command and shows in the menus', async () => {
     try {
       await renderAndLoad()
       act(() => {
@@ -5388,20 +5388,21 @@ describe('App — welcome screen', () => {
   })
 })
 
-describe('App — web settings modal', () => {
+describe('App — the Settings page on the web', () => {
   it('is a labelled modal dialog, so the keymap\'s open-dialog guard covers it', async () => {
     await renderAndLoad()
     fireEvent.keyDown(document, { key: ',', code: 'Comma', ctrlKey: true })
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveAttribute('data-settings-page')
     // A bare key (Space = Select tool) stays out of the commands behind it:
     // the dispatcher would have claimed (preventDefault-ed) it otherwise.
-    const notClaimed = fireEvent.keyDown(within(dialog).getByRole('tab', { name: 'Controls' }), { key: ' ', code: 'Space' })
+    const notClaimed = fireEvent.keyDown(document.getElementById('settings-nav-general')!, { key: ' ', code: 'Space' })
     expect(notClaimed).toBe(true)
   })
 })
 
-describe('App — web settings modal Escape (KB-16)', () => {
+describe('App — Settings page Escape (KB-16)', () => {
   it('closes with Escape', async () => {
     await renderAndLoad()
     fireEvent.keyDown(document, { key: ',', code: 'Comma', ctrlKey: true })
@@ -5411,7 +5412,7 @@ describe('App — web settings modal Escape (KB-16)', () => {
   })
 })
 
-describe('App — web settings modal Escape with an open child (KB-16)', () => {
+describe('App — Settings page Escape with an open child (KB-16)', () => {
   it('leaves Settings open while a child popup is open, then closes it', async () => {
     await renderAndLoad()
     fireEvent.keyDown(document, { key: ',', code: 'Comma', ctrlKey: true })

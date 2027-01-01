@@ -14,6 +14,7 @@ import { useLayoutEffect, useRef, type CSSProperties, type ReactElement, type Re
 import { createPortal } from 'react-dom'
 import { cleanText, MAX_NAME_CHARS } from './pluginText'
 import { useSheetZ } from '../panels/sheetZ'
+import { focusAs, isTabKey } from '../input/keyboard'
 
 const open: object[] = []
 
@@ -72,7 +73,7 @@ export function PluginSheet({ pluginName, heading, cancelRef, onCancel, children
       } else if (e.key === 'Enter') {
         e.stopPropagation()
         if (!composing) e.preventDefault()
-      } else if (e.key === 'Tab') {
+      } else if (isTabKey(e)) {
         const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE))
         if (items.length === 0) return
         const first = items[0]
@@ -80,10 +81,10 @@ export function PluginSheet({ pluginName, heading, cancelRef, onCancel, children
         const at = document.activeElement
         if (!root.contains(at) || (e.shiftKey && at === first)) {
           e.preventDefault()
-          ;(e.shiftKey ? last : first).focus()
+          focusAs(e.shiftKey ? last : first, true)
         } else if (!e.shiftKey && at === last) {
           e.preventDefault()
-          first.focus()
+          focusAs(first, true)
         }
       }
     }

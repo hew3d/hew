@@ -10,7 +10,7 @@ This page is not published. It holds the text that describes the curve tools tog
 
 ## Section 1
 
-Chapter **Keyboard shortcuts**, section **Tools**: add to the end of the paragraph that starts "Polygon, Flip, Follow Me...", after "...in Settings ▸ Controls." and before the sentence about macOS.
+Chapter **Keyboard shortcuts**, section **Tools**: add to the end of the paragraph that starts "Polygon, Flip, Follow Me...", after "...in Settings ▸ Keyboard shortcuts." and before the sentence about macOS.
 
 ~~~markdown
 So do Chamfer (the Fillet tool with the flat cut chosen), and the tools in the **Tools ▸ Shape** submenu (Revolve, Loft, Shell, Project, and Array along Path) and **Tools ▸ Deform** submenu (Twist, Bend, Taper, and Bend to Path), which SketchUp has no key for. Smooth and Soften Edges are in the **Object** menu and have no key either.

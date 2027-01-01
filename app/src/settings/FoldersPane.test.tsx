@@ -1,7 +1,7 @@
 /**
- * FoldersPane — component tests.
+ * The library folder card of the Mac's Library tab — component tests.
  *
- * The pane binds to `libraryStore()` (io/libraryStore.ts), mocked here so
+ * The card binds to `libraryStore()` (io/libraryStore.ts), mocked here so
  * both branches are exercised deliberately rather than at the mercy of
  * jsdom's real (always-unavailable, since isTauri is false there) facade:
  * one case reproduces the store's own `available()` false shape — the same
@@ -9,9 +9,9 @@
  * covering the folder-path display and the Change… button.
  */
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { FoldersPane } from './FoldersPane'
+import { renderTab } from './macKit'
 import { libraryStore, type LibraryStore } from '../io/libraryStore'
 
 vi.mock('../io/libraryStore', () => ({ libraryStore: vi.fn() }))
@@ -70,7 +70,11 @@ function availableStore(overrides: Partial<LibraryStore> = {}): LibraryStore {
   }
 }
 
-describe('FoldersPane', () => {
+const show = () => renderTab('Library')
+const folder = () => document.getElementById('settings-library-folder')!
+const path = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Library folder' })
+
+describe('the library folder card', () => {
   it('web browser-storage mode: label, explanatory note, Change… enabled on Chromium', async () => {
     vi.mocked(libraryStore).mockReturnValue(
       availableStore({
@@ -78,8 +82,8 @@ describe('FoldersPane', () => {
         webStorage: () => Promise.resolve({ mode: 'browser', needsReconnect: false }),
       }),
     )
-    render(<FoldersPane />)
-    await waitFor(() => expect(screen.getByDisplayValue('Browser storage')).toBeInTheDocument())
+    show()
+    await waitFor(() => expect(within(folder()).getByDisplayValue('Browser storage')).toBeInTheDocument())
     expect(screen.getByText(/stored by this browser on this device/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Change…' })).toBeEnabled()
     // Own row (not inline — it crowded the path out of its box), disabled
@@ -95,8 +99,8 @@ describe('FoldersPane', () => {
         webStorage: () => Promise.resolve({ mode: 'browser', needsReconnect: false }),
       }),
     )
-    render(<FoldersPane />)
-    await waitFor(() => expect(screen.getByDisplayValue('Browser storage')).toBeInTheDocument())
+    show()
+    await waitFor(() => expect(within(folder()).getByDisplayValue('Browser storage')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Change…' })).toBeDisabled()
     // The note explains WHY instead of leaving a mystery-disabled button.
     expect(screen.getByText(/doesn.t offer the folder-picker API/i)).toBeInTheDocument()
@@ -113,7 +117,7 @@ describe('FoldersPane', () => {
           webStorage: () => Promise.resolve({ mode: 'browser', needsReconnect: false }),
         }),
       )
-      render(<FoldersPane />)
+      show()
       await waitFor(() => expect(screen.getByText(/brave:\/\/flags/i)).toBeInTheDocument())
     } finally {
       delete nav.brave
@@ -129,7 +133,7 @@ describe('FoldersPane', () => {
         useBrowserStorage,
       }),
     )
-    render(<FoldersPane />)
+    show()
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Use browser storage' })).toBeInTheDocument(),
     )
@@ -144,8 +148,8 @@ describe('FoldersPane', () => {
 
   it('shows the disabled unavailable state when the store reports unavailable', () => {
     vi.mocked(libraryStore).mockReturnValue(unavailableStore())
-    render(<FoldersPane />)
-    expect(screen.getByText('Library folder:')).toBeInTheDocument()
+    show()
+    expect(path().closest('.hws-card')).toBe(folder())
     expect(screen.getByPlaceholderText('Not available')).toBeInTheDocument()
     expect(screen.getByText('The library is not available in this browser.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Change…' })).toBeDisabled()
@@ -154,9 +158,9 @@ describe('FoldersPane', () => {
   it('renders the configured path as the real absolute path in a read-only input, and calls chooseFolder when Change… is clicked', async () => {
     const chooseFolder = vi.fn().mockResolvedValue('/Users/kurt/New Library')
     vi.mocked(libraryStore).mockReturnValue(availableStore({ chooseFolder }))
-    render(<FoldersPane />)
+    show()
 
-    const input = screen.getByLabelText('Library folder:') as HTMLInputElement
+    const input = path()
     await waitFor(() => {
       expect(input.value).toBe('/Users/kurt/Hew Library')
     })
@@ -173,16 +177,30 @@ describe('FoldersPane', () => {
 
   it('has no descriptive note text when a folder is configured', () => {
     vi.mocked(libraryStore).mockReturnValue(availableStore())
-    render(<FoldersPane />)
-    expect(screen.queryByText(/plain/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/sync it, back it up/i)).not.toBeInTheDocument()
+    show()
+    expect(folder().querySelector('.hws-note')).toBeNull()
+    expect(within(folder()).queryByText(/plain/i)).not.toBeInTheDocument()
+    expect(within(folder()).queryByText(/sync it, back it up/i)).not.toBeInTheDocument()
+  })
+
+})
+
+describe('the Library tab', () => {
+  const open = () => {
+    vi.mocked(libraryStore).mockReturnValue(availableStore())
+    renderTab('Library')
+  }
+
+  it('has the folder block and no check switch inside it', () => {
+    open()
+    expect(folder()).toContainElement(path())
+    expect(folder().querySelector('input[type="checkbox"], [role="switch"]')).toBeNull()
   })
 
   it('"Check the Library for newer parts" is on by default and saves at once', () => {
     localStorage.removeItem('hew.settings.checkLibraryUpdates')
-    vi.mocked(libraryStore).mockReturnValue(availableStore())
-    render(<FoldersPane />)
-    const box = screen.getByRole('checkbox', { name: 'Check the Library for newer parts' })
+    open()
+    const box = screen.getByRole('switch', { name: 'Check the Library for newer parts' })
     expect(box).toBeChecked()
     fireEvent.click(box)
     expect(box).not.toBeChecked()
@@ -192,8 +210,7 @@ describe('FoldersPane', () => {
   })
 
   it('the setting says what off means: no checking by itself, still checks when a panel or the Save popover opens', () => {
-    vi.mocked(libraryStore).mockReturnValue(availableStore())
-    render(<FoldersPane />)
+    open()
     expect(screen.getByText(/With this off, Hew stops checking by itself/)).toHaveTextContent(
       /still checks when you open the Components panel or the Library, or save a part to the Library/,
     )

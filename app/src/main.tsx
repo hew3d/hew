@@ -7,7 +7,8 @@ import { ShopApp } from './shop/ShopApp.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { SettingsWindow } from './settings/SettingsWindow.tsx'
 import { resolveShellMode, readShellModeOverride } from './shop/shellMode'
-import { isCoarsePointer, isLinux } from './platform'
+import { isCoarsePointer, isLinux, isMac } from './platform'
+import { isAboutWindowRoute, isSettingsWindowRoute } from './settings/settingsRoute'
 
 // Lazy: LibraryWindow statically imports @tauri-apps/api modules; loading
 // it eagerly would drag them into the WEB bundle's entry chunk for a
@@ -18,6 +19,9 @@ const LibraryWindow = React.lazy(() =>
 const UpdateWindow = React.lazy(() =>
   import('./updater/UpdateWindow.tsx').then((m) => ({ default: m.UpdateWindow })),
 )
+const AboutWindow = React.lazy(() =>
+  import('./about/AboutWindow.tsx').then((m) => ({ default: m.AboutWindow })),
+)
 import { isTauri } from './io/fileHost'
 import { initThemeSync } from './theme/applyTheme'
 import { i18n } from '@lingui/core'
@@ -26,15 +30,17 @@ import { startI18n } from './i18n/activate'
 import { seedLocaleLengthUnit } from './shop/localeUnits'
 import { installStrandedPressFix } from './strandedPress'
 
-// The Settings window (Tauri: a separate webview; web: unused — the modal
-// fallback renders inline in App) loads this same entry with a `#settings`
-// hash so it gets its own render root without a second HTML file. The
-// Library window (Tauri only — the web build keeps its in-app modal) does
+// The Settings window (macOS desktop only; everywhere else Settings are a
+// page inside App and the hash is ignored) loads this same entry with a
+// `#settings` hash so it gets its own render root without a second HTML
+// file. The Library window (Tauri only — the web build keeps its in-app modal) does
 // the same with `#library`.
-const isSettingsWindow = window.location.hash.startsWith('#settings')
+const isSettingsWindow = isSettingsWindowRoute(window.location.hash, isTauri, isMac)
 const isLibraryWindow = window.location.hash.startsWith('#library')
 // The update window (Tauri only, opened by the shell) uses `#update`.
 const isUpdateWindow = isTauri && window.location.hash.startsWith('#update')
+// The About window (macOS desktop only, opened by the shell from the app menu) uses `#about`.
+const isAboutWindow = isAboutWindowRoute(window.location.hash, isTauri, isMac)
 
 // The realm probe root: measures sandboxed-frame behavior on the engine it
 // runs in. Only a probe build holds it (`HEW_PROBE=1`, vite.config.ts). The
@@ -104,7 +110,7 @@ try {
 // windows), and offline availability at the workbench — no wifi, no
 // problem — is the entire point of it existing (`shop/ShopApp.tsx`'s doc
 // comment). Do not add `isShopWindow` to this condition.
-if (!isSettingsWindow && !isLibraryWindow && !isUpdateWindow && !isProbeWindow && !isTauri && import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (!isSettingsWindow && !isLibraryWindow && !isUpdateWindow && !isAboutWindow && !isProbeWindow && !isTauri && import.meta.env.PROD && 'serviceWorker' in navigator) {
   import('virtual:pwa-register').then(({ registerSW }) =>
     registerSW({ immediate: true }),
   )
@@ -129,7 +135,7 @@ if (!isSettingsWindow && !isLibraryWindow && !isUpdateWindow && !isProbeWindow &
 // First boot of the editor: default the length format from the region
 // (Architectural in the US, Millimeters in Japan) before anything reads it.
 // Never overrides a persisted choice; satellite windows inherit the result.
-if (!isSettingsWindow && !isLibraryWindow && !isUpdateWindow && !isShopWindow) seedLocaleLengthUnit()
+if (!isSettingsWindow && !isLibraryWindow && !isUpdateWindow && !isAboutWindow && !isShopWindow) seedLocaleLengthUnit()
 
 void startI18n().then(() => {
   ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -149,6 +155,10 @@ void startI18n().then(() => {
           ) : isUpdateWindow ? (
             <React.Suspense fallback={null}>
               <UpdateWindow />
+            </React.Suspense>
+          ) : isAboutWindow ? (
+            <React.Suspense fallback={null}>
+              <AboutWindow />
             </React.Suspense>
           ) : isShopWindow ? (
             <ShopApp />

@@ -52,8 +52,7 @@ for the real shells.
 
    (PowerShell: `& .\shells\tauri\src-tauri\target\debug\hew.exe 2> r33-stderr.txt`.)
 
-3. Turn on Settings > Preview > Plugins, then Developer mode in Settings >
-   Plugins. Open Library > Plugins (Window > Plugins), choose Install… >
+3. Turn on Developer mode in Settings > Plugins. Open Library > Plugins (Window > Plugins), choose Install… >
    "Developer folder…" and pick this folder
    (`plugins/examples/hostile/surface-bridge`). Allow it. (Or make a package:
    from inside this folder, `zip -0 -r ../surface-bridge.hewplugin .`, and

@@ -1287,7 +1287,7 @@ below.
 
 - A personal library of reusable items — Components, Materials, and whole
   Models — where **every item is an ordinary `.hew` file** in a
-  user-relocatable folder (Settings ▸ Folders; default `~/Hew Library`),
+  user-relocatable folder (Settings ▸ Library; default `~/Hew Library`),
   so a library syncs and shares as plain files and any item opens as a
   document in its own right. Item metadata (name, keywords, collection,
   provenance) lives in the file's own v14 attribute dictionaries under the
@@ -1384,8 +1384,8 @@ below.
   cache (last good listings and source thumbnails), in `crates/library`
   and both web stores, so a moved or synced Library keeps its sources
   (HEW_API.md §8.1). A check runs when the Library opens, at most
-  every 6 hours per source, and only while **Settings ▸ Folders ▸ Check
-  sources for new and changed items** is on; Refresh always checks
+  every 6 hours per source, and only while **Settings ▸ Library ▸ Check
+  for new and changed items** is on; Refresh always checks
 - Source network path: the desktop reads through one Rust command,
   `remote_fetch` (https only on every hop, no credentials, at most 5
   redirects, size caps), and its CSP is unchanged. The web build's
@@ -2081,7 +2081,7 @@ below.
   app also serves the relay under `/relay/`, no separate config on the
   phone. The `hew-relay` binary (also a Docker image and a Proxmox LXC
   installer) runs the same contract as the public relay; the desktop's
-  Settings ▸ Advanced ▸ Server pane points at it, with an optional upload
+  Settings ▸ Server page points at it, with an optional upload
   key
 - File ▸ Print… — one Print Layout window for paper and PDF, with a live
   page preview: **Standard** mode prints one page, the current view as
@@ -2156,14 +2156,30 @@ below.
   `nothing_to_revert` without a file or at the saved mark (a headless revert
   judges by the history's saved mark, the live app by its dirty flag); the
   desktop router hands it to the window, which reverts without asking
-- A View pane in Settings (between Units and Theme) holds four per-person
+- A View page in Settings (between Units and Editing) holds five per-person
   preferences that persist in `localStorage`, sync across windows, and
   default to prior behavior: zoom wheel speed (five stops, Slow to Fast),
   smooth camera moves (off applies every camera change at once, including
   scene activation, the live bridge, and orbit and pan inertia), two
-  switches under At the cursor that hide the inference hint and the
-  tool-shaped pointer icon, and the Measurements box position (top right or
-  bottom right, with the Fly speed readout following)
+  switches that hide the inference hint and the tool-shaped pointer icon,
+  and the Measurements box position (bottom right, the default, or top
+  right, with the Fly speed readout following)
+- Settings is one list (`app/src/settings/settingsList.ts`) that two
+  layouts draw. On Windows, Linux and the web it is a page that takes over
+  the document window: left navigation, search across settings and
+  shortcut commands, a reset button beside a changed setting that has a
+  fixed default, a live sample of how lengths read on Units, and an About
+  Hew page. The macOS desktop app keeps its separate window with tabs
+  and draws the same list with the same cards and blocks under a Mac
+  skin: denser rows, native drop-downs, no icon on a plain setting card,
+  no search and no About tab. That window has a fixed width, cannot be
+  resized by hand, and sets its height to the open pane, down to the
+  bottom of the document window or of the screen. About Hew on macOS is
+  a small window of its own, opened from the app menu. The pages are General, Units, View, Editing,
+  Keyboard shortcuts, Appearance, Library, Plugins,
+  Server and Advanced. While the page is open, command shortcuts other
+  than Command Palette, Close Window and Settings do nothing, and anything
+  that needs the document closes Settings first
 - Localization: Lingui macros and gettext catalogs under
   `app/src/locales/` (an English source, a Japanese catalog, and a
   compile-time pseudo-locale), an `I18nProvider` over every render root with
@@ -2194,7 +2210,9 @@ below.
   (`app/src/i18n/locales.ts`) lists English, German, Arabic, Russian,
   and Japanese, the Arabic one with a right-to-left layout
   (`docs/LOCALIZATION.md`)
-- User-configurable keyboard shortcuts (Settings ▸ Controls): every command
+- User-configurable keyboard shortcuts (Settings ▸ Keyboard shortcuts, in
+  nine categories with sub-pages on Windows, Linux and the web, and one
+  flat list on the Mac): every command
   in the `menuActionRef` id space (tools, File/Edit/Window commands, views,
   toggles, scenes) can take any number of keys, listed in the command
   palette's own look with search, key recording, a confirm before moving a

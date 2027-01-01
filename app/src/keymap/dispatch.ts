@@ -9,6 +9,9 @@
  * chains applied, in the same order:
  *
  * 1. An input-method composition owns every keystroke.
+ *    While the Settings page covers the window, only Command Palette, Close
+ *    Window and Settings run, from a text field too; every other command
+ *    does nothing, and a field keeps its own keys.
  * 2. Backspace outside a text field is always swallowed, bound or not: the
  *    webview would otherwise take it as "navigate back".
  * 3. A modal welcome screen blocks every command; a Cmd/Ctrl chord is still
@@ -32,6 +35,8 @@ export interface DispatchContext {
   /** The macOS native menu bar is attached (macOS desktop shell). */
   nativeMenu: boolean
   welcomeOpen: boolean
+  /** The Settings page covers this window. */
+  settingsOpen?: boolean
   /** The active tool claims this key for its typed measurement. */
   toolCapturesKey: (key: string) => boolean
   /** A dialog that owns the keyboard is open. */
@@ -44,6 +49,10 @@ export interface DispatchContext {
   blockedNow?: (id: string) => boolean
 }
 
+/** The commands that still work while the Settings page is up (D30). */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- command ids
+export const OVER_SETTINGS: ReadonlySet<string> = new Set(['open-palette', 'close', 'open-settings'])
+
 /** What the dispatcher reads of a keydown: a real event, or the raw fields
  *  of a key another frame reported (`forwarded.ts`), whose target is null. */
 export type KeydownFields = Pick<KeyboardEvent, 'key' | 'code' | 'keyCode' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'isComposing' | 'target'>
@@ -54,7 +63,8 @@ export type Resolution =
   | { kind: 'swallow' }
   | { kind: 'run'; id: string }
 
-function isTextField(target: EventTarget | null): boolean {
+/** A text-entry field: its keys are the field's own. */
+export function isTextField(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
   return el !== null && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable === true)
 }
@@ -69,6 +79,17 @@ export function resolveKeydown(ev: KeydownFields, ctx: DispatchContext): Resolut
 
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- KeyboardEvent.key identifier
   const backspace = ev.key === 'Backspace' && !commandChord
+  if (ctx.settingsOpen === true) {
+    const id = ctx.commandForChord(chordToString(chord))
+    // A bare key bound to one of them stays a letter in a text field.
+    if (id !== undefined && OVER_SETTINGS.has(id) && (commandChord || !typing)) return { kind: 'run', id }
+    if (typing) return { kind: 'ignore' }
+    // The page's own: up one level, and WebKit's Tab to every control.
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- KeyboardEvent.key identifiers
+    const pages = ev.altKey && !ev.ctrlKey && !ev.metaKey && (ev.key === 'ArrowLeft' || ev.key === 'Tab')
+    if (pages) return { kind: 'ignore' }
+    return backspace || (commandChord && !ctx.nativeMenu) ? { kind: 'swallow' } : { kind: 'ignore' }
+  }
   if (ctx.welcomeOpen) {
     if (typing) return { kind: 'ignore' }
     return backspace || (commandChord && !ctx.nativeMenu) ? { kind: 'swallow' } : { kind: 'ignore' }

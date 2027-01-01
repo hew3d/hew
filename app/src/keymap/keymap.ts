@@ -273,6 +273,7 @@ export function subscribeKeymap(cb: () => void): () => void {
 }
 
 let recording = false
+let listening = false
 
 /** Settings ▸ Controls is recording a new chord: the next keystroke,
  *  Escape included, belongs to it (the Windows settings page leaves its own
@@ -281,8 +282,15 @@ export function isRecordingChord(): boolean {
   return recording
 }
 
-export function setRecordingChord(on: boolean): void {
+/** The next keystroke is the new chord. False while a recording is only
+ *  waiting for its conflict or refusal to be answered. */
+export function isAwaitingChord(): boolean {
+  return listening
+}
+
+export function setRecordingChord(on: boolean, awaitingKey = on): void {
   recording = on
+  listening = awaitingKey
 }
 
 /** Escape hatch for tests: the raw persisted overrides. */

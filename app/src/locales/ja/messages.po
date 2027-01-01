@@ -154,6 +154,10 @@ msgstr "フォルダーの読み取り中に「{path}」が変更されました
 msgid "“{value}” needs a size greater than zero, so nothing was changed."
 msgstr "「{value}」には0より大きいサイズが必要です。変更はありません。"
 
+#: src/settings/settingsList.ts
+msgid "“Use system setting” follows your OS's light or dark appearance."
+msgstr ""
+
 #. placeholder {0}: l.changed
 #: src/library/sourceModel.ts
 msgid "{0, plural, one {# changed item} other {# changed items}}"
@@ -203,8 +207,8 @@ msgstr "{0, plural, other {#個の部品}}"
 
 #. placeholder {0}: items.length
 #: src/plugins/PluginsSettings.tsx
-msgid "{0, plural, one {# plugin installed} other {# plugins installed}}"
-msgstr "{0, plural, other {インストール済みプラグイン # 件}}"
+#~ msgid "{0, plural, one {# plugin installed} other {# plugins installed}}"
+#~ msgstr "{0, plural, other {インストール済みプラグイン # 件}}"
 
 #. placeholder {0}: item.summary.objects
 #: src/library/libraryModel.ts
@@ -287,19 +291,19 @@ msgstr "{bytes} B"
 msgid "{cap, plural, one {Array copy is limited to {limit} copy} other {Array copy is limited to {limit} copies}}"
 msgstr "{cap, plural, other {配列コピーは{limit}個までです}}"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} belongs to the tools and can’t be a shortcut."
 msgstr "{chordLabel} はツールで使用するためショートカットに設定できません。"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} is reserved by macOS and can’t be a shortcut."
 msgstr "{chordLabel} はmacOSで予約されているためショートカットに設定できません。"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} is used by {ownerLabel}."
 msgstr "{chordLabel} は「{ownerLabel}」で使用中です。"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} stays with {ownerLabel} on this Mac and can’t be a shortcut."
 msgstr "このMacでは {chordLabel} は「{ownerLabel}」専用のためショートカットに設定できません。"
 
@@ -335,6 +339,18 @@ msgstr "{count, plural, other {前回の保存以降に{count}件の変更を元
 msgid "{count, plural, one {{name}: # item} other {{name}: # items}}"
 msgstr "{count, plural, other {{name}: #個}}"
 
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# changed} other {# changed}}"
+msgstr ""
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# command you changed goes back to its defaults.} other {# commands you changed go back to their defaults.}}"
+msgstr ""
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# command} other {# commands}}"
+msgstr ""
+
 #: src/newer/newerData.ts
 msgid "{count, plural, one {# item in this file no longer matches the model:} other {# items in this file no longer match the model:}}"
 msgstr "{count, plural, other {このファイルの # 個の項目は、モデルと一致しなくなりました:}}"
@@ -366,6 +382,10 @@ msgstr "{count, plural, other {形状の似たオブジェクト # 個をリン�
 #: src/panels/LibraryUpdateBar.tsx
 msgid "{count, plural, one {# part has a newer version in the Library.} other {# parts have newer versions in the Library.}}"
 msgstr "{count, plural, other {# 個の部品にライブラリの新版があります。}}"
+
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "{count, plural, one {# plugin installed} other {# plugins installed}}"
+msgstr ""
 
 #: src/linkedCopyCopy.ts
 msgid "{count, plural, one {Cut all # copy} other {Cut all # copies}}"
@@ -1145,8 +1165,8 @@ msgid "{ok, plural, one {Rejoined # object.} other {Rejoined # objects.}}"
 msgstr "{ok, plural, other {#個のオブジェクトを再結合しました。}}"
 
 #: src/plugins/PluginsSettings.tsx
-msgid "{on} turned on · {updateCount}"
-msgstr "有効 {on} 件 · {updateCount}"
+#~ msgid "{on} turned on · {updateCount}"
+#~ msgstr "有効 {on} 件 · {updateCount}"
 
 #: src/health/healthCopy.ts
 msgid "{openings, plural, one {# opening} other {# openings}}"
@@ -1424,7 +1444,10 @@ msgstr "{unitLabel}（既定）"
 msgid "{unreadable, plural, one {# not added: your Library has it in a file Hew cannot read, perhaps one made by a newer Hew.} other {# not added: your Library has them in files Hew cannot read, perhaps ones made by a newer Hew.}}"
 msgstr "{unreadable, plural, other {# 件を追加しませんでした。ライブラリ内の該当ファイルを読み取れません。新しいバージョンのHewで作成された可能性があります。}}"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "{updates, plural, one {# plugin has an update. Choose Manage plugins… to install it.} other {# plugins have updates. Choose Manage plugins… to install them.}}"
+msgstr ""
+
 #: src/plugins/PluginsSide.tsx
 msgid "{updates, plural, one {# update} other {# updates}}"
 msgstr "{updates, plural, other {更新 # 件}}"
@@ -1772,7 +1795,7 @@ msgstr "シーンには名前が必要です。"
 msgid "A Scene with that name already exists. Choose a different name."
 msgstr "同じ名前のシーンがすでに存在します。別の名前を指定してください。"
 
-#: src/settings/AdvancedPane.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "A self-hosted server must serve the Hew web app too — the QR code points your phone at it — with the relay under <0>/relay/</0> (see the self-hosting guide). If it uses a certificate from your own authority, trust that authority on this computer and on the phone. Over plain <1>http://</1> the phone's in-app scanner can't open the camera; scan with the camera app instead."
 msgstr "セルフホストのサーバーではHewのWebアプリも配信し、<0>/relay/</0>配下にリレーを配置する必要があります。QRコードはスマートフォンをそのサーバーへ接続します（セルフホスティングのガイドを参照）。独自の認証局の証明書を使用する場合は、このコンピューターとスマートフォンの両方でその認証局を信頼してください。<1>http://</1>ではスマートフォンのアプリ内スキャナーからカメラを開けないため、カメラアプリで読み取ってください。"
 
@@ -1809,6 +1832,7 @@ msgid "About {approxSize} to send, compressed."
 msgstr "圧縮後の送信サイズは約{approxSize}です。"
 
 #: src/i18n/nativeMenu.ts
+#: src/settings/settingsList.ts
 msgid "About Hew"
 msgstr "Hewについて"
 
@@ -1826,7 +1850,6 @@ msgid "action bar"
 msgstr "操作バー"
 
 #: src/palette/CommandPalette.tsx
-#: src/settings/ControlsPane.tsx
 msgid "Actions"
 msgstr "操作"
 
@@ -1880,11 +1903,11 @@ msgstr "{name} を追加"
 msgid "Add a description — it shows on the phone."
 msgstr "説明を追加してください。スマートフォンに表示されます。"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Add a shortcut"
 msgstr "ショートカットを追加"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Add a shortcut to {label}"
 msgstr "「{label}」にショートカットを追加"
 
@@ -1984,6 +2007,8 @@ msgid "Adding {done} of {total}…"
 msgstr "{total} 件中 {done} 件を追加中…"
 
 #: src/plugins/folderParts.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Address"
 msgstr "アドレス"
 
@@ -1993,10 +2018,10 @@ msgstr "配布元のアドレス"
 
 #: src/settings/AdvancedPane.tsx
 #: src/settings/FluentSettingsPage.tsx
-msgid "Address:"
-msgstr "アドレス："
+#~ msgid "Address:"
+#~ msgstr "アドレス："
 
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Advanced"
 msgstr "詳細"
 
@@ -2162,7 +2187,7 @@ msgstr "API"
 msgid "API connection: {connection}"
 msgstr "API接続：{connection}"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "App theme"
 msgstr "アプリのテーマ"
 
@@ -2171,8 +2196,7 @@ msgid "App version and system"
 msgstr "アプリのバージョンとシステム"
 
 #: src/panels/PrintDialog.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 msgid "Appearance"
 msgstr "外観"
 
@@ -2266,8 +2290,8 @@ msgid "At that size a nested component would be too small to open for editing. T
 msgstr "そのサイズでは内部のコンポーネントが小さすぎて編集できません。もっと長い値を入力してください。"
 
 #: src/settings/ViewPane.tsx
-msgid "At the cursor"
-msgstr "カーソル位置"
+#~ msgid "At the cursor"
+#~ msgstr "カーソル位置"
 
 #. placeholder {0}: failedOpen.name
 #: src/panels/SentReportsDialog.tsx
@@ -2299,16 +2323,14 @@ msgid "Author"
 msgstr "作者"
 
 #: src/panels/PrintDialog.tsx
-#: src/settings/ThemePane.tsx
 msgid "Auto"
 msgstr "自動"
 
 #: src/settings/ThemePane.tsx
-msgid "Auto follows your OS's light/dark appearance setting."
-msgstr "「自動」ではOSのライト／ダーク設定に従います。"
+#~ msgid "Auto follows your OS's light/dark appearance setting."
+#~ msgstr "「自動」ではOSのライト／ダーク設定に従います。"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Automatically download and install updates"
 msgstr "更新を自動でダウンロードしてインストール"
 
@@ -2340,7 +2362,7 @@ msgstr "軸"
 #: src/health/healthCopy.ts
 #: src/plugins/PluginDetail.tsx
 #: src/plugins/PluginsSide.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/SettingsWindow.tsx
 msgid "Back"
 msgstr "戻る"
 
@@ -2362,6 +2384,10 @@ msgstr "戻る"
 #: src/viewer/LibraryViewer.tsx
 msgid "Back to Library"
 msgstr "ライブラリに戻る"
+
+#: src/settings/page/SettingsPage.tsx
+msgid "Back to the model"
+msgstr ""
 
 #: src/i18n/nativeMenu.ts
 #: src/palette/curveEntries.ts
@@ -2471,7 +2497,7 @@ msgctxt "view"
 msgid "Bottom"
 msgstr "下面"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Bottom right"
 msgstr "右下"
 
@@ -2553,7 +2579,7 @@ msgstr "カフェテーブル"
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/scenes/scenesModel.ts
-#: src/settings/ViewPane.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Camera"
 msgstr "カメラ"
 
@@ -2603,7 +2629,7 @@ msgstr "キャンセル"
 #: src/plugins/confirmSheets.tsx
 #: src/plugins/ConsentSheet.tsx
 #: src/plugins/OpenUrlSheet.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 #: src/shop/ReceiveConfirmSheet.tsx
 #: src/shop/ScanSheet.tsx
 msgid "Cancel"
@@ -2724,8 +2750,8 @@ msgstr "モデルを変更する（形状の作図、移動、削除、編集）
 msgid "Change the selection, hide and show parts, and move the camera"
 msgstr "選択の変更、部品の表示・非表示、カメラの移動"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Change…"
 msgstr "変更…"
 
@@ -2733,7 +2759,7 @@ msgstr "変更…"
 msgid "Changed by the plugin {text} ({shownId})"
 msgstr "プラグイン {text}（{shownId}）が変更"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Changed from the default"
 msgstr "既定値から変更済み"
 
@@ -2768,6 +2794,11 @@ msgstr "確認"
 msgid "Check for new and changed items"
 msgstr "新規項目と変更された項目を確認"
 
+#: src/settings/page/otherBlocks.tsx
+#: src/settings/settingsList.ts
+msgid "Check for updates"
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/panels/SentReportsDialog.tsx
@@ -2792,8 +2823,7 @@ msgstr "ブラウザーのシステム設定で「グラフィック アクセ�
 msgid "Check that your graphics drivers are installed and that hardware acceleration is turned on, then try again."
 msgstr "グラフィックスドライバーがインストールされ、ハードウェアアクセラレーションが有効か確認して、もう一度お試しください。"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/settingsList.ts
 msgid "Check the Library for newer parts"
 msgstr "ライブラリで部品の新版を確認"
 
@@ -2818,12 +2848,12 @@ msgid "Checking…"
 msgstr "確認中…"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Checks that the address serves a Hew relay and, if it needs one, that your upload key is accepted. Over plain http:// the phone's in-app scanner can't open the camera; scan with the camera app instead. A certificate from your own authority must be trusted on this computer and on the phone."
-msgstr "指定アドレスでHewリレーが動作し、必要な場合はアップロードキーが受け付けられるかを確認します。http://ではスマートフォンのアプリ内スキャナーからカメラを開けないため、カメラアプリで読み取ってください。独自の認証局の証明書は、このコンピューターとスマートフォンの両方で信頼する必要があります。"
+#~ msgid "Checks that the address serves a Hew relay and, if it needs one, that your upload key is accepted. Over plain http:// the phone's in-app scanner can't open the camera; scan with the camera app instead. A certificate from your own authority must be trusted on this computer and on the phone."
+#~ msgstr "指定アドレスでHewリレーが動作し、必要な場合はアップロードキーが受け付けられるかを確認します。http://ではスマートフォンのアプリ内スキャナーからカメラを開けないため、カメラアプリで読み取ってください。独自の認証局の証明書は、このコンピューターとスマートフォンの両方で信頼する必要があります。"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Checks that the Hew cloud relay is reachable from this computer."
-msgstr "このコンピューターからHewクラウドのリレーに接続できるか確認します。"
+#~ msgid "Checks that the Hew cloud relay is reachable from this computer."
+#~ msgstr "このコンピューターからHewクラウドのリレーに接続できるか確認します。"
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Choose a file to attach"
@@ -3284,6 +3314,10 @@ msgstr "すべての開口部を平らな面で閉じる"
 msgid "Close list"
 msgstr "一覧を閉じる"
 
+#: src/settings/page/SettingsPage.tsx
+msgid "Close navigation"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "close openings"
 msgstr "開口部を閉じる"
@@ -3298,8 +3332,8 @@ msgid "Close plugins"
 msgstr "プラグインを閉じる"
 
 #: src/App.tsx
-msgid "Close settings"
-msgstr "設定を閉じる"
+#~ msgid "Close settings"
+#~ msgstr "設定を閉じる"
 
 #: src/App.tsx
 msgid "close the component first"
@@ -3329,7 +3363,7 @@ msgstr "接合部分を閉じ、間にある内部の壁を取り除く"
 msgid "Close the pieces where they meet, remove the inside walls, and join the pieces into one solid"
 msgstr "接合部を閉じ、内部の壁を取り除いて1つのソリッドに結合します"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Close this document window."
 msgstr "このドキュメントウィンドウを閉じます。"
 
@@ -3337,7 +3371,7 @@ msgstr "このドキュメントウィンドウを閉じます。"
 msgid "Close this opening"
 msgstr "この開口部を閉じる"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Close Window"
 msgstr "ウィンドウを閉じる"
 
@@ -3415,7 +3449,7 @@ msgstr "コマンドパレット"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Command Palette…"
 msgstr "コマンドパレット…"
 
@@ -3521,12 +3555,12 @@ msgstr "続行"
 
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
-msgid "Controls"
-msgstr "操作"
+#~ msgid "Controls"
+#~ msgstr "操作"
 
 #: src/settings/UnitsPane.tsx
-msgid "Controls how lengths are displayed (e.g. the Move tool's live measurement). Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice. Model geometry is always stored in meters internally."
-msgstr "移動ツールの測定値など、長さの表示方法を指定します。精度は小数点以下の桁数またはインチの分数で指定します。丸めた値には ~ が付きます。「正確」では必要な桁をすべて表示します。設定は形式ごとに保存されます。モデルの形状は内部では常にメートル単位で保存されます。"
+#~ msgid "Controls how lengths are displayed (e.g. the Move tool's live measurement). Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice. Model geometry is always stored in meters internally."
+#~ msgstr "移動ツールの測定値など、長さの表示方法を指定します。精度は小数点以下の桁数またはインチの分数で指定します。丸めた値には ~ が付きます。「正確」では必要な桁をすべて表示します。設定は形式ごとに保存されます。モデルの形状は内部では常にメートル単位で保存されます。"
 
 #: src/panels/GeoReferenceInfo.tsx
 msgid "Coordinate system"
@@ -3546,8 +3580,8 @@ msgid "Copied from a folder"
 msgstr "フォルダーからコピー"
 
 #: src/settings/EditingPane.tsx
-msgid "Copies"
-msgstr "コピー"
+#~ msgid "Copies"
+#~ msgstr "コピー"
 
 #. Row label for a placement of a linked set that has no name at all
 #: src/panels/treeModel.ts
@@ -3564,8 +3598,7 @@ msgstr "コピー"
 msgid "copies along path"
 msgstr "パスに沿ってコピー"
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Copies are linked"
 msgstr "コピーはリンクされています"
 
@@ -3650,8 +3683,12 @@ msgid "Could not reach {host} — check the address, your connection, and that t
 msgstr "{host}に接続できません。アドレス、接続状態、サーバーが稼働しているかを確認してください。"
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Advanced."
-msgstr "{where}に接続できません。接続状態と設定 ▸ 詳細のサーバーアドレスを確認してください。"
+#~ msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Advanced."
+#~ msgstr "{where}に接続できません。接続状態と設定 ▸ 詳細のサーバーアドレスを確認してください。"
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Server."
+msgstr ""
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Could not reach {where} (status {status})."
@@ -4002,8 +4039,7 @@ msgstr "ソリッドを1つずつ使って切断"
 msgid "Cutlist"
 msgstr "部材表"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 msgid "Dark"
 msgstr "ダーク"
@@ -4014,23 +4050,23 @@ msgstr "測地基準系"
 
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
-msgid "Debug"
-msgstr "デバッグ"
+#~ msgid "Debug"
+#~ msgstr "デバッグ"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 msgid "Debug Log"
 msgstr "デバッグログ"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Debug mode"
 msgstr "デバッグモード"
 
 #: src/settings/DebugPane.tsx
-msgid "Debug Mode"
-msgstr "デバッグモード"
+#~ msgid "Debug Mode"
+#~ msgstr "デバッグモード"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/settingsList.ts
 msgid "Debug Mode enables the rolling diagnostic log <0>file</0>, low-level input recording, and kernel <1>torture mode</1> (extra validation and a re-tessellation self-check after every op — slower, but surfaces flakes at the exact op)."
 msgstr "デバッグモードでは、診断ログの<0>ファイル</0>、低レベルの入力記録、カーネルの<1>高負荷検証モード</1>を有効にします。各操作後に追加検証と再テセレーションの自己検査を行います。動作は遅くなりますが、問題の起きた操作を特定できます。"
 
@@ -4323,7 +4359,8 @@ msgstr "開発用フォルダー…"
 msgid "Developer folders"
 msgstr "開発用フォルダー"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Developer mode"
 msgstr "開発者モード"
 
@@ -4332,12 +4369,13 @@ msgid "Developer mode is off for now, but Hew could not save that, so it may be 
 msgstr "開発者モードをオフにしましたが、設定を保存できなかったため、次回起動時にオンに戻る場合があります。"
 
 #: src/panels/ReportBugDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Diagnostic log"
 msgstr "診断ログ"
 
 #: src/settings/DebugPane.tsx
-msgid "Diagnostics"
-msgstr "診断"
+#~ msgid "Diagnostics"
+#~ msgstr "診断"
 
 #: src/palette/registry.ts
 msgid "diameter"
@@ -4490,11 +4528,16 @@ msgstr "保存しない"
 msgid "Done"
 msgstr "完了"
 
+#: src/settings/page/otherBlocks.tsx
+msgid "Door height"
+msgstr ""
+
 #: src/shop/InspectCard.tsx
 msgid "double-tap zooms to part"
 msgstr "ダブルタップで部品にズーム"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/page/otherBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Download Diagnostic Log…"
 msgstr "診断ログをダウンロード…"
 
@@ -4635,6 +4678,7 @@ msgstr "ドレープ"
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Draw"
 msgstr "作図"
@@ -4760,6 +4804,7 @@ msgstr "エッジのみ"
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Edit"
 msgstr "編集"
 
@@ -4801,8 +4846,7 @@ msgstr "{when}に編集"
 msgid "editing"
 msgstr "編集中"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Editing"
 msgstr "編集"
 
@@ -4819,12 +4863,12 @@ msgid "emboss"
 msgstr "浮き出し"
 
 #: src/settings/DebugPane.tsx
-msgid "Enable Debug Mode"
-msgstr "デバッグモードを有効にする"
+#~ msgid "Enable Debug Mode"
+#~ msgstr "デバッグモードを有効にする"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Enables the rolling diagnostic log file (diagnostic.log in the app log directory), low-level input recording, and kernel torture mode — extra validation after every op; slower, but surfaces flakes at the exact op."
-msgstr "診断ログ（アプリのログフォルダー内のdiagnostic.log）、低レベルの入力記録、各操作後に追加検証を行うカーネルの高負荷検証を有効にします。動作は遅くなりますが、不安定な処理が起きた操作を特定できます。"
+#~ msgid "Enables the rolling diagnostic log file (diagnostic.log in the app log directory), low-level input recording, and kernel torture mode — extra validation after every op; slower, but surfaces flakes at the exact op."
+#~ msgstr "診断ログ（アプリのログフォルダー内のdiagnostic.log）、低レベルの入力記録、各操作後に追加検証を行うカーネルの高負荷検証を有効にします。動作は遅くなりますが、不安定な処理が起きた操作を特定できます。"
 
 #: src/tools/FollowMeTool.ts
 msgid "End {end}"
@@ -4913,7 +4957,7 @@ msgstr "Escでパスを選び直します。"
 msgid "esc to close"
 msgstr "Escで閉じる"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Esc, Enter, Tab and the arrow keys stay with the tools (cancel, commit, axis lock), and so does the Measurements box while you type a value."
 msgstr "Esc、Enter、Tab、矢印キーはキャンセル、確定、軸固定などのツール操作に使います。数値の入力中は測定ボックスが優先されます。"
 
@@ -5106,7 +5150,6 @@ msgid "Failed to load"
 msgstr "読み込みに失敗しました"
 
 #: src/settings/view.ts
-#: src/settings/ViewPane.tsx
 msgid "Fast"
 msgstr "速い"
 
@@ -5128,6 +5171,7 @@ msgstr "ファイル"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "File"
 msgstr "ファイル"
 
@@ -5399,8 +5443,8 @@ msgid "Folder name"
 msgstr "フォルダー名"
 
 #: src/settings/SettingsWindow.tsx
-msgid "Folders"
-msgstr "フォルダー"
+#~ msgid "Folders"
+#~ msgstr "フォルダー"
 
 #: src/panels/library/SourceBrowser.tsx
 msgid "Follow"
@@ -5453,6 +5497,10 @@ msgstr "フォント — {selectedLabel}"
 msgid "Font family"
 msgstr "フォントファミリー"
 
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "For plugin authors"
+msgstr ""
+
 #: src/panels/SentReportsDialog.tsx
 msgid "Forget"
 msgstr "登録を解除"
@@ -5470,7 +5518,6 @@ msgid "Forget this report…"
 msgstr "この報告の登録を解除…"
 
 #: src/panels/ExportDialog.tsx
-#: src/settings/UnitsPane.tsx
 msgid "Format"
 msgstr "形式"
 
@@ -5592,6 +5639,10 @@ msgstr "正面"
 #: src/panels/ReportBugDialog.tsx
 msgid "Gathering details…"
 msgstr "詳細を収集中…"
+
+#: src/settings/settingsList.ts
+msgid "General"
+msgstr ""
 
 #: src/log/RenderStatsReadout.tsx
 msgid "geo {geometries}"
@@ -5870,10 +5921,13 @@ msgstr "ヘルプ"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Help"
 msgstr "ヘルプ"
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
+#: src/settings/page/otherBlocks.tsx
 msgid "Hew"
 msgstr "Hew"
 
@@ -6015,15 +6069,18 @@ msgstr "プラグインの保存データを読み取れないため、そのま
 #~ msgstr ""
 
 #: src/plugins/ConsentSheet.tsx
-msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
-msgstr "起動時にプラグイン一覧を確認します。「設定」→「プラグイン」で無効にできます。"
+msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Library."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+#~ msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
+#~ msgstr "起動時にプラグイン一覧を確認します。「設定」→「プラグイン」で無効にできます。"
 
 #: src/settings/checkSources.ts
 msgid "Hew checks your Library sources and the plugin list when it starts and when you open the Library. Turn this off and Hew checks only when you press Refresh."
 msgstr "起動時とライブラリを開いたときに配布元とプラグイン一覧を確認します。オフにすると「再読み込み」を押したときだけ確認します。"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Hew cloud ({cloudHost})"
 msgstr "Hewクラウド（{cloudHost}）"
 
@@ -6175,9 +6232,11 @@ msgstr "プラグイン一覧はまだ確認していません。"
 msgid "Hew has not read this source yet. Press Refresh to check it."
 msgstr "この配布元はまだ読み込んでいません。「再読み込み」で確認してください。"
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/settingsList.ts
 msgid "Hew Help"
 msgstr "Hewヘルプ"
 
@@ -6500,9 +6559,13 @@ msgstr "トレイを非表示"
 msgid "Hide tray"
 msgstr "トレイを非表示"
 
+#: src/settings/settingsList.ts
+msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge."
+msgstr ""
+
 #: src/settings/ViewPane.tsx
-msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge. The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
-msgstr "ヒントは「端点」「エッジ上」など、ポインターに追従する小さなラベルです。ツールポインターは現在のツールの形をしたカーソルで、オフにすると通常の矢印になります。"
+#~ msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge. The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
+#~ msgstr "ヒントは「端点」「エッジ上」など、ポインターに追従する小さなラベルです。ツールポインターは現在のツールの形をしたカーソルで、オフにすると通常の矢印になります。"
 
 #: src/palette/registry.ts
 msgid "history"
@@ -6538,13 +6601,17 @@ msgstr "ホスト"
 msgid "Hover a solid's face before slicing"
 msgstr "スライスする前にソリッドの面にカーソルを合わせてください"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "How far one turn of the mouse wheel moves the camera. The middle stop is the usual speed."
 msgstr "マウスホイールを1目盛り回したときのカメラの移動量です。中央が標準速度です。"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "How lengths are displayed — e.g. the Move tool's live measurement."
 msgstr "移動ツールの測定値など、長さの表示形式です。"
+
+#: src/settings/settingsList.ts
+msgid "How lengths read"
+msgstr ""
 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "How many straight facets this circle is drawn with (minimum {MIN_CIRCLE_SEGMENTS}). Changing it rebuilds the circle."
@@ -6587,8 +6654,7 @@ msgstr "会社管理のコンピューターの場合は、IT担当者にブラ�
 msgid "image"
 msgstr "画像"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Imperial"
 msgstr "ヤード・ポンド法"
 
@@ -6678,13 +6744,17 @@ msgstr "モデル内"
 msgid "In model"
 msgstr "モデル内"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here."
 msgstr "ブラウザー版では、Hewを読み込んだサーバーに接続します。ここでの設定は不要です。"
 
 #: src/settings/AdvancedPane.tsx
-msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
-msgstr "ブラウザー版では、Hewを読み込んだサーバーに接続します。ここでの設定は不要です。デスクトップ版では、設定 ▸ 詳細でセルフホストのサーバーを指定できます。"
+#~ msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
+#~ msgstr "ブラウザー版では、Hewを読み込んだサーバーに接続します。ここでの設定は不要です。デスクトップ版では、設定 ▸ 詳細でセルフホストのサーバーを指定できます。"
+
+#: src/settings/page/serverBlock.tsx
+msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Server."
+msgstr ""
 
 #: src/kernelErrors.ts
 #~ msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
@@ -6779,6 +6849,7 @@ msgstr "内部"
 msgid "Inside something that is locked. Click to unlock it."
 msgstr "ロック中の項目に含まれています。クリックしてロックを解除します。"
 
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Inspect"
 msgstr "確認"
@@ -6861,6 +6932,7 @@ msgstr "インストール済み"
 msgid "Installed from a developer folder"
 msgstr "開発用フォルダーからインストール済み"
 
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/PluginsSidebar.tsx
 msgid "Installed plugins"
 msgstr "インストール済みプラグイン"
@@ -7084,15 +7156,15 @@ msgstr "項目名"
 msgid "Items"
 msgstr "項目"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. Brave ships with the folder-picker API turned off — enable \"File System Access API\" at brave://flags to keep items as ordinary .hew files in a folder instead."
 msgstr "項目はこの端末のブラウザーに保存されます。Braveではフォルダー選択APIが無効です。brave://flagsで「File System Access API」を有効にすると、通常の.hewファイルとしてフォルダーに保存できます。"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. Choose a folder to keep them as ordinary .hew files on disk instead — a cloud-synced folder makes the library follow you."
 msgstr "項目はこの端末のブラウザーに保存されます。フォルダーを選ぶと、通常の.hewファイルとしてディスクに保存できます。クラウド同期フォルダーを使えば、ほかの端末でもライブラリを利用できます。"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. This browser doesn’t offer the folder-picker API needed to keep them on disk (Chrome and Edge do)."
 msgstr "項目はこの端末のブラウザーに保存されます。このブラウザーには、ディスクへの保存に必要なフォルダー選択APIがありません（ChromeとEdgeは対応しています）。"
 
@@ -7193,7 +7265,7 @@ msgstr "Hewに保存される情報をすべて保持します。"
 msgid "Kept yours"
 msgstr "自分の変更を保持しました"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Keyboard shortcuts"
 msgstr "キーボードショートカット"
 
@@ -7237,9 +7309,7 @@ msgstr "横"
 msgid "Landscape, set by {name}"
 msgstr "横向き（{name} が指定）"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Language"
 msgstr "言語"
 
@@ -7345,7 +7415,7 @@ msgstr "リーガル"
 msgid "Length"
 msgstr "長さ"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Length format"
 msgstr "長さの表示形式"
 
@@ -7376,7 +7446,7 @@ msgstr "ライブラリ"
 #: src/panels/LibraryWindow.tsx
 #: src/panels/MenuBar.tsx
 #: src/panels/ToolRail.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Library"
 msgstr "ライブラリ"
 
@@ -7384,10 +7454,14 @@ msgstr "ライブラリ"
 msgid "Library ({libraryKbd})"
 msgstr "ライブラリ（{libraryKbd}）"
 
+#: src/settings/settingsList.ts
+msgid "Library folder"
+msgstr ""
+
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/FoldersPane.tsx
-msgid "Library folder:"
-msgstr "ライブラリフォルダー："
+#~ msgid "Library folder:"
+#~ msgstr "ライブラリフォルダー："
 
 #: src/log/reportImports.ts
 msgid "Library item"
@@ -7426,8 +7500,7 @@ msgstr "ライセンス"
 msgid "License: {license}"
 msgstr "ライセンス：{license}"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 msgid "Light"
 msgstr "ライト"
@@ -7553,9 +7626,8 @@ msgstr "読み込み中…"
 #: src/panels/LibraryDialog.tsx
 #: src/plugins/InstalledView.tsx
 #: src/plugins/PluginDetail.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/ShopPluginManager.tsx
-#: src/settings/FluentSettingsPage.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
 msgstr "読み込み中…"
@@ -7809,7 +7881,8 @@ msgstr "独立したコンポーネントにする"
 msgid "Manage installed plugins and get new ones"
 msgstr "インストール済みプラグインの管理と新規プラグインの入手"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Manage plugins…"
 msgstr "プラグインを管理…"
 
@@ -7898,15 +7971,15 @@ msgstr "測定を{axis}に固定中。{key}を再度押すか、下矢印で解�
 msgid "Measurement locked to {axis} while Shift is held — release Shift, or press an arrow to keep it."
 msgstr "Shiftを押している間、測定を{axis}に固定します。Shiftを離すと解除し、矢印キーで固定を維持します。"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Measurement system"
 msgstr "単位系"
 
 #: src/settings/ViewPane.tsx
-msgid "Measurements box"
-msgstr "測定ボックス"
+#~ msgid "Measurements box"
+#~ msgstr "測定ボックス"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Measurements box position"
 msgstr "測定ボックスの位置"
 
@@ -8016,8 +8089,7 @@ msgstr "{selectedName} の金属度"
 msgid "Meters"
 msgstr "メートル"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Metric"
 msgstr "メートル法"
 
@@ -8107,7 +8179,7 @@ msgstr "モデルファイル"
 msgid "Model files (COLLADA, SketchUp, glTF, STL)"
 msgstr "モデルファイル（COLLADA・SketchUp・glTF・STL）"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Model geometry is always stored in meters internally."
 msgstr "モデルの形状は内部では常にメートル単位で保存されます。"
 
@@ -8129,6 +8201,7 @@ msgstr "モデル情報"
 msgid "Models"
 msgstr "モデル一覧"
 
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Modify"
 msgstr "修正"
@@ -8355,6 +8428,7 @@ msgid "Needs {names}. Install that first."
 msgstr "{names} が必要です。先にインストールしてください。"
 
 #: src/plugins/cardParts.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Needs {needed}"
 msgstr "{needed} が必要です"
 
@@ -8363,6 +8437,7 @@ msgid "needs a component"
 msgstr "コンポーネントが必要です"
 
 #: src/plugins/cardParts.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Needs a different version of {wrongVersion}"
 msgstr "{wrongVersion} の別のバージョンが必要です"
 
@@ -8566,7 +8641,8 @@ msgid "No longer on the Hew plugin list."
 msgstr "Hewのプラグイン一覧から削除されました。"
 
 #: src/palette/CommandPalette.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/SettingsSearch.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "No matches for “{query}”."
 msgstr "「{query}」に一致する項目はありません。"
 
@@ -8603,7 +8679,7 @@ msgid "No pages"
 msgstr "ページなし"
 
 #: src/plugins/InstalledView.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/ShopPluginManager.tsx
 msgid "No plugins are installed."
 msgstr "プラグインはインストールされていません。"
@@ -8652,6 +8728,10 @@ msgstr "このコンピューターで追跡中の報告はありません。「
 msgid "No Scenes yet. Add Scene saves the current camera, visibility, and section cut."
 msgstr "シーンはまだありません。「シーンを追加」で現在のカメラ・表示状態・断面表示を保存します。"
 
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "No shortcut"
+msgstr ""
+
 #: src/panels/library/CatalogView.tsx
 msgid "No sources are listed yet."
 msgstr "配布元はまだ登録されていません。"
@@ -8672,8 +8752,7 @@ msgstr "一致するタグはありません"
 msgid "noclip"
 msgstr "衝突判定なし"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "none"
 msgstr "なし"
 
@@ -8691,13 +8770,13 @@ msgstr "標準"
 msgid "Northing"
 msgstr "北距"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
 msgid "Not available"
 msgstr "利用できません"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Not available in the browser build yet."
-msgstr "ブラウザー版ではまだ利用できません。"
+#~ msgid "Not available in the browser build yet."
+#~ msgstr "ブラウザー版ではまだ利用できません。"
 
 #: src/library/sourceModel.ts
 msgid "Not checked yet"
@@ -8922,8 +9001,8 @@ msgid "Nothing. It has no permissions."
 msgstr "なし。権限はありません。"
 
 #: src/settings/EditingPane.tsx
-msgid "Notices"
-msgstr "お知らせ"
+#~ msgid "Notices"
+#~ msgstr "お知らせ"
 
 #: src/plugins/ConsentSheet.tsx
 msgid "Now asks for"
@@ -8990,7 +9069,7 @@ msgstr "オブジェクト：{label}"
 #: src/panels/MenuBar.tsx
 #: src/plugins/cardParts.tsx
 #: src/plugins/InstalledView.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/primitives.tsx
 msgid "Off"
 msgstr "オフ"
 
@@ -9065,7 +9144,7 @@ msgstr "OK"
 
 #: src/plugins/cardParts.tsx
 #: src/plugins/InstalledView.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/primitives.tsx
 msgid "On"
 msgstr "オン"
 
@@ -9186,10 +9265,10 @@ msgid "Only flat panels can get a thickness this way. Close the openings of this
 msgstr "この方法で厚みを付けられるのは平らなパネルだけです。この形状は、代わりに開口部を閉じてください。"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Only if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
-msgstr "サーバー管理者が設定した場合のみ必要です。このコンピューターに平文で保存され、上記のアドレスにのみ送信されます。Hewクラウドには送信されません。"
+#~ msgid "Only if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
+#~ msgstr "サーバー管理者が設定した場合のみ必要です。このコンピューターに平文で保存され、上記のアドレスにのみ送信されます。Hewクラウドには送信されません。"
 
-#: src/settings/AdvancedPane.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Only needed if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
 msgstr "サーバー管理者が設定した場合のみ必要です。このコンピューターに平文で保存され、上記のアドレスにのみ送信されます。Hewクラウドには送信されません。"
 
@@ -9332,6 +9411,10 @@ msgstr "デスクトップから開く…"
 msgid "Open Hew Settings."
 msgstr "Hewの設定を開きます。"
 
+#: src/settings/page/SettingsPage.tsx
+msgid "Open navigation"
+msgstr ""
+
 #: src/panels/OpenNoticeBar.tsx
 #~ msgid "Open notice"
 #~ msgstr ""
@@ -9345,8 +9428,8 @@ msgid "Open on Phone"
 msgstr "スマートフォンで開く"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Open on Phone server"
-msgstr "スマートフォン連携サーバー"
+#~ msgid "Open on Phone server"
+#~ msgstr "スマートフォン連携サーバー"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -9981,13 +10064,12 @@ msgstr "プラグインパッケージ"
 #: src/plugins/InstalledView.tsx
 #: src/plugins/loaderRoots.ts
 #: src/plugins/ShopPluginManager.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Plugins"
 msgstr "プラグイン"
 
 #: src/plugins/InstalledView.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it."
 msgstr "プラグインは第三者が作成した拡張機能です。有効にするとサンドボックス内で動作し、インストール時に許可した操作だけを実行できます。"
 
@@ -9995,6 +10077,10 @@ msgstr "プラグインは第三者が作成した拡張機能です。有効に
 #: src/shop/ShopApp.tsx
 msgid "Plugins are installed from the Library."
 msgstr "プラグインはライブラリからインストールします。"
+
+#: src/settings/page/otherBlocks.tsx
+msgid "Plywood thickness"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "png"
@@ -10086,9 +10172,13 @@ msgstr "Position Texture には、今入力できる値がありません。"
 msgid "Position Texture is scoped to what you are editing — press Esc to step out first"
 msgstr "テクスチャの位置調整は編集中の内容だけが対象です。先にEscで編集を終了してください"
 
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Precision"
 msgstr "精度"
+
+#: src/settings/settingsList.ts
+msgid "Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice."
+msgstr ""
 
 #: src/App.tsx
 msgid "Precision snap ({precisionKeys})"
@@ -10107,7 +10197,7 @@ msgstr "準備中…"
 msgid "Presets"
 msgstr "プリセット"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Press a key…"
 msgstr "キーを押してください…"
 
@@ -10382,8 +10472,12 @@ msgid "Reachable, but {host} isn't serving a Hew relay at /relay/."
 msgstr "接続できましたが、{host}の/relay/でHewリレーが動作していません。"
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced."
-msgstr "接続できましたが、{where}の/relay/でHewリレーが動作していません。設定 ▸ 詳細を確認してください。"
+#~ msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced."
+#~ msgstr "接続できましたが、{where}の/relay/でHewリレーが動作していません。設定 ▸ 詳細を確認してください。"
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Server."
+msgstr ""
 
 #: src/settings/serverForm.ts
 msgid "Reachable, but the server rejected the upload key."
@@ -10397,8 +10491,7 @@ msgstr "接続できましたが、このコンピューターはサーバーの
 msgid "Reachable, but this server requires an upload key — enter the one its admin gave you."
 msgstr "接続できましたが、このサーバーにはアップロードキーが必要です。管理者から受け取ったキーを入力してください。"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Reachable: {reachableHost} — {reachableDetails}"
 msgstr "接続できました：{reachableHost} — {reachableDetails}"
 
@@ -10437,7 +10530,7 @@ msgstr "準備完了"
 msgid "Realistic Materials"
 msgstr "リアルなマテリアル"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Reassign"
 msgstr "再割り当て"
 
@@ -10607,6 +10700,8 @@ msgstr "青の平面の固定を解除  ↑"
 msgid "Release green plane  ←"
 msgstr "緑の平面の固定を解除  ←"
 
+#: src/about/AboutWindow.tsx
+#: src/settings/settingsList.ts
 #: src/updater/UpdateWindow.tsx
 msgid "Release notes"
 msgstr "リリースノート"
@@ -10656,7 +10751,7 @@ msgstr "後で通知"
 msgid "remove"
 msgstr "削除"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Remove"
 msgstr "削除"
 
@@ -10664,7 +10759,7 @@ msgstr "削除"
 msgid "Remove {label} and its settings?"
 msgstr "{label} とその設定を削除しますか？"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Remove {shown} from {label}"
 msgstr "{label} から {shown} を削除"
 
@@ -10863,7 +10958,9 @@ msgstr "報告"
 msgid "Report a Bug"
 msgstr "不具合を報告"
 
+#: src/about/AboutWindow.tsx
 #: src/panels/ReportBugDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Report Bug"
 msgstr "不具合を報告"
 
@@ -10903,13 +11000,25 @@ msgstr "プラグインの読み込み要求"
 msgid "Requesting camera access…"
 msgstr "カメラへのアクセスを要求中…"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Reset"
 msgstr "リセット"
 
+#: src/settings/page/primitives.tsx
+msgid "Reset {name} to default"
+msgstr ""
+
 #: src/settings/ControlsPane.tsx
-msgid "Reset All"
-msgstr "すべてリセット"
+#~ msgid "Reset All"
+#~ msgstr "すべてリセット"
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "Reset all shortcuts"
+msgstr ""
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "Reset all shortcuts?"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "reset axes"
@@ -10928,6 +11037,10 @@ msgstr "カメラを既定の斜め上からのホームビューに戻し、モ
 #: src/palette/registry.ts
 msgid "Reset the movable drawing axes back to world identity."
 msgstr "移動した作図軸をワールド座標軸に戻します。"
+
+#: src/settings/page/primitives.tsx
+msgid "Reset to default"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "reshape"
@@ -11215,7 +11328,7 @@ msgstr "{color} に沿う列です。矢印キーで向きを変更するか別�
 msgid "Rows cannot run along the move — pick another direction."
 msgstr "移動方向に沿って列を作成できません。別の方向を選択してください。"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Run a plugin you are writing straight from its folder. Turn this on only if you write plugins."
 msgstr "開発中のプラグインをフォルダーから直接実行します。プラグインの開発時のみ有効にしてください。"
 
@@ -11550,7 +11663,7 @@ msgstr "対象範囲"
 msgid "Search"
 msgstr "検索"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Search commands"
 msgstr "コマンドを検索"
 
@@ -11558,11 +11671,11 @@ msgstr "コマンドを検索"
 msgid "Search commands and help"
 msgstr "コマンドとヘルプを検索"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Search commands…"
 msgstr "コマンドを検索…"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Search every tool and action."
 msgstr "すべてのツールと操作を検索します。"
 
@@ -11573,6 +11686,19 @@ msgstr "名前またはキーワードを検索…"
 #: src/plugins/loaderRoots.ts
 msgid "Search plugins…"
 msgstr "プラグインを検索…"
+
+#: src/settings/page/SettingsPage.tsx
+msgid "Search results"
+msgstr ""
+
+#: src/settings/page/SettingsPage.tsx
+#: src/settings/page/SettingsSearch.tsx
+msgid "Search settings"
+msgstr ""
+
+#: src/settings/page/SettingsSearch.tsx
+msgid "Search settings…"
+msgstr ""
 
 #: src/panels/LibraryDialog.tsx
 msgid "Search the library"
@@ -11776,8 +11902,7 @@ msgstr "選択中のプラグイン"
 msgid "Selection"
 msgstr "選択範囲"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Self-hosted"
 msgstr "セルフホスト"
 
@@ -11826,10 +11951,13 @@ msgstr "Hewの開発者に非公開で送信します。一般公開されませ
 msgid "Sent reports"
 msgstr "送信済みの報告"
 
+#: src/about/AboutWindow.tsx
 #: src/panels/SentReportsDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Sent Reports"
 msgstr "送信済みの報告"
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
 msgid "Sent Reports ({n} new)…"
 msgstr "送信済みの報告（新着 {n} 件）…"
@@ -11852,14 +11980,14 @@ msgstr "分離"
 msgid "Separate parts that touch at a point"
 msgstr "一点で接する部品を分離"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Server"
 msgstr "サーバー"
 
 #: src/settings/AdvancedPane.tsx
-msgid "Server:"
-msgstr "サーバー："
+#~ msgid "Server:"
+#~ msgstr "サーバー："
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Server: {readyServerHost} — your phone must be able to reach it too."
@@ -11881,10 +12009,9 @@ msgstr "{name} が指定"
 msgid "Set geo-location"
 msgstr "位置情報を設定"
 
-#: src/App.tsx
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/SettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
 #: src/shop/ShopApp.tsx
 msgid "Settings"
@@ -11929,6 +12056,10 @@ msgstr "このコンポーネントのすべてのインスタンスで共有"
 #: src/panels/ObjectInfoPanel.tsx
 #~ msgid "Shared by every linked copy"
 #~ msgstr ""
+
+#: src/settings/page/otherBlocks.tsx
+msgid "Shelf width"
+msgstr ""
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -12104,11 +12235,15 @@ msgstr "ワールド座標軸の表示を切り替えます。"
 msgid "Show tagged objects"
 msgstr "タグ付きオブジェクトを表示"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
+msgid "Show the welcome screen at startup"
+msgstr ""
+
+#: src/settings/settingsList.ts
 msgid "Show tool hints"
 msgstr "ツールのヒントを表示"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Show tool pointer"
 msgstr "ツールポインターを表示"
 
@@ -12314,7 +12449,6 @@ msgid "Slide the camera parallel to the view plane."
 msgstr "画面と平行にカメラを移動します。"
 
 #: src/settings/view.ts
-#: src/settings/ViewPane.tsx
 msgid "Slow"
 msgstr "遅い"
 
@@ -12327,7 +12461,7 @@ msgstr "より遅い"
 msgid "Smooth"
 msgstr "スムーズ"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Smooth camera moves"
 msgstr "カメラを滑らかに移動"
 
@@ -12414,8 +12548,13 @@ msgid "Source updates"
 msgstr "配布元の更新"
 
 #: src/panels/library/SourcesBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Sources"
 msgstr "配布元"
+
+#: src/settings/settingsList.ts
+msgid "Sources are published collections of Library items. Add, browse, and remove them in the Library."
+msgstr ""
 
 #: src/library/sourceMessages.ts
 #: src/library/sourceModel.ts
@@ -12673,18 +12812,15 @@ msgstr "標準のアイソメトリック表示に切り替えます。"
 
 #. Theme choice that follows the device appearance
 #: src/panels/TextDialog.tsx
-#: src/settings/UnitsPane.tsx
 #: src/shop/SettingsMenu.tsx
 msgid "System"
 msgstr "システム"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
+#: src/settings/settingsList.ts
 msgid "System default"
 msgstr "システムの既定"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
+#: src/settings/settingsList.ts
 msgid "System default follows your OS language, when Hew is available in it."
 msgstr "Hewが対応している場合、システムの既定ではOSの言語に従います。"
 
@@ -12783,8 +12919,7 @@ msgstr "テーパー"
 msgid "Taper has no value to type right now."
 msgstr "Taper には、今入力できる値がありません。"
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Tell me when a change reaches linked copies"
 msgstr "変更がリンクされたコピーに反映されるときに通知"
 
@@ -12792,13 +12927,12 @@ msgstr "変更がリンクされたコピーに反映されるときに通知"
 msgid "template"
 msgstr "テンプレート"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Test connection"
 msgstr "接続をテスト"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Testing…"
 msgstr "テスト中…"
 
@@ -13220,8 +13354,12 @@ msgid "The axis has to lie in the plane of the shape. Move the axis onto that pl
 msgstr "軸は形状と同じ平面上に置く必要があります。その平面に軸を移動してください。"
 
 #: src/panels/LibraryDialog.tsx
-msgid "The browser denied access. Pick the folder again under Settings ▸ Folders, or switch back to browser storage there."
-msgstr "ブラウザーがアクセスを拒否しました。設定 ▸ フォルダーでフォルダーを選び直すか、ブラウザーのストレージに戻してください。"
+#~ msgid "The browser denied access. Pick the folder again under Settings ▸ Folders, or switch back to browser storage there."
+#~ msgstr "ブラウザーがアクセスを拒否しました。設定 ▸ フォルダーでフォルダーを選び直すか、ブラウザーのストレージに戻してください。"
+
+#: src/panels/LibraryDialog.tsx
+msgid "The browser denied access. Pick the folder again under Settings ▸ Library, or switch back to browser storage there."
+msgstr ""
 
 #: src/shop/ScanSheet.tsx
 msgid "The camera needs a secure (https) connection — open the installed Hew app rather than a local preview."
@@ -13420,11 +13558,11 @@ msgid "The Library has also changed since you inserted “{updateName}”. Repla
 msgstr "「{updateName}」の挿入後にライブラリも変更されています。置き換えるとその変更が失われます。"
 
 #: src/io/libraryStore.ts
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "The library is not available in this browser."
 msgstr "このブラウザーではライブラリを利用できません。"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "The library is ordinary .hew files in the folder you picked. The browser may ask for permission to it again after a restart."
 msgstr "ライブラリは、選択したフォルダー内にある通常の.hewファイルです。再起動後にブラウザーが再びアクセス許可を求める場合があります。"
 
@@ -13651,8 +13789,12 @@ msgid "The server redirected too many times."
 msgstr "サーバーの転送回数が多すぎます。"
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "The server rejected the upload key — check Settings ▸ Advanced."
-msgstr "アップロードキーがサーバーに拒否されました。設定 ▸ 詳細を確認してください。"
+#~ msgid "The server rejected the upload key — check Settings ▸ Advanced."
+#~ msgstr "アップロードキーがサーバーに拒否されました。設定 ▸ 詳細を確認してください。"
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "The server rejected the upload key — check Settings ▸ Server."
+msgstr ""
 
 #: src/settings/serverForm.ts
 msgid "The server rejected the upload key."
@@ -13755,6 +13897,10 @@ msgstr "テクスチャの枠がつぶれています。先にピンをドラッ
 msgid "The thickness must be more than zero."
 msgstr "厚みはゼロより大きい値にしてください。"
 
+#: src/settings/settingsList.ts
+msgid "The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
+msgstr ""
+
 #: src/kernelErrorCopy/blend.ts
 msgid "The two surfaces meet smoothly here, with no edge between them, as two pipes of the same size do. There's nothing to round, chamfer, or cove there. Make one part a little larger or smaller."
 msgstr "同じ太さのパイプ同士のように、2つの面が滑らかにつながり境界にエッジがありません。丸め、面取り、内丸面取りの対象がないため、一方の部品を少し拡大または縮小してください。"
@@ -13805,11 +13951,14 @@ msgstr "この形状には壁が厚すぎます。薄くしてください。"
 msgid "The walls this would create run into the object's other geometry. Try a different distance, or reshape the surrounding faces first."
 msgstr "この操作で作る壁がオブジェクトのほかの形状とぶつかります。距離を変えるか、先に周囲の面を変形してください。"
 
+#: src/settings/settingsList.ts
+msgid "The welcome screen appears when Hew starts without a file."
+msgstr ""
+
 #: src/plugins/OpenUrlSheet.tsx
 msgid "The whole address:"
 msgstr "アドレス全体："
 
-#: src/settings/SettingsWindow.tsx
 #: src/shop/SettingsMenu.tsx
 msgid "Theme"
 msgstr "テーマ"
@@ -14858,7 +15007,6 @@ msgstr "ツールバー"
 #: src/palette/CommandPalette.tsx
 #: src/panels/MenuBar.tsx
 #: src/panels/ToolRail.tsx
-#: src/settings/ControlsPane.tsx
 msgid "Tools"
 msgstr "ツール"
 
@@ -14874,7 +15022,7 @@ msgctxt "view"
 msgid "Top"
 msgstr "上面"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Top right"
 msgstr "右上"
 
@@ -14918,7 +15066,7 @@ msgstr "三角形{triangles}"
 msgid "Try again"
 msgstr "再試行"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Try Another"
 msgstr "別のものを試す"
 
@@ -14984,8 +15132,7 @@ msgstr "配置した断面平面を削除せずに、断面表示を切り替え
 msgid "Turn the selection into a reusable component definition."
 msgstr "選択項目から再利用可能なコンポーネント定義を作成します。"
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Turn this off to make copies independent; you can still choose a linked copy each time."
 msgstr "オフにするとコピーは独立します。コピーのたびにリンクすることもできます。"
 
@@ -15249,8 +15396,7 @@ msgstr "独立したコンポーネント"
 
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 #: src/shop/UnitPicker.tsx
 msgid "Units"
@@ -15482,7 +15628,7 @@ msgid "Updated \"{name}\" in the Library"
 msgstr "ライブラリの「{name}」を更新しました"
 
 #: src/plugins/PluginsSidebar.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Updates"
 msgstr "更新"
 
@@ -15491,10 +15637,11 @@ msgid "Updates from v{from} to v{to}."
 msgstr "v{from} から v{to} に更新します。"
 
 #: src/settings/AdvancedPane.tsx
-msgid "Updates:"
-msgstr "更新："
+#~ msgid "Updates:"
+#~ msgstr "更新："
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Upload key"
 msgstr "アップロードキー"
 
@@ -15503,8 +15650,8 @@ msgid "upload key required"
 msgstr "アップロードキーが必要です"
 
 #: src/settings/AdvancedPane.tsx
-msgid "Upload key:"
-msgstr "アップロードキー："
+#~ msgid "Upload key:"
+#~ msgstr "アップロードキー："
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Uploading the report…"
@@ -15531,7 +15678,8 @@ msgstr "使用"
 msgid "Use between 2 and 96 segments."
 msgstr "セグメント数は2～96にしてください。"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Use browser storage"
 msgstr "ブラウザーのストレージを使用"
 
@@ -15551,7 +15699,7 @@ msgstr "システムフォントを使用…"
 msgid "Use recommended choices"
 msgstr "推奨の選択を使用"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Use system setting"
 msgstr "システムの設定を使用"
 
@@ -15570,6 +15718,7 @@ msgstr "値"
 #: src/io/savePanel.ts
 #: src/panels/ExportDialog.tsx
 #: src/panels/SaveFormatDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Version"
 msgstr "バージョン"
 
@@ -15586,6 +15735,11 @@ msgstr "バージョン {newer} には新しいバージョンのHewが必要で
 #: src/plugins/ConsentSheet.tsx
 msgid "Version {pluginVersion}"
 msgstr "バージョン {pluginVersion}"
+
+#: src/about/AboutWindow.tsx
+#: src/settings/page/otherBlocks.tsx
+msgid "Version {version}"
+msgstr ""
 
 #: src/plugins/InstalledPane.tsx
 msgid "Version {version} is on the Hew plugin list."
@@ -15614,7 +15768,8 @@ msgstr "標高基準面"
 #: src/panels/PrintDialog.tsx
 #: src/plugins/InstalledView.tsx
 #: src/plugins/ListedView.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
+#: src/settings/shortcutCategories.ts
 msgid "View"
 msgstr "表示"
 
@@ -15633,7 +15788,7 @@ msgstr "ARで表示…"
 msgid "Views"
 msgstr "ビュー"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
 msgstr "ビュー、シーン、ズームを滑らかに切り替え、オービットは徐々に減速して停止します。オフにするとカメラが瞬時に移動し、操作を放すとすぐに停止します。"
 
@@ -15734,6 +15889,11 @@ msgstr "水"
 msgid "watertight"
 msgstr "水密"
 
+#: src/about/AboutWindow.tsx
+#: src/settings/settingsList.ts
+msgid "Website"
+msgstr ""
+
 #: src/panels/WelcomeScreen.tsx
 msgid "Welcome to Hew"
 msgstr "Hewへようこそ"
@@ -15786,8 +15946,7 @@ msgstr "新機能"
 msgid "What’s new in Hew {version}"
 msgstr "Hew {version} の新機能"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "When a new version is out, Hew downloads it on its own and then asks before restarting. A version you skipped is never installed."
 msgstr "新版を自動でダウンロードし、再起動の前に確認します。スキップしたバージョンはインストールされません。"
 
@@ -15796,8 +15955,7 @@ msgstr "新版を自動でダウンロードし、再起動の前に確認しま
 #~ msgid "When a part you inserted from the Library has a newer version there, Hew says so under the menu bar. It never changes anything until you choose to update."
 #~ msgstr ""
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/settingsList.ts
 msgid "When a part you inserted from the Library has a newer version there, Hew says so under the menu bar. It never changes anything until you choose to update. With this off, Hew stops checking by itself and never shows that note, but it still checks when you open the Components panel or the Library, or save a part to the Library."
 msgstr "ライブラリから挿入した部品に新版があるとメニューバーの下に通知します。更新を選ぶまで変更しません。オフにすると自動確認と通知が停止しますが、コンポーネントパネルやライブラリを開いたとき、または部品をライブラリに保存したときには確認します。"
 
@@ -15810,11 +15968,11 @@ msgstr "ライブラリから挿入した部品に新版があるとメニュー
 msgid "Where its data is kept"
 msgstr "データの保存場所"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Where the box that shows the number you are typing sits. The fly speed readout moves with it."
 msgstr "入力中の数値を表示するボックスの位置です。飛行速度の表示も一緒に移動します。"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Where the desktop uploads and where the QR code points your phone. A self-hosted server must serve the Hew web app with the relay under /relay/ (see the self-hosting guide)."
 msgstr "デスクトップ版のアップロード先と、QRコードでスマートフォンが接続する先です。自前のサーバーでは、HewのWebアプリと /relay/ 配下のリレーを配信する必要があります（セルフホスティングのガイドを参照）。"
 
@@ -15848,6 +16006,7 @@ msgstr "ブロックされた理由"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 #: src/viewport/Viewport.tsx
 msgid "Window"
 msgstr "ウィンドウ"
@@ -15879,7 +16038,7 @@ msgstr "巻き付け"
 msgid "Write a reply"
 msgstr "返信を書く"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/page/otherBlocks.tsx
 msgid "Written to the app log directory as <0>diagnostic.log</0>."
 msgstr "アプリのログフォルダーに<0>diagnostic.log</0>として書き込みます。"
 
@@ -16038,7 +16197,7 @@ msgstr "全体を表示"
 msgid "zoom to fit"
 msgstr "全体に合わせてズーム"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Zoom wheel speed"
 msgstr "ホイールのズーム速度"
 

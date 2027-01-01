@@ -184,10 +184,9 @@ the `.po` file and the glossary.
 
 ## How the app picks a language
 
-The Language tab in the Settings window (a Language card on the Windows
-settings page) offers System default plus every shipped language. It is stored in `localStorage` under
-`hew.settings.language` and synced across the main and Settings windows
-the same way the units and theme settings are.
+**Settings ▸ General ▸ Language** offers System default plus every shipped
+language. It is stored in `localStorage` under `hew.settings.language` and
+synced across windows the same way the units and theme settings are.
 
 System default resolves the browser's or OS's preferred languages in
 order against the shipped set and falls back to English. An explicit
@@ -209,7 +208,7 @@ locale to `SHIPPED_LOCALES` in `app/src/i18n/locales.ts` on a branch.
 
 ### Pseudo-locale
 
-With debug mode on in Settings, the language list also offers
+With Debug mode on (Settings ▸ Advanced), the language list also offers
 `pseudo-LOCALE`. It is generated from the English catalog at compile time:
 every string gets accented letters, bracket markers, and thirty percent
 padding, so `Push/Pull` renders as `⟦ Þûšh/Þûĺĺ... ⟧`. Anything still
@@ -247,7 +246,7 @@ character, a dead key, a non-Latin layout) the physical key position
 stands in. Digits follow the same rule (the produced digit, else the
 physical digit key). The keymap (`app/src/keymap/chord.ts`) applies this
 to every shortcut, including the ones a person binds in Settings ▸
-Controls. Option/Alt combinations are never bare-letter shortcuts. While
+Keyboard shortcuts. Option/Alt combinations are never bare-letter shortcuts. While
 an input method editor is composing, the global shortcut handler, the
 viewport, the Measurements box, the command palette, and every text
 field's Enter/Escape/arrow handling ignore the keystroke, including the

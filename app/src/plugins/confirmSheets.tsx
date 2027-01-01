@@ -10,13 +10,14 @@ import { t } from '@lingui/core/macro'
 import { consentLine } from './permissionCopy'
 import { longWindowWarning, useWindowWarning, WarningBox } from './windowWarningParts'
 import { useSheetZ } from '../panels/sheetZ'
+import { focusAs, isTabKey } from '../input/keyboard'
 import { buttonStyle } from './styles'
 
 export const noteStyle: CSSProperties = { fontSize: '11px', lineHeight: 1.5, color: 'var(--text-faint, #888)', maxWidth: '36em' }
 
 /** The keys of a confirmation: focus starts on its safe button (Cancel),
- *  Escape cancels, Enter does nothing so a stray key never accepts, Tab stays
- *  inside the confirmation, and focus goes back to what had it (or to
+ *  Escape cancels, Enter does nothing so a stray key never accepts, Tab and
+ *  Shift+Tab move between its buttons and never leave it, and focus goes back to what had it (or to
  *  `restore`'s element, when that one has since been replaced). */
 function useConfirmKeys(
   box: React.RefObject<HTMLElement | null>,
@@ -43,19 +44,15 @@ function useConfirmKeys(
       } else if (e.key === 'Enter') {
         e.preventDefault()
         e.stopPropagation()
-      } else if (e.key === 'Tab' && box.current !== null) {
+      } else if (isTabKey(e) && !e.ctrlKey && !e.metaKey && box.current !== null) {
         const items = Array.from(box.current.querySelectorAll<HTMLElement>('button:not([disabled])'))
         if (items.length === 0) return
-        const first = items[0]
-        const last = items[items.length - 1]
-        const at = document.activeElement
-        if (!box.current.contains(at) || (e.shiftKey && at === first)) {
-          e.preventDefault()
-          ;(e.shiftKey ? last : first).focus()
-        } else if (!e.shiftKey && at === last) {
-          e.preventDefault()
-          first.focus()
-        }
+        // Moved here on every press: Safari's own Tab skips buttons, which
+        // would leave the focus on nothing or behind the confirmation.
+        e.preventDefault()
+        const at = items.indexOf(document.activeElement as HTMLElement)
+        const to = at === -1 ? (e.shiftKey ? items.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + items.length) % items.length
+        focusAs(items[to], true)
       }
     }
     document.addEventListener('keydown', onKey, true)

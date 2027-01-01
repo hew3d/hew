@@ -37,9 +37,8 @@ export type {
   WhenAppState,
 } from './pluginUiTypes'
 
-/** Settings > Plugins. `onManage` is given where Settings is drawn inside a
- *  document window. */
-export const PluginsSettings: LazyExoticComponent<ComponentType<{ onManage?: () => void; checkSwitch?: boolean }>> | null = lazy(() => import('./PluginsSettings.tsx').then((m) => ({ default: m.PluginsSettings })))
+/** Settings > Plugins: the page's own cards and switches. */
+export const PluginsSettingsPage: LazyExoticComponent<ComponentType<{ onManage: () => void }>> | null = lazy(() => import('./PluginsSettingsPage.tsx').then((m) => ({ default: m.PluginsSettingsPage })))
 
 /** The Plugins side of the Library window: the switch segment's text, the
  *  search box's text while that side shows, and everything below the switch. */

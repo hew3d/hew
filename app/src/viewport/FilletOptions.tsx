@@ -23,6 +23,7 @@ import {
   MAX_CORNER_SEGMENTS,
 } from '../tools/filletMath'
 import { ProfileMenuIcon } from './ProfileMenuIcon'
+import { settingsPageOpen } from '../settingsEscape'
 import { isComposingKey } from '../input/keyboard'
 import { ToolOptionsInfo, ToolOptionsExpandedContext } from './ToolOptionsCard'
 
@@ -177,7 +178,8 @@ function ShapeOptions({ sections = [], children }: FilletOptionsProps & { childr
       if (!menuRef.current?.contains(target) && !triggerRef.current?.contains(target)) setOpen(false)
     }
     const onKey = (ev: KeyboardEvent): void => {
-      if (ev.key === 'Escape' && !isComposingKey(ev)) {
+      // Behind the Settings page the key is not this menu's.
+      if (ev.key === 'Escape' && !isComposingKey(ev) && !settingsPageOpen()) {
         setOpen(false)
         // A focused field owns its rollback even while the menu is open.
         if (ev.target instanceof Element && ev.target.closest('input, textarea, [contenteditable="true"]')) return

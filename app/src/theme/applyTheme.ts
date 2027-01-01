@@ -67,7 +67,7 @@ export function initThemeSync(): () => void {
 
 /**
  * Read the theme currently applied to the document — reactive to BOTH an
- * explicit Settings > Theme change AND (under 'auto') an OS-level
+ * explicit Settings > Appearance change AND (under 'auto') an OS-level
  * `prefers-color-scheme` flip, since `apply()` above keeps `dataset.theme`
  * current for both (the setting-change listener AND the `matchMedia`
  * listener both call it). A caller that needs the live theme on every

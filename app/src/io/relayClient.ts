@@ -2,7 +2,7 @@
  * relayClient — the desktop's typed wrappers over the four Rust "Open on
  * Phone" relay commands (shells/tauri/src-tauri/src/relay_client.rs;
  * docs/design/self-hosting-relay.md §3). None of these takes a URL: the
- * Rust side reads the configured server (Settings ▸ Advanced ▸ Server,
+ * Rust side reads the configured server (Settings ▸ Server,
  * `settings/server.ts`) and derives `<origin>/relay/…` itself, so nothing in
  * the webview can ever aim a request anywhere else — that is the whole point
  * of moving the requests out of `tauri-plugin-http`, whose scope would have

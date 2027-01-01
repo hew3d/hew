@@ -5,8 +5,9 @@ import { CHECK_LABEL, DEV_NOTE, INTRO, listed, settingsInstaller, unreadable, ty
 
 /**
  * Settings > Plugins (docs/design/plugins/LIBRARY-PLUGINS-SIDE.md D20, D21):
- * the tab is always there, and holds a summary, the way to the Library, and
- * the two switches. Plugins themselves are managed in the Library.
+ * the tab is always there, and holds a summary, the way to the Library, one
+ * card with an on/off switch per plugin, and on the desktop Developer mode.
+ * Plugins themselves are installed and removed in the Library.
  */
 
 const seam = vi.hoisted(() => ({
@@ -82,7 +83,7 @@ afterEach(() => {
 
 describe('Settings > Plugins', () => {
 
-  it('has the intro, the way to the Library and the check switch', async () => {
+  it('has the intro and the way to the Library on a card', async () => {
     // The real web installer over an empty browser file system.
     const root = {
       getDirectoryHandle: async () => {
@@ -95,57 +96,79 @@ describe('Settings > Plugins', () => {
     expect(await screen.findByText('No plugins are installed.')).toBeInTheDocument()
     expect(screen.getByText(INTRO)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Manage plugins…' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Manage plugins…' }).closest('.hws-card')).not.toBeNull()
+  })
+
+  // "Check for new and changed items" is defined once, on Library (D7).
+  it('has no check switch of its own; the Library tab has it', async () => {
+    await pane()
+    expect(screen.queryByRole('switch', { name: CHECK_LABEL })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: CHECK_LABEL })).toBeNull()
+    expect(document.querySelector('[data-plugins-settings]')!.textContent).not.toContain(CHECK_LABEL)
+    fireEvent.click(screen.getByRole('tab', { name: 'Library' }))
     expect(screen.getByRole('switch', { name: CHECK_LABEL })).toBeChecked()
   })
 
-  // The Windows page leaves this switch to its Library card; here the section
-  // is alone on its screen and keeps it.
-  it('keeps its own check switch on this tab', async () => {
-    await pane()
-    expect(screen.getAllByRole('switch', { name: CHECK_LABEL })).toHaveLength(1)
-    expect(document.querySelector('[data-plugins-settings]')).toContainElement(screen.getByRole('switch', { name: CHECK_LABEL }))
-  })
-
-  it('shows no plugin cards and nothing that installs, and asks only for the list', async () => {
-    const p = await pane({ rows: [listed('com.example.one'), listed('com.example.two')] })
-    await waitFor(() => expect(words()).toContain('2 plugins installed'))
-    expect(document.querySelector('[data-plugin-row]')).toBeNull()
-    expect(screen.queryByText('Name of com.example.one')).toBeNull()
+  it('has one card with a switch per plugin, and nothing that installs', async () => {
+    const p = await pane({ rows: [listed('com.example.one'), listed('com.example.two', false)] })
+    const one = await screen.findByRole('switch', { name: 'Name of com.example.one' })
+    const two = screen.getByRole('switch', { name: 'Name of com.example.two' })
+    expect(one).toBeChecked()
+    expect(two).not.toBeChecked()
+    expect(one.closest('.hws-card')).not.toBe(two.closest('.hws-card'))
     expect(screen.queryByRole('button', { name: 'Install…' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Get plugins' })).toBeNull()
     expect(screen.queryByLabelText('Plugin package')).toBeNull()
-    // One list() on mount: no icons, no catalogs, no list fetch.
+    // Nothing fetches the plugin list.
     await new Promise((r) => setTimeout(r, 20))
-    expect(p.calls).toEqual(['list'])
+    expect(p.count('indexRefresh')).toBe(0)
   })
 
-  it('counts installed, turned on and updates', async () => {
+  it('counts installed and updates, and each switch says which are on', async () => {
     localStorage.setItem('hew.plugin.updates', '2')
     await pane({ rows: [listed('com.example.one'), listed('com.example.two'), listed('com.example.off', false), unreadable('com.example.bad')] })
     await waitFor(() => expect(words()).toContain('4 plugins installed'))
-    // An unreadable record is installed, and is not counted as turned on.
-    expect(words()).toMatch(/2 turned on · 2 updates/)
+    // An unreadable record is installed, and has no switch.
+    expect(screen.getAllByRole('switch')).toHaveLength(3)
+    expect(screen.getAllByRole('switch', { checked: true })).toHaveLength(2)
+    expect(words()).toContain('2 plugins have updates. Choose Manage plugins… to install them.')
   })
 
   it('uses the singular for one', async () => {
     localStorage.setItem('hew.plugin.updates', '1')
     await pane({ rows: [listed('com.example.one')] })
     await waitFor(() => expect(words()).toMatch(/1 plugin installed(?!s)/))
-    expect(words()).toMatch(/1 turned on · 1 update(?!s)/)
+    expect(words()).toContain('1 plugin has an update.')
   })
 
-  it('says 0 updates with none waiting', async () => {
+  it('says nothing about updates with none waiting', async () => {
     await pane({ rows: [listed('com.example.one', false)] })
-    await waitFor(() => expect(words()).toMatch(/0 turned on · 0 updates/))
+    expect(await screen.findByRole('switch', { name: 'Name of com.example.one' })).not.toBeChecked()
+    expect(words()).not.toMatch(/has an update|have updates/)
+  })
+
+  // The desktop shell asks in its own system alert (M15): no sheet here.
+  it('turns a plugin on and off through the installer, with no sheet on the desktop', async () => {
+    seam.tauri = true
+    const fake = settingsInstaller({ tier: 'desktop', rows: [listed('com.example.one', false)] })
+    const setEnabled = vi.fn(async () => [] as string[])
+    Object.assign(fake.inst, { setEnabled })
+    seam.inst = fake.inst
+    await settings()
+    fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Name of com.example.one' }))
+    await waitFor(() => expect(setEnabled).toHaveBeenCalledWith('com.example.one', true))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('follows an update count written by another window', async () => {
     await pane({ rows: [listed('com.example.one')] })
-    await waitFor(() => expect(words()).toMatch(/0 updates/))
+    await screen.findByRole('switch', { name: 'Name of com.example.one' })
+    expect(words()).not.toMatch(/has an update|have updates/)
     updatesElsewhere(3)
-    expect(words()).toMatch(/3 updates/)
+    expect(words()).toContain('3 plugins have updates.')
     updatesElsewhere(0)
-    expect(words()).toMatch(/0 updates/)
+    expect(words()).not.toMatch(/has an update|have updates/)
   })
 
   it('counts again on the installer’s change event, and stops listening when it goes', async () => {
@@ -154,6 +177,7 @@ describe('Settings > Plugins', () => {
     expect(p.count('list')).toBe(1)
     act(() => p.set([listed('com.example.one')]))
     await waitFor(() => expect(words()).toContain('1 plugin installed'))
+    expect(screen.getByRole('switch', { name: 'Name of com.example.one' })).toBeInTheDocument()
     expect(screen.queryByText('No plugins are installed.')).toBeNull()
     expect(p.count('list')).toBe(2)
     fireEvent.click(screen.getByRole('tab', { name: 'Units' }))
@@ -174,8 +198,9 @@ describe('Settings > Plugins', () => {
     expect(screen.getByRole('button', { name: 'Manage plugins…' })).toBeEnabled()
   })
 
-  it('the check switch is the Library’s setting, and follows other windows', async () => {
+  it('the Library tab’s check setting follows other windows', async () => {
     await pane()
+    fireEvent.click(screen.getByRole('tab', { name: 'Library' }))
     const check = screen.getByRole('switch', { name: CHECK_LABEL })
     expect(check).toBeChecked()
     fireEvent.click(check)

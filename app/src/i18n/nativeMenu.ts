@@ -12,7 +12,7 @@
  *
  * Keys: a menu item's id as `main.rs` registers it; `submenu:<name>` for a
  * submenu title; `predefined:<name>` for the macOS app-menu items Tauri
- * supplies (About, Hide, Quit, …) whose text the shell overrides so they
+ * supplies (Hide, Quit, …) whose text the shell overrides so they
  * translate with the rest.
  *
  * The generator reads this file by its shape (one `'key': msg\`Label\`` or
@@ -45,7 +45,6 @@ export const NATIVE_MENU_LABELS: Record<string, MessageDescriptor> = {
   'submenu:help': msg`Help`,
 
   // macOS app menu (Tauri predefined items)
-  'predefined:about': msg`About Hew`,
   'predefined:services': msg`Services`,
   'predefined:hide': msg`Hide Hew`,
   'predefined:hide-others': msg`Hide Others`,
@@ -56,6 +55,7 @@ export const NATIVE_MENU_LABELS: Record<string, MessageDescriptor> = {
 
   // App
   'app-settings': msg`Settings…`,
+  'app-about': msg`About Hew`,
   'app-check-updates': msg`Check for Updates…`,
 
   // File
@@ -224,6 +224,7 @@ export const NATIVE_MENU_LABELS: Record<string, MessageDescriptor> = {
   'help-sent-reports-new': msg`Sent Reports ({n} new)…`,
 
   // Native window titles and dialogs the shell builds itself
+  'window:about': msg`About Hew`,
   'window:settings': msg`Settings`,
   'dialog:choose-library-folder': msg`Choose Library Folder`,
 

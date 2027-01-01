@@ -39,6 +39,7 @@ import { cleanText, listedLine, MAX_NAME_CHARS } from './pluginText'
 import { buttonStyle } from './styles'
 import type { ConsentPayload, PermissionLine } from './types'
 import { useSheetZ } from '../panels/sheetZ'
+import { focusAs, isTabKey } from '../input/keyboard'
 
 export { REVIEW_LINE, UNSIGNED_LINE } from './permissionCopy'
 
@@ -135,8 +136,7 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
     }
   }, [])
 
-  // Keys are handled in the capture phase so the window behind (the web
-  // Settings modal closes on Escape) never sees them.
+  // Keys are handled in the capture phase so what is behind never sees them.
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const root = sheet.current
@@ -150,7 +150,7 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
         // No accidental accept: Enter activates nothing here.
         e.preventDefault()
         e.stopPropagation()
-      } else if (e.key === 'Tab') {
+      } else if (isTabKey(e)) {
         const items = Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]), summary, [tabindex="0"]'))
         if (items.length === 0) return
         const first = items[0]
@@ -158,13 +158,13 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
         const at = document.activeElement
         if (!root.contains(at)) {
           e.preventDefault()
-          first.focus()
+          focusAs(first, true)
         } else if (e.shiftKey && at === first) {
           e.preventDefault()
-          last.focus()
+          focusAs(last, true)
         } else if (!e.shiftKey && at === last) {
           e.preventDefault()
-          first.focus()
+          focusAs(first, true)
         }
       }
     }
@@ -315,7 +315,7 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
             </div>
             {source.kind === 'index' && checks && (
               <div data-consent="start-check" style={{ color: 'var(--text-faint, #888)', fontSize: '12px' }}>
-                {t`Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins.`}
+                {t`Hew checks the plugin list when it starts. You can turn that off in Settings > Library.`}
               </div>
             )}
             {copied && source.name !== '' && <PathText label={t`Folder name`} value={source.name} />}

@@ -61,12 +61,22 @@ describe('production build', () => {
     expect(screen.getByRole('button', { name: 'Library' })).toBeInTheDocument()
   })
 
-  it('Settings: no Preview tab', async () => {
+  it('Settings: no Preview tab, no Preview features on Advanced or the page', async () => {
     await fresh(false)
     const { SettingsWindow } = await import('../settings/SettingsWindow')
-    render(<SettingsWindow />)
+    const view = render(<SettingsWindow />)
     expect(screen.queryByRole('tab', { name: 'Preview' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Plugins' })).toBeInTheDocument()
     expect(screen.getAllByRole('tab')).toHaveLength(10)
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }))
+    expect(document.getElementById('settings-preview-features')).toBeNull()
+    view.unmount()
+    const { SettingsPage } = await import('../settings/page/SettingsPage')
+    const noop = () => {}
+    render(<SettingsPage onClose={noop} actions={{ openLibrary: noop, managePlugins: noop, reportBug: noop, sentReports: noop, openHelp: noop }} />)
+    fireEvent.click(document.getElementById('settings-nav-advanced')!)
+    expect(document.getElementById('settings-debug-mode')).not.toBeNull()
+    expect(document.getElementById('settings-preview-features')).toBeNull()
   })
 
   it('SmoothSection: nothing for an object with no level; only Off for one that has a level', async () => {

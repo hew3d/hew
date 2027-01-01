@@ -8,7 +8,7 @@ import { Trans, useLingui } from '@lingui/react/macro'
 import { historyLabel } from './i18n/historyLabels'
 import { useKeymap, useKeymapDispatch } from './keymap/useKeymap'
 import { isComposingKey } from './input/keyboard'
-import { currentKeymap, defaultKeymapBindings, isRecordingChord, shortcutLabel, subscribeKeymap } from './keymap/keymap'
+import { currentKeymap, defaultKeymapBindings, shortcutLabel, subscribeKeymap } from './keymap/keymap'
 import { startNativeMenuSync } from './keymap/nativeMenu'
 import { horizontalSign } from './i18n/direction'
 import { joinList, listSeparator } from './i18n/listSeparator'
@@ -33,7 +33,7 @@ import { DocumentTree, type LinkedCopyActions } from './panels/DocumentTree'
 import { MaterialPalette } from './panels/MaterialPalette'
 import { MenuBar } from './panels/MenuBar'
 import { CAMERA_HANDOFF_TOOL_NAMES } from './panels/cameraHandoffTools'
-import { TitleBar } from './TitleBar'
+import { TitleBar, TITLE_BAR_HEIGHT } from './TitleBar'
 import { isCoarsePointer, isLinux, isMac, isWindows } from './platform'
 import { forwardToTextField, isOutlinerFilterFocused, isTextFieldFocused, pasteTextIntoFocusedField } from './clipboard/textFieldPaste'
 import { nextPaint } from './paint'
@@ -126,6 +126,7 @@ import { outlinerDrawing, resolveDraft, setKernelHidden, type OutlinerDrawing, t
 import { setDeformMode, getDeformMode, subscribeDeformMode } from './tools/deformMode'
 import { runToolAction } from './tools/toolActions'
 import { smoothLevelFor } from './curveActions'
+import { USER_GUIDE_URL } from './appLinks'
 import { makeFileHost, isTauri, FileReadError, UnsupportedFileError, type DocFormat, type ExportFileType, type FileHost, type FileRef, type ImportReport, type ImportPick, type OpenPick } from './io/fileHost'
 import {
   panelIdFor,
@@ -175,7 +176,7 @@ import { newerBarFor, newerWarningText, readNewerData, type Leftover, type Newer
 import { BusyOverlay, ImportingOverlay, type OpenProgress, ensureSpinnerKeyframes } from './panels/ImportingOverlay'
 import { RecoveryDialog } from './panels/RecoveryDialog'
 import { WelcomeScreen, type SampleEntry } from './panels/WelcomeScreen'
-import { getShowWelcome, setShowWelcome } from './settings/welcomeScreen'
+import { getShowWelcome, setShowWelcome, subscribeShowWelcome } from './settings/welcomeScreen'
 import { formatLength, getLengthUnit, setLengthUnit, homeFramingScale, subscribe as subscribeLengthUnit, type LengthFormat } from './settings/units'
 import { StlExportDialog } from './panels/StlExportDialog'
 import { StlUnitsDialog } from './panels/StlUnitsDialog'
@@ -218,7 +219,7 @@ import { itemFileName } from './library/fileNaming'
 import type { LibraryCategory, LibraryItem, LibraryItemMeta } from './library/types'
 import type { LibraryPlacement } from './tools/LibraryPlaceTool'
 import { parseInsertResult } from './tools/LibraryPlaceTool'
-import { childPopupOpen } from './settingsEscape'
+import { BEHIND_SETTINGS, OVER_SETTINGS } from './settingsEscape'
 import { copiedToast, cutTargets, isCopyableDrawing, nothingToCopyToast, pastedDrawingRefs, withClipboardDrawing, type ClipboardDrawing } from './clipboard/drawingClipboard'
 import { prepareImageForPlacement, pictureName } from './tools/imageInfo'
 import { classifyDroppedFile, firstDroppableIndex, firstDroppablePath } from './io/dropRouting'
@@ -243,8 +244,8 @@ import { findLookAlikes, linkSimilar, linkSimilarMessage, linkSimilarScope, coun
 import { useLookAlikeGroups } from './useLookAlikeGroups'
 import { blockedWhileEditing, promoteForSave, undoPromotionIfUnmoved, linkGates, linkedPlacementOf, wrapperPlacementOf, explodableOf, isLinkedSet, isWrapperPlacement, unlinkCopy, unlinkAllCopies, makeUniqueCopy, promoteToComponent } from './linkedCopies'
 import { useLinkedCopyNotices, type LinkedCopyNoticeHooks, type NoticeStamp } from './useLinkedCopyNotices'
-import { SettingsWindow } from './settings/SettingsWindow'
-import { FluentSettingsPage } from './settings/FluentSettingsPage'
+import { SettingsPage, type SettingsPageActions } from './settings/page/SettingsPage'
+import type { PageId } from './settings/settingsList'
 import { getDebugMode, subscribe as subscribeDebugMode } from './settings/debugMode'
 import { getTrayLayout, setTrayLayout, subscribe as subscribeTrayLayout } from './settings/trayLayout'
 import { getMeasurementsPosition, subscribeMeasurementsPosition, getShowPartAxes, setShowPartAxes, subscribeShowPartAxes, getRealisticMaterials, setRealisticMaterials, subscribeRealisticMaterials, resolveRealisticMaterials, currentRealisticMaterials } from './settings/view'
@@ -338,8 +339,6 @@ function blurFocusWithin(el: Element | null): boolean {
   active.blur()
   return true
 }
-/** Help ▸ Hew Help target — the online user guide's index. */
-const USER_GUIDE_URL = 'https://hew3d.com/learn/'
 
 interface AppState {
   kernelVersion: string
@@ -803,6 +802,8 @@ export default function App() {
    * on — drives the status-bar movement hint, the speed readout in the
    * Measurements box, and the Camera ▸ Fly check mark. */
   const [fly, setFly] = useState<FlyState>({ mode: 'off', speedText: '', locked: false, canLock: false })
+  const flyModeRef = useRef(fly.mode)
+  flyModeRef.current = fly.mode
   /** Precision snapping (the Ctrl/⌘+Alt chord held) — modal state, so it
    * gets a status-bar chip rather than living only in the viewport. */
   const [precisionSnap, setPrecisionSnap] = useState(false)
@@ -1189,11 +1190,6 @@ export default function App() {
     checked: false,
     exists: false,
   })
-  /** Settings modal visibility — web fallback only (Tauri opens a real OS window). */
-  const [showSettingsModal, setShowSettingsModal] = useState(false)
-  const settingsDialogRef = useRef<HTMLDivElement | null>(null)
-  // Windows desktop settings surface (Fluent in-app page; see openSettings).
-  const [showFluentSettings, setShowFluentSettings] = useState(false)
   /** Command palette visibility (⌘/ / Ctrl+/). */
   const [paletteOpen, setPaletteOpen] = useState(false)
   /** Query the palette opens with — '' everywhere except Help ▸ Search,
@@ -1370,9 +1366,9 @@ export default function App() {
    *  empty dep arrays, so they can't read the state directly). */
   const welcomeOpenRef = useRef(false)
   welcomeOpenRef.current = welcomeOpen
-  /** Mirror of the persisted "show welcome on startup" flag, so the
-   *  dialog's checkbox re-renders on toggle. */
-  const [showWelcomeSetting, setShowWelcomeSetting] = useState(getShowWelcome)
+  /** The persisted "show welcome on startup" flag: the dialog's checkbox
+   *  follows a change made here, in Settings or in another window. */
+  const showWelcomeSetting = useViewSetting(getShowWelcome, subscribeShowWelcome)
   // The welcome screen's unit dropdown mirrors the units singleton; kept in
   // React state so the select re-renders, and re-synced from external
   // changes (the Settings surface) while the screen is up.
@@ -3222,7 +3218,11 @@ export default function App() {
     const emphasis = code === EDIT_CONTEXT_HINT_CODE
     // A boolean refused for a zero-area face points at the repair: the
     // selection is the operands, so Model Health lists them.
-    const modelHealth = toastActionFor(code, (view) => openModelHealthRef.current(view))
+    const modelHealth = toastActionFor(code, (view) => {
+      // The window opens in the part Settings covers (D31).
+      closeSettings()
+      openModelHealthRef.current(view)
+    })
     // A locked hint (or the kernel's own locked refusal) offers the way out.
     const actions =
       opts?.actions ?? (plugin !== undefined ? plugin.actions : modelHealth !== undefined ? [modelHealth] : lockToastActionsRef.current(code))
@@ -3252,7 +3252,12 @@ export default function App() {
     sceneRef,
     docGenerationRef,
     activeContext,
-    show: (message, action, linkedNotice) => handleToast(message, undefined, { actions: [action], linkedNotice }),
+    show: (message, action, linkedNotice) => handleToast(message, undefined, {
+      // The button changes the document, so it closes Settings first (D31);
+      // while the document is held it does nothing, and Settings stays.
+      actions: [{ label: action.label, run: () => { if (!heldNow()) closeSettings(); action.run() } }],
+      linkedNotice,
+    }),
     close: (keep) => setToasts((prev) => {
       const next = prev.filter((x) => x.linkedNotice === undefined || keep(x.linkedNotice))
       return next.length === prev.length ? prev : next
@@ -4937,6 +4942,8 @@ export default function App() {
     if (prepared.downscaledFrom !== null) {
       handleToast(t`Using a smaller copy of the picture (it was over 64 megapixels).`)
     }
+    // Placing needs the window (D31); a picture refused above left Settings up.
+    closeSettings()
     viewportApi.current?.armImagePlacement(
       {
         bytes: prepared.bytes,
@@ -5844,12 +5851,18 @@ export default function App() {
     })
   }), [heldNow])
   const openFromOutside = useCallback((path: string): Promise<void> => {
-    if (outsideWaitingRef.current === 0 && !heldNow()) return openPathRef.current(path)
+    // Opening needs the window, so Settings closes (D31), but only once the
+    // file's turn comes: one that waits leaves it open.
+    const open = (): Promise<void> => {
+      closeSettings()
+      return openPathRef.current(path)
+    }
+    if (outsideWaitingRef.current === 0 && !heldNow()) return open()
     outsideWaitingRef.current++
     const run = outsideTailRef.current
       .then(async () => {
         await whenFree()
-        await openPathRef.current(path)
+        await open()
       })
       .finally(() => { outsideWaitingRef.current-- })
     outsideTailRef.current = run.catch(() => { /* the caller's to report */ })
@@ -6496,6 +6509,73 @@ export default function App() {
     void loadLibraryIndex()
   }, [paletteOpen, showLibrary, loadLibraryIndex])
 
+  // The Settings page of the new layout (Windows, Linux and web). The ref is
+  // for handlers registered once, and changes with the state.
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const settingsOpenRef = useRef(false)
+  /** The page shown last, for the next opening (D27). */
+  const settingsPageRef = useRef<PageId>('general')
+  const rememberSettingsPage = useCallback((page: PageId) => { settingsPageRef.current = page }, [])
+  /** Web: a history entry of ours is standing, so Back closes Settings (D28). */
+  const settingsHistoryRef = useRef(false)
+  /** `popstate` events still to come from our own `history.back()`. */
+  const settingsOwnPopsRef = useRef(0)
+
+  // ---------------------------------------------------------------- settings
+  // Settings open as a page covering this window, except on the macOS
+  // desktop, where they are a separate OS window (macOS expects one).
+  const openSettings = useCallback(() => {
+    if (isTauri && isMac) {
+      // Created by the shell (open_settings_window) rather than the JS
+      // WebviewWindow API, so the capability set carries no window-creation
+      // grants — a compromised webview must not be able to mint windows.
+      import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('open_settings_window'))
+        .catch(() => { /* ignore */ })
+      return
+    }
+    if (settingsOpenRef.current) return
+    settingsOpenRef.current = true
+    // Settings take the keyboard, so Fly ends.
+    if (flyModeRef.current !== 'off') viewportApi.current?.setFlyLatched(false)
+    if (!isTauri) {
+      history.pushState({ hewSettings: true }, '')
+      settingsHistoryRef.current = true
+    }
+    setSettingsOpen(true)
+  }, [])
+
+  /** Closes the page: by its back button or Esc, and for whatever needs the
+   *  window (D31). Does nothing when it is not open. */
+  const closeSettings = useCallback(() => {
+    if (!settingsOpenRef.current) return
+    settingsOpenRef.current = false
+    setSettingsOpen(false)
+    if (settingsHistoryRef.current) {
+      settingsHistoryRef.current = false
+      settingsOwnPopsRef.current += 1
+      history.back()
+    }
+  }, [])
+
+  // Web: the browser's Back button closes Settings, leaving whatever is drawn
+  // above it.
+  useEffect(() => {
+    if (isTauri) return
+    const onPopState = (): void => {
+      if (settingsOwnPopsRef.current > 0) {
+        settingsOwnPopsRef.current -= 1
+        return
+      }
+      if (!settingsHistoryRef.current) return
+      settingsHistoryRef.current = false
+      settingsOpenRef.current = false
+      setSettingsOpen(false)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
   // `hew.library` source_id -> live placement count in the open document,
   // for the dialog's "In this model" scope AND the palette's "N in this
   // model" description line. Re-read on every docRev (an insert/undo/redo
@@ -6535,10 +6615,10 @@ export default function App() {
   useEffect(() => () => afterSheets.cancel(), [afterSheets])
   const showPackageNotice = useCallback(() => {
     handleToast(t`Plugins are installed from the Library.`, undefined, {
-      actions: [{ label: t`Open Plugins`, run: () => afterSheets.run(openPluginsEntry) }],
+      actions: [{ label: t`Open Plugins`, run: () => afterSheets.run(() => { closeSettings(); openPluginsEntry() }) }],
       aboveDocument: true,
     })
-  }, [handleToast, afterSheets, openPluginsEntry, t])
+  }, [handleToast, afterSheets, openPluginsEntry, closeSettings, t])
   const showPackageNoticeRef = useRef(showPackageNotice)
   showPackageNoticeRef.current = showPackageNotice
 
@@ -7856,50 +7936,6 @@ export default function App() {
     }
   }, [handleExportFormat, handleToast])
 
-  // ---------------------------------------------------------------- settings window
-  // Per-platform settings surface:
-  //  - Windows desktop: a full-window in-app page in the Windows 11 app-
-  //    settings idiom (back arrow + settings cards, like Notepad/Paint) —
-  //    FluentSettingsPage below.
-  //  - macOS/Linux desktop: a separate, free-floating OS webview window
-  //    (macOS HIG expects a standalone settings window).
-  //  - Web: no concept of a second OS window — an in-app modal
-  //    (showSettingsModal below).
-  const openSettings = useCallback(() => {
-    if (isTauri && isWindows) {
-      setShowFluentSettings(true)
-      return
-    }
-    if (isTauri) {
-      // Created by the shell (open_settings_window) rather than the JS
-      // WebviewWindow API, so the capability set carries no window-creation
-      // grants — a compromised webview must not be able to mint windows.
-      import('@tauri-apps/api/core')
-        .then(({ invoke }) => invoke('open_settings_window'))
-        .catch(() => { /* ignore */ })
-      return
-    }
-    setShowSettingsModal(true)
-  }, [])
-
-  // Esc closes the web Settings modal (KB-16), captured before the global
-  // keydown handlers so it cannot also cancel a tool underneath. A Controls
-  // pane that is recording a shortcut keeps its own Escape.
-  useEffect(() => {
-    if (!showSettingsModal) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isComposingKey(e) || e.key !== 'Escape') return
-      if (isRecordingChord()) return
-      // An open child popup/dialog takes this Escape first.
-      if (childPopupOpen(settingsDialogRef.current)) return
-      e.preventDefault()
-      e.stopPropagation()
-      setShowSettingsModal(false)
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [showSettingsModal])
-
   // ---------------------------------------------------------------- stable refs for Tauri event listeners
   // These refs always track the latest callbacks so Tauri event handlers
   // (registered once) don't capture stale closures.
@@ -9011,6 +9047,7 @@ export default function App() {
             return
           }
           if (payload.action === 'review') {
+            closeSettings()
             bridge.openLibraryReview()
             return
           }
@@ -9020,6 +9057,8 @@ export default function App() {
           // floored here: the Library window may not have heard of the hold.
           const writes = ['insert', 'open', 'edit', 'paint', 'add-palette', 'use-profile'].includes(payload.action ?? '')
           if (writes && bridge.pulseIfHeld()) return
+          // What acts on this window closes Settings first (D31).
+          if (['insert', 'open', 'edit', 'paint', 'use-profile'].includes(payload.action ?? '')) closeSettings()
           // A built-in profile is not a file: it is read from the kernel.
           if (fileName.startsWith('builtin:')) {
             const bundled = (await bundledProfiles()).find((p) => p.id === fileName)
@@ -9524,6 +9563,11 @@ export default function App() {
       // (SketchUp's habit): it drops a sticky idle plane lock or a half-made
       // gesture. A tool mid-measurement keeps its letters through
       // `toolCapturesKey`, so this never cuts a typed entry short.
+      // The Settings shortcut closes the page it would otherwise open (D30).
+      if (id === 'open-settings' && settingsOpenRef.current) {
+        closeSettings()
+        return
+      }
       if (isToolAction(id) && !busyBlocks(id, heldNow())) setToolActivationSeq((s) => s + 1)
       menuActionRef.current(id)
     },
@@ -9800,6 +9844,7 @@ export default function App() {
       return
     }
     if (openInFlightRef.current || skpOpenStepsRef.current) return
+    closeSettings()
     openInFlightRef.current = true
     try {
       if (!isPristineDocument(docSessionRef.current, scene) && !(await confirmDiscard())) return
@@ -9807,7 +9852,7 @@ export default function App() {
     } finally {
       openInFlightRef.current = false
     }
-  }, [componentFrameOpen, confirmDiscard, handleToast, runImportPick])
+  }, [componentFrameOpen, closeSettings, confirmDiscard, handleToast, runImportPick])
 
   const openDroppedPath = useCallback(async (path: string) => {
     if (pulseIfHeld()) return
@@ -9819,6 +9864,7 @@ export default function App() {
     // An open or import already in flight (a units dialog, a discard prompt)
     // owns the document.
     if (openInFlightRef.current || skpOpenStepsRef.current) return
+    closeSettings()
     openInFlightRef.current = true
     try {
       await openPathRef.current(path)
@@ -9827,7 +9873,7 @@ export default function App() {
     } finally {
       openInFlightRef.current = false
     }
-  }, [componentFrameOpen, handleToast, t])
+  }, [componentFrameOpen, closeSettings, handleToast, t])
   useEffect(() => { openDroppedPathRef.current = openDroppedPath }, [openDroppedPath])
 
   const handleDrop = useCallback(async (ev: React.DragEvent) => {
@@ -9849,6 +9895,8 @@ export default function App() {
     if (index === -1) return
     const file = files[index]
     const kind = classifyDroppedFile(file.name)
+    // A file that opens or imports needs the window (D31): each kind closes
+    // Settings once past its own refusals, so a refused one leaves it up.
     if (kind === 'image') {
       // A dropped picture arms Place Image at the drop point; it does not
       // place by itself, and nothing about the document is replaced.
@@ -9891,6 +9939,7 @@ export default function App() {
       // Same re-entrancy guard as File ▸ Open: an open or import already in
       // flight (a units dialog, a discard prompt) owns the document.
       if (openInFlightRef.current || skpOpenStepsRef.current) return
+      closeSettings()
       openInFlightRef.current = true
       try {
         if (!(await confirmDiscard())) return
@@ -9909,6 +9958,7 @@ export default function App() {
     }
     if (kind !== 'open') return
     if (openInFlightRef.current || skpOpenStepsRef.current) return
+    closeSettings()
     openInFlightRef.current = true
     try {
       if (!(await confirmDiscard())) return
@@ -9924,7 +9974,7 @@ export default function App() {
     } finally {
       openInFlightRef.current = false
     }
-  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runOpenSkp, startImagePlacement, importDroppedModel, showPackageNotice, t])
+  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runOpenSkp, startImagePlacement, importDroppedModel, showPackageNotice, closeSettings, t])
 
   // ── Hide/Show + Tags (must be declared BEFORE the early returns below so the
   // hook count is stable across the loading and loaded renders — Rules of Hooks).
@@ -10320,6 +10370,17 @@ export default function App() {
   }, [refreshAfterPanelMutation, handleToast])
 
   const dropCue = dropNotAllowed || (fileDragOver && pluginBusy)
+
+  // What the Settings page asks of the window. Each but Hew Help is called
+  // after the page has closed itself.
+  const settingsActions: SettingsPageActions = {
+    // Opens, never toggles: a Library already open stays open.
+    openLibrary: () => { if (isTauri) openLibraryEntry(); else setShowLibrary(true) },
+    managePlugins: openPluginsEntry,
+    reportBug: handleReportBug,
+    sentReports: () => handleSentReports(null),
+    openHelp: handleOpenGuide,
+  }
 
   if (error !== null) {
     return (
@@ -10727,12 +10788,13 @@ export default function App() {
     const steps = lockToastSteps(scene, code, selectedIds)
     if (steps === undefined) return undefined
     return steps.map(({ action, node }): ToastAction => {
-      if (action === 'unlock') return { label: t`Unlock`, run: () => { if (!pulseIfHeld()) applyLock([node], false) } }
+      if (action === 'unlock') return { label: t`Unlock`, run: () => { if (!pulseIfHeld()) { closeSettings(); applyLock([node], false) } } }
       return {
         label: t`Make Unique`,
         run: () => {
           const s = sceneRef.current
           if (s === null || pulseIfHeld()) return
+          closeSettings()
           if (s.is_linked(node.id)) {
             // Make Unique keeps the placement's id, so the selection stays.
             runLinkedOp((sc) => makeUniqueCopy(sc, node.id))
@@ -10757,7 +10819,10 @@ export default function App() {
         boxSizing: 'border-box',
         overflow: 'hidden',
         background: 'var(--surface-canvas-page, #1a1a1a)',
-      }}
+        // Where the Settings page begins: under the Linux title bar, which
+        // stays visible and working.
+        ...(isTauri && isLinux ? { '--settings-page-top': `${TITLE_BAR_HEIGHT}px` } : {}),
+      } as React.CSSProperties}
     >
       {/* Linux desktop shell only: borderless window → draw our own title bar
           (KWin/WebKitGTK won't repaint the native one after setTitle). Windows
@@ -10774,6 +10839,7 @@ export default function App() {
           over the native GTK menubar — trialed and rejected); the
           centered title is shown by TitleBar on Linux/Windows so it is
           hidden here in that case. */}
+      <div style={{ display: 'contents' }} {...{ [BEHIND_SETTINGS]: '' }}>
       <MenuBar
         extraItems={pluginProps?.menuItems}
         extraMenus={pluginProps?.menus}
@@ -10975,6 +11041,7 @@ export default function App() {
         onLater={libLinks.dismiss}
       />
       {isTauri && <UpdateReadyBar />}
+      </div>
 
       {/* Kernel panic sticky banner */}
       {kernelPanicked && (
@@ -10988,7 +11055,9 @@ export default function App() {
             gap: '12px',
             fontFamily: 'monospace',
             fontSize: '13px',
-            zIndex: 200,
+            // Lifted over the Settings page while that is up.
+            zIndex: settingsOpen ? 3200 : 200,
+            position: settingsOpen ? 'relative' : undefined,
             flexShrink: 0,
           }}
         >
@@ -11035,7 +11104,7 @@ export default function App() {
       {/* Body row: labeled left tool rail (`03_tool_rail.md`), the
           viewport, and the docked right tray (`06_docked_panels.md`)
           — the app-shell's full 3-column layout (`02_app_shell.md`). */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex' }} {...{ [BEHIND_SETTINGS]: '' }}>
         <ToolRail
           activeTool={activeTool}
           onSelectTool={(name) => activateTool(name)}
@@ -11372,10 +11441,13 @@ export default function App() {
           )}
 
           {/* A plugin command's progress notice, with Cancel. */}
-          <BusyNotice />
+          <div style={{ display: 'contents' }} {...{ [OVER_SETTINGS]: '' }}>
+            <BusyNotice />
+          </div>
 
           {/* Toast stack — positioned inside the viewport container. */}
           <div
+            {...{ [OVER_SETTINGS]: '' }}
             style={{
               position: 'absolute',
               bottom: '16px',
@@ -11387,7 +11459,8 @@ export default function App() {
               pointerEvents: 'none',
               // Above the sheets while a notice that must be answerable over
               // one is up.
-              zIndex: toasts.some((x) => x.aboveDocument === true) ? 3100 : 100,
+              // And above the Settings page: a toast answers an action.
+              zIndex: settingsOpen || toasts.some((x) => x.aboveDocument === true) ? 3100 : 100,
             }}
           >
             {toasts.map((toast) => {
@@ -11734,6 +11807,7 @@ export default function App() {
           unreadable on the light theme's light bar (the dark/light divergence
           the user flagged). Extra bottom padding avoids descender clipping
           under macOS Tahoe's rounded window corners. */}
+      <div style={{ display: 'contents' }} {...{ [BEHIND_SETTINGS]: '' }}>
       {cutScope !== null && (
         <CutScopeStrip
           copies={cutScope.copies}
@@ -11882,6 +11956,7 @@ export default function App() {
 
       {/* Debug Log panel — opt-in via Window menu, default hidden. */}
       {showDebugLog && <LogPanel panelHeight={160} />}
+      </div>
 
       {/* Importing overlay — shown while an import blocks the main thread,
           and while a .skp open steps between paints (with its progress).
@@ -12357,10 +12432,7 @@ export default function App() {
             openWebRecent(entry)
           }}
           showOnStartup={showWelcomeSetting}
-          onShowOnStartupChange={(show) => {
-            setShowWelcome(show)
-            setShowWelcomeSetting(show)
-          }}
+          onShowOnStartupChange={setShowWelcome}
           unit={welcomeUnit}
           onUnitChange={(format) => {
             // Persists + broadcasts; the subscribe effect above updates
@@ -12385,7 +12457,14 @@ export default function App() {
         open={paletteOpen}
         initialQuery={paletteSeed}
         onClose={() => setPaletteOpen(false)}
-        onRun={(id) => menuActionRef.current(id)}
+        onRun={(id) => {
+          // A command acts on the document window: Settings closes first.
+          if (settingsOpenRef.current) {
+            if (id === 'open-settings') return
+            closeSettings()
+          }
+          menuActionRef.current(id)
+        }}
         extraEntries={paletteExtraEntries}
         extraGroupTitle={pluginView?.words.paletteGroup}
         gateReasons={{
@@ -12423,88 +12502,30 @@ export default function App() {
         }}
       />
 
-      {/* Settings modal — web-only fallback (Tauri opens a real, separate OS
-          window instead; see openSettings in App.tsx). */}
-      {showSettingsModal && (
+      {/* The Settings page of the new layout, covering the window below the
+          Linux title bar. The wrapper takes the web build's file drops over
+          the page, so the browser never navigates to the file (the desktop's
+          drops arrive from the shell). */}
+      {settingsOpen && (
         <div
-          onClick={() => setShowSettingsModal(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'var(--backdrop-dim)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 300,
+          style={{ display: 'contents' }}
+          onDragOver={(ev) => {
+            // oxlint-disable-next-line lingui/no-unlocalized-strings -- DataTransfer type name
+            if (ev.dataTransfer.types?.includes('Files')) handleDragOver(ev)
+          }}
+          onDragLeave={handleDragLeave}
+          onDrop={(ev) => {
+            // oxlint-disable-next-line lingui/no-unlocalized-strings -- DataTransfer type name
+            if (ev.dataTransfer.types?.includes('Files')) void handleDrop(ev)
           }}
         >
-          <div
-            ref={settingsDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t`Settings`}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'relative',
-              // Wide enough for the whole tab strip; the corner grip
-              // resizes it (`resize` needs the clipped overflow below).
-              width: '760px',
-              height: '520px',
-              minWidth: '360px',
-              minHeight: '300px',
-              maxWidth: '94vw',
-              maxHeight: '90vh',
-              resize: 'both',
-              overflow: 'hidden',
-              background: 'var(--surface-window, #1a1a1a)',
-              color: 'var(--text-secondary, #ddd)',
-              border: '1px solid var(--border-hairline, #333)',
-              borderRadius: '10px',
-              boxShadow: 'var(--shadow-palette, 0 8px 32px rgba(0,0,0,0.6))',
-            }}
-          >
-            {/* Same tabbed Settings UI the desktop's dedicated window shows. */}
-            <SettingsWindow
-              onManagePlugins={() => {
-                setShowSettingsModal(false)
-                // Not through the menu action, which drops commands while a
-                // plugin command holds the document: the Library button on
-                // the tool rail opens then too.
-                openPluginsEntry()
-              }}
-            />
-            <button
-              aria-label={t`Close settings`}
-              onClick={() => setShowSettingsModal(false)}
-              style={{
-                position: 'absolute',
-                top: '8px',
-                insetInlineEnd: '10px',
-                background: 'none',
-                border: 'none',
-                color: 'var(--text-faint, #888)',
-                cursor: 'pointer',
-                fontSize: '16px',
-                lineHeight: 1,
-              }}
-            >
-              ×
-            </button>
-          </div>
+          <SettingsPage
+            onClose={closeSettings}
+            actions={settingsActions}
+            initialPage={settingsPageRef.current}
+            onPageChange={rememberSettingsPage}
+          />
         </div>
-      )}
-
-      {/* Windows desktop settings surface — a full-window page in the
-          Windows 11 app-settings idiom (back arrow returns to the document;
-          see openSettings). Rendered last so it overlays every panel. */}
-      {showFluentSettings && (
-        <FluentSettingsPage
-          onBack={() => setShowFluentSettings(false)}
-          onManagePlugins={() => {
-            setShowFluentSettings(false)
-            openPluginsEntry()
-          }}
-        />
       )}
 
       {/* Library browser (Window ▸ Library, ⇧⌘L / bare ⇧L, the tool rail's

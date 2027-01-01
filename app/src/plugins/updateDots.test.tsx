@@ -3,7 +3,7 @@
 // `App.pluginDoors.test.tsx` covers.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 const DOT = '[data-plugin-update-dot]'
 
@@ -42,20 +42,24 @@ describe('the Plugins tab', () => {
     store(count)
     const { SettingsWindow } = await import('../settings/SettingsWindow')
     render(<SettingsWindow />)
-    expect(screen.getByRole('tab', { name: 'Plugins' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }))
+    await screen.findByRole('button', { name: 'Manage plugins…' }, { timeout: 15_000 })
+    expect(document.querySelector('.hws-card')).not.toBeNull()
     expect(document.querySelector(DOT)).toBeNull()
     writtenElsewhere(2)
     expect(document.querySelector(DOT)).toBeNull()
   })
 })
 
-describe('the Fluent Settings page', () => {
-  it('has no dot on the Plugins section header while an update waits', async () => {
+describe('the Settings page', () => {
+  it('has no dot on the Plugins navigation item or page while an update waits', async () => {
     store(1)
-    const { FluentSettingsPage } = await import('../settings/FluentSettingsPage')
+    const { SettingsPage } = await import('../settings/page/SettingsPage')
     // The section is a lazy chunk; its first evaluation is not part of the wait.
-    await import('./PluginsSettings')
-    render(<FluentSettingsPage onBack={() => {}} />)
+    await import('./PluginsSettingsPage')
+    const noop = () => {}
+    render(<SettingsPage onClose={noop} actions={{ openLibrary: noop, managePlugins: noop, reportBug: noop, sentReports: noop, openHelp: noop }} />)
+    fireEvent.click(document.getElementById('settings-nav-plugins')!)
     await screen.findByRole('button', { name: 'Manage plugins…' })
     expect(document.querySelector(DOT)).toBeNull()
     writtenElsewhere(2)

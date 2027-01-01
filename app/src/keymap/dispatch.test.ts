@@ -86,6 +86,19 @@ describe('resolveKeydown', () => {
       .toEqual({ kind: 'ignore' })
   })
 
+  it('39: with Settings open, Alt+ArrowLeft and Alt+Tab pass through, and Ctrl+Z is still swallowed', () => {
+    const open = ctx({ settingsOpen: true })
+    expect(resolveKeydown(ev({ key: 'ArrowLeft', code: 'ArrowLeft', altKey: true }), open)).toEqual({ kind: 'ignore' })
+    expect(resolveKeydown(ev({ key: 'Tab', code: 'Tab', altKey: true }), open)).toEqual({ kind: 'ignore' })
+    expect(resolveKeydown(ev({ key: 'z', code: 'KeyZ', ctrlKey: true }), open)).toEqual({ kind: 'swallow' })
+  })
+
+  it('40: on a Mac, with Settings open, Option+Left in a text field is ignored, not swallowed', () => {
+    const field = { tagName: 'INPUT', isContentEditable: false }
+    const open = ctx({ settingsOpen: true }, true)
+    expect(resolveKeydown(ev({ key: 'ArrowLeft', code: 'ArrowLeft', altKey: true, target: field }), open)).toEqual({ kind: 'ignore' })
+  })
+
   describe('macOS native menu', () => {
     const mac = (nativeChord: (id: string) => string | null) => ctx({ nativeMenu: true, nativeChord }, true, true)
 

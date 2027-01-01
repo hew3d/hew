@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "about",
+  "description": "The about window: events from the shell, closing itself, and opening links. The follow_* and open_in_document commands are not scoped here; open_in_document checks its calling window.",
+  "windows": [
+    "about"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-set-title",
+    "opener:allow-open-url",
+    "opener:allow-default-urls"
+  ]
+}

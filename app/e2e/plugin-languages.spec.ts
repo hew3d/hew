@@ -18,7 +18,7 @@ import { installFileStore } from './helpers/pluginStage'
 
 /**
  * The Part Labels example's languages (M5-PLAN section 8, playtest steps
- * 22 to 27). Hew's language is changed in Settings > Language with a real
+ * 22 to 27). Hew's language is changed in Settings > General with a real
  * choice; the plugin's own choices are its menu items, found in the menu bar
  * by the name a person reads. The German strings are read from the example's
  * own locales/de.json, so the spec and the catalog cannot drift apart.
@@ -32,11 +32,12 @@ const CATALOG = (lang: 'en' | 'de'): Record<string, string> =>
 const EN = CATALOG('en')
 const DE = CATALOG('de')
 
-/** Hew's own language, changed in Settings > Language with the select a person uses. */
+/** Hew's own language, changed in Settings > General with the select a person uses. */
 async function setHewLanguage(page: Page, value: 'en' | 'de' | 'ar'): Promise<void> {
   await page.getByRole('button', { name: 'Settings' }).click()
-  await page.getByRole('tab', { name: 'Language' }).click()
-  await page.locator('#settings-language').selectOption(value)
+  await page.locator('#settings-nav-general').click()
+  await page.locator('#settings-language').click()
+  await page.locator(`[role="listbox"] [role="option"][data-value="${value}"]`).click()
   await expect(page.locator('html')).toHaveAttribute('lang', value)
   await closeSettings(page)
 }

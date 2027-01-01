@@ -34,15 +34,15 @@ belong to.
 
 The log always accumulates in an in-memory ring buffer (default capacity
 50,000 records; oldest records drop first) regardless of platform. Writing it
-to disk is opt-in, via **Debug Mode** (Settings → Debug → "Enable Debug
-Mode"):
+to disk is opt-in, via **Debug Mode** (Settings → Advanced → "Debug
+mode"):
 
 - **Desktop**: a rolling file, `diagnostic.log`, in the platform's standard
   application log directory. When it exceeds 10 MiB it is rotated to
   `diagnostic.1.log` (replacing any previous backup) and a fresh
   `diagnostic.log` is started — one backup is kept.
 - **Web**: there is no addressable filesystem, so the ring buffer is the
-  source of truth. The same Settings pane offers a "Download diagnostic log"
+  source of truth. The same Settings page offers a "Download Diagnostic Log…"
   button that saves the current buffer as an NDJSON file.
 
 Debug Mode also enables low-level input recording and kernel "torture mode"
@@ -479,7 +479,7 @@ number type.
 High-level command recording is always active for the open document; no
 action is required to start it. To additionally capture raw input (for
 reproducing UI-level issues such as a bad snap or a tool-state race), enable
-Debug Mode in Settings → Debug — this turns on input recording alongside the
+Debug Mode in Settings → Advanced — this turns on input recording alongside the
 debug log file.
 
 The easiest way to obtain a recording for a bug you can trigger is to let
@@ -669,7 +669,7 @@ crash), Help ▸ Report Bug… still works — or attach these three things by
 hand to a manually-filed issue instead:
 
 1. The **debug log** — enable Debug Mode first if it wasn't already on, so
-   the file exists; download it via Settings → Debug on web, or locate
+   the file exists; download it via Settings → Advanced on web, or locate
    `diagnostic.log` in the app log directory on desktop.
 2. The **session recording** — obtained via `take_recording()` (§2 above), or
    from an existing report/reproducer bundle's `recording` field.

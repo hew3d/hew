@@ -99,4 +99,4 @@ Nothing you do during the run is saved up for later, with one exception: a file 
 
 ## Light and dark
 
-Hew follows your system appearance by default. To force light or dark, open **Settings ▸ Theme** (`⌘,` / `Ctrl+,`).
+Hew follows your system appearance by default. To force light or dark, open **Settings ▸ Appearance** (`⌘,` / `Ctrl+,`) and change **App theme**.

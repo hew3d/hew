@@ -1,7 +1,6 @@
 /**
- * useServerSettingForm — the state machine behind the Advanced ▸ Server
- * pane, shared by the macOS/Linux pane (`AdvancedPane.tsx`) and the Windows
- * mirror (`FluentSettingsPage.tsx`) so both render the same behavior:
+ * useServerSettingForm — the state machine behind the server block
+ * (`page/serverBlock.tsx`), in the Settings page and in the Mac window:
  *
  *   - the persisted setting comes from `settings/server.ts` (Rust-held);
  *   - the pane edits a DRAFT: the mode radio persists immediately when it
@@ -11,7 +10,9 @@
  *     error shown inline, and the persisted mode stays whatever it was;
  *   - *Test connection* commits the draft first (the Rust probe reads the
  *     PERSISTED setting), then calls `relay_identity` and reports the
- *     answer or the specific failure.
+ *     answer or the specific failure;
+ *   - a field still uncommitted when the form goes away (Settings closing)
+ *     is committed as on blur, and an invalid one is discarded.
  *
  * Every relay request still happens in Rust; this hook only moves the
  * setting and words the results.
@@ -46,6 +47,9 @@ export interface ServerSettingForm {
   /** Inline validation/persist error for the origin/key fields. */
   error: string | null
   test: TestState
+  /** False while a test runs and, in Self-hosted, while the address is empty
+   *  or not a bare http(s) origin. */
+  canTest: boolean
   setMode: (mode: ServerMode) => void
   setOriginDraft: (origin: string) => void
   setUploadKeyDraft: (key: string) => void
@@ -53,6 +57,25 @@ export interface ServerSettingForm {
    *  whether it was accepted. */
   commit: () => Promise<boolean>
   testConnection: () => Promise<void>
+}
+
+/** Whether `input` reads as a server origin, by the shell's rules
+ *  (`canonical_origin`), which have the last word on commit. */
+export function isPlausibleOrigin(input: string): boolean {
+  try {
+    const url = new URL(input.trim())
+    return (
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
+      url.hostname !== '' &&
+      url.username === '' &&
+      url.password === '' &&
+      url.search === '' &&
+      url.hash === '' &&
+      url.pathname === '/'
+    )
+  } catch {
+    return false
+  }
 }
 
 /** Words a failed `relay_identity` for the pane. */
@@ -107,6 +130,8 @@ export function useServerSettingForm(): ServerSettingForm {
   // `invoke` from inside one would fire twice).
   const draftRef = useRef(draft)
   draftRef.current = draft
+  // Whether a field was edited since the draft was last sent or loaded.
+  const dirty = useRef(false)
   // Several persists can be in flight at once (a blur-commit racing a radio
   // click). Two guards: they are QUEUED so Rust receives them strictly in
   // the order the user acted (the last one issued is the one that ends up
@@ -123,7 +148,9 @@ export function useServerSettingForm(): ServerSettingForm {
     const refresh = (): void => {
       getServerSetting()
         .then((s) => {
-          if (!cancelled) setDraft(s)
+          if (cancelled) return
+          dirty.current = false
+          setDraft(s)
         })
         .catch(() => {
           /* leave the draft as is */
@@ -140,6 +167,7 @@ export function useServerSettingForm(): ServerSettingForm {
   const persist = useCallback(
     async (next: ServerSetting): Promise<boolean> => {
       const gen = ++persistGen.current
+      dirty.current = false
       const run = persistQueue.current.then(() => setServerSetting(next))
       persistQueue.current = run.catch(() => undefined)
       try {
@@ -176,11 +204,13 @@ export function useServerSettingForm(): ServerSettingForm {
 
   const setOriginDraft = useCallback((origin: string) => {
     setTest({ kind: 'idle' })
+    dirty.current = true
     setDraft((d) => ({ ...d, origin }))
   }, [])
 
   const setUploadKeyDraft = useCallback((uploadKey: string) => {
     setTest({ kind: 'idle' })
+    dirty.current = true
     setDraft((d) => ({ ...d, uploadKey }))
   }, [])
 
@@ -188,6 +218,14 @@ export function useServerSettingForm(): ServerSettingForm {
     if (!available) return false
     return persist(draft)
   }, [available, draft, persist])
+
+  // An edit the fields never committed; a refused one is simply dropped.
+  useEffect(
+    () => () => {
+      if (dirty.current) void persist(draftRef.current)
+    },
+    [persist],
+  )
 
   const testConnection = useCallback(async () => {
     if (!available) return
@@ -213,5 +251,7 @@ export function useServerSettingForm(): ServerSettingForm {
     }
   }, [available, draft, persist])
 
-  return { available, draft, error, test, setMode, setOriginDraft, setUploadKeyDraft, commit, testConnection }
+  const canTest = test.kind !== 'testing' && (draft.mode === 'cloud' || isPlausibleOrigin(draft.origin))
+
+  return { available, draft, error, test, canTest, setMode, setOriginDraft, setUploadKeyDraft, commit, testConnection }
 }

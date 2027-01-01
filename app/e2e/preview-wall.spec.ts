@@ -19,7 +19,7 @@ declare global {
  * entry, nothing of it reaches a regular user.
  *
  * In the preview-build run (`HEW_PREVIEW=1`) the production block skips and the
- * second block checks the other side: the mark, Settings > Preview, the tags.
+ * second block checks the other side: the mark, Preview features in Settings > Advanced, the tags.
  *
  * No feature is named here. A feature added to the registry is covered by
  * the next run.
@@ -110,20 +110,27 @@ test.describe('production-shape build', () => {
     expect(flavor).toBe('production')
   })
 
-  test('is a production-shape build: no Preview mark, no Settings > Preview, no Preview in the title', async ({ page }) => {
+  test('is a production-shape build: no Preview mark, no Preview features section, no Preview in the title', async ({ page }) => {
     await expect(page.getByTestId('preview-mark')).toHaveCount(0)
     expect(await page.title()).not.toMatch(/preview/i)
     await page.getByRole('button', { name: 'Settings' }).click()
-    const tabs = page.getByRole('tab')
+    const tabs = page.locator('[id^="settings-nav-"]')
     await expect(tabs.first()).toBeVisible()
     const names = await tabs.allTextContents()
     expect(names.length).toBeGreaterThan(5)
     expect(names.map((n) => n.toLowerCase())).not.toContain('preview')
     for (const f of features) expect(names, f.name).not.toContain(f.name)
-    // The controls list carries no withheld command either.
-    await page.getByRole('tab', { name: 'Controls' }).click()
-    const pane = page.getByRole('tabpanel')
-    for (const f of features) for (const n of namesOf(f)) await expect(pane.getByText(word(n))).toHaveCount(0)
+    // Advanced has no Preview features section in production.
+    const pane = page.getByRole('dialog', { name: 'Settings' })
+    await page.locator('#settings-nav-advanced').click()
+    await expect(pane.getByRole('heading', { name: 'Preview features' })).toHaveCount(0)
+    // Search finds no withheld command either (a no-match line repeats the query, so only result rows count).
+    await page.locator('#settings-nav-shortcuts').click()
+    for (const f of features) for (const n of namesOf(f)) {
+      await pane.locator('#settings-search').fill(n)
+      await expect(pane.locator('[data-settings-result], [data-settings-result-command]')).toHaveCount(0)
+    }
+    await pane.locator('#settings-search').fill('')
   })
 
   for (const f of features) {
@@ -281,10 +288,10 @@ test.describe('preview build', () => {
     await expect(mark).toHaveAttribute('title', /unfinished features/)
   })
 
-  test('Settings > Preview lists every feature with a switch, on unless it loads code', async ({ page }) => {
+  test('Settings > Advanced > Preview features lists every feature with a switch, on unless it loads code', async ({ page }) => {
     await page.getByRole('button', { name: 'Settings' }).click()
-    await page.getByRole('tab', { name: 'Preview' }).click()
-    const pane = page.getByRole('tabpanel')
+    await page.locator('#settings-nav-advanced').click()
+    const pane = page.getByRole('dialog', { name: 'Settings' })
     for (const f of features) {
       await expect(pane.getByText(f.name, { exact: true })).toBeVisible()
       await expect(pane.getByText(f.state, { exact: false })).toBeVisible()
@@ -301,8 +308,8 @@ test.describe('preview build', () => {
         await expect(page.getByTestId('menu-bar')).toBeVisible()
         // The switch, through the real Settings pane; it applies at the next start.
         await page.getByRole('button', { name: 'Settings' }).click()
-        await page.getByRole('tab', { name: 'Preview' }).click()
-        await page.getByRole('tabpanel').locator(`[data-preview-switch="${f.id}"]`).check()
+        await page.locator('#settings-nav-advanced').click()
+        await page.getByRole('dialog', { name: 'Settings' }).locator(`[data-preview-switch="${f.id}"]`).check()
         await expect(page.getByTestId('menu-bar')).toBeVisible()
         await page.goto(`/#${root}?rows=none`)
         await page.reload()

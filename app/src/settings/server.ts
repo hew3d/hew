@@ -1,5 +1,5 @@
 /**
- * server — the "Open on Phone" server setting (Settings ▸ Advanced ▸ Server;
+ * server — the "Open on Phone" server setting (Settings ▸ Server;
  * docs/design/self-hosting-relay.md §3): which origin the desktop uploads
  * to and points the QR at. Two modes — Hew cloud (app.hew3d.com) or a
  * self-hosted origin, optionally with an upload key.

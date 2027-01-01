@@ -1,56 +1,97 @@
 /**
- *  — component tests for SettingsWindow, UnitsPane, and DebugPane.
- *
- * SettingsWindow: macOS-style toolbar tab strip (Units / Theme / Debug tabs
- *   with aria-selected) switching the pane rendered in the tabpanel below.
- * UnitsPane: system selector changes format options; selecting a format updates
- *   the singleton (which persists to localStorage via in-memory Storage polyfill).
- * DebugPane: checkbox toggles Debug Mode.
+ *  — component tests for the Mac's SettingsWindow: the tab strip (the pages
+ * of the shared list, design D37) and the Units and Advanced tabs.
  *
  * The units / debugMode singletons carry module-level state that is reset between
  * tests via the singleton's own setters (faster than vi.resetModules).
  */
 
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import { activateLocale } from '../i18n/activate'
 import { SettingsWindow } from './SettingsWindow'
-import { previewBuild } from '../preview'
-import { UnitsPane } from './UnitsPane'
-import { DebugPane } from './DebugPane'
+import { renderTab } from './macKit'
 import { setLengthUnit, getLengthUnit, getPrecision, setPrecision } from './units'
 import { setDebugMode, getDebugMode } from './debugMode'
 
-// DebugPane conditionally renders a "Download diagnostic log" button (web path)
-// vs a <p> about the file path (Tauri path). We are always on the web path in
-// tests because isTauri = false.  downloadDiagnosticLog is a real function that
-// creates an <a> element; mock it to avoid DOM side-effects.
+// The web build's Advanced tab has a "Download diagnostic log" button;
+// downloadDiagnosticLog is a real function that creates an <a> element, mocked
+// to avoid DOM side effects.
 vi.mock('../log/diagnosticLog', async (importOriginal) => {
   const real = await importOriginal<typeof import('../log/diagnosticLog')>()
   return { ...real, downloadDiagnosticLog: vi.fn() }
 })
 
+const tabNames = () => screen.getAllByRole('tab').map((t) => t.textContent)
+const TABS = ['General', 'Units', 'View', 'Editing', 'Keyboard shortcuts', 'Appearance', 'Library', 'Plugins', 'Server', 'Advanced']
+
 describe('SettingsWindow', () => {
-  it('shows the toolbar tab strip with one tab per pane', () => {
+  it('shows one tab per page of the list, in order', () => {
     render(<SettingsWindow />)
-    const tabs = screen.getAllByRole('tab')
-    // The Preview tab exists in a preview build only (unit tests run as one).
-    expect(tabs.map((t) => t.textContent)).toEqual([
-      'Units', 'View', 'Controls', 'Editing', 'Theme', 'Language', 'Folders', 'Plugins', 'Advanced', 'Debug',
-      ...(previewBuild ? ['Preview'] : []),
-    ])
+    // About and the other new-layout items are not the Mac's.
+    expect(tabNames()).toEqual(TABS)
+    expect(screen.getAllByRole('tab').map((t) => t.id)).toEqual(
+      ['general', 'units', 'view', 'editing', 'shortcuts', 'appearance', 'library', 'plugins', 'server', 'advanced'].map((i) => `settings-tab-${i}`),
+    )
   })
 
-  it('shows the Units pane by default (Units tab selected)', () => {
+  it('opens on General each time', () => {
+    const first = renderTab('Units')
+    first.unmount()
     render(<SettingsWindow />)
-    expect(screen.getByRole('tab', { name: 'Units' })).toHaveAttribute('aria-selected', 'true')
-    // Units pane content: the System row label.
-    expect(screen.getByText('System')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('combobox', { name: /Language/ })).toBeInTheDocument()
   })
 
-  it('the_editing_tab_has_the_copies_are_linked_checkbox', () => {
+  // M7: the Mac draws the shared list's cards. Search, the version and update
+  // card and About stay the new layout's alone.
+  it('has no search, update check or About, on any tab', async () => {
     render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Editing' }))
-    const box = screen.getByRole('checkbox', { name: 'Copies are linked' })
+    for (const tab of screen.getAllByRole('tab')) {
+      fireEvent.click(tab)
+      // The Plugins section is loaded on first use.
+      await waitFor(() => expect(screen.getByRole('tabpanel').querySelector('.hws-card'), tab.textContent!).not.toBeNull(), { timeout: 15_000 })
+      expect(document.getElementById('settings-search')).toBeNull()
+      for (const id of ['update-check', 'about']) expect(document.getElementById(`settings-${id}`)).toBeNull()
+    }
+  })
+
+  it('has the sample lengths on Units, which follow the precision', () => {
+    setLengthUnit('m')
+    renderTab('Units')
+    const samples = () => [...document.querySelectorAll('#settings-units-preview [data-settings-sample]')].map((e) => e.textContent)
+    const before = samples()
+    expect(before).toHaveLength(3)
+    fireEvent.change(screen.getByLabelText('Precision'), { target: { value: '1' } })
+    expect(samples()).not.toEqual(before)
+    setPrecision(3, 'm')
+  })
+
+  it('has a reset button only while a setting with a fixed default differs from it', () => {
+    setLengthUnit('m')
+    renderTab('Units')
+    const reset = () => document.querySelector('[data-settings-reset="units-precision"]')
+    expect(reset()).toBeNull()
+    fireEvent.change(screen.getByLabelText('Precision'), { target: { value: '1' } })
+    expect(reset()).toHaveAccessibleName('Reset Precision to default')
+    // No fixed default, so never a reset button (D24).
+    fireEvent.change(screen.getByRole('combobox', { name: /Length format/ }), { target: { value: 'mm' } })
+    expect(document.querySelector('[data-settings-reset="units-format"]')).toBeNull()
+    fireEvent.change(screen.getByRole('combobox', { name: /Length format/ }), { target: { value: 'm' } })
+    fireEvent.click(reset()!)
+    expect(getPrecision('m')).toBe(3)
+    expect(reset()).toBeNull()
+    setLengthUnit('m')
+  })
+
+  it('has the Sources row on Library', () => {
+    renderTab('Library')
+    expect(document.getElementById('settings-library-sources')).toHaveTextContent('Sources')
+  })
+
+  it('the_editing_tab_has_the_copies_are_linked_switch', () => {
+    renderTab('Editing')
+    const box = screen.getByRole('switch', { name: 'Copies are linked' })
     expect(box).toBeChecked()
     fireEvent.click(box)
     expect(box).not.toBeChecked()
@@ -58,52 +99,78 @@ describe('SettingsWindow', () => {
     fireEvent.click(box)
   })
 
-  it('switches to the Debug pane when the Debug tab is clicked', () => {
-    render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Debug' }))
-    expect(screen.getByRole('tab', { name: 'Debug' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tab', { name: 'Units' })).toHaveAttribute('aria-selected', 'false')
-    // Debug pane content replaced Units pane content.
-    expect(screen.getByRole('checkbox', { name: /enable debug mode/i })).toBeInTheDocument()
-    expect(screen.queryByText('System')).not.toBeInTheDocument()
-  })
-
-  it('returns to the Units pane when the Units tab is clicked after switching', () => {
-    render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Debug' }))
-    fireEvent.click(screen.getByRole('tab', { name: 'Units' }))
+  it('switches panes with the tabs', () => {
+    renderTab('Units')
     expect(screen.getByRole('tab', { name: 'Units' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText('System')).toBeInTheDocument()
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }))
+    expect(screen.getByRole('tab', { name: 'Advanced' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Units' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('switch', { name: 'Debug mode' })).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
   })
 
-  it('switches to the Theme pane when the Theme tab is clicked', () => {
-    render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Theme' }))
-    expect(screen.getByRole('tab', { name: 'Theme' })).toHaveAttribute('aria-selected', 'true')
-    // Theme pane content: the Appearance selector.
-    expect(screen.getByLabelText('Appearance')).toBeInTheDocument()
+  it('40: in a right-to-left language Left and Right are swapped on the tab strip', async () => {
+    await act(async () => activateLocale('ar'))
+    try {
+      render(<SettingsWindow />)
+      const tabs = screen.getAllByRole('tab')
+      const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key })
+      tabs[0].focus()
+      press('ArrowLeft')
+      expect(document.activeElement).toBe(tabs[1])
+      expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+      press('ArrowRight')
+      expect(document.activeElement).toBe(tabs[0])
+    } finally {
+      await act(async () => activateLocale('en'))
+    }
   })
 
-  it('switches to the Folders pane when the Folders tab is clicked', () => {
+  it('40: Right, Left, Home and End on the tab strip move to and select a tab; the strip is one Tab stop', () => {
     render(<SettingsWindow />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Folders' }))
-    expect(screen.getByRole('tab', { name: 'Folders' })).toHaveAttribute('aria-selected', 'true')
-    // Folders pane content: the Library folder row label.
-    expect(screen.getByText('Library folder:')).toBeInTheDocument()
+    const tab = (name: string) => screen.getByRole('tab', { name })
+    const on = (name: string) => {
+      expect(document.activeElement).toBe(tab(name))
+      expect(tab(name)).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getAllByRole('tab').filter((t) => t.tabIndex === 0)).toEqual([tab(name)])
+      expect(screen.getAllByRole('tab').filter((t) => t.tabIndex === -1)).toHaveLength(TABS.length - 1)
+    }
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key })
+    tab('General').focus()
+    on('General')
+    press('ArrowRight')
+    on('Units')
+    press('ArrowRight')
+    on('View')
+    press('ArrowLeft')
+    on('Units')
+    press('End')
+    on('Advanced')
+    press('Home')
+    on('General')
+  })
+
+  it('has the theme choice on Appearance', () => {
+    renderTab('Appearance')
+    expect(screen.getByRole('combobox', { name: /App theme/ })).toHaveAttribute('id', 'settings-theme')
+  })
+
+  it('has the Library folder on Library', () => {
+    renderTab('Library')
+    expect(document.getElementById('settings-library-folder')).toHaveTextContent('Library folder')
   })
 
   it('highlights the active tab with the accent-tint rounded rect (theme tokens, no hardcoded colors)', () => {
-    render(<SettingsWindow />)
+    renderTab('Units')
     const units = screen.getByRole('tab', { name: 'Units' })
-    const debug = screen.getByRole('tab', { name: 'Debug' })
+    const advanced = screen.getByRole('tab', { name: 'Advanced' })
     expect(units.style.background).toContain('--accent-tint-15')
     expect(units.style.color).toContain('--accent-text-on-tint')
-    expect(debug.style.backgroundColor).toBe('transparent')
+    expect(advanced.style.backgroundColor).toBe('transparent')
   })
 })
 
-describe('UnitsPane', () => {
+describe('the Units tab', () => {
   beforeEach(() => {
     // Reset to a known state before each test
     setLengthUnit('m')
@@ -113,19 +180,17 @@ describe('UnitsPane', () => {
     setLengthUnit('m')
   })
 
-  it('renders the System, Format and Precision selectors with associated labels', () => {
-    render(<UnitsPane />)
-    // The form-grid labels are real <label htmlFor> now (SettingsForm.tsx), so
-    // the selects are queryable by their accessible names.
-    expect(screen.getByLabelText('System')).toBeInTheDocument()
-    expect(screen.getByLabelText('Format')).toBeInTheDocument()
+  it('renders the Measurement system, Length format and Precision selectors with their labels', () => {
+    renderTab('Units')
+    expect(screen.getByRole('combobox', { name: /Measurement system/ })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /Length format/ })).toBeInTheDocument()
     expect(screen.getByLabelText('Precision')).toBeInTheDocument()
     expect(screen.getAllByRole('combobox')).toHaveLength(3)
   })
 
   it('Precision lists Exact first, with choices that follow the format', () => {
     setLengthUnit('m')
-    const { unmount } = render(<UnitsPane />)
+    const { unmount } = renderTab('Units')
     const metric = screen.getByLabelText('Precision') as HTMLSelectElement
     expect(Array.from(metric.options).map((o) => o.value)).toEqual(['exact', '0', '1', '2', '3', '4', '5', '6'])
     expect(metric.options[0].textContent).toBe('Exact')
@@ -133,7 +198,7 @@ describe('UnitsPane', () => {
     unmount()
 
     setLengthUnit('arch')
-    render(<UnitsPane />)
+    renderTab('Units')
     const imperial = screen.getByLabelText('Precision') as HTMLSelectElement
     expect(Array.from(imperial.options).map((o) => o.value)).toEqual([
       'exact', 'foot', '1', '2', '4', '8', '16', '32', '64',
@@ -145,19 +210,19 @@ describe('UnitsPane', () => {
   it('choosing a Precision sets it for the current format only, and switching back restores it', () => {
     setLengthUnit('arch')
     try {
-      render(<UnitsPane />)
+      renderTab('Units')
       fireEvent.change(screen.getByLabelText('Precision'), { target: { value: '32' } })
       expect(getPrecision('arch')).toBe(32)
       expect(getPrecision('frac_in')).toBe(16)
       expect(getPrecision('m')).toBe(3)
       expect((screen.getByLabelText('Precision') as HTMLSelectElement).value).toBe('32')
-      fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'frac_in' } })
+      fireEvent.change(screen.getByRole('combobox', { name: /Length format/ }), { target: { value: 'frac_in' } })
       expect((screen.getByLabelText('Precision') as HTMLSelectElement).value).toBe('16')
       fireEvent.change(screen.getByLabelText('Precision'), { target: { value: 'foot' } })
       expect(getPrecision('frac_in')).toBe('foot')
-      fireEvent.change(screen.getByLabelText('System'), { target: { value: 'metric' } })
+      fireEvent.change(screen.getByRole('combobox', { name: /Measurement system/ }), { target: { value: 'metric' } })
       expect((screen.getByLabelText('Precision') as HTMLSelectElement).value).toBe('3')
-      fireEvent.change(screen.getByLabelText('System'), { target: { value: 'imperial' } })
+      fireEvent.change(screen.getByRole('combobox', { name: /Measurement system/ }), { target: { value: 'imperial' } })
       // Switching system lands on Architectural again, which kept its own value.
       expect((screen.getByLabelText('Precision') as HTMLSelectElement).value).toBe('32')
     } finally {
@@ -168,21 +233,21 @@ describe('UnitsPane', () => {
 
   it('defaults to Metric system when the unit is meters', () => {
     setLengthUnit('m')
-    render(<UnitsPane />)
+    renderTab('Units')
     const [systemSelect] = screen.getAllByRole('combobox') as HTMLSelectElement[]
     expect(systemSelect.value).toBe('metric')
   })
 
   it('defaults to Imperial system when the unit is architectural', () => {
     setLengthUnit('arch')
-    render(<UnitsPane />)
+    renderTab('Units')
     const [systemSelect] = screen.getAllByRole('combobox') as HTMLSelectElement[]
     expect(systemSelect.value).toBe('imperial')
   })
 
   it('switching system to Imperial selects the default Imperial format', () => {
     setLengthUnit('m')
-    render(<UnitsPane />)
+    renderTab('Units')
     const [systemSelect] = screen.getAllByRole('combobox') as HTMLSelectElement[]
     fireEvent.change(systemSelect, { target: { value: 'imperial' } })
     // DEFAULT_FORMAT_FOR_SYSTEM['imperial'] = 'arch' (Architectural)
@@ -191,7 +256,7 @@ describe('UnitsPane', () => {
 
   it('switching format within Metric updates the singleton', () => {
     setLengthUnit('m')
-    render(<UnitsPane />)
+    renderTab('Units')
     const [, formatSelect] = screen.getAllByRole('combobox') as HTMLSelectElement[]
     fireEvent.change(formatSelect, { target: { value: 'cm' } })
     expect(getLengthUnit()).toBe('cm')
@@ -199,7 +264,7 @@ describe('UnitsPane', () => {
 
   it('shows only Metric formats when the system is Metric', () => {
     setLengthUnit('m')
-    render(<UnitsPane />)
+    renderTab('Units')
     const [, formatSelect] = screen.getAllByRole('combobox') as HTMLSelectElement[]
     const options = Array.from(formatSelect.options).map((o) => o.value)
     // Metric formats: m, cm, mm — no imperial formats
@@ -212,7 +277,7 @@ describe('UnitsPane', () => {
 
   it('shows only Imperial formats when the system is Imperial', () => {
     setLengthUnit('arch')
-    render(<UnitsPane />)
+    renderTab('Units')
     const [, formatSelect] = screen.getAllByRole('combobox') as HTMLSelectElement[]
     const options = Array.from(formatSelect.options).map((o) => o.value)
     expect(options).toContain('arch')
@@ -220,7 +285,7 @@ describe('UnitsPane', () => {
   })
 })
 
-describe('DebugPane', () => {
+describe('the Advanced tab', () => {
   beforeEach(() => {
     setDebugMode(false)
     vi.clearAllMocks()
@@ -230,41 +295,32 @@ describe('DebugPane', () => {
     setDebugMode(false)
   })
 
-  it('renders the Debug Mode row label and checkbox', () => {
-    render(<DebugPane />)
-    expect(screen.getByText('Debug Mode')).toBeInTheDocument()
-    expect(screen.getByRole('checkbox', { name: /enable debug mode/i })).toBeInTheDocument()
+  const box = () => screen.getByRole('switch', { name: 'Debug mode' })
+
+  it('has the Debug mode switch with the list’s id and the Debug note', () => {
+    renderTab('Advanced')
+    expect(box()).toHaveAttribute('id', 'settings-debug-mode')
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('torture mode')
   })
 
-  it('checkbox is unchecked when debug mode is off', () => {
-    setDebugMode(false)
-    render(<DebugPane />)
-    expect(screen.getByRole('checkbox')).not.toBeChecked()
-  })
-
-  it('checkbox is checked when debug mode is on', () => {
+  it('shows the stored value', async () => {
+    renderTab('Advanced')
+    expect(box()).not.toBeChecked()
     setDebugMode(true)
-    render(<DebugPane />)
-    expect(screen.getByRole('checkbox')).toBeChecked()
+    await waitFor(() => expect(box()).toBeChecked())
   })
 
-  it('enables Debug Mode when the checkbox is clicked while off', () => {
-    setDebugMode(false)
-    render(<DebugPane />)
-    fireEvent.click(screen.getByRole('checkbox'))
+  it('turns Debug mode on and off', () => {
+    renderTab('Advanced')
+    fireEvent.click(box())
     expect(getDebugMode()).toBe(true)
-  })
-
-  it('disables Debug Mode when the checkbox is clicked while on', () => {
-    setDebugMode(true)
-    render(<DebugPane />)
-    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(box())
     expect(getDebugMode()).toBe(false)
   })
 
   it('renders a Download diagnostic log button on web (not Tauri)', () => {
     // isTauri is false in jsdom — the web branch should render a button
-    render(<DebugPane />)
+    renderTab('Advanced')
     expect(screen.getByRole('button', { name: /download diagnostic log/i })).toBeInTheDocument()
   })
 })

@@ -875,13 +875,50 @@ export class TapeMeasureTool implements Tool {
    *  itself the source of truth for what's ON SCREEN — `_pushReadout` is. */
   private _lastReadout = ''
 
+  /** The length reading the widget shows now, as its meters and whether it
+   *  is frozen; null when the widget shows typed, blocked or blank text.
+   *  Set only by `_pushLength`, cleared by every other push. */
+  private _shown: { meters: number; frozen: boolean } | null = null
+
   /** Funnels every readout through one place (tape-measure-rework part 1),
    *  so the freeze/clear split has a single point of truth: records what was
    *  just shown, then forwards both the text and whether it should survive
    *  `_resetToIdle`'s next clearing pass. */
   private _pushReadout(text: string, frozen: boolean): void {
     this._lastReadout = text
+    this._shown = null
     this.onMeasurementCb(text, { frozen })
+  }
+
+  /** A length reading (a measured or guide distance, frozen or live), pushed
+   *  with its meters kept in `_shown` so `refreshLengthReadout` can format it
+   *  again in the current units and precision. Only meters are kept, never
+   *  the string: the string is re-derived, not parsed. */
+  private _pushLength(meters: number, frozen: boolean): void {
+    this._pushReadout(formatLength(meters), frozen)
+    this._shown = { meters, frozen }
+  }
+
+  /** Re-format the length reading on the widget after a units or precision
+   *  change (the Viewport calls this from the units subscription). A typed
+   *  or blocked buffer is not a length reading, so it is left as it is. */
+  refreshLengthReadout(): void {
+    if (this._shown === null) return
+    this._pushLength(this._shown.meters, this._shown.frozen)
+  }
+
+  /** Freeze whatever the widget last showed. A length reading keeps its
+   *  meters (so it can still be re-formatted); other text is re-pushed as is. */
+  private _refreezeLast(): void {
+    if (this._shown !== null) this._pushLength(this._shown.meters, true)
+    else this._pushReadout(this._lastReadout, true)
+  }
+
+  /** Put back the frozen reading a typed buffer displaced: the recalled
+   *  measurement when there is one, else the last text shown. */
+  private _restoreFrozen(): void {
+    if (this._recall !== null) this._pushLength(this._recall.dist, true)
+    else this._pushReadout(this._lastReadout, true)
   }
 
   /** A completed two-click measurement that is still a valid rescale
@@ -1439,7 +1476,7 @@ export class TapeMeasureTool implements Tool {
       // buffer.
       if (this.stage.kind === 'idle' && this.typed !== '') {
         this.typed = ''
-        this._pushReadout(this._recall !== null ? formatLength(this._recall.dist) : this._lastReadout, true)
+        this._restoreFrozen()
         return
       }
       // Idle with an active plane lock: Escape clears the lock FIRST — only
@@ -1499,7 +1536,7 @@ export class TapeMeasureTool implements Tool {
         this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
         if (this.typed === '') {
           // Buffer fully backspaced away — restore the frozen original reading.
-          this._pushReadout(this._recall !== null ? formatLength(this._recall.dist) : this._lastReadout, true)
+          this._restoreFrozen()
         } else {
           this._pushReadout(this._typedReadout(), false)
         }
@@ -1789,6 +1826,7 @@ export class TapeMeasureTool implements Tool {
     }
     const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Tape Measure already finished. Click to start again.` }
     this._lastReadout = ''
+    this._shown = null
     this.onMeasurementCb(typedLengthReadout(text), { blocked })
   }
 
@@ -2340,7 +2378,7 @@ export class TapeMeasureTool implements Tool {
         if (this._addGuide(origin, r.edgeDir)) this._guideWindow.armFrom({ origin, dir: r.edgeDir }, genBefore)
       })
     }
-    this._pushReadout(formatLength(dist), true)
+    this._pushLength(dist, true)
   }
 
   private _clearGuideRecall(keepEnded = false): void {
@@ -2424,7 +2462,7 @@ export class TapeMeasureTool implements Tool {
     this._notifyGesturePoints([p0, p1])
     const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2]
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
-    this._pushReadout(formatLength(dist), false)
+    this._pushLength(dist, false)
 
     if (!onGeometry && this.createGuides && !this._measureOnly) {
       try {
@@ -2550,7 +2588,7 @@ export class TapeMeasureTool implements Tool {
         // Freeze the widget at the TARGET/typed distance the confirmation
         // dialog is now asking about (tape-measure-rework part 1.5), rather
         // than blanking it.
-        this._pushReadout(formatLength(dist), true)
+        this._pushLength(dist, true)
         this._armRescaleDialog({ currentDistance: relLen, typedDistance: dist, factor: dist / relLen, anchor: p0 })
         return
       }
@@ -2587,7 +2625,7 @@ export class TapeMeasureTool implements Tool {
     if (!this._isAttributionInScope(r.p0Attribution) || !this._isAttributionInScope(r.p1Attribution)) {
       this.onToast(sessionScopeRescaleDeclineMessage())
       this.typed = ''
-      this._pushReadout(formatLength(r.dist), true)
+      this._pushLength(r.dist, true)
       return
     }
     const dir: [number, number, number] = [
@@ -2605,7 +2643,7 @@ export class TapeMeasureTool implements Tool {
     }
     this.typed = ''
     this._clearPreviewLine()
-    this._pushReadout(formatLength(dist), true)
+    this._pushLength(dist, true)
     this._armRescaleDialog({ currentDistance: r.dist, typedDistance: dist, factor, anchor: r.p0 })
   }
 
@@ -2689,7 +2727,7 @@ export class TapeMeasureTool implements Tool {
       // the same or a different length again immediately re-arms it.
       const dist = this._recall?.dist ?? null
       this._resetToIdle('clear')
-      if (dist !== null) this._pushReadout(formatLength(dist), true)
+      if (dist !== null) this._pushLength(dist, true)
       return
     }
     const { p0, endpoint, createGuidesAtArm } = this.stage
@@ -2745,7 +2783,8 @@ export class TapeMeasureTool implements Tool {
     this.createGuides = true
     this._snapProjected = false
     this._clearPreviewLine()
-    this._pushReadout(readout === 'freeze' ? this._lastReadout : '', readout === 'freeze')
+    if (readout === 'freeze') this._refreezeLast()
+    else this._pushReadout('', false)
     if (wasArmed) this.onRescaleDismissed()
   }
 
@@ -2837,7 +2876,7 @@ export class TapeMeasureTool implements Tool {
       this._pushReadout(this._typedReadout(), false)
       return
     }
-    this._pushReadout(formatLength(offsetDist), false)
+    this._pushLength(offsetDist, false)
   }
 
   private _reportDistanceOrTyped(p0: [number, number, number], p1: [number, number, number]): void {
@@ -2846,7 +2885,7 @@ export class TapeMeasureTool implements Tool {
       return
     }
     const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2]
-    this._pushReadout(formatLength(Math.sqrt(dx * dx + dy * dy + dz * dz)), false)
+    this._pushLength(Math.sqrt(dx * dx + dy * dy + dz * dz), false)
   }
 
   /**

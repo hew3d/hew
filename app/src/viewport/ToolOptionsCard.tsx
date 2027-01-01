@@ -1,6 +1,7 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- True Curves strings are not yet wrapped for translation: this file is English-only until they are */
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import './ToolOptionsCard.css'
+import { settingsPageOpen } from '../settingsEscape'
 import { isComposingKey } from '../input/keyboard'
 
 export const ToolOptionsExpandedContext = createContext(true)
@@ -47,7 +48,8 @@ export function ToolOptionsInfo({ label, children }: { label: string; children: 
       if (!root.current?.contains(ev.target as Node)) setOpen(false)
     }
     const escape = (ev: KeyboardEvent): void => {
-      if (ev.key !== 'Escape' || isComposingKey(ev)) return
+      // Behind the Settings page the key is not this note's.
+      if (ev.key !== 'Escape' || isComposingKey(ev) || settingsPageOpen()) return
       setOpen(false)
       // A field owns its own Escape (including restoring its draft).
       const target = ev.target

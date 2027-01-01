@@ -18,7 +18,7 @@ import { buildFollowUpUpload, detectPlatform, type FollowUpFile } from '../log/r
 import { getFailedOpen } from '../log/failedOpen'
 import { isTauri } from '../io/fileHost'
 import { isMac, isWindows, isLinux } from '../platform'
-import { isComposingKey } from '../input/keyboard'
+import { focusAs, isComposingKey, isTabKey } from '../input/keyboard'
 import { openExternal } from './ReportBugDialog'
 
 export const REPLY_MAX = 4000
@@ -432,7 +432,7 @@ export function SentReportsDialog({ onClose, initialId = null, onCheckForUpdates
         else if (!attaching) onClose()
         return
       }
-      if (e.key === 'Tab' && dialogRef.current !== null) {
+      if (isTabKey(e) && dialogRef.current !== null) {
         const focusables = Array.from(
           dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled]), a[href], input:not([disabled]):not([type="file"])'),
         )
@@ -442,13 +442,13 @@ export function SentReportsDialog({ onClose, initialId = null, onCheckForUpdates
         const active = document.activeElement
         if (!dialogRef.current.contains(active)) {
           e.preventDefault()
-          first.focus()
+          focusAs(first, true)
         } else if (e.shiftKey && active === first) {
           e.preventDefault()
-          last.focus()
+          focusAs(last, true)
         } else if (!e.shiftKey && active === last) {
           e.preventDefault()
-          first.focus()
+          focusAs(first, true)
         }
       }
     }

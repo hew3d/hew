@@ -1096,13 +1096,13 @@ describe('PhoneShareDialog', () => {
     expect(callsTo('relay_put')).toHaveLength(0)
   })
 
-  it('names the self-hosted server when it is unreachable, and points at Settings ▸ Advanced', async () => {
+  it('names the self-hosted server when it is unreachable, and points at Settings ▸ Server', async () => {
     mockServerSetting.current = SELF
     mockRelay({ relay_identity: () => Promise.reject(relayError('unreachable')) })
     render(<PhoneShareDialog getDocument={() => sampleDoc} onClose={vi.fn()} />)
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/could not reach hew\.example\.org/i)
-    expect(alert).toHaveTextContent(/settings ▸ advanced/i)
+    expect(alert).toHaveTextContent(/settings ▸ server/i)
   })
 
   it('explains an untrusted certificate', async () => {
@@ -1119,7 +1119,7 @@ describe('PhoneShareDialog', () => {
       relay_put: () => Promise.reject(relayError('unauthorized', 'unauthorized', 401)),
     })
     render(<PhoneShareDialog getDocument={() => sampleDoc} onClose={vi.fn()} />)
-    expect(await screen.findByRole('alert')).toHaveTextContent(/rejected the upload key.*settings ▸ advanced/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/rejected the upload key.*settings ▸ server/i)
   })
 
   it('refuses to upload without a key when the server requires one, without calling PUT', async () => {

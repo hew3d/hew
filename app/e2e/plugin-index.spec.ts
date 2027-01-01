@@ -39,7 +39,7 @@ const pkgOf = (file: string, id: string, name: string): Pkg => ({ buffer: readFi
 const alpha100 = pkgOf('alpha-1.0.0.hewplugin', ALPHA, 'Alpha')
 const alpha120 = pkgOf('alpha-1.2.0.hewplugin', ALPHA, 'Alpha')
 const SAMPLE_DOC = resolve(HERE, '../public/samples/cafe-table.hew')
-const START_CHECK_LINE = 'Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins.'
+const START_CHECK_LINE = 'Hew checks the plugin list when it starts. You can turn that off in Settings > Library.'
 const GONE = 'This version is no longer available.'
 const CHECK_LABEL = 'Check for new and changed items'
 const dot = (page: Page): Locator => page.locator('[data-plugin-update-dot]')
@@ -578,11 +578,11 @@ test('row 23: a list that is not JSON is refused and the cached rows remain', as
 test('row 24: with the switch off, a restart fetches nothing, the cached rows show, and Refresh fetches', async ({ page }) => {
   await start(page)
   await installListed(page, ALPHA, 'Alpha')
-  // The check switch is in Settings > Plugins (D20).
+  // The check switch is on Settings > Library (D20).
   await closeLibrary(page)
   await page.getByRole('button', { name: 'Settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Settings' })
-  await settings.getByRole('tab', { name: 'Plugins' }).click()
+  await settings.locator('#settings-nav-library').click()
   const checks = settings.getByRole('switch', { name: CHECK_LABEL })
   await checks.uncheck()
   await expect(checks).not.toBeChecked()

@@ -1,23 +1,29 @@
 /**
- * Settings ▸ Advanced "Automatically download and install updates", in both
- * renderings (AdvancedPane and FluentSettingsPage) on the shared hook:
+ * Settings ▸ General "Automatically download and install updates", in both
+ * layouts (the Mac's tab and the page) on the shared hook:
  * shown only where the updater exists and the shell says it can work, saved
  * the moment it is toggled.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AdvancedPane } from './AdvancedPane'
-import { FluentSettingsPage } from './FluentSettingsPage'
+import { renderTab } from './macKit'
+import { goTo, renderPage } from './page/pageKit'
 
 const m = vi.hoisted(() => ({
   available: true,
   auto: { enabled: false, supported: true },
   set: [] as boolean[],
+  reads: 0,
+  failAfter: Infinity,
 }))
 
 vi.mock('../updater/updateIpc', () => ({
   updaterAvailable: async () => m.available,
-  updateAutoGet: async () => ({ ...m.auto }),
+  updateAutoGet: async () => {
+    if (++m.reads > m.failAfter) throw new Error('refused')
+    await new Promise((r) => setTimeout(r, 5))
+    return { ...m.auto }
+  },
   updateAutoSet: async (enabled: boolean) => {
     m.set.push(enabled)
     m.auto = { ...m.auto, enabled }
@@ -25,72 +31,71 @@ vi.mock('../updater/updateIpc', () => ({
   },
 }))
 
-// The desktop build: the server setting exists, so the Advanced pane renders
-// its full form (the browser build's read-only note has no updates row).
-vi.mock('./server', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./server')>()
-  return {
-    ...actual,
-    serverSettingAvailable: () => true,
-    getServerSetting: () => Promise.resolve({ mode: 'cloud', origin: 'https://app.hew3d.com', uploadKey: '' }),
-    setServerSetting: async (next: unknown) => next,
-  }
-})
-
 beforeEach(() => {
   m.available = true
   m.auto = { enabled: false, supported: true }
   m.set = []
+  m.reads = 0
+  m.failAfter = Infinity
 })
 
 const LABEL = 'Automatically download and install updates'
 
-describe('AdvancedPane: automatic updates', () => {
+const LAYOUTS = [
+  ['the Mac General tab', 'switch', () => void renderTab('General')],
+  ['the General page', 'switch', () => {
+    renderPage()
+    goTo('general')
+  }],
+] as const
+
+describe.each(LAYOUTS)('%s: automatic updates', (_name, role, mount) => {
+  const checked = (el: HTMLElement): boolean => el.getAttribute('aria-checked') === 'true'
+  const control = () => screen.queryByRole(role, { name: LABEL })
+
   it('saves at once when toggled', async () => {
-    render(<AdvancedPane />)
-    const box = await screen.findByRole('checkbox', { name: LABEL })
-    expect(box).not.toBeChecked()
-    fireEvent.click(box)
+    mount()
+    const el = await screen.findByRole(role, { name: LABEL })
+    expect(checked(el)).toBe(false)
+    fireEvent.click(el)
     await waitFor(() => expect(m.set).toEqual([true]))
-    await waitFor(() => expect(box).toBeChecked())
+    await waitFor(() => expect(checked(el)).toBe(true))
   })
 
   it('shows the stored value', async () => {
     m.auto = { enabled: true, supported: true }
-    render(<AdvancedPane />)
-    expect(await screen.findByRole('checkbox', { name: LABEL })).toBeChecked()
+    mount()
+    await waitFor(() => expect(control()).not.toBeNull())
+    await waitFor(() => expect(checked(control()!)).toBe(true))
+  })
+
+  it.each([Infinity, 1])('never draws a value it has not read (reads failing after %s)', async (failAfter) => {
+    m.auto = { enabled: true, supported: true }
+    m.failAfter = failAfter
+    mount()
+    const drawn: boolean[] = []
+    const watch = new MutationObserver(() => {
+      const el = control()
+      if (el !== null) drawn.push(checked(el))
+    })
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true })
+    await new Promise((r) => setTimeout(r, 40))
+    watch.disconnect()
+    expect(drawn).not.toContain(false)
+    expect(checked(control()!)).toBe(true)
   })
 
   it('is absent when the copy cannot install by itself', async () => {
     m.auto = { enabled: false, supported: false }
-    render(<AdvancedPane />)
+    mount()
     await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByRole('checkbox', { name: LABEL })).toBeNull()
+    expect(control()).toBeNull()
   })
 
   it('is absent without an updater (web, preview)', async () => {
     m.available = false
-    render(<AdvancedPane />)
+    mount()
     await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByRole('checkbox', { name: LABEL })).toBeNull()
-  })
-})
-
-describe('FluentSettingsPage: automatic updates', () => {
-  it('saves at once when the switch is toggled', async () => {
-    render(<FluentSettingsPage onBack={() => {}} />)
-    const sw = await screen.findByRole('switch', { name: LABEL })
-    expect(sw).toHaveAttribute('aria-checked', 'false')
-    fireEvent.click(sw)
-    await waitFor(() => expect(m.set).toEqual([true]))
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'))
-  })
-
-  it('is absent where it cannot work', async () => {
-    m.auto = { enabled: false, supported: false }
-    render(<FluentSettingsPage onBack={() => {}} />)
-    await screen.findByText('Debug')
-    await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByRole('switch', { name: LABEL })).toBeNull()
+    expect(control()).toBeNull()
   })
 })

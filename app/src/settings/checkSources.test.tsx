@@ -2,10 +2,10 @@
  * "Check for new and changed items" (design 7.5): default on, saved
  * at once in both settings renderings, and shared across windows.
  */
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, fireEvent, renderHook, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { FoldersPane } from './FoldersPane'
-import { FluentSettingsPage } from './FluentSettingsPage'
+import { renderTab } from './macKit'
+import { control, goTo, renderPage } from './page/pageKit'
 import { getCheckSources, setCheckSources, useCheckSources } from './checkSources'
 import { libraryStore, type LibraryStore } from '../io/libraryStore'
 
@@ -80,10 +80,10 @@ describe('checkSources setting', () => {
   })
 })
 
-describe('Settings ▸ Folders', () => {
+describe('Settings ▸ Library on the Mac', () => {
   it('shows the toggle on by default and saves at once', () => {
-    render(<FoldersPane />)
-    const box = screen.getByRole('checkbox', { name: LABEL })
+    renderTab('Library')
+    const box = screen.getByRole('switch', { name: LABEL })
     expect(box).toBeChecked()
     fireEvent.click(box)
     expect(box).not.toBeChecked()
@@ -93,15 +93,17 @@ describe('Settings ▸ Folders', () => {
   })
 
   it('says what off means: checks only on Refresh', () => {
-    render(<FoldersPane />)
+    renderTab('Library')
     expect(screen.getByText(/Turn this off and Hew checks only when you press Refresh/)).toBeInTheDocument()
   })
 })
 
-describe('Settings (Windows layout)', () => {
-  it('shows the switch and saves at once', async () => {
-    render(<FluentSettingsPage onBack={() => {}} />)
-    const sw = await screen.findByRole('switch', { name: LABEL })
+describe('Settings ▸ Library on the page', () => {
+  it('shows the switch and saves at once', () => {
+    renderPage()
+    goTo('library')
+    const sw = control('library-check-sources')
+    expect(sw).toHaveAccessibleName(LABEL)
     expect(sw).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(sw)
     expect(localStorage.getItem(KEY)).toBe('false')

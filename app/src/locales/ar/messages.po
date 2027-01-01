@@ -141,6 +141,10 @@ msgstr "تغيّر \"⁨{path}⁩\" أثناء قراءة Hew للمجلد. حا
 msgid "“{value}” needs a size greater than zero, so nothing was changed."
 msgstr "يحتاج «{value}» إلى حجم أكبر من الصفر، لذا لم يتغير شيء."
 
+#: src/settings/settingsList.ts
+msgid "“Use system setting” follows your OS's light or dark appearance."
+msgstr ""
+
 #. placeholder {0}: l.changed
 #: src/library/sourceModel.ts
 msgid "{0, plural, one {# changed item} other {# changed items}}"
@@ -190,8 +194,8 @@ msgstr "{0, plural, zero {# قطع} one {# قطعة} two {قطعتان} few {# �
 
 #. placeholder {0}: items.length
 #: src/plugins/PluginsSettings.tsx
-msgid "{0, plural, one {# plugin installed} other {# plugins installed}}"
-msgstr "{0, plural, zero {لم تُثبَّت أي إضافة} one {تم تثبيت # إضافة} two {تم تثبيت إضافتين} few {تم تثبيت # إضافات} many {تم تثبيت # إضافةً} other {تم تثبيت # إضافة}}"
+#~ msgid "{0, plural, one {# plugin installed} other {# plugins installed}}"
+#~ msgstr "{0, plural, zero {لم تُثبَّت أي إضافة} one {تم تثبيت # إضافة} two {تم تثبيت إضافتين} few {تم تثبيت # إضافات} many {تم تثبيت # إضافةً} other {تم تثبيت # إضافة}}"
 
 #. placeholder {0}: item.summary.objects
 #: src/library/libraryModel.ts
@@ -265,19 +269,19 @@ msgstr "{bytes} بايت"
 msgid "{cap, plural, one {Array copy is limited to {limit} copy} other {Array copy is limited to {limit} copies}}"
 msgstr "{cap, plural, zero {نسخ المصفوفة محدود بـ {limit} نسخ} one {نسخ المصفوفة محدود بـ {limit} نسخة واحدة} two {نسخ المصفوفة محدود بنسختين} few {نسخ المصفوفة محدود بـ {limit} نسخ} many {نسخ المصفوفة محدود بـ {limit} نسخةً} other {نسخ المصفوفة محدود بـ {limit} نسخة}}"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} belongs to the tools and can’t be a shortcut."
 msgstr "{chordLabel} مخصص للأدوات ولا يمكن استخدامه كاختصار."
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} is reserved by macOS and can’t be a shortcut."
 msgstr "{chordLabel} محجوز لنظام macOS ولا يمكن استخدامه كاختصار."
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} is used by {ownerLabel}."
 msgstr "{chordLabel} مستخدم في {ownerLabel}."
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "{chordLabel} stays with {ownerLabel} on this Mac and can’t be a shortcut."
 msgstr "يبقى {chordLabel} مع {ownerLabel} على جهاز Mac هذا ولا يمكن استخدامه كاختصار."
 
@@ -313,6 +317,18 @@ msgstr "{count, plural, zero {لا تغييرات تم التراجع عنها �
 msgid "{count, plural, one {{name}: # item} other {{name}: # items}}"
 msgstr "{count, plural, zero {{name}: # عناصر} one {{name}: # عنصر} two {{name}: عنصران} few {{name}: # عناصر} many {{name}: # عنصرًا} other {{name}: # عنصر}}"
 
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# changed} other {# changed}}"
+msgstr ""
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# command you changed goes back to its defaults.} other {# commands you changed go back to their defaults.}}"
+msgstr ""
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "{count, plural, one {# command} other {# commands}}"
+msgstr ""
+
 #: src/newer/newerData.ts
 msgid "{count, plural, one {# item in this file no longer matches the model:} other {# items in this file no longer match the model:}}"
 msgstr "{count, plural, zero {# عناصر في هذا الملف لم تعد تطابق النموذج:} one {عنصر واحد في هذا الملف لم يعد يطابق النموذج:} two {عنصران في هذا الملف لم يعودا يطابقان النموذج:} few {# عناصر في هذا الملف لم تعد تطابق النموذج:} many {# عنصرًا في هذا الملف لم تعد تطابق النموذج:} other {# عنصر في هذا الملف لم تعد تطابق النموذج:}}"
@@ -344,6 +360,10 @@ msgstr "{count, plural, zero {# كائنات متشابهة يمكن ربطها}
 #: src/panels/LibraryUpdateBar.tsx
 msgid "{count, plural, one {# part has a newer version in the Library.} other {# parts have newer versions in the Library.}}"
 msgstr "{count, plural, zero {لدى # قطع إصدارات أحدث في المكتبة.} one {لدى # قطعة إصدار أحدث في المكتبة.} two {لدى قطعتين إصدار أحدث في المكتبة.} few {لدى # قطع إصدارات أحدث في المكتبة.} many {لدى # قطعةً إصدار أحدث في المكتبة.} other {لدى # قطعة إصدار أحدث في المكتبة.}}"
+
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "{count, plural, one {# plugin installed} other {# plugins installed}}"
+msgstr ""
 
 #: src/linkedCopyCopy.ts
 msgid "{count, plural, one {Cut all # copy} other {Cut all # copies}}"
@@ -1115,8 +1135,8 @@ msgid "{ok, plural, one {Rejoined # object.} other {Rejoined # objects.}}"
 msgstr "{ok, plural, zero {تمت إعادة دمج # كائنات.} one {تمت إعادة دمج # كائن.} two {تمت إعادة دمج كائنين.} few {تمت إعادة دمج # كائنات.} many {تمت إعادة دمج # كائنًا.} other {تمت إعادة دمج # كائن.}}"
 
 #: src/plugins/PluginsSettings.tsx
-msgid "{on} turned on · {updateCount}"
-msgstr "المشغّلة: {on} · {updateCount}"
+#~ msgid "{on} turned on · {updateCount}"
+#~ msgstr "المشغّلة: {on} · {updateCount}"
 
 #: src/health/healthCopy.ts
 msgid "{openings, plural, one {# opening} other {# openings}}"
@@ -1390,7 +1410,10 @@ msgstr "{unitLabel} (افتراضي)"
 msgid "{unreadable, plural, one {# not added: your Library has it in a file Hew cannot read, perhaps one made by a newer Hew.} other {# not added: your Library has them in files Hew cannot read, perhaps ones made by a newer Hew.}}"
 msgstr ""
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "{updates, plural, one {# plugin has an update. Choose Manage plugins… to install it.} other {# plugins have updates. Choose Manage plugins… to install them.}}"
+msgstr ""
+
 #: src/plugins/PluginsSide.tsx
 msgid "{updates, plural, one {# update} other {# updates}}"
 msgstr "{updates, plural, zero {# تحديث} one {# تحديث} two {تحديثان} few {# تحديثات} many {# تحديثًا} other {# تحديث}}"
@@ -1738,7 +1761,7 @@ msgstr "يحتاج المشهد إلى اسم."
 msgid "A Scene with that name already exists. Choose a different name."
 msgstr "يوجد مشهد بهذا الاسم بالفعل. اختر اسما آخر."
 
-#: src/settings/AdvancedPane.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "A self-hosted server must serve the Hew web app too — the QR code points your phone at it — with the relay under <0>/relay/</0> (see the self-hosting guide). If it uses a certificate from your own authority, trust that authority on this computer and on the phone. Over plain <1>http://</1> the phone's in-app scanner can't open the camera; scan with the camera app instead."
 msgstr "يجب أن يقدم الخادم المستضاف ذاتيا تطبيق Hew للويب أيضا — فرمز QR يوجه هاتفك إليه — مع خادم الترحيل تحت <0>/relay/</0> (راجع دليل الاستضافة الذاتية). وإذا كان يستخدم شهادة من جهة إصدار خاصة بك، فثق بتلك الجهة على هذا الحاسوب وعلى الهاتف. عبر <1>http://</1> العادي لا يستطيع الماسح داخل تطبيق الهاتف فتح الكاميرا؛ استخدم تطبيق الكاميرا للمسح بدلا من ذلك."
 
@@ -1775,6 +1798,7 @@ msgid "About {approxSize} to send, compressed."
 msgstr "نحو {approxSize} للإرسال، بعد الضغط."
 
 #: src/i18n/nativeMenu.ts
+#: src/settings/settingsList.ts
 msgid "About Hew"
 msgstr "حول Hew"
 
@@ -1792,7 +1816,6 @@ msgid "action bar"
 msgstr "شريط الإجراءات"
 
 #: src/palette/CommandPalette.tsx
-#: src/settings/ControlsPane.tsx
 msgid "Actions"
 msgstr "إجراءات"
 
@@ -1846,11 +1869,11 @@ msgstr "إضافة {name}"
 msgid "Add a description — it shows on the phone."
 msgstr "أضف وصفًا — سيظهر على الهاتف."
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Add a shortcut"
 msgstr "إضافة اختصار"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Add a shortcut to {label}"
 msgstr "إضافة اختصار إلى {label}"
 
@@ -1950,6 +1973,8 @@ msgid "Adding {done} of {total}…"
 msgstr "جارٍ إضافة {done} من {total}…"
 
 #: src/plugins/folderParts.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Address"
 msgstr "العنوان"
 
@@ -1958,11 +1983,10 @@ msgid "Address of the source"
 msgstr "عنوان المصدر"
 
 #: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
-msgid "Address:"
-msgstr "العنوان:"
+#~ msgid "Address:"
+#~ msgstr "العنوان:"
 
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Advanced"
 msgstr "متقدم"
 
@@ -2123,7 +2147,7 @@ msgstr "API"
 msgid "API connection: {connection}"
 msgstr "اتصال API: {connection}"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "App theme"
 msgstr "مظهر التطبيق"
 
@@ -2132,8 +2156,7 @@ msgid "App version and system"
 msgstr "إصدار التطبيق والنظام"
 
 #: src/panels/PrintDialog.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 msgid "Appearance"
 msgstr "المظهر"
 
@@ -2227,8 +2250,8 @@ msgid "At that size a nested component would be too small to open for editing. T
 msgstr ""
 
 #: src/settings/ViewPane.tsx
-msgid "At the cursor"
-msgstr "عند المؤشر"
+#~ msgid "At the cursor"
+#~ msgstr "عند المؤشر"
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Attach {failedName} (the file that didn’t open)"
@@ -2255,16 +2278,14 @@ msgid "Author"
 msgstr "المؤلف"
 
 #: src/panels/PrintDialog.tsx
-#: src/settings/ThemePane.tsx
 msgid "Auto"
 msgstr "تلقائي"
 
 #: src/settings/ThemePane.tsx
-msgid "Auto follows your OS's light/dark appearance setting."
-msgstr "يتبع «تلقائي» إعداد المظهر الفاتح/الداكن في نظام التشغيل."
+#~ msgid "Auto follows your OS's light/dark appearance setting."
+#~ msgstr "يتبع «تلقائي» إعداد المظهر الفاتح/الداكن في نظام التشغيل."
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Automatically download and install updates"
 msgstr "تنزيل التحديثات وتثبيتها تلقائيًا"
 
@@ -2296,7 +2317,7 @@ msgstr "محور"
 #: src/health/healthCopy.ts
 #: src/plugins/PluginDetail.tsx
 #: src/plugins/PluginsSide.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/SettingsWindow.tsx
 msgid "Back"
 msgstr "رجوع"
 
@@ -2318,6 +2339,10 @@ msgstr "رجوع"
 #: src/viewer/LibraryViewer.tsx
 msgid "Back to Library"
 msgstr "العودة إلى المكتبة"
+
+#: src/settings/page/SettingsPage.tsx
+msgid "Back to the model"
+msgstr ""
 
 #: src/i18n/nativeMenu.ts
 #: src/palette/curveEntries.ts
@@ -2427,7 +2452,7 @@ msgctxt "view"
 msgid "Bottom"
 msgstr "الأسفل"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Bottom right"
 msgstr "أسفل اليمين"
 
@@ -2509,7 +2534,7 @@ msgstr "طاولة المقهى"
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/scenes/scenesModel.ts
-#: src/settings/ViewPane.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Camera"
 msgstr "الكاميرا"
 
@@ -2559,7 +2584,7 @@ msgstr "إلغاء"
 #: src/plugins/confirmSheets.tsx
 #: src/plugins/ConsentSheet.tsx
 #: src/plugins/OpenUrlSheet.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 #: src/shop/ReceiveConfirmSheet.tsx
 #: src/shop/ScanSheet.tsx
 msgid "Cancel"
@@ -2680,8 +2705,8 @@ msgstr "تغيير النموذج: رسم الهندسة وتحريكها وحذ
 msgid "Change the selection, hide and show parts, and move the camera"
 msgstr "تغيير التحديد، وإخفاء القطع وإظهارها، وتحريك الكاميرا"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Change…"
 msgstr "تغيير…"
 
@@ -2689,7 +2714,7 @@ msgstr "تغيير…"
 msgid "Changed by the plugin {text} ({shownId})"
 msgstr "غيّرته الإضافة {text} ({shownId})"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Changed from the default"
 msgstr "مختلف عن الافتراضي"
 
@@ -2724,6 +2749,11 @@ msgstr "تحقق"
 msgid "Check for new and changed items"
 msgstr "التحقق من العناصر الجديدة والمتغيّرة"
 
+#: src/settings/page/otherBlocks.tsx
+#: src/settings/settingsList.ts
+msgid "Check for updates"
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/panels/SentReportsDialog.tsx
@@ -2748,8 +2778,7 @@ msgstr "تحقق من تفعيل «استخدام تسريع الرسوميات 
 msgid "Check that your graphics drivers are installed and that hardware acceleration is turned on, then try again."
 msgstr "تحقق من تثبيت برامج تشغيل الرسوميات ومن تفعيل تسريع العتاد، ثم أعد المحاولة."
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/settingsList.ts
 msgid "Check the Library for newer parts"
 msgstr "التحقق من المكتبة بحثًا عن قطع أحدث"
 
@@ -2774,12 +2803,12 @@ msgid "Checking…"
 msgstr "يتم التحقق…"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Checks that the address serves a Hew relay and, if it needs one, that your upload key is accepted. Over plain http:// the phone's in-app scanner can't open the camera; scan with the camera app instead. A certificate from your own authority must be trusted on this computer and on the phone."
-msgstr "يتحقق من أن العنوان يقدم مرحل Hew، ومن قبول مفتاح الرفع الخاص بك إن كان مطلوبا. عبر http:// العادي لا يمكن للماسح داخل تطبيق الهاتف فتح الكاميرا؛ استخدم تطبيق الكاميرا للمسح بدلا من ذلك. يجب أن تكون شهادة صادرة عن سلطتك موثوقة على هذا الحاسوب وعلى الهاتف."
+#~ msgid "Checks that the address serves a Hew relay and, if it needs one, that your upload key is accepted. Over plain http:// the phone's in-app scanner can't open the camera; scan with the camera app instead. A certificate from your own authority must be trusted on this computer and on the phone."
+#~ msgstr "يتحقق من أن العنوان يقدم مرحل Hew، ومن قبول مفتاح الرفع الخاص بك إن كان مطلوبا. عبر http:// العادي لا يمكن للماسح داخل تطبيق الهاتف فتح الكاميرا؛ استخدم تطبيق الكاميرا للمسح بدلا من ذلك. يجب أن تكون شهادة صادرة عن سلطتك موثوقة على هذا الحاسوب وعلى الهاتف."
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Checks that the Hew cloud relay is reachable from this computer."
-msgstr "يتحقق من إمكانية الوصول إلى مرحل Hew السحابي من هذا الحاسوب."
+#~ msgid "Checks that the Hew cloud relay is reachable from this computer."
+#~ msgstr "يتحقق من إمكانية الوصول إلى مرحل Hew السحابي من هذا الحاسوب."
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Choose a file to attach"
@@ -3236,6 +3265,10 @@ msgstr "أغلق كل فتحة بوجه مسطح"
 msgid "Close list"
 msgstr ""
 
+#: src/settings/page/SettingsPage.tsx
+msgid "Close navigation"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "close openings"
 msgstr "إغلاق الفتحات"
@@ -3250,8 +3283,8 @@ msgid "Close plugins"
 msgstr "إغلاق الإضافات"
 
 #: src/App.tsx
-msgid "Close settings"
-msgstr "إغلاق الإعدادات"
+#~ msgid "Close settings"
+#~ msgstr "إغلاق الإعدادات"
 
 #: src/App.tsx
 msgid "close the component first"
@@ -3281,7 +3314,7 @@ msgstr "أغلق القطع عند التقائها وأزل الجدران ال
 msgid "Close the pieces where they meet, remove the inside walls, and join the pieces into one solid"
 msgstr "أغلق القطع عند التقائها، وأزل الجدران الداخلية، وضمّ القطع في مجسّم مصمت واحد"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Close this document window."
 msgstr "إغلاق نافذة المستند هذه."
 
@@ -3289,7 +3322,7 @@ msgstr "إغلاق نافذة المستند هذه."
 msgid "Close this opening"
 msgstr "أغلق هذه الفتحة"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Close Window"
 msgstr "إغلاق النافذة"
 
@@ -3363,7 +3396,7 @@ msgstr "لوحة الأوامر"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Command Palette…"
 msgstr "لوحة الأوامر…"
 
@@ -3469,12 +3502,12 @@ msgstr "متابعة"
 
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
-msgid "Controls"
-msgstr "عناصر التحكم"
+#~ msgid "Controls"
+#~ msgstr "عناصر التحكم"
 
 #: src/settings/UnitsPane.tsx
-msgid "Controls how lengths are displayed (e.g. the Move tool's live measurement). Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice. Model geometry is always stored in meters internally."
-msgstr "يتحكّم في كيفية عرض الأطوال (مثل القياس المباشر في أداة تحريك). تحدّد الدقة مدى تقريب القيم المعروضة: عدد من المنازل العشرية، أو كسر من البوصة. القيمة المقرّبة تحمل علامة ~، ويعرض الخيار دقيق كل رقم يحتاجه الطول. يتذكّر كل تنسيق اختياره الخاص. هندسة النموذج مخزّنة دائمًا بالمتر داخليًا."
+#~ msgid "Controls how lengths are displayed (e.g. the Move tool's live measurement). Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice. Model geometry is always stored in meters internally."
+#~ msgstr "يتحكّم في كيفية عرض الأطوال (مثل القياس المباشر في أداة تحريك). تحدّد الدقة مدى تقريب القيم المعروضة: عدد من المنازل العشرية، أو كسر من البوصة. القيمة المقرّبة تحمل علامة ~، ويعرض الخيار دقيق كل رقم يحتاجه الطول. يتذكّر كل تنسيق اختياره الخاص. هندسة النموذج مخزّنة دائمًا بالمتر داخليًا."
 
 #: src/panels/GeoReferenceInfo.tsx
 msgid "Coordinate system"
@@ -3494,15 +3527,14 @@ msgid "Copied from a folder"
 msgstr "منسوخة من مجلد"
 
 #: src/settings/EditingPane.tsx
-msgid "Copies"
-msgstr "النسخ"
+#~ msgid "Copies"
+#~ msgstr "النسخ"
 
 #: src/palette/registry.ts
 msgid "copies along path"
 msgstr "نسخ على امتداد مسار"
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Copies are linked"
 msgstr "النسخ مرتبطة"
 
@@ -3582,8 +3614,12 @@ msgid "Could not reach {host} — check the address, your connection, and that t
 msgstr "تعذّر الوصول إلى {host} — تحقّق من العنوان واتصالك ومن أن الخادم يعمل."
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Advanced."
-msgstr "تعذّر الوصول إلى {where} — تحقّق من اتصالك وعنوان الخادم في الإعدادات ▸ متقدّم."
+#~ msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Advanced."
+#~ msgstr "تعذّر الوصول إلى {where} — تحقّق من اتصالك وعنوان الخادم في الإعدادات ▸ متقدّم."
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "Could not reach {where} — check your connection and the server address in Settings ▸ Server."
+msgstr ""
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Could not reach {where} (status {status})."
@@ -3934,8 +3970,7 @@ msgstr "القطع بمجسّم مصمت واحد في كل مرة"
 msgid "Cutlist"
 msgstr "قائمة القطع"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 msgid "Dark"
 msgstr "داكن"
@@ -3946,23 +3981,23 @@ msgstr "المرجع الجيوديسي"
 
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
-msgid "Debug"
-msgstr "تصحيح"
+#~ msgid "Debug"
+#~ msgstr "تصحيح"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 msgid "Debug Log"
 msgstr "سجل التصحيح"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Debug mode"
 msgstr "وضع التصحيح"
 
 #: src/settings/DebugPane.tsx
-msgid "Debug Mode"
-msgstr "وضع التصحيح"
+#~ msgid "Debug Mode"
+#~ msgstr "وضع التصحيح"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/settingsList.ts
 msgid "Debug Mode enables the rolling diagnostic log <0>file</0>, low-level input recording, and kernel <1>torture mode</1> (extra validation and a re-tessellation self-check after every op — slower, but surfaces flakes at the exact op)."
 msgstr "يفعّل وضع التصحيح سجل التشخيص الدوّار في <0>الملف</0>، وتسجيل الإدخال منخفض المستوى، و<1>وضع الإجهاد</1> في النواة (تحقق إضافي وفحص ذاتي بإعادة التثليث بعد كل عملية — أبطأ، لكنه يكشف الأعطال المتقطعة عند العملية نفسها)."
 
@@ -4255,7 +4290,8 @@ msgstr "مجلد المطوّر…"
 msgid "Developer folders"
 msgstr "مجلدات المطوّر"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Developer mode"
 msgstr "وضع المطوّر"
 
@@ -4264,12 +4300,13 @@ msgid "Developer mode is off for now, but Hew could not save that, so it may be 
 msgstr "وضع المطوّر معطّل الآن، لكن Hew لم يتمكن من حفظ ذلك، فقد يعود مفعّلاً عند بدء Hew في المرة القادمة."
 
 #: src/panels/ReportBugDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Diagnostic log"
 msgstr "سجل التشخيص"
 
 #: src/settings/DebugPane.tsx
-msgid "Diagnostics"
-msgstr "التشخيص"
+#~ msgid "Diagnostics"
+#~ msgstr "التشخيص"
 
 #: src/palette/registry.ts
 msgid "diameter"
@@ -4422,11 +4459,16 @@ msgstr "لا تحفظ"
 msgid "Done"
 msgstr "تم"
 
+#: src/settings/page/otherBlocks.tsx
+msgid "Door height"
+msgstr ""
+
 #: src/shop/InspectCard.tsx
 msgid "double-tap zooms to part"
 msgstr "النقر المزدوج يكبّر على القطعة"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/page/otherBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Download Diagnostic Log…"
 msgstr "تنزيل سجل التشخيص…"
 
@@ -4567,6 +4609,7 @@ msgstr "إسدال"
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Draw"
 msgstr "رسم"
@@ -4692,6 +4735,7 @@ msgstr "الحواف فقط"
 #: src/panels/library/LibraryMenu.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Edit"
 msgstr "تحرير"
 
@@ -4733,8 +4777,7 @@ msgstr "تم التحرير {when}"
 msgid "editing"
 msgstr "قيد التحرير"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Editing"
 msgstr "التحرير"
 
@@ -4751,12 +4794,12 @@ msgid "emboss"
 msgstr "نقش بارز"
 
 #: src/settings/DebugPane.tsx
-msgid "Enable Debug Mode"
-msgstr "تفعيل وضع التصحيح"
+#~ msgid "Enable Debug Mode"
+#~ msgstr "تفعيل وضع التصحيح"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Enables the rolling diagnostic log file (diagnostic.log in the app log directory), low-level input recording, and kernel torture mode — extra validation after every op; slower, but surfaces flakes at the exact op."
-msgstr "يفعّل ملف السجل التشخيصي المتجدد (diagnostic.log في مجلد سجلات التطبيق)، وتسجيل الإدخال منخفض المستوى، ووضع إجهاد النواة — تحقق إضافي بعد كل عملية؛ أبطأ، لكنه يكشف الاهتزازات عند العملية نفسها."
+#~ msgid "Enables the rolling diagnostic log file (diagnostic.log in the app log directory), low-level input recording, and kernel torture mode — extra validation after every op; slower, but surfaces flakes at the exact op."
+#~ msgstr "يفعّل ملف السجل التشخيصي المتجدد (diagnostic.log في مجلد سجلات التطبيق)، وتسجيل الإدخال منخفض المستوى، ووضع إجهاد النواة — تحقق إضافي بعد كل عملية؛ أبطأ، لكنه يكشف الاهتزازات عند العملية نفسها."
 
 #: src/tools/FollowMeTool.ts
 msgid "End {end}"
@@ -4845,7 +4888,7 @@ msgstr "Esc يعيد اختيار المسار."
 msgid "esc to close"
 msgstr "esc للإغلاق"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Esc, Enter, Tab and the arrow keys stay with the tools (cancel, commit, axis lock), and so does the Measurements box while you type a value."
 msgstr "تبقى مفاتيح Esc وEnter وTab والأسهم مع الأدوات (إلغاء، اعتماد، تثبيت المحور)، وكذلك مربع القياسات أثناء كتابة قيمة."
 
@@ -5038,7 +5081,6 @@ msgid "Failed to load"
 msgstr "فشل التحميل"
 
 #: src/settings/view.ts
-#: src/settings/ViewPane.tsx
 msgid "Fast"
 msgstr "سريع"
 
@@ -5060,6 +5102,7 @@ msgstr "ملف"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "File"
 msgstr "ملف"
 
@@ -5327,8 +5370,8 @@ msgid "Folder name"
 msgstr "اسم المجلد"
 
 #: src/settings/SettingsWindow.tsx
-msgid "Folders"
-msgstr "المجلدات"
+#~ msgid "Folders"
+#~ msgstr "المجلدات"
 
 #: src/panels/library/SourceBrowser.tsx
 msgid "Follow"
@@ -5381,6 +5424,10 @@ msgstr "الخط — {selectedLabel}"
 msgid "Font family"
 msgstr "عائلة الخط"
 
+#: src/plugins/PluginsSettingsPage.tsx
+msgid "For plugin authors"
+msgstr ""
+
 #: src/panels/SentReportsDialog.tsx
 msgid "Forget"
 msgstr "نسيان"
@@ -5398,7 +5445,6 @@ msgid "Forget this report…"
 msgstr "نسيان هذا التقرير…"
 
 #: src/panels/ExportDialog.tsx
-#: src/settings/UnitsPane.tsx
 msgid "Format"
 msgstr "التنسيق"
 
@@ -5520,6 +5566,10 @@ msgstr "أمامي"
 #: src/panels/ReportBugDialog.tsx
 msgid "Gathering details…"
 msgstr "جارٍ جمع التفاصيل…"
+
+#: src/settings/settingsList.ts
+msgid "General"
+msgstr ""
 
 #: src/log/RenderStatsReadout.tsx
 msgid "geo {geometries}"
@@ -5798,10 +5848,13 @@ msgstr "مساعدة"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 msgid "Help"
 msgstr "مساعدة"
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
+#: src/settings/page/otherBlocks.tsx
 msgid "Hew"
 msgstr "Hew"
 
@@ -5941,15 +5994,18 @@ msgstr "تعذّرت على Hew قراءة البيانات المحفوظة ل�
 #~ msgstr ""
 
 #: src/plugins/ConsentSheet.tsx
-msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
-msgstr "يتحقق Hew من قائمة الإضافات عند بدء تشغيله. يمكنك إيقاف ذلك من الإعدادات > الإضافات."
+msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Library."
+msgstr ""
+
+#: src/plugins/ConsentSheet.tsx
+#~ msgid "Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins."
+#~ msgstr "يتحقق Hew من قائمة الإضافات عند بدء تشغيله. يمكنك إيقاف ذلك من الإعدادات > الإضافات."
 
 #: src/settings/checkSources.ts
 msgid "Hew checks your Library sources and the plugin list when it starts and when you open the Library. Turn this off and Hew checks only when you press Refresh."
 msgstr "يتحقق Hew من مصادر مكتبتك ومن قائمة الإضافات عند بدء تشغيله وعند فتح المكتبة. أوقف هذا الخيار ليتحقق Hew فقط عند الضغط على «تحديث»."
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Hew cloud ({cloudHost})"
 msgstr "سحابة Hew ({cloudHost})"
 
@@ -6101,9 +6157,11 @@ msgstr "لم يتحقق Hew من قائمة الإضافات بعد."
 msgid "Hew has not read this source yet. Press Refresh to check it."
 msgstr "لم يقرأ Hew هذا المصدر بعد. اضغط «تحديث» للتحقق منه."
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/settingsList.ts
 msgid "Hew Help"
 msgstr "مساعدة Hew"
 
@@ -6426,9 +6484,13 @@ msgstr "إخفاء الدرج"
 msgid "Hide tray"
 msgstr "إخفاء الدرج"
 
+#: src/settings/settingsList.ts
+msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge."
+msgstr ""
+
 #: src/settings/ViewPane.tsx
-msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge. The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
-msgstr "التلميحات هي التسميات الصغيرة التي تتبع المؤشر، مثل نقطة النهاية أو على الحافة. مؤشر الأداة هو المؤشر الذي يشبه أداتك الحالية؛ عند إيقافه تحصل على السهم العادي."
+#~ msgid "Hints are the small labels that follow the pointer, like Endpoint or On Edge. The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
+#~ msgstr "التلميحات هي التسميات الصغيرة التي تتبع المؤشر، مثل نقطة النهاية أو على الحافة. مؤشر الأداة هو المؤشر الذي يشبه أداتك الحالية؛ عند إيقافه تحصل على السهم العادي."
 
 #: src/palette/registry.ts
 msgid "history"
@@ -6464,13 +6526,17 @@ msgstr "المضيف"
 msgid "Hover a solid's face before slicing"
 msgstr "مرّر فوق وجه مجسّم مصمت قبل التقطيع"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "How far one turn of the mouse wheel moves the camera. The middle stop is the usual speed."
 msgstr "مقدار حركة الكاميرا مع دورة واحدة لعجلة الفأرة. الدرجة الوسطى هي السرعة المعتادة."
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "How lengths are displayed — e.g. the Move tool's live measurement."
 msgstr "كيفية عرض الأطوال — مثل القياس المباشر لأداة التحريك."
+
+#: src/settings/settingsList.ts
+msgid "How lengths read"
+msgstr ""
 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "How many straight facets this circle is drawn with (minimum {MIN_CIRCLE_SEGMENTS}). Changing it rebuilds the circle."
@@ -6513,8 +6579,7 @@ msgstr "إذا كان هذا حاسوبًا تديره الشركة، فاطلب
 msgid "image"
 msgstr "صورة"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Imperial"
 msgstr "إمبراطوري"
 
@@ -6604,13 +6669,17 @@ msgstr "في النموذج"
 msgid "In model"
 msgstr "في النموذج"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here."
 msgstr "في المتصفح، يتصل Hew بالخادم الذي حُمّل منه — لا يوجد شيء لإعداده هنا."
 
 #: src/settings/AdvancedPane.tsx
-msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
-msgstr "في المتصفح، يتصل Hew بالخادم الذي حُمّل منه — لا يوجد شيء لإعداده هنا. يمكن توجيه تطبيق سطح المكتب إلى خادم مستضاف ذاتيًا من الإعدادات ▸ متقدم."
+#~ msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
+#~ msgstr "في المتصفح، يتصل Hew بالخادم الذي حُمّل منه — لا يوجد شيء لإعداده هنا. يمكن توجيه تطبيق سطح المكتب إلى خادم مستضاف ذاتيًا من الإعدادات ▸ متقدم."
+
+#: src/settings/page/serverBlock.tsx
+msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Server."
+msgstr ""
 
 #: src/kernelErrors.ts
 #~ msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
@@ -6705,6 +6774,7 @@ msgstr "داخل"
 msgid "Inside something that is locked. Click to unlock it."
 msgstr "داخل شيء مقفل. انقر لإلغاء قفله."
 
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Inspect"
 msgstr "فحص"
@@ -6787,6 +6857,7 @@ msgstr "المثبّتة"
 msgid "Installed from a developer folder"
 msgstr "مثبّتة من مجلد المطوّر"
 
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/PluginsSidebar.tsx
 msgid "Installed plugins"
 msgstr "الإضافات المثبّتة"
@@ -7010,15 +7081,15 @@ msgstr "اسم العنصر"
 msgid "Items"
 msgstr "العناصر"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. Brave ships with the folder-picker API turned off — enable \"File System Access API\" at brave://flags to keep items as ordinary .hew files in a folder instead."
 msgstr "تُخزَّن العناصر بواسطة هذا المتصفح على هذا الجهاز. يأتي Brave وواجهة اختيار المجلدات معطّلة فيه — فعّل \"File System Access API\" على brave://flags لحفظ العناصر كملفات .hew عادية في مجلد بدلاً من ذلك."
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. Choose a folder to keep them as ordinary .hew files on disk instead — a cloud-synced folder makes the library follow you."
 msgstr "تُخزَّن العناصر بواسطة هذا المتصفح على هذا الجهاز. اختر مجلداً لحفظها كملفات .hew عادية على القرص بدلاً من ذلك — والمجلد المتزامن سحابياً يجعل المكتبة ترافقك."
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "Items are stored by this browser on this device. This browser doesn’t offer the folder-picker API needed to keep them on disk (Chrome and Edge do)."
 msgstr "تُخزَّن العناصر بواسطة هذا المتصفح على هذا الجهاز. لا يوفّر هذا المتصفح واجهة اختيار المجلدات اللازمة لحفظها على القرص (Chrome وEdge يوفّرانها)."
 
@@ -7119,7 +7190,7 @@ msgstr "يحتفظ بكل ما يخزّنه Hew."
 msgid "Kept yours"
 msgstr "أُبقي على نسختك"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Keyboard shortcuts"
 msgstr "اختصارات لوحة المفاتيح"
 
@@ -7163,9 +7234,7 @@ msgstr "أفقي"
 msgid "Landscape, set by {name}"
 msgstr ""
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Language"
 msgstr "اللغة"
 
@@ -7271,7 +7340,7 @@ msgstr "Legal"
 msgid "Length"
 msgstr "الطول"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Length format"
 msgstr "تنسيق الطول"
 
@@ -7302,7 +7371,7 @@ msgstr "مكتبة"
 #: src/panels/LibraryWindow.tsx
 #: src/panels/MenuBar.tsx
 #: src/panels/ToolRail.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Library"
 msgstr "المكتبة"
 
@@ -7310,10 +7379,13 @@ msgstr "المكتبة"
 msgid "Library ({libraryKbd})"
 msgstr "المكتبة ({libraryKbd})"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
+msgid "Library folder"
+msgstr ""
+
 #: src/settings/FoldersPane.tsx
-msgid "Library folder:"
-msgstr "مجلد المكتبة:"
+#~ msgid "Library folder:"
+#~ msgstr "مجلد المكتبة:"
 
 #: src/log/reportImports.ts
 msgid "Library item"
@@ -7352,8 +7424,7 @@ msgstr "الترخيص"
 msgid "License: {license}"
 msgstr "الترخيص: {license}"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/ThemePane.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 msgid "Light"
 msgstr "فاتح"
@@ -7474,9 +7545,8 @@ msgstr "جار التحميل..."
 #: src/panels/LibraryDialog.tsx
 #: src/plugins/InstalledView.tsx
 #: src/plugins/PluginDetail.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/ShopPluginManager.tsx
-#: src/settings/FluentSettingsPage.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
 msgstr "جار التحميل…"
@@ -7730,7 +7800,8 @@ msgstr "إنشاء نسخة فريدة"
 msgid "Manage installed plugins and get new ones"
 msgstr "إدارة الإضافات المثبّتة والحصول على جديدة"
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Manage plugins…"
 msgstr "إدارة الإضافات…"
 
@@ -7819,15 +7890,15 @@ msgstr "القياس مثبت على {axis} — {key} مرة أخرى أو Down 
 msgid "Measurement locked to {axis} while Shift is held — release Shift, or press an arrow to keep it."
 msgstr "القياس مثبت على {axis} ما دام Shift مضغوطًا — حرر Shift، أو اضغط سهمًا للإبقاء عليه."
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Measurement system"
 msgstr "نظام القياس"
 
 #: src/settings/ViewPane.tsx
-msgid "Measurements box"
-msgstr "مربع القياسات"
+#~ msgid "Measurements box"
+#~ msgstr "مربع القياسات"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Measurements box position"
 msgstr "موضع مربع القياسات"
 
@@ -7937,8 +8008,7 @@ msgstr "معدنية {selectedName}"
 msgid "Meters"
 msgstr "أمتار"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Metric"
 msgstr "متري"
 
@@ -8028,7 +8098,7 @@ msgstr "ملف النموذج"
 msgid "Model files (COLLADA, SketchUp, glTF, STL)"
 msgstr "ملفات النماذج (COLLADA، SketchUp، glTF، STL)"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Model geometry is always stored in meters internally."
 msgstr "يتم تخزين هندسة النموذج دائمًا بالمتر داخليًا."
 
@@ -8050,6 +8120,7 @@ msgstr "معلومات النموذج"
 msgid "Models"
 msgstr "النماذج"
 
+#: src/settings/shortcutCategories.ts
 #: src/tools/toolRegistry.ts
 msgid "Modify"
 msgstr "تعديل"
@@ -8271,6 +8342,7 @@ msgid "Needs {names}. Install that first."
 msgstr "تتطلب {names}. ثبّتها أولاً."
 
 #: src/plugins/cardParts.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Needs {needed}"
 msgstr "تتطلب {needed}"
 
@@ -8279,6 +8351,7 @@ msgid "needs a component"
 msgstr ""
 
 #: src/plugins/cardParts.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Needs a different version of {wrongVersion}"
 msgstr "تتطلب إصدارًا مختلفًا من {wrongVersion}"
 
@@ -8482,7 +8555,8 @@ msgid "No longer on the Hew plugin list."
 msgstr "لم تعد مدرجة في قائمة إضافات Hew."
 
 #: src/palette/CommandPalette.tsx
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/SettingsSearch.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "No matches for “{query}”."
 msgstr "لا توجد نتائج لـ «{query}»."
 
@@ -8519,7 +8593,7 @@ msgid "No pages"
 msgstr "لا توجد صفحات"
 
 #: src/plugins/InstalledView.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 #: src/plugins/ShopPluginManager.tsx
 msgid "No plugins are installed."
 msgstr "لا توجد إضافات مثبّتة."
@@ -8568,6 +8642,10 @@ msgstr "لا تُتابع أي بلاغات من هذا الحاسوب. عند �
 msgid "No Scenes yet. Add Scene saves the current camera, visibility, and section cut."
 msgstr "لا مشاهد بعد. يحفظ «إضافة مشهد» الكاميرا والظهور ومقطع مستوى القطع الحالي."
 
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "No shortcut"
+msgstr ""
+
 #: src/panels/library/CatalogView.tsx
 msgid "No sources are listed yet."
 msgstr "لا توجد مصادر مدرجة بعد."
@@ -8588,8 +8666,7 @@ msgstr "لا توجد وسوم مطابقة"
 msgid "noclip"
 msgstr "اختراق"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "none"
 msgstr "لا شيء"
 
@@ -8607,13 +8684,13 @@ msgstr "عادي"
 msgid "Northing"
 msgstr "الإحداثي الشمالي"
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
 msgid "Not available"
 msgstr "غير متاح"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Not available in the browser build yet."
-msgstr "غير متاح في نسخة المتصفح بعد."
+#~ msgid "Not available in the browser build yet."
+#~ msgstr "غير متاح في نسخة المتصفح بعد."
 
 #: src/library/sourceModel.ts
 msgid "Not checked yet"
@@ -8838,8 +8915,8 @@ msgid "Nothing. It has no permissions."
 msgstr "لا شيء. ليست لديها أي أذونات."
 
 #: src/settings/EditingPane.tsx
-msgid "Notices"
-msgstr "التنبيهات"
+#~ msgid "Notices"
+#~ msgstr "التنبيهات"
 
 #: src/plugins/ConsentSheet.tsx
 msgid "Now asks for"
@@ -8906,7 +8983,7 @@ msgstr "كائن: {label}"
 #: src/panels/MenuBar.tsx
 #: src/plugins/cardParts.tsx
 #: src/plugins/InstalledView.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/primitives.tsx
 msgid "Off"
 msgstr "إيقاف"
 
@@ -8981,7 +9058,7 @@ msgstr "موافق"
 
 #: src/plugins/cardParts.tsx
 #: src/plugins/InstalledView.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/primitives.tsx
 msgid "On"
 msgstr "تشغيل"
 
@@ -9102,10 +9179,10 @@ msgid "Only flat panels can get a thickness this way. Close the openings of this
 msgstr "لا يمكن إضافة سماكة بهذه الطريقة إلا للألواح المسطحة. أغلق فتحات هذا الشكل بدلًا من ذلك."
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Only if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
-msgstr "فقط إذا عيّن مسؤول الخادم واحدًا. يُخزَّن على هذا الجهاز كنص عادي ولا يُرسل إلا إلى العنوان أعلاه — أبدًا إلى سحابة Hew."
+#~ msgid "Only if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
+#~ msgstr "فقط إذا عيّن مسؤول الخادم واحدًا. يُخزَّن على هذا الجهاز كنص عادي ولا يُرسل إلا إلى العنوان أعلاه — أبدًا إلى سحابة Hew."
 
-#: src/settings/AdvancedPane.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Only needed if the server's admin set one. Stored on this computer in plain text and only ever sent to the address above — never to the Hew cloud."
 msgstr "لا يلزم إلا إذا عيّن مسؤول الخادم واحدًا. يُخزَّن على هذا الكمبيوتر كنص عادي ولا يُرسَل إلا إلى العنوان أعلاه — وليس إلى سحابة Hew أبدًا."
 
@@ -9248,6 +9325,10 @@ msgstr "فتح من سطح المكتب…"
 msgid "Open Hew Settings."
 msgstr "فتح إعدادات Hew."
 
+#: src/settings/page/SettingsPage.tsx
+msgid "Open navigation"
+msgstr ""
+
 #: src/panels/OpenNoticeBar.tsx
 #~ msgid "Open notice"
 #~ msgstr ""
@@ -9261,8 +9342,8 @@ msgid "Open on Phone"
 msgstr "فتح على الهاتف"
 
 #: src/settings/FluentSettingsPage.tsx
-msgid "Open on Phone server"
-msgstr "فتح على خادم الهاتف"
+#~ msgid "Open on Phone server"
+#~ msgstr "فتح على خادم الهاتف"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
@@ -9873,13 +9954,12 @@ msgstr "حزمة إضافة"
 #: src/plugins/InstalledView.tsx
 #: src/plugins/loaderRoots.ts
 #: src/plugins/ShopPluginManager.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 msgid "Plugins"
 msgstr "الإضافات"
 
 #: src/plugins/InstalledView.tsx
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Plugins are add-ons made by other people. A plugin that is turned on runs in a sandbox, and can do only what you allowed when you installed it."
 msgstr "الإضافات وظائف زائدة من صنع أشخاص آخرين. تعمل الإضافة المشغّلة في بيئة معزولة، ولا تستطيع إلا ما سمحت به عند تثبيتها."
 
@@ -9887,6 +9967,10 @@ msgstr "الإضافات وظائف زائدة من صنع أشخاص آخرين
 #: src/shop/ShopApp.tsx
 msgid "Plugins are installed from the Library."
 msgstr "تُثبَّت الإضافات من المكتبة."
+
+#: src/settings/page/otherBlocks.tsx
+msgid "Plywood thickness"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "png"
@@ -9978,9 +10062,13 @@ msgstr "لا توجد قيمة تُكتب لأداة «تحديد موضع ال�
 msgid "Position Texture is scoped to what you are editing — press Esc to step out first"
 msgstr "تحديد موضع الخامة محصور في ما تحرره — اضغط Esc للخروج أولًا"
 
-#: src/settings/UnitsPane.tsx
+#: src/settings/settingsList.ts
 msgid "Precision"
 msgstr "الدقة"
+
+#: src/settings/settingsList.ts
+msgid "Precision sets how far readouts are rounded: a number of decimals, or a fraction of an inch. A rounded readout is marked with ~, and Exact shows every digit a length needs. Each format remembers its own choice."
+msgstr ""
 
 #: src/App.tsx
 msgid "Precision snap ({precisionKeys})"
@@ -9999,7 +10087,7 @@ msgstr "جارٍ التحضير…"
 msgid "Presets"
 msgstr "إعدادات جاهزة"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Press a key…"
 msgstr "اضغط مفتاحًا…"
 
@@ -10274,8 +10362,12 @@ msgid "Reachable, but {host} isn't serving a Hew relay at /relay/."
 msgstr "يمكن الوصول إليه، لكن {host} لا يقدّم مرحّل Hew على /relay/."
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced."
-msgstr "يمكن الوصول إليه، لكن {where} لا يقدّم مرحّل Hew على /relay/ — راجع الإعدادات ▸ متقدم."
+#~ msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Advanced."
+#~ msgstr "يمكن الوصول إليه، لكن {where} لا يقدّم مرحّل Hew على /relay/ — راجع الإعدادات ▸ متقدم."
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "Reachable, but {where} isn’t serving a Hew relay at /relay/ — check Settings ▸ Server."
+msgstr ""
 
 #: src/settings/serverForm.ts
 msgid "Reachable, but the server rejected the upload key."
@@ -10289,8 +10381,7 @@ msgstr "يمكن الوصول إلى الخادم، لكن هذا الحاسوب
 msgid "Reachable, but this server requires an upload key — enter the one its admin gave you."
 msgstr "يمكن الوصول إلى الخادم، لكنه يتطلب مفتاح رفع — أدخل المفتاح الذي زوّدك به مسؤوله."
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Reachable: {reachableHost} — {reachableDetails}"
 msgstr "يمكن الوصول: {reachableHost} — {reachableDetails}"
 
@@ -10329,7 +10420,7 @@ msgstr "جاهز"
 msgid "Realistic Materials"
 msgstr "المواد الواقعية"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Reassign"
 msgstr "إعادة تعيين"
 
@@ -10499,6 +10590,8 @@ msgstr "إلغاء تثبيت المستوى الأزرق  ↑"
 msgid "Release green plane  ←"
 msgstr "إلغاء تثبيت المستوى الأخضر  ←"
 
+#: src/about/AboutWindow.tsx
+#: src/settings/settingsList.ts
 #: src/updater/UpdateWindow.tsx
 msgid "Release notes"
 msgstr "ملاحظات الإصدار"
@@ -10544,7 +10637,7 @@ msgstr "ذكّرني لاحقًا"
 msgid "remove"
 msgstr "إزالة"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Remove"
 msgstr "إزالة"
 
@@ -10552,7 +10645,7 @@ msgstr "إزالة"
 msgid "Remove {label} and its settings?"
 msgstr "أتريد إزالة {label} وإعداداتها؟"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Remove {shown} from {label}"
 msgstr "إزالة {shown} من {label}"
 
@@ -10751,7 +10844,9 @@ msgstr "إبلاغ"
 msgid "Report a Bug"
 msgstr "الإبلاغ عن خطأ"
 
+#: src/about/AboutWindow.tsx
 #: src/panels/ReportBugDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Report Bug"
 msgstr "الإبلاغ عن خطأ"
 
@@ -10791,13 +10886,25 @@ msgstr "طلب تحميل إضافة"
 msgid "Requesting camera access…"
 msgstr "جارٍ طلب الوصول إلى الكاميرا…"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Reset"
 msgstr "إعادة ضبط"
 
+#: src/settings/page/primitives.tsx
+msgid "Reset {name} to default"
+msgstr ""
+
 #: src/settings/ControlsPane.tsx
-msgid "Reset All"
-msgstr "إعادة ضبط الكل"
+#~ msgid "Reset All"
+#~ msgstr "إعادة ضبط الكل"
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "Reset all shortcuts"
+msgstr ""
+
+#: src/settings/page/ShortcutsBlock.tsx
+msgid "Reset all shortcuts?"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "reset axes"
@@ -10816,6 +10923,10 @@ msgstr "أعد الكاميرا إلى العرض الرئيسي الافترا�
 #: src/palette/registry.ts
 msgid "Reset the movable drawing axes back to world identity."
 msgstr "إعادة محاور الرسم القابلة للتحريك إلى وضعها الأصلي في العالم."
+
+#: src/settings/page/primitives.tsx
+msgid "Reset to default"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "reshape"
@@ -11103,7 +11214,7 @@ msgstr "صفوف على امتداد {color} — اضغط مفتاح سهم لت
 msgid "Rows cannot run along the move — pick another direction."
 msgstr "لا يمكن أن تمتد الصفوف على امتداد الحركة — اختر اتجاهًا آخر."
 
-#: src/plugins/PluginsSettings.tsx
+#: src/plugins/PluginsSettingsPage.tsx
 msgid "Run a plugin you are writing straight from its folder. Turn this on only if you write plugins."
 msgstr "شغّل إضافة تكتبها مباشرة من مجلدها. لا تفعّل هذا إلا إذا كنت تكتب إضافات."
 
@@ -11438,7 +11549,7 @@ msgstr "النطاق"
 msgid "Search"
 msgstr "بحث"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Search commands"
 msgstr "البحث في الأوامر"
 
@@ -11446,11 +11557,11 @@ msgstr "البحث في الأوامر"
 msgid "Search commands and help"
 msgstr "البحث في الأوامر والمساعدة"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Search commands…"
 msgstr "البحث في الأوامر…"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/shortcuts.ts
 msgid "Search every tool and action."
 msgstr "ابحث في كل أداة وإجراء."
 
@@ -11461,6 +11572,19 @@ msgstr "ابحث بالاسم أو بكلمة مفتاحية…"
 #: src/plugins/loaderRoots.ts
 msgid "Search plugins…"
 msgstr "بحث في الإضافات…"
+
+#: src/settings/page/SettingsPage.tsx
+msgid "Search results"
+msgstr ""
+
+#: src/settings/page/SettingsPage.tsx
+#: src/settings/page/SettingsSearch.tsx
+msgid "Search settings"
+msgstr ""
+
+#: src/settings/page/SettingsSearch.tsx
+msgid "Search settings…"
+msgstr ""
 
 #: src/panels/LibraryDialog.tsx
 msgid "Search the library"
@@ -11664,8 +11788,7 @@ msgstr "الإضافة المحدّدة"
 msgid "Selection"
 msgstr "التحديد"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Self-hosted"
 msgstr "استضافة ذاتية"
 
@@ -11714,10 +11837,13 @@ msgstr "يُرسل بشكل خاص إلى مطور Hew. لا يُنشر علنا
 msgid "Sent reports"
 msgstr "التقارير المرسلة"
 
+#: src/about/AboutWindow.tsx
 #: src/panels/SentReportsDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Sent Reports"
 msgstr "التقارير المرسلة"
 
+#: src/about/AboutWindow.tsx
 #: src/i18n/nativeMenu.ts
 msgid "Sent Reports ({n} new)…"
 msgstr "التقارير المرسلة ({n} جديدة)…"
@@ -11740,14 +11866,14 @@ msgstr "فصل"
 msgid "Separate parts that touch at a point"
 msgstr "فصل القطع التي تتلامس عند نقطة"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Server"
 msgstr "الخادم"
 
 #: src/settings/AdvancedPane.tsx
-msgid "Server:"
-msgstr "الخادم:"
+#~ msgid "Server:"
+#~ msgstr "الخادم:"
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Server: {readyServerHost} — your phone must be able to reach it too."
@@ -11769,10 +11895,9 @@ msgstr ""
 msgid "Set geo-location"
 msgstr "تعيين الموقع الجغرافي"
 
-#: src/App.tsx
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/SettingsPage.tsx
 #: src/settings/SettingsWindow.tsx
 #: src/shop/ShopApp.tsx
 msgid "Settings"
@@ -11813,6 +11938,10 @@ msgstr "عادةً ما تكون الأشكال مثل هذه مفتوحة عن 
 #: src/panels/ObjectInfoPanel.tsx
 msgid "Shared by every instance of this component"
 msgstr "مشترك بين كل نسخ هذا المكوّن"
+
+#: src/settings/page/otherBlocks.tsx
+msgid "Shelf width"
+msgstr ""
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -11984,11 +12113,15 @@ msgstr "إظهار أو إخفاء محاور العالم."
 msgid "Show tagged objects"
 msgstr "إظهار الكائنات الموسومة"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
+msgid "Show the welcome screen at startup"
+msgstr ""
+
+#: src/settings/settingsList.ts
 msgid "Show tool hints"
 msgstr "إظهار تلميحات الأدوات"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Show tool pointer"
 msgstr "إظهار مؤشر الأداة"
 
@@ -12167,7 +12300,6 @@ msgid "Slide the camera parallel to the view plane."
 msgstr "تحريك الكاميرا بشكل موازٍ لمستوى العرض."
 
 #: src/settings/view.ts
-#: src/settings/ViewPane.tsx
 msgid "Slow"
 msgstr "بطيء"
 
@@ -12180,7 +12312,7 @@ msgstr "أبطأ"
 msgid "Smooth"
 msgstr "تنعيم"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Smooth camera moves"
 msgstr "حركات كاميرا سلسة"
 
@@ -12267,8 +12399,13 @@ msgid "Source updates"
 msgstr "تحديثات المصادر"
 
 #: src/panels/library/SourcesBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Sources"
 msgstr "المصادر"
+
+#: src/settings/settingsList.ts
+msgid "Sources are published collections of Library items. Add, browse, and remove them in the Library."
+msgstr ""
 
 #: src/library/sourceMessages.ts
 #: src/library/sourceModel.ts
@@ -12526,18 +12663,15 @@ msgstr "التبديل إلى المنظور متساوي القياس القي�
 
 #. Theme choice that follows the device appearance
 #: src/panels/TextDialog.tsx
-#: src/settings/UnitsPane.tsx
 #: src/shop/SettingsMenu.tsx
 msgid "System"
 msgstr "النظام"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
+#: src/settings/settingsList.ts
 msgid "System default"
 msgstr "افتراضي النظام"
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/LanguagePane.tsx
+#: src/settings/settingsList.ts
 msgid "System default follows your OS language, when Hew is available in it."
 msgstr "يتبع افتراضي النظام لغة نظام التشغيل، عندما تتوفر بها Hew."
 
@@ -12636,8 +12770,7 @@ msgstr "تضييق تدريجي"
 msgid "Taper has no value to type right now."
 msgstr "لا توجد قيمة تُكتب لأداة «تضييق تدريجي» الآن."
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Tell me when a change reaches linked copies"
 msgstr "أخبرني عندما يصل تغيير إلى النسخ المرتبطة"
 
@@ -12645,13 +12778,12 @@ msgstr "أخبرني عندما يصل تغيير إلى النسخ المرتب
 msgid "template"
 msgstr "قالب"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Test connection"
 msgstr "اختبار الاتصال"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
 msgid "Testing…"
 msgstr "جارٍ الاختبار…"
 
@@ -13073,8 +13205,12 @@ msgid "The axis has to lie in the plane of the shape. Move the axis onto that pl
 msgstr "يجب أن يقع المحور في مستوى الشكل. انقل المحور إلى ذلك المستوى."
 
 #: src/panels/LibraryDialog.tsx
-msgid "The browser denied access. Pick the folder again under Settings ▸ Folders, or switch back to browser storage there."
-msgstr "رفض المتصفح الوصول. اختر المجلد مجدداً ضمن الإعدادات ▸ المجلدات، أو ارجع إلى سعة تخزين المتصفح هناك."
+#~ msgid "The browser denied access. Pick the folder again under Settings ▸ Folders, or switch back to browser storage there."
+#~ msgstr "رفض المتصفح الوصول. اختر المجلد مجدداً ضمن الإعدادات ▸ المجلدات، أو ارجع إلى سعة تخزين المتصفح هناك."
+
+#: src/panels/LibraryDialog.tsx
+msgid "The browser denied access. Pick the folder again under Settings ▸ Library, or switch back to browser storage there."
+msgstr ""
 
 #: src/shop/ScanSheet.tsx
 msgid "The camera needs a secure (https) connection — open the installed Hew app rather than a local preview."
@@ -13273,11 +13409,11 @@ msgid "The Library has also changed since you inserted “{updateName}”. Repla
 msgstr "تغيّرت المكتبة أيضًا منذ أن أدرجت “{updateName}”. سيؤدي الاستبدال إلى فقدان تلك التغييرات."
 
 #: src/io/libraryStore.ts
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "The library is not available in this browser."
 msgstr "المكتبة غير متوفرة في هذا المتصفح."
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/libraryFolder.tsx
 msgid "The library is ordinary .hew files in the folder you picked. The browser may ask for permission to it again after a restart."
 msgstr "المكتبة عبارة عن ملفات ‎.hew عادية في المجلد الذي اخترته. قد يطلب المتصفح إذناً للوصول إليها مجدداً بعد إعادة التشغيل."
 
@@ -13504,8 +13640,12 @@ msgid "The server redirected too many times."
 msgstr "أعاد الخادم التوجيه مرات كثيرة جدًا."
 
 #: src/panels/PhoneShareDialog.tsx
-msgid "The server rejected the upload key — check Settings ▸ Advanced."
-msgstr "رفض الخادم مفتاح الرفع — تحقق من الإعدادات ▸ خيارات متقدمة."
+#~ msgid "The server rejected the upload key — check Settings ▸ Advanced."
+#~ msgstr "رفض الخادم مفتاح الرفع — تحقق من الإعدادات ▸ خيارات متقدمة."
+
+#: src/panels/PhoneShareDialog.tsx
+msgid "The server rejected the upload key — check Settings ▸ Server."
+msgstr ""
 
 #: src/settings/serverForm.ts
 msgid "The server rejected the upload key."
@@ -13608,6 +13748,10 @@ msgstr "إطار الخامة تالف — اسحب دبوساً لإعادة ب
 msgid "The thickness must be more than zero."
 msgstr "يجب أن تكون السماكة أكبر من الصفر."
 
+#: src/settings/settingsList.ts
+msgid "The tool pointer is the cursor shaped like your current tool; off, you get the plain arrow."
+msgstr ""
+
 #: src/kernelErrorCopy/blend.ts
 msgid "The two surfaces meet smoothly here, with no edge between them, as two pipes of the same size do. There's nothing to round, chamfer, or cove there. Make one part a little larger or smaller."
 msgstr "يلتقي السطحان بسلاسة هنا دون حافة بينهما، كما يفعل أنبوبان بالحجم نفسه. لا شيء هناك لتقويسه أو شطفه أو تقعيره. اجعل أحد الجزأين أكبر أو أصغر قليلًا."
@@ -13648,11 +13792,14 @@ msgstr "الجدار سميك جدًا لهذا الشكل. جرّب جدارً�
 msgid "The walls this would create run into the object's other geometry. Try a different distance, or reshape the surrounding faces first."
 msgstr "الجدران التي سينشئها هذا التعديل تصطدم بالهندسة الأخرى للكائن. جرب مسافة مختلفة، أو أعد تشكيل الأوجه المحيطة أولاً."
 
+#: src/settings/settingsList.ts
+msgid "The welcome screen appears when Hew starts without a file."
+msgstr ""
+
 #: src/plugins/OpenUrlSheet.tsx
 msgid "The whole address:"
 msgstr "العنوان الكامل:"
 
-#: src/settings/SettingsWindow.tsx
 #: src/shop/SettingsMenu.tsx
 msgid "Theme"
 msgstr "المظهر"
@@ -14683,7 +14830,6 @@ msgstr "أشرطة الأدوات"
 #: src/palette/CommandPalette.tsx
 #: src/panels/MenuBar.tsx
 #: src/panels/ToolRail.tsx
-#: src/settings/ControlsPane.tsx
 msgid "Tools"
 msgstr "أدوات"
 
@@ -14699,7 +14845,7 @@ msgctxt "view"
 msgid "Top"
 msgstr "علوي"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Top right"
 msgstr "أعلى اليمين"
 
@@ -14743,7 +14889,7 @@ msgstr "مثلث {triangles}"
 msgid "Try again"
 msgstr "حاول مجدداً"
 
-#: src/settings/ControlsPane.tsx
+#: src/settings/page/ShortcutsBlock.tsx
 msgid "Try Another"
 msgstr "تجربة اختصار آخر"
 
@@ -14809,8 +14955,7 @@ msgstr "تشغيل أو إيقاف قص مستوى المقطع الموضوع �
 msgid "Turn the selection into a reusable component definition."
 msgstr "تحويل التحديد إلى تعريف مكوّن قابل لإعادة الاستخدام."
 
-#: src/settings/EditingPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Turn this off to make copies independent; you can still choose a linked copy each time."
 msgstr "أوقف هذا الخيار لجعل النسخ مستقلة؛ ما زال بإمكانك اختيار نسخة مرتبطة في كل مرة."
 
@@ -15074,8 +15219,7 @@ msgstr "مكوّن فريد"
 
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
 #: src/shop/SettingsMenu.tsx
 #: src/shop/UnitPicker.tsx
 msgid "Units"
@@ -15307,7 +15451,7 @@ msgid "Updated \"{name}\" in the Library"
 msgstr "تم تحديث \"{name}\" في المكتبة"
 
 #: src/plugins/PluginsSidebar.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Updates"
 msgstr "التحديثات"
 
@@ -15316,10 +15460,11 @@ msgid "Updates from v{from} to v{to}."
 msgstr "التحديث من v{from} إلى v{to}."
 
 #: src/settings/AdvancedPane.tsx
-msgid "Updates:"
-msgstr "التحديثات:"
+#~ msgid "Updates:"
+#~ msgstr "التحديثات:"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/page/serverBlock.tsx
+#: src/settings/settingsList.ts
 msgid "Upload key"
 msgstr "مفتاح الرفع"
 
@@ -15328,8 +15473,8 @@ msgid "upload key required"
 msgstr "مفتاح الرفع مطلوب"
 
 #: src/settings/AdvancedPane.tsx
-msgid "Upload key:"
-msgstr "مفتاح الرفع:"
+#~ msgid "Upload key:"
+#~ msgstr "مفتاح الرفع:"
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Uploading the report…"
@@ -15356,7 +15501,8 @@ msgstr "استخدام"
 msgid "Use between 2 and 96 segments."
 msgstr "استخدم بين 2 و96 شريحة."
 
-#: src/settings/FoldersPane.tsx
+#: src/settings/page/libraryBlocks.tsx
+#: src/settings/settingsList.ts
 msgid "Use browser storage"
 msgstr "استخدام سعة تخزين المتصفح"
 
@@ -15376,7 +15522,7 @@ msgstr "استخدام خطوط النظام الخاصة بي…"
 msgid "Use recommended choices"
 msgstr "استخدام الخيارات الموصى بها"
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Use system setting"
 msgstr "استخدام إعداد النظام"
 
@@ -15395,6 +15541,7 @@ msgstr "القيمة"
 #: src/io/savePanel.ts
 #: src/panels/ExportDialog.tsx
 #: src/panels/SaveFormatDialog.tsx
+#: src/settings/settingsList.ts
 msgid "Version"
 msgstr "الإصدار"
 
@@ -15411,6 +15558,11 @@ msgstr "يتطلب الإصدار {newer} إصدارًا أحدث من Hew."
 #: src/plugins/ConsentSheet.tsx
 msgid "Version {pluginVersion}"
 msgstr "الإصدار {pluginVersion}"
+
+#: src/about/AboutWindow.tsx
+#: src/settings/page/otherBlocks.tsx
+msgid "Version {version}"
+msgstr ""
 
 #: src/plugins/InstalledPane.tsx
 msgid "Version {version} is on the Hew plugin list."
@@ -15439,7 +15591,8 @@ msgstr "المرجع الرأسي"
 #: src/panels/PrintDialog.tsx
 #: src/plugins/InstalledView.tsx
 #: src/plugins/ListedView.tsx
-#: src/settings/SettingsWindow.tsx
+#: src/settings/settingsList.ts
+#: src/settings/shortcutCategories.ts
 msgid "View"
 msgstr "عرض"
 
@@ -15458,7 +15611,7 @@ msgstr "عرض في الواقع المعزز (AR)…"
 msgid "Views"
 msgstr "طرق العرض"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go."
 msgstr "تنتقل طرق العرض والمشاهد والتقريب بسلاسة إلى أماكنها، ويتباطأ الدوران في المدار تدريجياً حتى يتوقف. أوقف تشغيل هذا وستقفز الكاميرا مباشرة إلى هناك وتتوقف فور إفلاتك."
 
@@ -15559,6 +15712,11 @@ msgstr "ماء"
 msgid "watertight"
 msgstr "مغلق بإحكام"
 
+#: src/about/AboutWindow.tsx
+#: src/settings/settingsList.ts
+msgid "Website"
+msgstr ""
+
 #: src/panels/WelcomeScreen.tsx
 msgid "Welcome to Hew"
 msgstr "مرحباً بك في Hew"
@@ -15611,13 +15769,11 @@ msgstr "ما الجديد"
 msgid "What’s new in Hew {version}"
 msgstr "ما الجديد في Hew {version}"
 
-#: src/settings/AdvancedPane.tsx
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "When a new version is out, Hew downloads it on its own and then asks before restarting. A version you skipped is never installed."
 msgstr "عند صدور إصدار جديد، ينزّله Hew من تلقاء نفسه ثم يسأل قبل إعادة التشغيل. لا يُثبَّت أبدًا إصدار تخطيته."
 
-#: src/settings/FluentSettingsPage.tsx
-#: src/settings/FoldersPane.tsx
+#: src/settings/settingsList.ts
 msgid "When a part you inserted from the Library has a newer version there, Hew says so under the menu bar. It never changes anything until you choose to update. With this off, Hew stops checking by itself and never shows that note, but it still checks when you open the Components panel or the Library, or save a part to the Library."
 msgstr "عندما يتوفر إصدار أحدث لقطعة أدرجتها من المكتبة، يُخبرك Hew بذلك تحت شريط القوائم. ولا يغيّر شيئًا أبدًا حتى تختار التحديث. عند إيقاف هذا الخيار، يتوقف Hew عن التحقق من تلقاء نفسه ولا يعرض تلك الملاحظة أبدًا، لكنه يظل يتحقق عند فتح لوحة المكوّنات أو المكتبة، أو عند حفظ قطعة في المكتبة."
 
@@ -15630,11 +15786,11 @@ msgstr "عندما يتوفر إصدار أحدث لقطعة أدرجتها من
 msgid "Where its data is kept"
 msgstr "مكان حفظ بياناتها"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Where the box that shows the number you are typing sits. The fly speed readout moves with it."
 msgstr "حيث يستقر المربع الذي يوضح الرقم الذي تكتبه. تتحرك قراءة سرعة الطيران معه."
 
-#: src/settings/FluentSettingsPage.tsx
+#: src/settings/settingsList.ts
 msgid "Where the desktop uploads and where the QR code points your phone. A self-hosted server must serve the Hew web app with the relay under /relay/ (see the self-hosting guide)."
 msgstr "المكان الذي يرفع إليه سطح المكتب والمكان الذي يوجه إليه رمز الاستجابة السريعة (QR) هاتفك. يجب أن يخدم الخادم المستضاف ذاتياً تطبيق ويب Hew مع الترحيل ضمن ‎/relay/‎ (راجع دليل الاستضافة الذاتية)."
 
@@ -15668,6 +15824,7 @@ msgstr "سبب حظرها"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/shortcutCategories.ts
 #: src/viewport/Viewport.tsx
 msgid "Window"
 msgstr "نافذة"
@@ -15699,7 +15856,7 @@ msgstr "التفاف"
 msgid "Write a reply"
 msgstr "كتابة رد"
 
-#: src/settings/DebugPane.tsx
+#: src/settings/page/otherBlocks.tsx
 msgid "Written to the app log directory as <0>diagnostic.log</0>."
 msgstr "كُتِب في دليل سجلات التطبيق كـ <0>diagnostic.log</0>."
 
@@ -15853,7 +16010,7 @@ msgstr "تقريب للحدود القصوى"
 msgid "zoom to fit"
 msgstr "تقريب للملاءمة"
 
-#: src/settings/ViewPane.tsx
+#: src/settings/settingsList.ts
 msgid "Zoom wheel speed"
 msgstr "سرعة عجلة التقريب"
 

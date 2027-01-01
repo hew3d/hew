@@ -22,8 +22,8 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { t } from '@lingui/core/macro'
-import { useSheetZ, Z_SHEET } from '../panels/sheetZ'
 import { ConsentSheet } from './ConsentSheet'
+import { useOverSettingsZ } from '../panels/sheetZ'
 import { PathText } from './pathText'
 import { errorText, toPluginError } from './pluginError'
 import { devRequestNotice } from './storeAccess'
@@ -39,7 +39,6 @@ const cornerStyle: CSSProperties = {
   position: 'fixed',
   insetInlineEnd: '16px',
   bottom: '16px',
-  zIndex: 400,
   width: 'min(380px, calc(100vw - 32px))',
   padding: '12px 14px',
   background: 'var(--surface-window, #1a1a1a)',
@@ -82,6 +81,8 @@ function panesChanged(by: number): void {
 
 export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequestNoticeProps) {
   const [panes, setPanes] = useState(panesShown)
+  // Above the Settings page and what it draws over itself, below the dialogs.
+  const zIndex = useOverSettingsZ(400, 1950)
   const [request, setRequest] = useState<DevRequest | null>(null)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -97,9 +98,6 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
   // Requests whose time ran out here, so no later look brings one back.
   const expired = useRef(new Set<string>())
   const held = useHeldPending(installer, pending?.token)
-  // Under Hew's dialogs, except while something that covers the window (the
-  // Settings page on Windows) has raised the sheet layer: then on it.
-  const sheetZ = useSheetZ()
 
   const look = useCallback(async (): Promise<void> => {
     if (installer.devRequest === undefined) return
@@ -243,7 +241,7 @@ export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequ
   if (request === null && message === null) return null
   if (placement === 'window' && panes > 0) return null
   return (
-    <div role="region" aria-label={t`Request to load a plugin`} data-plugin-dev-request="" style={placement === 'window' ? { ...cornerStyle, zIndex: sheetZ > Z_SHEET ? sheetZ : cornerStyle.zIndex } : inlineStyle}>
+    <div role="region" aria-label={t`Request to load a plugin`} data-plugin-dev-request="" style={placement === 'window' ? { ...cornerStyle, zIndex } : inlineStyle}>
       {request !== null && (
         <>
           <div style={{ color: 'var(--text-primary, #eee)', marginBottom: '4px' }}>

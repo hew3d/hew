@@ -436,6 +436,8 @@ if (process.env.HEW_SHOTS === 'plugins') {
   await settle(page, 200)
   await page.keyboard.type('settings')
   await page.keyboard.press('Enter')
+  await page.click('#settings-nav-units')
+  await settle(page, 200)
   await shot(page, 'settings')
   await page.close()
 }

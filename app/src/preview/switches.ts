@@ -1,5 +1,5 @@
 /**
- * Per-feature switches (Settings > Preview), preview builds only.
+ * Per-feature switches (Settings > Advanced), preview builds only.
  *
  * Stored with the other settings under `hew.settings.preview` as two lists:
  * `off`, the features switched OFF, so a feature is on by default and one

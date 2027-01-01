@@ -38,13 +38,13 @@ type ResizeDir =
 
 // `02_app_shell.md`'s Windows/Linux title bar spec: 34px height (vs macOS's
 // native 46px, which Hew doesn't draw).
-const BAR_HEIGHT = 34
+export const TITLE_BAR_HEIGHT = 34
 const GRIP = 6 // edge thickness / corner size, px
 
 const barStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
-  height: BAR_HEIGHT,
+  height: TITLE_BAR_HEIGHT,
   background: 'var(--surface-titlebar-bottom, #1b1f26)',
   borderBottom: '1px solid var(--border-hairline, #2a2a2a)',
   flexShrink: 0,
@@ -90,7 +90,7 @@ const dragFillStyle: React.CSSProperties = {
 
 const btnStyle: React.CSSProperties = {
   width: 44,
-  height: BAR_HEIGHT,
+  height: TITLE_BAR_HEIGHT,
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',

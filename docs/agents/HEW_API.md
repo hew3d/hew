@@ -33,7 +33,7 @@
 > directive read out right after dispatch, and the bridge applies it
 > through the Viewport's existing camera calls or
 > `app/src/settings/units.ts`'s own setter — the same code paths the
-> Camera menu and Settings window already use. So `--live` today is real
+> Camera menu and Settings already use. So `--live` today is real
 > for the kernel-served command surface (sketch/solid/structure/entity/
 > style/attrs/history/scenes — the bulk of the protocol), for
 > `save`/`export`, for these three view/display effects, and honestly
@@ -2460,8 +2460,10 @@ Semantics notes, normative:
   presents the model," and a display-unit format is exactly that kind of
   presentation state, not a sibling concern needing its own top-level
   area. A live host applies it through that module's own setter (never a
-  direct storage write), so the desktop app's separate Settings window
-  stays in sync via the existing cross-window broadcast; a headless host
+  direct storage write), so Settings shows the change at once: the
+  page in a document window through the store's subscription, and the
+  Mac's separate Settings window through the existing cross-window
+  broadcast; a headless host
   has no display preference to set and refuses `host_capability_missing`
   (a headless `.skp` save or export names its units per call instead).
   A live `.skp` export opens in this preference unless it names units.
