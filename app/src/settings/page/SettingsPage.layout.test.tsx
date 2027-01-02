@@ -284,6 +284,8 @@ describe('reset to default (table 4.1)', () => {
   it.each(settings.filter((e) => e.defaultValue !== undefined).map((e) => [e.id, e] as const))(
     '%s has a reset button only while it differs, and it restores the default',
     (id, e) => {
+      // The 3D Mouse page is the desktop shell's alone.
+      env.desktop = e.page === 'spacemouse'
       const initial = e.defaultValue!()
       e.binding.write!(initial)
       renderPage()
@@ -331,9 +333,10 @@ describe('reset to default (table 4.1)', () => {
     expect(getPrecision('mm')).toBe('exact')
   })
 
-  it('has no reset button inside a block', () => {
+  it('has no reset button inside a block, but for the 3D mouse axes', () => {
+    env.desktop = true
     renderPage()
-    for (const item of SETTINGS_ITEMS.filter((i) => !isSettingEntry(i) && i.page !== 'plugins')) {
+    for (const item of SETTINGS_ITEMS.filter((i) => !isSettingEntry(i) && i.page !== 'plugins' && i.id !== 'spacemouse-axes')) {
       goTo(item.page)
       const found = document.querySelector(`[data-settings-item="${item.id}"]`)
       if (found !== null) expect(card(item.id as 'server').querySelector('[data-settings-reset]'), item.id).toBeNull()

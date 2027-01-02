@@ -61,6 +61,24 @@ The setting changes three other things:
 - In the Zoom tool, `Shift` plus scroll still sets the [field of view](#field-of-view) in perspective. In parallel projection it pans.
 - Scrolling in Walk, Look Around, Position Camera, and while flying does what it does with the setting off.
 
+## With a 3D mouse
+
+The Windows and Linux apps read a 3Dconnexion SpaceMouse, or a device compatible with it. One hand moves the view with the cap while the other keeps drawing with the mouse: a line in progress stays with the cursor.
+
+The model follows the cap. Push the cap right and the model moves right, pull it toward you and the model comes closer, twist it and the model turns. How far you push sets the speed.
+
+The view turns about a pivot. When you start moving the cap, the pivot goes to the face at the middle of the view, and a blue ball marks it. With no face there, it stays where it last was. A crosshair marks the middle of the view. Both go away shortly after the cap comes to rest.
+
+The horizon stays level unless you turn **Lock horizon** off. A tilt stops just short of straight up and straight down, and a view you had turned upside down with the mouse stays upside down. In parallel projection, pulling and pushing the cap zooms, as the mouse wheel does. In Walk, Look Around, and Position Camera the cap moves the view too, always with a level horizon. It does nothing during a flight.
+
+A Scene or a file saved from a rolled view comes back level.
+
+**Settings ▸ 3D Mouse** has the horizon lock, a switch, a direction, and a sensitivity for each motion of the cap, and the commands for the device's buttons. See [3D Mouse](/learn/settings/#3d-mouse).
+
+- **On Windows** nothing needs installing, and Hew works with or without the 3Dconnexion driver.
+- **On Linux** install [spacenavd](https://github.com/FreeSpacenav/spacenavd) and start it. The sensitivity, dead zones, and axis mapping you set there apply to Hew as well. With a version older than 1.0, unplugging the device while the cap is pushed leaves the view moving until you plug it back in.
+- The Mac app and the browser do not read the device yet.
+
 ## With the camera tools
 
 If you have no middle button, or prefer left-button navigation, activate a dedicated camera tool — the left mouse button then drives the camera instead of the current tool:

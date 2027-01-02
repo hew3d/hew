@@ -1,0 +1,35 @@
+/* The 3D Mouse page's own: an axis card's picture and its second row. */
+
+.hws-axes .hws-rowicon {
+  width: 40px;
+  height: 40px;
+  margin-inline: 0 14px;
+}
+
+.hws-axes .hws-rowicon img {
+  width: 100%;
+  height: 100%;
+}
+
+.hws-axisrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 32px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--hws-stroke);
+}
+
+.hws-axisopt {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* A press of a button already listed shows which card it is. */
+.hws-flash > .hws-card {
+  border-color: var(--hws-accent);
+  box-shadow: 0 0 0 1px var(--hws-accent);
+}

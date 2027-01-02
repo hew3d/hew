@@ -28,6 +28,9 @@ finish-args:
   - --share=network
   # Models and the Library folder live wherever the user keeps them.
   - --filesystem=home
+  # A 3D mouse is read through spacenavd's socket on the host.
+  - --filesystem=/run/spnav.sock:ro
+  - --env=SPNAV_SOCKET=/run/spnav.sock
 modules:
   - name: hew
     buildsystem: simple

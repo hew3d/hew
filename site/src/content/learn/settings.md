@@ -87,6 +87,18 @@ The View page is about how the viewport feels.
 
 Every tool and command is listed here with its keys, and you can change any of them or give a key to a command that has none. [Changing shortcuts](/learn/keyboard-shortcuts/#changing-shortcuts) has the steps.
 
+## 3D Mouse
+
+This page shows in the Windows and Linux apps, which read a 3Dconnexion SpaceMouse or a device compatible with it. [With a 3D mouse](/learn/viewing/#with-a-3d-mouse) says how the view moves.
+
+- **Lock horizon** is on by default. The view stays level: twisting the cap turns the view about the vertical, rolling it does nothing, and a tilt stops just short of straight up and straight down. Turn it off and every motion of the cap moves the view the same way, roll included.
+- **Show pivot** is on by default. A blue ball marks the point the view turns about while the view moves.
+- **Show crosshair** is on by default. A crosshair marks the middle of the view, which is where Hew looks for the pivot.
+- **Axes** has a card for each of the cap's six motions: left and right, forward and back, up and down, tilt, roll, and spin. The switch turns the motion off. **Reverse** swaps its direction, and **Sensitivity** makes it slower or faster, from ×0.1 to ×4.0. A reset button shows on a card you have changed.
+- **Buttons** gives the device's buttons a command each. Choose **Add a button**, press the button on the device, then pick its command from the list: any tool or command that can have a keyboard shortcut. The ✕ removes a button. A button does nothing while you type in a text field or while a dialog is open.
+
+If the page says no 3D mouse was found: on Windows, check that the device is plugged in. On Linux, Hew reads the device through [spacenavd](https://github.com/FreeSpacenav/spacenavd), so check that it is installed and running.
+
 ## Appearance
 
 **App theme** starts on **Use system setting**, which follows your operating system's light or dark appearance as it changes. Pick **Light** or **Dark** to override.

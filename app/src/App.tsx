@@ -7,6 +7,7 @@ import { ph, plural, t } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { historyLabel } from './i18n/historyLabels'
 import { useKeymap, useKeymapDispatch } from './keymap/useKeymap'
+import { useSpaceMouseButtons } from './keymap/useSpaceMouseButtons'
 import { isComposingKey } from './input/keyboard'
 import { currentKeymap, defaultKeymapBindings, shortcutLabel, subscribeKeymap } from './keymap/keymap'
 import { startNativeMenuSync } from './keymap/nativeMenu'
@@ -9605,26 +9606,29 @@ export default function App() {
         ),
     })
   }, [])
+  // A keyboard shortcut or a 3D mouse button runs its command.
+  const runBoundCommand = (id: string) => {
+    // A tool's key restarts the tool even when it is already active
+    // (SketchUp's habit): it drops a sticky idle plane lock or a half-made
+    // gesture. A tool mid-measurement keeps its letters through
+    // `toolCapturesKey`, so this never cuts a typed entry short.
+    // The Settings shortcut closes the page it would otherwise open (D30).
+    if (id === 'open-settings' && settingsOpenRef.current) {
+      closeSettings()
+      return
+    }
+    if (isToolAction(id) && !busyBlocks(id, heldNow())) setToolActivationSeq((s) => s + 1)
+    menuActionRef.current(id)
+  }
   useKeymapDispatch({
     isMac,
     nativeMenu: isTauri && isMac,
-    run: (id) => {
-      // A tool's key restarts the tool even when it is already active
-      // (SketchUp's habit): it drops a sticky idle plane lock or a half-made
-      // gesture. A tool mid-measurement keeps its letters through
-      // `toolCapturesKey`, so this never cuts a typed entry short.
-      // The Settings shortcut closes the page it would otherwise open (D30).
-      if (id === 'open-settings' && settingsOpenRef.current) {
-        closeSettings()
-        return
-      }
-      if (isToolAction(id) && !busyBlocks(id, heldNow())) setToolActivationSeq((s) => s + 1)
-      menuActionRef.current(id)
-    },
+    run: runBoundCommand,
     welcomeOpen: () => welcomeOpenRef.current,
     busyNow: heldNow,
     toolCapturesKey: (key, code, shiftKey) => viewportApi.current?.isCapturingInput?.(key, code, shiftKey) ?? false,
   })
+  useSpaceMouseButtons({ run: runBoundCommand, welcomeOpen: () => welcomeOpenRef.current })
 
   // Mirror the View ▸ Axes / Grid / Guides toggles into the viewport. The
   // viewport API ref is populated once the viewport mounts; all default to

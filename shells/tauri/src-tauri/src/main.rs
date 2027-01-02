@@ -76,6 +76,9 @@ mod follow;
 mod relay_client;
 mod remote_fetch;
 mod report_client;
+// 3D mouse input, forwarded to the webview. No reader for macOS yet.
+#[cfg(not(target_os = "macos"))]
+mod spacemouse;
 
 // The in-app updater and its update window: see the module doc in
 // updater.rs (the IPC contract lives there). `update_state` is the pure part
@@ -4906,6 +4909,8 @@ fn main() {
             focus_window_with_path,
             set_window_title,
             fly_cursor::set_fly_cursor_lock,
+            #[cfg(not(target_os = "macos"))]
+            spacemouse::spacemouse_present,
             open_settings_window,
             fit_settings_window,
             open_library_window,
@@ -7095,6 +7100,10 @@ fn main() {
             // live::start's doc comment for why a failure here never blocks
             // the app from starting normally.
             live::start(handle);
+
+            // A 3D mouse, if there is one: its events go to the webview.
+            #[cfg(not(target_os = "macos"))]
+            spacemouse::spawn(handle.clone());
 
             Ok(())
         })

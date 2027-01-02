@@ -136,6 +136,10 @@ windows-sys = { version = "0.101", features = [
     # `TaskDialogIndirect` with Cancel as the default button.
     "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",
+    # 3D mouse input (src/spacemouse/win.rs): Raw Input for HID multi-axis
+    # controllers, and the module handle its message-only window needs.
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input",
 ] }
 
 # Runs on the main thread, which AppKit requires (tests/panel_edit_menu.rs).

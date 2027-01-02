@@ -1556,6 +1556,10 @@ msgstr "3"
 msgid "3D isn't available in this browser."
 msgstr "3D ist in diesem Browser nicht verfügbar."
 
+#: src/settings/settingsList.ts
+msgid "3D Mouse"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "3d print"
 msgstr "3D-Druck"
@@ -1583,6 +1587,10 @@ msgstr "3mf"
 #: src/io/savePanel.ts
 msgid "3MF (.3mf)"
 msgstr "3MF (.3mf)"
+
+#: src/settings/settingsList.ts
+msgid "A ball marks the point the view turns about while the view moves."
+msgstr ""
 
 #: src/kernelErrorCopy/blend.ts
 msgid "A bullnose needs two parallel edges of one face."
@@ -1638,6 +1646,10 @@ msgstr "Ein verbundenes Werkzeug hat mitten in seinem eigenen Stapel Verlaufssch
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
 msgstr "Eine Hohlkehle braucht eine Außenkante."
+
+#: src/settings/settingsList.ts
+msgid "A crosshair marks the middle of the view while the view moves."
+msgstr ""
 
 #: src/kernelErrors.ts
 msgid "A dimension or label can't carry attributes. Put them on the object it measures instead."
@@ -1865,6 +1877,11 @@ msgstr "„{displayName}“ zur Palette hinzufügen"
 #: src/panels/library/CatalogView.tsx
 #: src/panels/SourceUpdateReview.tsx
 msgid "Add {name}"
+msgstr ""
+
+#: src/settings/page/spaceMouseBlocks.tsx
+#: src/settings/settingsList.ts
+msgid "Add a button"
 msgstr ""
 
 #: src/scenes/scenesModel.ts
@@ -2317,6 +2334,7 @@ msgstr "Achsen"
 
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
+#: src/settings/settingsList.ts
 msgid "Axes"
 msgstr "Achsen"
 
@@ -2523,6 +2541,14 @@ msgstr "Viertelstab"
 msgid "Bundled"
 msgstr "Mitgeliefert"
 
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "Button {button}"
+msgstr ""
+
+#: src/settings/settingsList.ts
+msgid "Buttons"
+msgstr ""
+
 #: src/panels/library/SourceBrowser.tsx
 msgid "by {author}"
 msgstr ""
@@ -2599,6 +2625,7 @@ msgstr "abbrechen"
 #: src/plugins/ConsentSheet.tsx
 #: src/plugins/OpenUrlSheet.tsx
 #: src/settings/page/ShortcutsBlock.tsx
+#: src/settings/page/spaceMouseBlocks.tsx
 #: src/shop/ReceiveConfirmSheet.tsx
 #: src/shop/ScanSheet.tsx
 msgid "Cancel"
@@ -2823,6 +2850,10 @@ msgstr "Wird geprüft …"
 #: src/settings/FluentSettingsPage.tsx
 #~ msgid "Checks that the Hew cloud relay is reachable from this computer."
 #~ msgstr "Prüft, ob das Hew-Cloud-Relay von diesem Computer aus erreichbar ist."
+
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "Choose a command…"
+msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Choose a file to attach"
@@ -5467,6 +5498,10 @@ msgstr "Diesen Bericht vergessen …"
 msgid "Format"
 msgstr "Format"
 
+#: src/settings/spaceMouse.ts
+msgid "Forward / back"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "fps"
 msgstr "fps"
@@ -7363,6 +7398,10 @@ msgctxt "view"
 msgid "Left"
 msgstr "Links"
 
+#: src/settings/spaceMouse.ts
+msgid "Left / right"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Left as is, because another piece of this shape couldn't be closed."
 msgstr "Unverändert belassen, weil ein anderes Stück dieser Form nicht geschlossen werden konnte."
@@ -7611,6 +7650,10 @@ msgstr "Blaue Ebene sperren  ↑"
 #: src/viewport/ViewDie.tsx
 msgid "Lock green plane  ←"
 msgstr "Grüne Ebene sperren  ←"
+
+#: src/settings/settingsList.ts
+msgid "Lock horizon"
+msgstr ""
 
 #: src/viewport/ViewDie.tsx
 msgid "Lock red plane  →"
@@ -8520,6 +8563,18 @@ msgstr "Nächste Szene"
 
 #: src/panels/library/SourceConfirm.tsx
 msgid "No"
+msgstr ""
+
+#: src/settings/settingsList.ts
+msgid "No 3D mouse found"
+msgstr ""
+
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "No 3D mouse found. Check that it is plugged in."
+msgstr ""
+
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "No 3D mouse found. Hew reads it through spacenavd: check that it is installed and running."
 msgstr ""
 
 #: src/shop/ScanSheet.tsx
@@ -10152,6 +10207,10 @@ msgstr "Wird vorbereitet …"
 msgid "Presets"
 msgstr "Vorlagen"
 
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "Press a button on the 3D mouse…"
+msgstr ""
+
 #: src/settings/page/ShortcutsBlock.tsx
 msgid "Press a key…"
 msgstr "Taste drücken …"
@@ -10159,6 +10218,10 @@ msgstr "Taste drücken …"
 #: src/tools/TapeMeasureTool.ts
 msgid "Press Enter to resize the model to the typed distance — Esc to keep the measurement as it is."
 msgstr "Drücken Sie Enter, um das Modell auf den eingegebenen Abstand zu skalieren – Esc, um die Messung unverändert zu lassen."
+
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "Press it on the 3D mouse, then choose the command it runs."
+msgstr ""
 
 #: src/panels/library/CatalogView.tsx
 msgid "Preview {name}"
@@ -10710,6 +10773,10 @@ msgstr "Entfernen"
 msgid "Remove {label} and its settings?"
 msgstr "{label} und seine Einstellungen entfernen?"
 
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "Remove {name}"
+msgstr ""
+
 #: src/settings/page/ShortcutsBlock.tsx
 msgid "Remove {shown} from {label}"
 msgstr "{shown} von {label} entfernen"
@@ -11090,6 +11157,10 @@ msgstr "Im Finder zeigen"
 msgid "Reveal this tag in the Tags panel."
 msgstr "Diesen Tag im Tags-Bereich zeigen."
 
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "Reverse"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "revert"
 msgstr "zurücksetzen"
@@ -11163,6 +11234,10 @@ msgstr "Rechts"
 msgctxt "view"
 msgid "Right"
 msgstr "Rechts"
+
+#: src/settings/spaceMouse.ts
+msgid "Roll"
+msgstr ""
 
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx
@@ -11879,6 +11954,10 @@ msgstr "Wird gesendet … {attachPercent} %"
 msgid "Sending… {sendPercent}%"
 msgstr "Wird gesendet … {sendPercent} %"
 
+#: src/settings/page/spaceMouseBlocks.tsx
+msgid "Sensitivity"
+msgstr ""
+
 #: src/panels/SentReportsDialog.tsx
 msgid "Sent {attachedName}."
 msgstr "{attachedName} gesendet."
@@ -12073,6 +12152,10 @@ msgstr "Alle untergeordneten einblenden"
 msgid "Show all objects"
 msgstr "Alle Objekte anzeigen"
 
+#: src/settings/settingsList.ts
+msgid "Show crosshair"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "show dock"
 msgstr "Leiste einblenden"
@@ -12190,6 +12273,10 @@ msgstr "Die dünnen Linien ein- oder ausblenden, wo eine gerundete Kante oder Ec
 #: src/palette/registry.ts
 msgid "Show or hide the world axes."
 msgstr "Die Weltachsen ein- oder ausblenden."
+
+#: src/settings/settingsList.ts
+msgid "Show pivot"
+msgstr ""
 
 #: src/panels/TagsPanel.tsx
 msgid "Show tagged objects"
@@ -12492,6 +12579,10 @@ msgstr ""
 #: src/palette/registry.ts
 msgid "spectator"
 msgstr "Zuschauer"
+
+#: src/settings/spaceMouse.ts
+msgid "Spin"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "Spin a shape around an axis into a solid."
@@ -13864,6 +13955,10 @@ msgstr ""
 msgid "The view mode must be shaded, xray or wireframe. If this keeps happening, use Report Bug."
 msgstr "Der Ansichtsmodus muss schattiert, Röntgen oder Drahtgitter sein. Wenn das wiederholt passiert, nutzen Sie „Fehler melden“."
 
+#: src/settings/settingsList.ts
+msgid "The view stays level: a twist turns it about the vertical, and a tilt stops short of straight up and straight down."
+msgstr ""
+
 #: src/panels/PrintDialog.tsx
 msgid "The viewport’s own framing"
 msgstr "Die eigene Bildfläche des Ansichtsbereichs"
@@ -14754,6 +14849,10 @@ msgstr "three.js renderer.info für den letzten Frame. „CPU-ms“ ist die Daue
 msgid "Throw away every change since the last save and read the file back in."
 msgstr "Alle Änderungen seit dem letzten Speichern verwerfen und die Datei neu einlesen."
 
+#: src/settings/spaceMouse.ts
+msgid "Tilt"
+msgstr ""
+
 #: src/panels/PrintDialog.tsx
 msgid "Title block"
 msgstr "Schriftfeld"
@@ -15435,6 +15534,10 @@ msgstr "Unbenannt"
 msgctxt "arrow key"
 msgid "Up"
 msgstr "Oben"
+
+#: src/settings/spaceMouse.ts
+msgid "Up / down"
+msgstr ""
 
 #: src/i18n/dialogText.ts
 #: src/i18n/nativeMenu.ts
