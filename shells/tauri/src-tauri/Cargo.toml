@@ -61,7 +61,7 @@ tauri-plugin-opener = "~2.7.3"
 # exchange. `main` installs it before the updater can install its own ring
 # provider; the direct `rustls` dependency keeps a provider compiled in for
 # `--no-default-features` (updater-less) builds too.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "system-proxy", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 url = "2"
 # System font enumeration for the 3D Text font picker (docs/design/3d-text.md's
@@ -95,7 +95,7 @@ qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"
 block2 = "0.6"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSGeometry", "NSObject", "NSURL", "NSDictionary", "NSValue", "NSArray", "NSNotification", "NSError", "block2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSGeometry", "NSObject", "NSURL", "NSDictionary", "NSValue", "NSArray", "NSNotification", "NSOperation", "NSError", "block2"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAlert", "NSPrintInfo", "NSPrintOperation", "NSWindow", "NSView", "NSResponder", "NSApplication", "NSMenu", "NSMenuItem", "NSScreen", "NSGraphics", "NSCursor", "NSSavePanel", "NSPanel", "NSPopUpButton", "NSButton", "NSControl", "NSTextField", "NSGridView", "NSCell", "NSLayoutConstraint", "NSEvent", "NSAnimation", "block2"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "WKWebView", "WKContentWorld", "WKFrameInfo", "block2"] }
 
